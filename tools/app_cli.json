@@ -1,0 +1,13 @@
+{
+ "_comment": "How the tools drive pal_app (crates/pal_app/src/cli.rs). {placeholders} are filled in by pallib.app_args. Change flags here only.",
+ "binary": "target/mac/pal_app",
+ "bench": ["--bench", "{seconds}", "--warmup", "6", "--seed", "{seed}", "--mute"],
+ "shot": ["--headless-shot", "{scenario}", "--seed", "{seed}", "--size", "{size}", "--out", "{out}"],
+ "shot_list": ["--headless-shot", "list"],
+ "soak": ["--headless", "--autoplay", "--seed", "{seed}", "--matches", "99", "--exit-after", "{seconds}", "--mute"],
+ "bench_scenarios": {
+  "ground": ["--autoplay", "--start", "ground"],
+  "air": ["--autoplay", "--start", "air"],
+  "courier": ["--autoplay", "--start", "transport"]
+ }
+}

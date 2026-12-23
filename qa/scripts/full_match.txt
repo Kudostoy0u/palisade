@@ -1,0 +1,16 @@
+# A human-like match: menu -> Courier -> dive -> glide -> land -> loot -> harvest -> build -> fight -> map/inventory -> squall -> end.
+# cargo run --release -p pal_app -- --script qa/scripts/full_match.txt --seed 7 --size 2560x1664 --out shots/qa/match
+wait 1.0; shot 00_menu
+ui play; until phase=lobby 60; wait 1.0; shot 01_lobby
+until phase=transport 30; wait 6; look 40 -15 0.6; wait 0.3; shot 02_courier
+press Jump; until mode=skydive 10; wait 0.8; shot 03_exit
+hold Forward 25; look 0 -50 0.6; wait 4; shot 04_dive
+until mode=glide 40; look 0 35 0.4; wait 0.5; shot 05_glider_open; wait 0.15; shot 06_glider_next   # consecutive pair for popping
+until mode=ground 60; expect health>=100; wait 0.1; shot 07_touchdown; wait 1.0; shot 08_landed
+mark; hold Forward 3; hold Sprint 3; wait 1.5; shot 09_sprint_a; wait 0.1; shot 10_sprint_b; wait 0.1; shot 11_sprint_c; wait 1.6; expect moved>=10
+press Jump; wait 0.25; shot 12_jump; wait 0.8
+locker 2.2; wait 0.4; shot 13_locker_prompt; hold Use 1.0; wait 0.9; shot 14_locker_open; wait 1.2; expect opened>=1
+hold Use 0.2; wait 0.6; expect items>=1; shot 15_picked_up
+near nature/oak 1.9; press Pickaxe; wait 0.5; hold Fire 2.4; wait 0.2; shot 16_swing_a; wait 0.15; shot 17_swing_b; wait 2.4; expect wood>=5; shot 18_harvested
+press Map; wait 0.6; shot 19_map; press Map; wait 0.3; expect screen=Playing
+press Inventory; wait 0.6; shot 20_inventory; press Inventory; wait 0.3; expect screen=Playing

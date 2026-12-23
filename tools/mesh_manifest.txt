@@ -1,0 +1,39 @@
+# Required meshes and their budgets. Names come from docs/DESIGN.md "Mesh names" (asset_audit.py reports drift between the two).
+# <prefix> <names...> | key=value ...     tris=<min>-<max> LOD0, lod1=<max>, last=<max of the last LOD>, solid (needs colliders),
+# walk (a player must fit through), skin (needs bone weights), hero (players stare at it: too few triangles or a copy of another mesh FAILS, not warns). '*' after a budget: not in DESIGN.md, set by Tooling; owners may contest it.
+nature/ oak_a oak_b oak_c maple_a maple_b birch_a birch_b pine_a pine_b pine_c pine_snow_a pine_snow_b oak_snow_a palm_a palm_b | tris=2000-6000 lod1=1500 last=150 solid
+nature/ dead_tree log_a stump_a | tris=200-3000* solid
+nature/ bush_a bush_b bush_c bush_snow | tris=100-3000*
+nature/ fern_a flowers_a flowers_b reeds_a grass_tuft_a mushroom_a | tris=4-1200*
+nature/ rock_s_a rock_s_b rock_m_a rock_m_b rock_l_a rock_l_b rock_snow_a | tris=500-3000 solid
+nature/ cliff_a cliff_b cliff_c arch_a sea_stack_a | tris=500-6000* solid
+kit/{suburb,brick,barn,modern,industrial,cabin}/ wall wall_window wall_window2 wall_half gable_l gable_r inner_wall corner floor foundation roof_flat parapet roof_slope roof_ridge stairs floor_stairwell porch chimney | tris=12-900 solid
+kit/{suburb,brick,barn,modern,industrial,cabin}/ wall_door wall_wide inner_door | tris=12-900 solid walk
+kit/{suburb,brick,barn,modern,industrial,cabin}/ awning door_panel sign_blank | tris=12-900
+clutter/ fence_wood fence_picket fence_chain hedge wall_stone bench lamp_post power_pole mailbox dumpster trash_can crate_wood crate_stack pallet barrel hay_bale hay_round | tris=60-3000 solid
+clutter/ car_sedan car_pickup van tractor | tris=100-10000 solid
+clutter/ boat_small gas_pump shipping_container container_open dock dock_post windpump billboard gas_canopy | tris=100-5000* solid
+# Landmarks: few on the island and seen up close (Director, 23 Dec).
+clutter/ water_tower silo lighthouse radio_mast crane clock_tower fountain statue_surveyor greenhouse | tris=200-16000 solid
+clutter/ bridge_segment | tris=200-8000* solid
+clutter/ sofa armchair bed table chair fridge stove counter cabinet bookshelf tv_stand toilet sink bathtub desk shelf_store | tris=60-3000 solid
+clutter/ floor_lamp rug traffic_cone campfire planter antenna_dish solar_panel | tris=12-3000*
+clutter/ picnic_table slide swing_set basketball_hoop tent barrier_road market_stall sign_road | tris=60-3000 solid
+gear/ ar pump tac smg sniper launcher pickaxe | tris=8000-15000 hero
+gear/ pistol | tris=6000-10000 hero
+gear/ grenade bandage medkit shield_small shield_big build_plan | tris=2000-6000 hero
+gear/ ammo_light ammo_medium ammo_heavy ammo_shells ammo_rockets res_wood res_brick res_metal | tris=100-4000* hero
+gear/ rocket | tris=100-4000*
+gear/ chest_closed chest_open ammo_box supply_crate | tris=300-8000* solid
+gear/ glider backpack_a backpack_b backpack_c | tris=3000-15000 hero
+gear/ supply_chute courier_rotor | tris=100-8000*
+gear/ courier | tris=2000-25000*
+outfit/ 0 1 2 3 4 5 6 7 | tris=15000-25000 lod1=5000 last=1200 skin hero
+build/{wood,brick,metal}/{wall,floor,ramp,pyramid}/ 0 | tris=12-900* solid
+
+# Allowed copies. Without a line here a hero mesh with the same shape as another one fails. After the date it fails again.
+#   alias <copy> = <original> owner=<department> until=<YYYY-MM-DD>
+
+# Switches for hero meshes, off until the art gate is passed (Director decides). textures: needs a texture set of its own. gate: needs a PASS in qa/gate/records.jsonl.
+rule textures off
+rule gate off

@@ -1,0 +1,124 @@
+//! Cargo lines: a cable between two posts and a powered trolley that carries a surveyor either way, one hand free to shoot. The rider stays an ordinary
+//! body of the move controller: every tick it gets the speed that takes it to its place under the cable, so walls and builds stop it like anybody else,
+//! and being stopped is noticed instead of forced.
+use crate::*;
+use pal_core::phys::*;
+
+/// Cable above the foot of a post, feet below the cable, and the grip above the feet (Animation relies on the last one).
+pub const POST: f32 = 3.4;
+pub const HANG: f32 = 2.25;
+pub const GRIP: f32 = 1.95;
+/// The trolley stops this far from a post.
+pub const END: f32 = 1.7;
+pub const TOP: f32 = 17.0;
+/// What a post takes before it breaks and the cable comes down.
+pub const HP: f32 = 500.0;
+const POSTS: u32 = SANDBOX_PROP + (3 << 16);
+/// `UseTarget::id` of line 0; food has the ids below.
+pub const USE: u32 = 1 << 24;
+/// Further than this from its place under the cable the rider has run into something.
+const LAG: f32 = 0.3;
+const SOFT: f32 = 6.0;
+
+/// `a` and `b` = feet of the posts; `on` = the world object each stands on, if any.
+#[derive(Clone, Copy, Debug)]
+pub struct LineSpot { pub a: Vec3, pub b: Vec3, pub on: [Option<u32>; 2] }
+pub struct Line { pub a: Vec3, pub b: Vec3, pub len: f32, sag: f32, pub hp: [f32; 2], pub dead: bool, on: [Option<u32>; 2], cols: [Vec<ColliderId>; 2] }
+impl Line {
+    /// Cable at `s` metres along the chord from `a`.
+    pub fn at(&self, s: f32) -> Vec3 { cable(self.a, self.b, self.sag, s / self.len) }
+    /// Derivative of `at`: close to unit length.
+    fn slope(&self, s: f32) -> Vec3 { (self.b - self.a) / self.len - Vec3::Y * self.sag * 4.0 * (1.0 - 2.0 * s / self.len) / self.len }
+    pub fn dir(&self, s: f32) -> Vec3 { self.slope(s).normalize_or(Vec3::X) }
+    fn nearest(&self, p: Vec3) -> f32 { let d = xz(self.b - self.a); let t = xz(p - self.a).dot(d) / d.length_squared().max(1e-3); (t * self.len).clamp(END, (self.len - END).max(END)) }
+    fn yaw(&self) -> f32 { dir_to_yaw_pitch(self.b - self.a).0 }
+}
+/// Point of a cable between post feet `a` and `b`, `t` 0..1.
+pub fn cable(a: Vec3, b: Vec3, sag: f32, t: f32) -> Vec3 { a.lerp(b, t) + Vec3::Y * (POST - sag * 4.0 * t * (1.0 - t)) }
+pub fn sag(a: Vec3, b: Vec3) -> f32 { a.distance(b) * 0.015 }
+
+/// `v` = speed along the cable, + towards `b`; `off` = what is left of the way from where the body was when it hooked on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Ride { pub line: u32, pub s: f32, pub v: f32, pub t: f32, off: Vec3 }
+/// For the camera, animation and sound. `pos` = on the cable, `dir` = the way it moves, `sway` = radians of the swing after hooking on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct RideView { pub line: u32, pub pos: Vec3, pub dir: Vec3, pub speed: f32, pub sway: f32 }
+
+pub struct Lines { pub lines: Vec<Line> }
+impl Lines {
+    pub fn new(sim: &mut Sim, spots: &[LineSpot]) -> Lines {
+        let mut v = Vec::with_capacity(spots.len());
+        for s in spots { if s.a.distance(s.b) < 12.0 { continue } let k = v.len() as u32; let mut l = Line { a: s.a, b: s.b, len: s.a.distance(s.b), sag: sag(s.a, s.b), hp: [HP; 2], dead: false, on: s.on, cols: [vec![], vec![]] };
+            for e in 0..2 { let (p, y) = if e == 0 { (l.a, l.yaw()) } else { (l.b, l.yaw() + std::f32::consts::PI) }; l.cols[e] = sim.phys.add_all(&post_shapes(), p, Quat::from_rotation_y(y), 1.0, Owner::Prop(POSTS + k * 2 + e as u32)) } v.push(l) }
+        Lines { lines: v }
+    }
+    /// Lines within reach of a body.
+    pub fn offers(&self, a: &Actor, out: &mut Vec<UseOffer>) {
+        for (k, l) in self.lines.iter().enumerate() { if l.dead { continue } let p = l.at(l.nearest(a.mv.pos)); if xz(p).distance_squared(xz(a.mv.pos)) > 2.2 * 2.2 || !(-0.6..2.1).contains(&(p.y - HANG - a.mv.pos.y)) { continue }
+            // the strap comes down to hand height where the cable is steep
+            out.push(UseOffer { target: UseTarget { owner: UseOwner::Sandbox, id: USE + k as u32 }, pos: vec3(p.x, (p.y - 1.2).min(a.mv.pos.y + 1.9), p.z), reach: USE_REACH, bias: 0.05, hold: 0.0, title: "Cargo line", verb: "Ride", rarity: None, enabled: true }) }
+    }
+    pub fn attach(&self, a: &Actor, k: u32) -> Option<Ride> {
+        let l = self.lines.get(k as usize).filter(|l| !l.dead)?; let s = l.nearest(a.mv.pos); let d = l.dir(s); let look = yaw_dir(a.mv.yaw);
+        // from a post there is one way to go; in between, the way you look
+        let f = if s < 6.0 { 1.0 } else if s > l.len - 6.0 { -1.0 } else if d.dot(look) >= 0.0 { 1.0 } else { -1.0 };
+        Some(Ride { line: k, s, v: f * (a.mv.vel.dot(d) * f).clamp(3.0, TOP), t: 0.0, off: a.mv.pos - (l.at(s) - Vec3::Y * HANG) })
+    }
+    pub fn place(&self, r: &Ride) -> Vec3 { self.lines.get(r.line as usize).map_or(Vec3::ZERO, |l| l.at(r.s) - Vec3::Y * HANG + r.off) }
+    /// One tick along the cable. `wish` = direction the player pushes in the world. False at the end of the line.
+    pub fn advance(&self, r: &mut Ride, wish: Vec3) -> bool {
+        let Some(l) = self.lines.get(r.line as usize) else { return false }; r.t += DT; r.off *= (-12.0 * DT).exp();
+        let f = if r.v < 0.0 { -1.0 } else { 1.0 }; let d = l.dir(r.s) * f; let push = wish.dot(d); let cruise = (10.0 - d.y * 22.0).clamp(6.5, 15.0); let v = r.v.abs();
+        let v = if push < -0.3 { v - 11.0 * DT } else { let to = if push > 0.3 { (cruise * 1.25).min(TOP) } else { cruise }; if v < to { (v + 7.0 * DT).min(to) } else { (v - 3.0 * DT).max(to) } };
+        if v <= 0.0 { r.v = -f * 0.3; return true }
+        let left = if f > 0.0 { l.len - END - r.s } else { r.s - END }; let v = v.min((4.0 + 24.0 * left.max(0.0)).sqrt()); r.v = f * v; r.s += f * v * DT / l.slope(r.s).length().max(0.1); left > 0.02
+    }
+    /// Shots at the posts, and supports that fell. True when a line came down.
+    pub fn listen(&mut self, sim: &mut Sim, changed: &mut Vec<(Vec3, Vec3)>) -> bool {
+        let mut any = false; let n = self.lines.len();
+        for h in 0..sim.prop_hits.len() { let h = sim.prop_hits[h]; let Some(i) = h.prop.checked_sub(POSTS).map(|i| i as usize).filter(|i| *i < n * 2) else { continue }; self.lines[i / 2].hp[i % 2] -= h.dmg }
+        for (k, l) in self.lines.iter_mut().enumerate() { if l.dead { continue }
+            for e in 0..2 { let gone = sim.tick % 15 == 0 && l.on[e].is_some_and(|o| sim.objects.get(o as usize).is_some_and(|o| !o.alive)); if gone { l.hp[e] = 0.0 } if l.hp[e] > 0.0 { continue }
+                l.dead = true; any = true; let p = if e == 0 { l.a } else { l.b }; for c in l.cols[e].drain(..) { sim.phys.remove(c) } if changed.len() < 64 { changed.push((p - 0.6, p + vec3(0.6, POST + 0.6, 0.6))) }
+                sim.events.push(GameEvent::Sandbox(SandboxEvent::LineSnap { line: k as u32, pos: p + Vec3::Y * POST })); break } }
+        any
+    }
+    pub fn draw(&self, eye: Vec3, range: f32, f: &mut impl FnMut(usize, Vec3, Quat, f32)) {
+        for l in &self.lines { let far = range * 5.0; let q = Quat::from_rotation_y(l.yaw());
+            for e in 0..2 { let p = if e == 0 { l.a } else { l.b }; if p.distance_squared(eye) < far * far { f(if l.hp[e] > 0.0 { models::POST } else { models::POST_BROKEN }, p, if e == 0 { q } else { q * Quat::from_rotation_y(std::f32::consts::PI) }, 1.0) } }
+            if l.dead { continue } let n = (l.len / 10.0).round().max(1.0); let step = l.len / n;
+            for i in 0..n as i32 { let (a, b) = (l.at(i as f32 * step), l.at((i + 1) as f32 * step)); if a.distance_squared(eye) < far * far { f(models::CABLE, a, pool::along(b - a), a.distance(b) / 10.0) } } }
+    }
+    pub(crate) fn hash(&self, u: &mut impl FnMut(u64)) { for l in &self.lines { u(l.hp[0].to_bits() as u64 | (l.hp[1].to_bits() as u64) << 32) } }
+}
+pub fn post_shapes() -> [Shape; 2] { [Shape::boxy(vec3(0.0, 0.12, 0.0), vec3(0.9, 0.5, 0.9)), Shape::boxy(vec3(0.0, 1.85, 0.12), vec3(0.3, 3.7, 0.3))] }
+
+impl Sandbox {
+    /// Runs the ride of actor `i` for this tick: takes the buttons it needs, then hands the body to the move controller.
+    pub(crate) fn ride_step(&mut self, sim: &mut Sim, i: usize, mut r: Ride, inp: &mut InputFrame) {
+        let wish = yaw_right(inp.yaw) * inp.mv.x + yaw_dir(inp.yaw) * inp.mv.y; let drop = r.t > 0.25 && (inp.crouch_pressed || inp.use_pressed); let jump = r.t > 0.1 && inp.jump_pressed;
+        inp.mv = Vec2::ZERO; inp.jump = false; inp.jump_pressed = false; inp.crouch_pressed = false; inp.sprint = false; inp.use_held = false; inp.use_pressed = false; inp.build_toggle = false; inp.build_piece = None; inp.edit_pressed = false;
+        let on = self.lines.lines.get(r.line as usize).is_some_and(|l| !l.dead) && self.lines.advance(&mut r, wish); self.bodies[i].busy = Busy::Ride(r); if !on || jump || drop { self.let_go(sim, i, if jump { 5.5 } else { 0.0 }, !on); return }
+        let to = self.lines.place(&r); let m = &mut sim.actors[i].mv; let mut v = ((to - m.pos) / DT).clamp_length_max(32.0);
+        // the controller takes these back within the step: air drag and gravity
+        let h = xz(v); let l = h.length(); if l > 1e-3 { v.x += h.x / l * 5.0 * DT; v.z += h.y / l * 5.0 * DT } v.y += pal_move::GRAVITY * DT * 0.5;
+        m.vel = v; m.carried = true; m.grounded = false; m.coyote = 0.0; m.jump_buf = 0.0; m.crouch = false; m.fall_from = m.pos.y;
+    }
+    /// After the step: has the body followed?
+    pub(crate) fn ride_check(&mut self, sim: &mut Sim, i: usize) {
+        let Some(Body { busy: Busy::Ride(r), .. }) = self.bodies.get(i).copied() else { return }; let Some(l) = self.lines.lines.get(r.line as usize) else { return }; let p = sim.actors[i].mv.pos;
+        if l.dead { self.let_go(sim, i, 0.0, true); return } if r.t <= 0.0 { return }
+        if p.distance(self.lines.place(&r)) > LAG { sim.events.push(GameEvent::Sandbox(SandboxEvent::LineBlocked { actor: i as u32, line: r.line, pos: p })); if let Busy::Ride(r) = &mut self.bodies[i].busy { r.v = 0.0 } self.let_go(sim, i, 0.0, true); return }
+        sim.actors[i].mv.vel = l.dir(r.s) * r.v;
+    }
+    /// `soft`: it was not the rider's choice, so the next landing does no harm.
+    pub(crate) fn let_go(&mut self, sim: &mut Sim, i: usize, up: f32, soft: bool) {
+        let Busy::Ride(r) = std::mem::take(&mut self.bodies[i].busy) else { return }; let Some(l) = self.lines.lines.get(r.line as usize) else { return }; if soft { self.bodies[i].soft = SOFT }
+        let a = &mut sim.actors[i]; let v = l.dir(r.s) * r.v; let v = vec3(v.x, if up > 0.0 { up + (v.y * 0.25).max(-1.0) } else { (v.y * 0.5).max(-3.0) }, v.z); if a.alive { a.mv.vel = v; a.mv.fall_from = a.mv.pos.y }
+        sim.events.push(GameEvent::Sandbox(SandboxEvent::LineRelease { actor: i as u32, line: r.line, pos: a.mv.pos, vel: v }));
+    }
+    pub fn ride(&self, id: ActorId) -> Option<RideView> {
+        let Busy::Ride(r) = self.bodies.get(id as usize)?.busy else { return None }; let l = self.lines.lines.get(r.line as usize)?;
+        Some(RideView { line: r.line, pos: l.at(r.s), dir: l.dir(r.s) * if r.v < 0.0 { -1.0 } else { 1.0 }, speed: r.v.abs(), sway: (r.t * 5.0).sin() * 0.28 * (-r.t * 1.4).exp() })
+    }
+}

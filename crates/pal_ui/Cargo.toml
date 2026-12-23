@@ -1,0 +1,18 @@
+[package]
+name = "pal_ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-metal = "0.3"

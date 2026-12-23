@@ -1,0 +1,251 @@
+//! Builds the FrameScene for a match: skinned actors with held gear, build pieces, loot, vehicles, projectiles, storm.
+//! Persistent state here is purely visual (animators, previous transforms for motion vectors, flashes).
+use crate::{assets::*, play::*, threads};
+use pal_build::BuildWorld;
+use pal_character::Animator;
+use pal_fx::{Emitter, Fx};
+use pal_core::{scene::*, skeleton::*, *};
+use rayon::prelude::*;
+use std::collections::HashMap;
+
+pub struct ActorVis {
+    pub anim: Animator, /// reactions waiting for the next pose (feel.rs)
+    pub cue: crate::feel::Cue, lag: f32, prev_root: Option<Mat4>, pub prev_item: Option<(MeshId, Mat4)>, prev_glider: Option<Mat4>, prev_pack: Option<Mat4>, flash: f32, land: f32, dead_t: f32, glider_t: f32, fresh: bool, detail: u8, visible: bool, root: Mat4, /// visible and posed this frame: footsteps come from the drawn feet, not from the simulation
+    stepping: bool, step: Option<(Surface, f32)>, air: f32,
+}
+impl ActorVis { fn new() -> Self { ActorVis { anim: Animator::new(), cue: Default::default(), lag: 0.0, prev_root: None, prev_item: None, prev_glider: None, prev_pack: None, flash: 0.0, land: 0.0, dead_t: 0.0, glider_t: 0.0, fresh: false, detail: 0, visible: false, root: Mat4::IDENTITY, stepping: false, step: None, air: 0.0 } } }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key { Pickup(u32), Shot(u32), Supply(u32), Chute(u32), Courier, Rotor(u8) }
+#[derive(Default)]
+pub struct Stage { pub actors: Vec<ActorVis>, prev: HashMap<Key, Mat4>, next: HashMap<Key, Mat4>, placed: HashMap<u32, f32>, /// worn look each piece had last frame
+    worn: HashMap<u32, u8>, sites: Option<Sites>, pub shaking: Vec<u32>, shake_scan: f32, frame: u32, /// skeletons solved this frame, and feet that touched down (actor, where, on what, how loud)
+    pub posed: u32, pub steps: Vec<(ActorId, Vec3, Surface, f32)>, pub anim_ms: f32, pub drawn_actors: u32,
+    /// newest pickup drawn so far; and where somebody was just eliminated: what they drop (newer than .1) stays hidden for .2 seconds, clear of the effect
+    newest: u32, falls: Vec<(Vec3, u32, f32)> }
+
+/// Direction towards the sun, as in pal_render's `sun_dir()` (which is not available on the build box).
+pub const SUN: Vec3 = Vec3::new(0.593_830, 0.662_349, 0.456_792);
+/// Places on houses that give off something all match long. Found once per match.
+struct Sites { /// (object, rim of the stack)
+    chimneys: Vec<(u32, Vec3)>, /// (object, middle of the opening, half width, sun reaches it: tested when first near)
+    windows: Vec<(u32, Vec3, f32, Option<bool>)> }
+impl Sites {
+    fn find(a: &Assets) -> Sites {
+        let mut s = Sites { chimneys: vec![], windows: vec![] };
+        for (i, o) in a.world.objects.iter().enumerate() {
+            let m = a.reg.asset(o.mesh); let Some(part) = m.name.strip_prefix("kit/").and_then(|n| n.split('/').nth(1)) else { continue };
+            // Somebody is home in every other house.
+            if part.starts_with("chimney") { if (i as u32).wrapping_mul(2_654_435_761) >> 31 == 0 { s.chimneys.push((i as u32, o.pos + o.rot * Vec3::Y * m.max.y * o.scale)) } }
+            else if part.starts_with("wall_window") && (o.rot * Vec3::NEG_Z).dot(SUN) > 0.25 { s.windows.push((i as u32, o.pos + o.rot * vec3(0.0, 1.9, 0.0), if part.starts_with("wall_window2") { 1.5 } else { 0.8 }, None)) }
+        }
+        s
+    }
+    fn emit(&mut self, m: &Match, cam: &Camera, v: &View, fx: &mut Fx) {
+        let up = |i: u32| m.sim.objects.get(i as usize).is_some_and(|o| o.alive);
+        for &(i, p) in &self.chimneys { if p.distance_squared(cam.pos) < 260.0 * 260.0 && v.sees(p + Vec3::Y * 6.0, 14.0) && up(i) { fx.emitter(key(9, i), Emitter::Chimney, p) } }
+        for (i, p, w, lit) in &mut self.windows {
+            if p.distance_squared(cam.pos) > 16.0 * 16.0 || !up(*i) { continue }
+            if !*lit.get_or_insert_with(|| m.sim.phys.raycast(*p + SUN * 0.5, SUN, 70.0, |_| false).is_none()) { continue }
+            let c = *p - SUN * 1.45; if v.sees(c, 2.0) { fx.emitter(key(10, *i), Emitter::LightShaft { half: vec3(*w, 0.95, *w) }, c) }
+        }
+    }
+}
+/// Cheap view test: sphere against the four side planes.
+pub struct View { pos: Vec3, fwd: Vec3, right: Vec3, up: Vec3, tx: f32, ty: f32, cx: f32, cy: f32 }
+impl View {
+    pub fn new(c: &Camera, aspect: f32) -> View { let ty = (c.fov_y * 0.5).tan(); let tx = ty * aspect; View { pos: c.pos, fwd: c.fwd(), right: c.rot * Vec3::X, up: c.rot * Vec3::Y, tx, ty, cx: (1.0 + tx * tx).sqrt(), cy: (1.0 + ty * ty).sqrt() } }
+    pub fn sees(&self, p: Vec3, r: f32) -> bool { let d = p - self.pos; let z = d.dot(self.fwd); z > -r && d.dot(self.right).abs() < z * self.tx + r * self.cx && d.dot(self.up).abs() < z * self.ty + r * self.cy }
+}
+/// Stable identity for a persistent effect: what kind of thing, and which one.
+fn key(kind: u64, id: u32) -> u64 { kind << 32 | id as u64 }
+fn trs(p: Vec3, q: Quat, s: f32) -> Mat4 { Mat4::from_scale_rotation_translation(Vec3::splat(s), q, p) }
+pub fn lin(c: [u8; 3]) -> Vec3 { Vec3::from(c.map(|x| (x as f32 / 255.0).powf(2.2))) }
+
+/// A hit brightens the body a little and briefly: the body stays readable, the hit mark and the numbers do the talking.
+const HIT_FLASH: f32 = 0.15;
+const HIT_FLASH_SECS: f32 = 0.06;
+const DROP_WAIT: f32 = 0.4;
+
+impl Stage {
+    pub fn new(actors: usize) -> Stage { Stage { actors: (0..actors).map(|_| ActorVis::new()).collect(), ..Default::default() } }
+    pub fn event(&mut self, e: &GameEvent, cmds: &mut Vec<(u32, bool)>) {
+        match *e {
+            GameEvent::Damage { target, .. } => if let Some(a) = self.actors.get_mut(target as usize) { a.flash = 1.0 },
+            GameEvent::Eliminated { pos, .. } => self.falls.push((pos, self.newest, DROP_WAIT)),
+            GameEvent::Land { actor, speed, .. } => if let Some(a) = self.actors.get_mut(actor as usize) { a.land = speed },
+            GameEvent::ObjectDestroyed { object, .. } => { cmds.push((object, false)); self.shaking.retain(|s| *s != object) }
+            GameEvent::HarvestHit { .. } => self.shake_scan = 0.5,
+            GameEvent::PiecePlaced { piece, .. } => { self.placed.insert(piece, 0.0); }
+            GameEvent::PieceDestroyed { piece, .. } => { self.placed.remove(&piece); self.worn.remove(&piece); }
+            _ => {}
+        }
+    }
+    /// True when the visible feet play this footstep instead of the simulation's event.
+    pub fn owns_step(&mut self, e: &GameEvent) -> bool { let GameEvent::Footstep { actor, surface, loud, .. } = *e else { return false }; let Some(v) = self.actors.get_mut(actor as usize) else { return false }; let known = v.step.is_some(); v.step = Some((surface, loud)); v.stepping && known }
+    /// Mesh fragments for a broken part of a house. None for everything that has no fragments: use the plain event.
+    pub fn fragments(&self, e: &GameEvent, blasts: &[Vec3], m: &Match, a: &Assets) -> Option<(pal_fx::Shatter, Vec<pal_fx::Chunk>)> {
+        let GameEvent::ObjectDestroyed { object, pos, half, surface } = *e else { return None }; let o = a.world.objects.get(object as usize)?; let (style, part) = a.reg.asset(o.mesh).name.strip_prefix("kit/")?.split_once('/')?;
+        let tint = lin([o.tint[0], o.tint[1], o.tint[2]]).extend(1.0); let tint2 = Instance::new(Mat4::IDENTITY).tint2;
+        let list: Vec<_> = pal_props::kit::breakage::debris(style, part).into_iter().filter_map(|c| { let mesh = a.reg.get(&c.mesh)?; let b = a.reg.asset(mesh); Some(pal_fx::Chunk { mesh, pos: o.pos + o.rot * (c.pos * o.scale), rot: o.rot * c.rot, half: (b.max - b.min) * 0.5, mass: c.mass, tint, tint2 }) }).collect(); if list.is_empty() { return None }
+        // The event does not say who did it: a blast in the same tick, else whoever stands close enough to be swinging at it.
+        let near = |p: &Vec3, r: f32| p.distance_squared(pos) < r * r;
+        let from = blasts.iter().copied().filter(|b| near(b, 14.0)).min_by(|x, y| x.distance_squared(pos).total_cmp(&y.distance_squared(pos))).or_else(|| m.sim.actors.iter().filter(|x| x.alive).map(|x| x.mv.pos + Vec3::Y * 1.2).filter(|p| near(p, 5.0)).min_by(|x, y| x.distance_squared(pos).total_cmp(&y.distance_squared(pos))));
+        let floor = m.sim.phys.raycast(pos, Vec3::NEG_Y, half.y + 1.5, |_| false).map(|h| h.pos.y); Some((pal_fx::Shatter { pos, half, surface, from, floor }, list))
+    }
+    /// Flash and tracers start at the muzzle that is drawn, not at the simulation's idealised one.
+    pub fn refine(&self, e: &mut GameEvent, a: &Assets) {
+        if let GameEvent::Shot { actor, item, muzzle: p, .. } | GameEvent::Tracer { actor, item, from: p, .. } = e {
+            let Some(vis) = self.actors.get(*actor as usize) else { return }; let Some((mesh, x)) = vis.prev_item else { return };
+            if vis.visible && a.ids.items[*item as usize] == Some(mesh) { *p = x.transform_point3(pal_gear::sockets(*item).muzzle) }
+        }
+    }
+    pub fn build(&mut self, m: &Match, a: &Assets, cam: &Camera, aspect: f32, dt: f32, time: f32, fx: &mut Fx, out: &mut FrameScene, cmds: &mut Vec<(u32, bool)>) {
+        self.falls.retain_mut(|f| { f.2 -= dt; f.2 > 0.0 }); self.frame = self.frame.wrapping_add(1); std::mem::swap(&mut self.prev, &mut self.next); self.next.clear();
+        let v = View::new(cam, aspect); self.actors(m, a, cam, &v, dt, fx, out); self.pieces(m, cam, &v, dt, fx, out); self.sites.get_or_insert_with(|| Sites::find(a)).emit(m, cam, &v, fx); self.loot(m, a, cam, &v, time, fx, out); self.vehicles(m, a, time, fx, out); self.objects(m, a, dt, time, out, cmds);
+        let s = &m.sim.storm; out.storm = crate::transition::clearing_squall(s.radius, m.decided_for).map(|radius| StormViz { center: s.center, radius, active: s.active });
+    }
+    fn moving(&mut self, k: Key, mesh: Option<MeshId>, x: Mat4, out: &mut FrameScene, f: impl FnOnce(&mut Instance)) {
+        let Some(mesh) = mesh else { return }; let mut i = Instance::new(x); i.prev = self.prev.get(&k).copied().unwrap_or(x); f(&mut i); self.next.insert(k, x); out.instances.push((mesh, i))
+    }
+
+    fn actors(&mut self, m: &Match, a: &Assets, cam: &Camera, v: &View, dt: f32, fx_sys: &mut Fx, out: &mut FrameScene) {
+        let t = std::time::Instant::now(); let frame = self.frame; let sim = &m.sim;
+        // 1. pose every actor that needs it, in parallel; far and unseen ones update less often
+        let job = |(i, vis): (usize, &mut ActorVis)| {
+            let ac = &sim.actors[i]; let p = m.pose(i); vis.lag += dt; vis.flash = (vis.flash - dt / HIT_FLASH_SECS).max(0.0);
+            if ac.alive { vis.dead_t = 0.0 } else { vis.dead_t += dt }
+            vis.glider_t = (vis.glider_t + if ac.mv.mode == MoveMode::Glide { dt } else { -dt } * 4.5).clamp(0.0, 1.0);
+            let hidden = ac.mv.mode == MoveMode::Transport || vis.dead_t > 3.6; let d = p.pos.distance(cam.pos); let me = i as u32 == m.view_of;
+            let zoom = (cam.fov_y / 0.95).clamp(0.12, 1.0); let dd = d * zoom; // a scope brings far actors close again
+            vis.visible = !hidden && dd < 420.0 && (me || v.sees(p.pos + Vec3::Y, 2.6) || d < 30.0);
+            if hidden { vis.stepping = false; vis.step = None; vis.prev_root = None; vis.fresh = false; vis.lag = 0.0; return }
+            let (detail, every) = if me { (0, 1) } else if !vis.visible { (2, 6) } else if dd < 28.0 { (0, 1) } else if dd < 55.0 { (1, 1) } else if dd < 110.0 { (1, 2) } else if dd < 220.0 { (2, 3) } else { (2, 4) };
+            vis.stepping = vis.visible && every == 1; vis.air = if ac.mv.grounded && ac.mv.mode == MoveMode::Ground { vis.air + dt } else { 0.0 };
+            vis.root = Mat4::from_translation(p.vis) * Mat4::from_rotation_y(p.yaw); vis.detail = detail;
+            // Respawn or teleport: nobody runs this fast, so no motion vectors and no blending across the gap.
+            if vis.prev_root.is_some_and(|r| r.w_axis.truncate().distance(p.vis) > 8.0 + ac.mv.vel.length() * dt * 3.0) { vis.fresh = false; vis.prev_root = None; vis.prev_item = None; vis.prev_pack = None; vis.prev_glider = None }
+            if !vis.fresh { vis.anim.reset(); vis.cue = Default::default() }
+            if !vis.fresh || (frame as usize + i) % every == 0 {
+                let mut ai = sim.anim_input(i as u32); ai.yaw = p.yaw; ai.aim_pitch = p.pitch + p.recoil.x;
+                // Impacts come from the event stream, so they are seen exactly once however ticks and frames line up.
+                ai.land_impact = std::mem::take(&mut vis.land);
+                let grip = if detail < 2 && ac.build_piece.is_none() && ac.edit.is_none() { ac.held().filter(|k| k.is_gun()).map(pal_gear::sockets) } else { None };
+                vis.anim.set_left_hand(grip.map(|g| g.left_hand)); vis.anim.set_sight_height(grip.map(|g| g.sight.y)); let inv = vis.root.inverse(); let root = vis.root;
+                let ground = |x: f32, z: f32| { let w = root.transform_point3(vec3(x, 0.0, z)); let from = w + Vec3::Y * 0.7; let h = sim.phys.raycast(from, Vec3::NEG_Y, 1.6, |_| false).map_or(w.y, |h| h.pos.y); inv.transform_point3(vec3(w.x, h, w.z)).y };
+                vis.cue.drive(&mut vis.anim, p.yaw, ac.held()); vis.anim.set_swim(crate::connect::swim::pose(&ac.mv)); vis.anim.update(&ai, vis.lag.min(0.2), detail, &ground); vis.lag = 0.0;
+                vis.fresh = true;
+            } else { vis.anim.freeze() }
+        };
+        if self.actors.len() > 6 { threads::frame_pool().install(|| self.actors.par_iter_mut().enumerate().with_min_len(3).for_each(job)) } else { self.actors.iter_mut().enumerate().for_each(job) }
+        self.anim_ms = t.elapsed().as_secs_f32() * 1e3; self.drawn_actors = 0; self.steps.clear(); self.posed = self.actors.iter().filter(|v| v.fresh && v.lag == 0.0).count() as u32;
+        // The landing itself has its own thud, so feet stay quiet for a moment after it.
+        for (i, v) in self.actors.iter().enumerate() { if let (true, true, Some((s, loud))) = (v.stepping, v.air > 0.12, v.step) { for (hit, j) in v.anim.foot_strikes().into_iter().zip([J::ToeL, J::ToeR]) { if hit { let p = v.root.transform_point3(v.anim.joints[j as usize].w_axis.truncate()); self.steps.push((i as u32, vec3(p.x, p.y - 0.03, p.z), s, loud)) } } } }
+        // 2. submit
+        for (i, vis) in self.actors.iter_mut().enumerate() {
+            let ac = &sim.actors[i];
+            if !vis.visible { vis.prev_root = if vis.fresh { Some(vis.root) } else { None }; vis.prev_item = None; vis.prev_pack = None; vis.prev_glider = None; continue }
+            self.drawn_actors += 1;
+            let root = vis.root; let prev = vis.prev_root.unwrap_or(root); let me = i as u32 == m.view_of; let mut fx = vec4(1.0, 0.0, 0.0, vis.flash * HIT_FLASH);
+            if vis.dead_t > 0.0 { fx.x = 1.0 - math::smoothstep(2.2, 3.5, vis.dead_t) }
+            // The camera may be squeezed against a wall: melt the body away instead of showing its inside, and drop it entirely when scoped.
+            let head = root.transform_point3(vec3(0.0, if ac.mv.crouch { 1.0 } else { 1.45 }, 0.0)); let near = head.distance(cam.pos);
+            let alpha = if m.rig_view { m.rig.char_alpha } else { math::remap(near, 0.55, 1.05, 0.0, 1.0) };
+            if me && alpha < 0.03 { vis.prev_root = Some(root); vis.prev_item = None; vis.prev_pack = None; continue }
+            if me { fx.z = alpha.min(1.0) - 1.0 } // below 0 = see-through (camera close); fx.x is the dissolve of the dead and of new builds
+            submit_actor(vis, ac.outfit, held_mesh(a, ac), a, root, prev, fx, out);
+            if vis.glider_t > 0.02 { if let Some(g) = a.ids.glider { let k = math::smoothstep(0.0, 1.0, vis.glider_t); let x = root * vis.anim.glider_xform() * Mat4::from_scale(vec3(k, 0.6 + 0.4 * k, k)); let mut inst = Instance::new(x); inst.prev = vis.prev_glider.unwrap_or(x); vis.prev_glider = Some(x); inst.tint = tint_for(i as u32); out.instances.push((g, inst)) } } else { vis.prev_glider = None }
+            if ac.mv.mode == MoveMode::Glide { fx_sys.emitter(key(5, i as u32), Emitter::Glider { vel: ac.mv.vel, yaw: ac.mv.yaw }, root.w_axis.truncate()) }
+            if ac.alive && ac.action.kind == ActionKind::Consume { fx_sys.emitter(key(6, i as u32), Emitter::Heal(matches!(ac.held(), Some(ItemKind::ShieldSmall | ItemKind::ShieldBig))), root.w_axis.truncate()) }
+            vis.prev_root = Some(root);
+        }
+        if let Some((_, p)) = m.viewed().weak_point { fx_sys.emitter(key(7, 0), Emitter::WeakPoint, p) }
+    }
+    fn pieces(&mut self, m: &Match, cam: &Camera, v: &View, dt: f32, fx: &mut Fx, out: &mut FrameScene) {
+        for t in self.placed.values_mut() { *t += dt } self.placed.retain(|_, t| *t < 20.0);
+        let b = &m.sim.build; let me = m.me(); let editing = me.edit.as_ref().map(|e| e.piece);
+        for p in b.pieces.values() {
+            let now = BuildWorld::wear_stage(p); if self.worn.insert(p.id, now).is_some_and(|old| now > old) { if let Some((c, half)) = b.bounds(p.id) { fx.piece_worn(p.res, c, half, now, cam) } }
+            let x = b.xform(p.id); let c = x.w_axis.truncate(); if c.distance_squared(cam.pos) > 520.0 * 520.0 || !v.sees(c + Vec3::Y * 2.0, 30.0) { continue }
+            let mut i = Instance::new(x);
+            // Solid within a fifth of a second so it reads as cover at once; the last details finish with real construction progress.
+            let pop = self.placed.get(&p.id).map_or(1.0, |t| math::smoothstep(0.0, pal_build::ASSEMBLE_SECS, *t));
+            let expect = p.max_hp * math::lerp(0.45, 1.0, p.built); i.fx = vec4((0.25 + 0.6 * pop + 0.15 * p.built).min(1.0), if editing == Some(p.id) { 3.0 } else { 0.0 }, (1.0 - p.hp / expect.max(1.0)).clamp(0.0, 1.0), p.hit_flash.clamp(0.0, 1.0));
+            out.instances.push((b.mesh_of(p), i));
+            if p.built < 1.0 && c.distance_squared(cam.pos) < 45.0 * 45.0 { let (half, up) = match p.key.kind { PieceKind::Wall => { let q = (x.x_axis * 2.5).truncate().abs(); (vec3(q.x.max(0.12), 2.0, q.z.max(0.12)), 2.0) } PieceKind::Floor => (vec3(2.5, 0.12, 2.5), 0.1), _ => (vec3(2.5, 2.0, 2.5), 2.0) }; fx.emitter(key(8, p.id), Emitter::Building { half, res: p.res }, c + Vec3::Y * up) }
+        }
+        // Hologram follows this frame's view, not last tick's; the sim re-derives the same placement from the same angles on click.
+        if let (Some(kind), None, true) = (me.build_piece, &me.edit, m.view_of == ME && me.alive) {
+            let pl = if m.live_view() { let p = m.pose(0); b.target_moving(me.placement.as_ref(), p.pos + (me.mv.eye() - me.mv.pos), m.yaw, m.pitch, p.pos, me.mv.vel, kind, me.build_rot, &m.sim.phys) } else if let Some(p) = me.placement { p } else { return };
+            let mut i = Instance::new(BuildWorld::placement_xform(&pl)); i.fx.y = if pl.valid && me.res[me.build_mat as usize] >= pal_build::PIECE_COST { 1.0 } else { 2.0 }; out.instances.push((b.ghost(kind), i));
+        }
+    }
+    fn loot(&mut self, m: &Match, a: &Assets, cam: &Camera, v: &View, time: f32, fx: &mut Fx, out: &mut FrameScene) {
+        self.newest = m.sim.pickups.iter().map(|p| p.id).max().unwrap_or(0).max(self.newest);
+        for p in &m.sim.pickups {
+            if self.falls.iter().any(|f| p.id > f.1 && p.pos.distance_squared(f.0) < 16.0) { continue }
+            let pos = if p.resting { p.pos } else { m.lag(p.pos, p.vel) }; let d2 = pos.distance_squared(cam.pos); if d2 > 110.0 * 110.0 || !v.sees(pos, 1.2) { continue }
+            let ph = p.id as f32 * 1.7; let bob = if p.resting { (time * 2.1 + ph).sin() * 0.06 + 0.34 } else { 0.2 }; let k = if p.stack.item.is_gun() { 1.15 } else if p.stack.item.is_ammo_or_res() { 1.3 } else { 1.4 };
+            let x = trs(pos + Vec3::Y * bob, Quat::from_rotation_y(time * 0.9 + ph) * Quat::from_rotation_x(if p.stack.item.is_gun() { 0.22 } else { 0.0 }), k);
+            self.moving(Key::Pickup(p.id), a.ids.items[p.stack.item as usize], x, out, |_| {});
+            if !p.stack.item.is_ammo_or_res() { fx.emitter(key(1, p.id), Emitter::Pickup(p.stack.rarity), pos) }
+        }
+        for c in &m.sim.chests {
+            let d2 = c.pos.distance_squared(cam.pos); if d2 > 220.0 * 220.0 || !v.sees(c.pos, 1.5) { continue }
+            let mesh = if c.ammo { a.ids.ammo_box } else if c.opened { a.ids.chest_open } else { a.ids.chest_closed }; let Some(mesh) = mesh else { continue };
+            if c.ammo && c.opened { continue } // spent ammo boxes are cleared away
+            out.instances.push((mesh, Instance::new(trs(c.pos, Quat::from_rotation_y(c.yaw), 1.0))));
+            if !c.opened && !c.ammo && d2 < 40.0 * 40.0 { fx.emitter(key(2, c.id), Emitter::Chest, c.pos); }
+        }
+        for p in &m.sim.projectiles {
+            let pos = m.lag(p.pos, p.vel); let dir = p.vel.normalize_or(Vec3::NEG_Z); let (yaw, pitch) = math::dir_to_yaw_pitch(dir);
+            let (mesh, q) = match p.item { ItemKind::Launcher => (a.ids.rocket, math::look_rot(yaw, pitch)), ItemKind::Grenade => (a.ids.items[ItemKind::Grenade as usize], Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-p.fuse * 9.0)), _ => continue };
+            self.moving(Key::Shot(p.id), mesh, trs(pos, q, 1.0), out, |_| {}); if p.item == ItemKind::Launcher { out.lights.push(PointLight { pos: pos - dir * 0.6, radius: 6.0, color: vec3(1.0, 0.5, 0.2) * 6.0 }) }
+        }
+        for s in &m.sim.supplies {
+            if s.opened { continue } let pos = m.supply_pos(s); let sway = if s.landed { Quat::IDENTITY } else { Quat::from_rotation_z((time * 0.9 + s.id as f32).sin() * 0.07) * Quat::from_rotation_x((time * 0.7).cos() * 0.05) } * Quat::from_rotation_y(s.id as f32 * 1.3);
+            self.moving(Key::Supply(s.id), a.ids.crate_, trs(pos, sway, 1.0), out, |_| {}); if !s.landed { self.moving(Key::Chute(s.id), a.ids.chute, trs(pos + sway * (Vec3::Y * CHUTE_Y), sway, 1.0), out, |_| {}) }
+            fx.emitter(key(3, s.id), Emitter::Supply, pos);
+        }
+    }
+    fn vehicles(&mut self, m: &Match, a: &Assets, time: f32, fx: &mut Fx, out: &mut FrameScene) {
+        let t = &m.sim.transport; if !t.active { return } let pos = m.transport_pos(); let yaw = t.yaw();
+        let x = trs(pos, Quat::from_rotation_y(yaw) * Quat::from_rotation_z((time * 0.6).sin() * 0.02) * Quat::from_rotation_x(-0.03 + (time * 0.43).sin() * 0.012), 1.0);
+        self.moving(Key::Courier, a.ids.courier, x, out, |_| {});
+        fx.emitter(key(4, 0), Emitter::Rotor(5.2), pos);
+        for (i, hub) in pal_gear::COURIER_HUBS.iter().enumerate() { let s = if i == 0 { 1.0 } else { -1.0 }; let q = Mat4::from_rotation_y(s * (time * 31.0) % std::f32::consts::TAU); self.moving(Key::Rotor(i as u8), a.ids.rotor, x * Mat4::from_translation(*hub) * q, out, |_| {}) }
+    }
+    /// Objects being harvested wobble: hide the static copy and draw a moving one until it settles.
+    fn objects(&mut self, m: &Match, a: &Assets, dt: f32, time: f32, out: &mut FrameScene, cmds: &mut Vec<(u32, bool)>) {
+        if self.shake_scan > 0.0 { self.shake_scan -= dt; for (i, o) in m.sim.objects.iter().enumerate() { if o.shake > 0.01 && o.alive && !self.shaking.contains(&(i as u32)) { self.shaking.push(i as u32); cmds.push((i as u32, false)) } } }
+        let w = &a.world.objects;
+        self.shaking.retain(|&i| {
+            let st = &m.sim.objects[i as usize]; if !st.alive { return false } let at = m.extra.placed(i, m.alpha); if st.shake <= 0.01 { if at.is_none() { cmds.push((i, true)) } return false }
+            let o = &w[i as usize]; let k = st.shake.min(1.0) * 0.03; let q = Quat::from_rotation_x((time * 47.0).sin() * k) * Quat::from_rotation_z((time * 39.0 + 1.0).sin() * k);
+            let mut inst = Instance::new({ let (p, r) = at.unwrap_or((o.pos, o.rot)); trs(p, q * r, o.scale) }); inst.tint = lin([o.tint[0], o.tint[1], o.tint[2]]).extend(1.0); inst.fx.z = (1.0 - st.hp / o.harvest.map_or(1.0, |h| h.hp).max(1.0)).clamp(0.0, 1.0) * 0.6; out.instances.push((o.mesh, inst)); true
+        });
+    }
+}
+const CHUTE_Y: f32 = 1.2;
+fn tint_for(i: u32) -> Vec4 { let c = [[255, 107, 74], [250, 180, 60], [70, 190, 180], [90, 140, 230], [240, 235, 220], [150, 200, 90], [200, 110, 200], [230, 90, 110]][i as usize % 8]; lin(c).extend(1.0) }
+
+pub fn held_mesh(a: &Assets, ac: &pal_sim::Actor) -> Option<MeshId> {
+    if !ac.alive || matches!(ac.mv.mode, MoveMode::Transport | MoveMode::Skydive | MoveMode::Glide | MoveMode::Dead) { return None }
+    if ac.action.kind == ActionKind::Throw && ac.action.t >= pal_character::THROW_RELEASE_T * ac.action.dur { return None } // it has left the hand (ANI-001)
+    let k = if ac.build_piece.is_some() || ac.edit.is_some() { ItemKind::BuildPlan } else if ac.selected == 0 { ItemKind::Pickaxe } else { ac.held()? }; a.ids.items[k as usize]
+}
+/// Which pack (index into gear/backpack_a..c) an outfit wears. Most outfits carry their own back gear and get none.
+const PACKS: [Option<usize>; 8] = [None; 8];
+/// Body, held item and backpack for one posed character (shared with the lobby).
+pub fn submit_actor(vis: &mut ActorVis, outfit: u8, item: Option<MeshId>, a: &Assets, root: Mat4, prev: Mat4, fx: Vec4, out: &mut FrameScene) {
+    let Some(mesh) = a.ids.outfits.get(outfit as usize % pal_character::OUTFITS_READY).copied().flatten() else { return };
+    let base = out.bones.len() as u32; out.bones.extend_from_slice(&vis.anim.palette); out.prev_bones.extend_from_slice(&vis.anim.prev_palette);
+    let mut inst = Instance::new(root); inst.prev = prev; inst.fx = fx; out.skinned.push(SkinnedInstance { mesh, inst, bone_base: base, bone_count: JN as u32 });
+    if let Some(m) = item { let x = root * vis.anim.weapon_xform(); let mut i = Instance::new(x); i.prev = vis.prev_item.filter(|p| p.0 == m).map_or(x, |p| p.1); i.fx.x = fx.x; i.fx.z = fx.z; vis.prev_item = Some((m, x)); out.instances.push((m, i)) } else { vis.prev_item = None }
+    if vis.detail < 2 { if let Some(b) = PACKS[outfit as usize % PACKS.len()].and_then(|p| a.ids.backpacks.get(p).copied().flatten()) { let x = root * vis.anim.joints[J::Chest as usize] * Mat4::from_translation(PACK_OFFSET); let mut i = Instance::new(x); i.prev = vis.prev_pack.unwrap_or(x); i.fx.x = fx.x; i.fx.z = fx.z; vis.prev_pack = Some(x); out.instances.push((b, i)) } }
+}
+const PACK_OFFSET: Vec3 = Vec3::new(0.0, 0.05, 0.14);
+impl ActorVis {
+    pub fn lobby() -> Self { ActorVis::new() }
+    pub fn after_draw(&mut self, root: Mat4) { self.prev_root = Some(root) }
+}

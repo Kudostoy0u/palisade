@@ -1,0 +1,12 @@
+# One whole AI match from the Courier to the end screen, with pictures. Run with --autoplay. Player = actor 0, driven by the AI.
+play transport; expect screen=Playing; until phase=transport 40; wait 9; shot 01_courier
+until mode=skydive 60; wait 2.5; shot 02_drop
+until mode=glide 60; wait 1.5; shot 03_glider
+until mode=ground 60; shot 04_landed
+until items>=1 90; wait 0.4; shot 05_first_loot
+until shots>=3 400; wait 0.05; shot 06_first_fight
+until alive<=22 400; wait 1; shot 07_midgame
+until alive<=5 700; wait 1; shot 08_final_circle
+until alive<=1 700; wait 1.5; shot 09_decided
+wait 5.5; shot 10_end_screen; expect screen!=Playing
+wait 1; shot 11_end_screen_settled

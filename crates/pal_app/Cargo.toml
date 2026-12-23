@@ -1,0 +1,47 @@
+[package]
+name = "pal_app"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[lib]
+name = "pal_app"
+
+[[bin]]
+name = "pal_app"
+path = "src/main.rs"
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+pal_preview.workspace = true
+pal_textures.workspace = true
+pal_gear.workspace = true
+pal_props.workspace = true
+pal_world.workspace = true
+pal_character.workspace = true
+pal_build.workspace = true
+pal_sim.workspace = true
+pal_ai.workspace = true
+pal_ui.workspace = true
+pal_fx.workspace = true
+pal_move.workspace = true
+pal_audio.workspace = true
+pal_input = { path = "../pal_input" }
+pal_profile = { path = "../pal_profile" }
+pal_sandbox = { path = "../pal_sandbox" }
+pal_living = { path = "../pal_living" }
+libc = "0.2"
+
+# The game needs macOS. Everything except the window and the renderer also builds on Linux, for baking, soaks and tests on the build box.
+[target.'cfg(target_os = "macos")'.dependencies]
+pal_render.workspace = true
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+raw-window-handle = "0.6"
+objc2 = "0.5"
+
+# Only for winit's key names.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["x11"] }

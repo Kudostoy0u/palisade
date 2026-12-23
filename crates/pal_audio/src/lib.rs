@@ -1,0 +1,489 @@
+//! Fully synthesised audio: spatial mixer, SFX, ambience, original music.
+//!
+//! * `sfx` recipes + `music` score are rendered once on background threads into an immutable `bank`.
+//! * `Audio` (game thread) turns `GameEvent`s and per-frame state into small `Copy` commands on a wait-free ring.
+//! * `engine` mixes in the CoreAudio callback: 80 voices, HRTF-lite panning, distance/air/occlusion filtering, reverb, ducking, limiter.
+//!
+//! Extras beyond the basic API: [`Audio::event_occluded`] for walls between listener and source, [`Audio::offline`] for silent rendering.
+use pal_core::*;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+pub mod bank;
+pub mod dsp;
+pub mod engine;
+mod kernel;
+pub mod music;
+mod out;
+pub mod reverb;
+pub mod ring;
+pub mod sfx;
+mod sandbox;
+mod swim;
+mod vehicles;
+pub use swim::Swimmer;
+pub use vehicles::vehicle_audible;
+use dsp::{semis, smooth};
+use engine::*;
+use music::Track;
+use sfx::{Sfx, DEFS};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Listener { pub pos: Vec3, pub yaw: f32, pub vel: Vec3 }
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum MusicMood { #[default] None, Menu, Drop, Tension, Victory, Defeat }
+#[derive(Clone, Debug, Default)]
+pub struct Ambient { pub mode: MoveMode, pub altitude: f32, pub in_storm: bool, pub storm_dist: f32, pub transport: Option<Vec3>, pub chests: Vec<Vec3>, pub near_water: f32, pub forest: f32, pub indoors: f32, pub low_health: bool }
+
+/// Snapshot of mixer health for a perf overlay.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AudioStats { pub callbacks: u64, pub cpu: f32, pub worst_ms: f32, pub voices: u32, pub peak_voices: u32, pub stolen: u32, pub rejected: u32, pub overruns: u32, pub nan_resets: u32, pub dropped_cmds: u32, pub max_limit_db: f32, pub bank_ms: u32, pub music_ms: u32, pub bank_bytes: usize, pub device: bool }
+
+/// Interface sounds for [`Audio::ui_sound`]. One material (dry wood and steel) in the key of the score.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiSound { Hover, Press, Confirm, Back, Slot, Toggle, MapOpen, MapClose, Marker, Denied,
+    /// End of a match: the place appears, who did it slides in, line `n` of the count lands (0, 1, 2.. rises slightly, the pole's ratchet is part of it),
+    /// rank-up `n` within this count (0 = the full 1.2 s answer, 1 and 2 = shorter ones, each higher), the count is finished. All start at once and are short, so jumping to the end needs nothing cancelled.
+    RecapPlace, RecapTag, RecapLine(u8), RankUp(u8), RecapDone }
+
+struct Beacon { pos: Vec3, floor: f32, next: f64, until: f64, landed: bool }
+/// `secs` is learned from the last complete reload, because rarity changes it and the event does not say
+struct Reload { actor: ActorId, item: ItemKind, start: f64, secs: f32, live: bool }
+#[derive(Clone, Copy, Default)] struct Trail { pos: Vec3, vel: Vec3, seen: f64, on: bool, lob: bool }
+pub struct Audio {
+    tx: ring::Producer<Cmd>, bank: Arc<bank::Bank>, stats: Arc<Stats>, offline: Option<Box<Engine>>, out: Option<out::Output>,
+    rng: math::Rng, clock: f64, last: Instant, l: Listener, right: Vec3, fwd: Vec3, indoors: f32, dropped: u32, ambience: f32,
+    last_var: Vec<u8>, burst: Vec<(f64, u8)>,
+    mood: MusicMood, sent: [f32; Track::N], resend: f64, turnover: (f32, f32, f32), heat: f32, circles: u32, in_storm: bool,
+    ladder: (usize, f64), hit_t: (f64, bool), hurt_t: f64, zap_t: f64, whiz_t: f64, dealt: Vec<(ActorId, f64)>, broke: Vec<(ActorId, f64)>,
+    consume: Vec<(ActorId, f64)>, beacons: Vec<Beacon>, trails: [Trail; 6], lockers: [Option<Vec3>; 4], bird: f64, gull: f64, bolt: f64, ship: Option<(Vec3, f64)>, ship_vel: Vec3,
+    fight: f32, hush: f32, hushed: bool, reloads: Vec<Reload>, run: (u32, f64), edit_n: usize, deny_t: f64, turn: (f32, f64), slider_t: f64, ui_last: (UiSound, f64), screen: Option<Screen>, reveal: Option<(Vec3, Rarity)>,
+    last_gun: Vec<(ActorId, ItemKind)>, struck: (Vec3, f64), feet: Option<Vec3>, fleet: vehicles::Fleet, pool: swim::Pool, spots: sandbox::Spots, /// players left, if the app says so
+    alive: u32, /// music for a moving circle even when the mood is quiet
+    circle_t: f64, /// the landing cue is playing
+    landed_t: f64,
+    /// When set, every accepted one-shot is recorded here (tests, tuning).
+    pub trace: Option<Vec<Sfx>>,
+}
+impl Default for Audio { fn default() -> Self { Self::new() } }
+
+// loop slots
+const L_WIND: u8 = 0; const L_RUSH: u8 = 1; const L_FLUT: u8 = 2; const L_ROTOR: u8 = 3; const L_SQUALL: u8 = 4; const L_STATIC: u8 = 5; const L_SEA: u8 = 6; const L_LEAF: u8 = 7; const L_BUG: u8 = 8; const L_ROOM: u8 = 9; const L_HEART: u8 = 10; const L_WASH: u8 = 11; const L_BELOW: u8 = 12;
+const L_LOCKER: u8 = 128; const L_ROCKET: u8 = 140;
+const CONSUME_TAG: u32 = 1 << 30; const GUN_TAG: u32 = 1 << 29; const UI_TAG: u32 = 1 << 28;
+/// D E F# A B D E F# A above C5: the reward key, climbing
+const LADDER: [f32; 9] = [2.0, 4.0, 6.0, 9.0, 11.0, 14.0, 16.0, 18.0, 21.0];
+/// The storm closes this many times in a full match (pal_sim `STORM_PHASES`). Before the last one the music stops and the world holds its breath.
+const FINAL_CIRCLE: u32 = 8;
+
+impl Audio {
+    /// Never fails: falls back to silence if there is no output device. Returns immediately; the bank renders on background threads.
+    pub fn new() -> Audio {
+        let mut a = Self::build(); a.bank.spawn();
+        if let Some(e) = a.offline.take() { a.out = out::Output::open(*e) } a
+    }
+    /// No device. Renders the whole bank before returning; pull samples with [`Audio::render`].
+    pub fn offline() -> Audio { let a = Self::build(); a.bank.render_sfx(); a.bank.render_music(); a }
+    /// As `offline` but without music (fast tests).
+    pub fn offline_sfx() -> Audio { let a = Self::build(); a.bank.render_sfx(); a }
+    fn build() -> Audio {
+        let (tx, rx) = ring::ring(4096); let bank = Arc::new(bank::Bank::new()); let stats = Arc::new(Stats::default());
+        Audio { tx, offline: Some(Box::new(Engine::new(bank.clone(), rx, stats.clone()))), bank, stats, out: None, rng: math::Rng::new(0x50A1), clock: 0.0, last: Instant::now(), l: Listener::default(), right: Vec3::X, fwd: Vec3::NEG_Z, indoors: 0.0, dropped: 0, ambience: 1.0,
+            last_var: vec![0; DEFS.len()], burst: vec![(-1.0, 0); DEFS.len()], mood: MusicMood::None, sent: [0.0; Track::N], resend: 0.0, turnover: (1.0, 1.0, 0.0), heat: 0.0, circles: 0, in_storm: false,
+            ladder: (0, -9.0), hit_t: (-9.0, false), hurt_t: -9.0, zap_t: -9.0, whiz_t: -9.0, dealt: vec![], broke: vec![], consume: vec![], beacons: vec![], trails: [Trail::default(); 6], lockers: [None; 4], bird: 1.0, gull: 2.0, bolt: 3.0, ship: None, ship_vel: Vec3::ZERO, fight: 0.0, hush: 0.0, hushed: false, reloads: vec![], run: (0, -9.0), edit_n: 0, deny_t: -9.0, turn: (0.0, -9.0), slider_t: -9.0, ui_last: (UiSound::Hover, -9.0), screen: None, reveal: None, last_gun: vec![], struck: (Vec3::ZERO, -9.0), feet: None, fleet: Default::default(), pool: Default::default(), spots: Default::default(), alive: u32::MAX, circle_t: -9.0, landed_t: -9.0, trace: None }
+    }
+    /// Offline only: mix interleaved stereo.
+    pub fn render(&mut self, out: &mut [f32]) { match &mut self.offline { Some(e) => e.render(out), None => out.fill(0.0) } }
+    pub fn bank(&self) -> &bank::Bank { &self.bank }
+    pub fn ready(&self) -> bool { self.bank.sfx_ready.load(std::sync::atomic::Ordering::Acquire) }
+    pub fn stats(&self) -> AudioStats {
+        use std::sync::atomic::Ordering::Relaxed; let s = &self.stats; let fr = s.frames.load(Relaxed).max(1);
+        AudioStats { callbacks: s.callbacks.load(Relaxed), cpu: s.ns.load(Relaxed) as f32 * 1e-9 / (fr as f32 / 48_000.0), worst_ms: s.max_ns.load(Relaxed) as f32 * 1e-6, voices: s.voices.load(Relaxed), peak_voices: s.peak_voices.load(Relaxed), stolen: s.stolen.load(Relaxed), rejected: s.rejected.load(Relaxed), overruns: s.overruns.load(Relaxed), nan_resets: s.nan_resets.load(Relaxed),
+            dropped_cmds: self.dropped, max_limit_db: s.limited_db.load(Relaxed) as f32 * 0.01, bank_ms: self.bank.sfx_ms.load(Relaxed), music_ms: self.bank.music_ms.load(Relaxed), bank_bytes: self.bank.bytes(), device: self.out.is_some() }
+    }
+    /// Fade out everything (leaving a match).
+    pub fn stop_all(&mut self) { self.send(Cmd::AllOff); self.consume.clear(); self.beacons.clear(); self.trails = Default::default(); self.lockers = [None; 4]; self.sent = [0.0; Track::N]; self.mood = MusicMood::None; self.heat = 0.0; self.circles = 0; self.hushed = false; self.reloads.clear(); self.fleet.forget(); self.pool = Default::default(); self.spots = Default::default(); self.alive = u32::MAX; self.circle_t = -9.0; self.landed_t = -9.0; }
+
+    /// Level of wind/sea/wildlife beds, 0..1 (default 1).
+    pub fn set_ambience(&mut self, k: f32) { self.ambience = if k.is_finite() { k.clamp(0.0, 1.0) } else { 1.0 } }
+    fn send(&mut self, c: Cmd) { if !self.tx.push(c) { self.dropped += 1 } }
+    /// Low-level trigger with culling, round-robin variation, jitter and burst thinning.
+    pub fn play(&mut self, id: Sfx, mut p: Play) {
+        let d = id.def(); let i = id as usize;
+        if let Some(q) = p.pos { if !q.is_finite() { return } let dist = q.distance(self.l.pos); if dist >= d.far { return }
+            // outdoor sources are dulled by the walls around an indoor listener
+            if d.far > 60.0 && dist > 9.0 { p.occ = p.occ.max(0.38 * self.indoors) } }
+        if p.threat == 0.0 { if let Some(q) = p.pos { p.threat = threat(id, q.distance(self.l.pos)) } }
+        let b = &mut self.burst[i]; if self.clock - b.0 < 0.03 { b.1 += 1; if b.1 >= 4 { return } p.gain *= 0.82f32.powi(b.1 as i32); p.delay += 90 * b.1 as u32 } else { *b = (self.clock, 0) }
+        let n = d.vars.max(1); let v = if n > 1 { (self.last_var[i] + 1 + self.rng.below(n as usize - 1) as u8) % n } else { 0 }; self.last_var[i] = v;
+        p.id = id as u16; p.var = v; p.rate = (p.rate * (1.0 + self.rng.range(-d.jit, d.jit))).clamp(0.1, 3.9); p.occ = p.occ.clamp(0.0, 1.0); if !p.gain.is_finite() { return }
+        if let Some(t) = &mut self.trace { t.push(id) } self.send(Cmd::Play(p));
+    }
+    fn at(&mut self, id: Sfx, pos: Vec3, gain: f32) { self.play(id, Play { pos: Some(pos), gain, ..Play::default() }) }
+    fn ui(&mut self, id: Sfx, gain: f32) { self.play(id, Play { gain, ..Play::default() }) }
+    /// head-locked for the local player, positioned for everyone else
+    fn who(&mut self, id: Sfx, mine: bool, pos: Vec3, gain: f32, occ: f32) { self.play(id, Play { pos: (!mine).then_some(pos), gain, occ, ..Play::default() }) }
+
+    /// Interface sound. A press that turns out to be something more specific in the same frame is replaced by it.
+    pub fn ui_sound(&mut self, s: UiSound) {
+        // a button and the screen change it causes may both ask for the same sound
+        if s != UiSound::Hover { if self.ui_last.0 == s && self.clock - self.ui_last.1 < 0.05 { return } self.ui_last = (s, self.clock) }
+        if !matches!(s, UiSound::Hover | UiSound::Press) { self.send(Cmd::Stop { tag: UI_TAG, secs: 0.004 }) }
+        match s {
+            // up the D pentatonic, two lines to a step, so twelve lines stay within an octave
+            UiSound::RecapLine(n) => return self.play(Sfx::RecapLine, Play { rate: semis([0.0, 2.0, 4.0, 7.0, 9.0, 12.0][(n as usize / 2).min(5)]), gain: 0.85 + 0.15 * (n as f32 / 11.0).min(1.0), ..Play::default() }),
+            // the count holds its breath: music and world step back so the motif is the only tune
+            UiSound::RankUp(n) => { self.send(Cmd::Dip { depth: 0.45, secs: if n == 0 { 1.1 } else { 0.7 } }); return self.ui([Sfx::RankUp, Sfx::RankUpAgain, Sfx::RankUpThird][(n as usize).min(2)], 1.0) }
+            UiSound::RecapPlace => return self.ui(Sfx::RecapPlace, 1.0), UiSound::RecapTag => return self.ui(Sfx::RecapTag, 1.0), UiSound::RecapDone => return self.ui(Sfx::RecapDone, 1.0), _ => {} }
+        let (id, delay, tag) = match s { UiSound::Hover => (Sfx::UiHover, 0, 0), UiSound::Press => (Sfx::UiClick, 96, UI_TAG), UiSound::Confirm => (Sfx::UiConfirm, 0, 0), UiSound::Back => (Sfx::UiBack, 0, 0), UiSound::Slot => (Sfx::UiSlot, 0, 0), UiSound::Toggle => (Sfx::UiToggle, 0, 0),
+            UiSound::MapOpen => (Sfx::MapOpen, 0, 0), UiSound::MapClose => (Sfx::MapClose, 0, 0), UiSound::Marker => (Sfx::UiMarker, 0, 0), UiSound::Denied => (Sfx::BuildDenied, 0, 0), _ => return };
+        self.play(id, Play { delay, tag, ..Play::default() })
+    }
+    /// The right sound for whatever the UI returned this frame: call it for every `UiAction` instead of sending UiClick / UiHover events.
+    pub fn ui_action(&mut self, a: &UiAction) {
+        use UiAction::*; match a { Hover => self.ui_sound(UiSound::Hover), Click => self.ui_sound(UiSound::Press), Play => self.ui_sound(UiSound::Confirm), Back | Resume | QuitToMenu | Quit => self.ui_sound(UiSound::Back), OpenSettings => {}
+            SetMarker(_) => self.ui_sound(UiSound::Marker), SwapSlots(..) | DropSlot(_) => self.ui_sound(UiSound::Slot), NextOutfit(_) => self.ui_sound(UiSound::Toggle), SetSettings(_) => if self.clock - self.slider_t > 0.09 { self.slider_t = self.clock; self.ui_sound(UiSound::Toggle) } }
+    }
+    /// Call every frame with the current screen: unfolds and folds the map, the bag and the pause menu when it changes, however it was opened.
+    pub fn screen(&mut self, s: Screen) {
+        let Some(old) = self.screen.replace(s) else { return }; if old == s { return }
+        match (old, s) { (_, Screen::Map) => self.ui_sound(UiSound::MapOpen), (Screen::Map, _) => self.ui_sound(UiSound::MapClose), (Screen::Playing, Screen::Inventory | Screen::Paused) => self.ui_sound(UiSound::Slot), (Screen::Inventory | Screen::Paused, Screen::Playing) => self.ui_sound(UiSound::Back), _ => {} }
+    }
+    /// How many players are left, every frame: the score changes for the last three. Without it the last circle decides.
+    pub fn standing(&mut self, alive: u32) { self.alive = alive }
+    /// Best rarity inside a locker or crate, told just before its `ChestOpened` event: picks the reveal chord.
+    pub fn chest_rarity(&mut self, pos: Vec3, best: Rarity) { self.reveal = Some((pos, best)) }
+
+    pub fn event(&mut self, e: &GameEvent, local: ActorId) { self.event_occluded(e, local, 0.0) }
+    /// `occ` 0 = clear line, 1 = fully behind solid geometry.
+    pub fn event_occluded(&mut self, e: &GameEvent, local: ActorId, occ: f32) {
+        use GameEvent::*; let me = |a: ActorId| a == local;
+        match *e {
+            Shot { actor, item, muzzle, .. } => self.shot(item, me(actor), muzzle, occ, actor),
+            Tracer { actor, from, to, item } => if !me(actor) && self.clock - self.whiz_t > 0.05 && item.is_gun() {
+                let ab = to - from; let len = ab.length(); if len < 3.0 || !len.is_finite() { return }
+                let t = ((self.l.pos - from).dot(ab) / (len * len)).clamp(0.0, 1.0); let q = from + ab * t; let d = q.distance(self.l.pos);
+                if t * len > 8.0 && d < 5.0 && (len * (1.0 - t) > 1.0 || d > 1.5) { self.whiz_t = self.clock; self.heat = (self.heat + 0.08).min(1.2); self.at(Sfx::BulletWhiz, q, 1.0 - d * 0.12) }
+            },
+            Impact { pos, surface, .. } => { self.struck = (pos, self.clock); self.play(impact(surface), Play { pos: Some(pos), occ, ..Play::default() }) }
+            Damage { target, by, amount, head, shield, .. } => {
+                if me(target) {
+                    if by.is_some() { self.heat = (self.heat + 0.25).min(1.2) }
+                    if self.clock - self.hurt_t > 0.045 { self.hurt_t = self.clock; let g = (0.6 + amount / 70.0).clamp(0.5, 1.25) * if by.is_some() { 1.0 } else { 0.55 }; self.ui(if shield { Sfx::HurtShield } else { Sfx::HurtFlesh }, g) }
+                } else if by.is_some_and(me) {
+                    self.heat = (self.heat + 0.12).min(1.2);
+                    self.dealt.retain(|x| x.0 != target); self.dealt.push((target, self.clock)); if self.dealt.len() > 32 { self.dealt.remove(0); }
+                    let fresh = self.clock - self.hit_t.0 > 0.05;
+                    if fresh || (head && !self.hit_t.1) { self.hit_t = (self.clock, head); let g = (0.85 + amount / 250.0).min(1.2); self.ui(if head { Sfx::HitHead } else if shield { Sfx::HitShield } else { Sfx::HitBody }, g) }
+                    let c = self.clock; if let Some(i) = self.broke.iter().position(|b| b.0 == target && c - b.1 < 0.1) { self.broke.swap_remove(i); self.ui(Sfx::ShieldBroke, 1.0) }
+                }
+            }
+            ShieldBreak { actor, pos } => {
+                let c = self.clock; self.broke.retain(|b| c - b.1 < 0.2);
+                if me(actor) { self.ui(Sfx::ShieldLost, 1.0); self.send(Cmd::Dip { depth: 0.9, secs: 0.3 }) } else if self.dealt.iter().any(|d| d.0 == actor && c - d.1 < 0.1) { self.ui(Sfx::ShieldBroke, 1.0) }
+                else { self.broke.push((actor, c)); self.play(Sfx::ImpactShield, Play { pos: Some(pos), gain: 1.3, rate: 0.7, occ, ..Play::default() }) }
+            }
+            Eliminated { actor, by, pos, .. } => {
+                self.send(Cmd::Stop { tag: CONSUME_TAG | actor, secs: 0.05 }); self.send(Cmd::Stop { tag: GUN_TAG | actor, secs: 0.03 });
+                if me(actor) { self.ui(Sfx::SelfDown, 1.0); self.send(Cmd::Dip { depth: 1.0, secs: 1.6 }) } else { self.play(Sfx::OtherDown, Play { pos: Some(pos), occ, ..Play::default() }); if by.is_some_and(me) { self.ui(Sfx::ElimCue, 1.0) } }
+            }
+            Swing { actor, pos } => { self.end_consume(actor); self.who(Sfx::Swing, me(actor), pos, 1.0, occ) }
+            HarvestHit { actor, pos, surface, res, crit, .. } => {
+                let m = me(actor); let id = match res { Resource::Wood => Sfx::HarvestWood, Resource::Brick => Sfx::HarvestStone, Resource::Metal => Sfx::HarvestMetal };
+                self.who(id, m, pos, if crit { 1.1 } else { 0.95 }, occ);
+                if surface == Surface::Foliage || (res == Resource::Wood && surface != Surface::Wood) { self.who(Sfx::ImpactLeaf, m, pos, 1.0, occ) }
+                if m { if crit {
+                    let k = if self.clock - self.ladder.1 < 2.6 { let n = self.ladder.0 + 1; if n >= LADDER.len() { LADDER.len() - 2 } else { n } } else { 0 }; self.ladder = (k, self.clock);
+                    let id = match res { Resource::Wood => Sfx::WeakWood, Resource::Brick => Sfx::WeakStone, Resource::Metal => Sfx::WeakMetal };
+                    self.play(id, Play { rate: semis(LADDER[k]), gain: 0.9 + 0.03 * k as f32, delay: 480, ..Play::default() })
+                } else if self.clock - self.ladder.1 > 1.2 { self.ladder = (0, -9.0) } }
+            }
+            ObjectDestroyed { pos, half, surface, .. } => {
+                let big = (half.length() / 3.0).clamp(0.3, 2.0); use Surface::*;
+                let id = match surface { Wood | Foliage | Grass if half.y > 2.0 => Sfx::BreakTree, Rock | Brick | Concrete => Sfx::BreakStone, Metal => Sfx::BreakMetal, Glass => Sfx::BreakGlass, _ => Sfx::BreakWood };
+                self.play(id, Play { pos: Some(pos), gain: 0.75 + 0.2 * big, rate: 1.12 - 0.12 * big, occ, ..Play::default() })
+            }
+            PiecePlaced { actor, kind, res, pos, .. } => {
+                self.end_consume(actor); let id = match res { Resource::Wood => Sfx::PlaceWood, Resource::Brick => Sfx::PlaceBrick, Resource::Metal => Sfx::PlaceMetal };
+                let rate = match kind { PieceKind::Wall => 1.0, PieceKind::Floor => 0.93, PieceKind::Ramp => 1.07, PieceKind::Pyramid => 1.14 };
+                // a fast run of pieces settles downwards, like planks landing on a growing stack
+                let mut k = 1.0; let m = me(actor); if m { self.run = (if self.clock - self.run.1 < 0.3 { self.run.0 + 1 } else { 0 }, self.clock); k = 1.0 - 0.011 * self.run.0.min(9) as f32 }
+                self.play(id, Play { pos: Some(pos), rate: rate * k, threat: if m { -1.0 } else { 0.0 }, occ, ..Play::default() })
+            }
+            // bullets already made an Impact here this tick; blasts did not
+            PieceHit { pos, res, .. } => if self.clock - self.struck.1 > 0.02 || self.struck.0.distance_squared(pos) > 0.1 { let id = match res { Resource::Wood => Sfx::ImpactWood, Resource::Brick => Sfx::ImpactBrick, Resource::Metal => Sfx::ImpactMetal }; self.play(id, Play { pos: Some(pos), gain: 1.1, rate: 0.8, occ, ..Play::default() }) }
+            PieceDestroyed { res, pos, .. } => { let id = match res { Resource::Wood => Sfx::BreakWood, Resource::Brick => Sfx::BreakStone, Resource::Metal => Sfx::BreakMetal }; self.play(id, Play { pos: Some(pos), gain: 0.9, rate: 1.06, occ, ..Play::default() }) }
+            EditStart { actor } => if me(actor) { self.edit_n = 0; self.ui(Sfx::EditStart, 1.0) },
+            EditSelect { actor } => if me(actor) { let r = semis([0.0, 2.0, 4.0, 7.0, 9.0, 12.0][self.edit_n.min(5)]); self.edit_n += 1; self.play(Sfx::EditTick, Play { rate: r, ..Play::default() }) },
+            EditConfirm { actor, pos } => self.who(Sfx::EditConfirm, me(actor), pos, 1.0, occ),
+            BuildDenied { actor } => if me(actor) && self.clock - self.deny_t > 0.25 { self.deny_t = self.clock; self.ui(Sfx::BuildDenied, 1.0) },
+            Footstep { actor, pos, surface, loud } => {
+                if me(actor) { self.feet = Some(pos) }
+                let Some(id) = (if surface == Surface::Water { self.wade_step(actor) } else { Some(step(surface)) }) else { return }; let loud = loud.clamp(0.0, 1.5);
+                if me(actor) { let pan = if self.rng.chance(0.5) { 0.08 } else { -0.08 }; self.play(id, Play { gain: own_step(loud), pan, ..Play::default() }) } else { self.foot(id, pos, step_gain(loud), occ) }
+            }
+            Jump { actor, pos } => { let m = me(actor); if m { self.feet = Some(pos) } self.who(Sfx::JumpOff, m, pos, if m { 0.7 } else { 1.0 }, occ) }
+            Land { actor, pos, speed, surface: Surface::Water } => { if me(actor) { self.feet = Some(pos) } self.fell_in(actor, me(actor), pos, speed, false, occ) }
+            Land { actor, pos, speed, surface } => {
+                let hard = smooth(6.0, 17.0, speed); let m = me(actor); if m { self.feet = Some(pos) } let k = if m { 0.45 } else { 1.0 };
+                if hard > 0.45 { self.who(Sfx::LandHard, m, pos, k * (0.6 + 0.5 * hard), occ) } else if m { self.ui(Sfx::LandSoft, k * (0.7 + hard)) } else { self.foot(Sfx::LandSoft, pos, 0.8 + hard, occ) }
+                if m { self.ui(step(surface), 0.28) } else { self.foot(step(surface), pos, 1.0, occ) }
+            }
+            ReloadStart { actor, item, pos } => { self.end_consume(actor); let m = me(actor);
+                if let Some(k) = mag_class(item) {
+                    self.tagged([Sfx::MagOutLight, Sfx::MagOutRifle, Sfx::MagOutHeavy][k], actor, m, pos, occ, 0, 1.0);
+                    // three beats: out now, in at 85 % of the reload, bolt at its end (ReloadEnd)
+                    let (c, secs) = (self.clock, [1.6, 2.1, 2.6][k] * 0.95); let i = self.reloads.iter().position(|r| r.actor == actor && r.item == item).unwrap_or_else(|| { if self.reloads.len() >= 64 { self.reloads.remove(0); } self.reloads.push(Reload { actor, item, start: c, secs, live: true }); self.reloads.len() - 1 });
+                    let r = &mut self.reloads[i]; r.start = c; r.live = true; let at = ((r.secs * 0.85 - 0.062).max(0.3) * 48_000.0) as u32;
+                    self.tagged([Sfx::MagInLight, Sfx::MagInRifle, Sfx::MagInHeavy][k], actor, m, pos, occ, at, 1.0)
+                } else { self.who(Sfx::SwapSoft, m, pos, 0.8, occ) } }
+            ReloadShell { actor, pos } => self.tagged(Sfx::ShellInsert, actor, me(actor), pos, occ, 0, 1.0),
+            ReloadEnd { actor, item, pos } => match mag_class(item) {
+                Some(k) => { let c = self.clock; if let Some(r) = self.reloads.iter_mut().find(|r| r.actor == actor && r.item == item) { let d = (c - r.start) as f32; if r.live && (0.7..4.0).contains(&d) { r.secs = d } r.live = false } self.tagged([Sfx::ChargeLight, Sfx::ChargeRifle, Sfx::ChargeHeavy][k], actor, me(actor), pos, occ, 0, 1.0) }
+                None => self.tagged(Sfx::PumpRack, actor, me(actor), pos, occ, 0, if item == ItemKind::TacShotgun { 1.18 } else { 1.0 }) },
+            PumpAction { actor, pos } => if self.last_gun.contains(&(actor, ItemKind::Sniper)) { self.tagged(Sfx::BoltCycle, actor, me(actor), pos, occ, 0, 1.0) } else { self.tagged(Sfx::PumpRack, actor, me(actor), pos, occ, 0, 1.0); if me(actor) { self.play(Sfx::ShellHull, Play { delay: 24_000, pan: 0.35, ..Play::default() }) } }
+            DryFire { actor } => if me(actor) { self.ui(Sfx::DryFire, 1.0) },
+            Swap { actor, item, pos } => {
+                self.end_consume(actor); self.send(Cmd::Stop { tag: GUN_TAG | actor, secs: 0.04 });
+                for r in self.reloads.iter_mut().filter(|r| r.actor == actor) { r.live = false }
+                use ItemKind::*; let id = match item { Pistol | Smg => Sfx::DrawLight, AssaultRifle => Sfx::SwapGun, PumpShotgun | TacShotgun => Sfx::DrawShot, Sniper | Launcher => Sfx::DrawHeavy, Pickaxe => Sfx::DrawPick, BuildPlan => Sfx::DrawPlan, _ => Sfx::SwapSoft };
+                self.who(id, me(actor), pos, 1.0, occ)
+            }
+            Pickup { actor, item, rarity, pos } => {
+                let id = if !me(actor) { Sfx::PickAmmo } else if matches!(item, ItemKind::Wood | ItemKind::Brick | ItemKind::Metal) { Sfx::PickRes } else if item.is_ammo_or_res() { Sfx::PickAmmo } else { [Sfx::PickCommon, Sfx::PickUncommon, Sfx::PickRare, Sfx::PickEpic, Sfx::PickLegendary][rarity as usize] };
+                self.who(id, me(actor), pos, 1.0, occ)
+            }
+            Dropped { pos } => self.play(Sfx::Dropped, Play { pos: Some(pos), occ, ..Play::default() }),
+            ChestOpened { pos } => { self.beacons.retain(|b| b.pos.distance(pos) > 5.0); self.play(Sfx::LockerOpen, Play { pos: Some(pos), occ, ..Play::default() });
+                let best = self.reveal.take().filter(|r| r.0.distance_squared(pos) < 1.0).map_or(1, |r| r.1 as usize); let id = [Sfx::RevealCommon, Sfx::RevealUncommon, Sfx::RevealRare, Sfx::RevealEpic, Sfx::RevealLegendary][best.min(4)];
+                self.play(id, Play { pos: Some(pos), delay: 11_500, occ, ..Play::default() }) }
+            SupplySpawned { pos } => { let g = 1.0; self.at(Sfx::SupplyCall, pos, g); if self.beacons.len() < 6 { self.beacons.push(Beacon { pos, floor: pos.y - 110.0, next: self.clock + 2.0, until: self.clock + 120.0, landed: false }) } }
+            SupplyLanded { pos } => {
+                self.at(Sfx::SupplyThud, pos, 1.0); let c = self.clock;
+                let near = self.beacons.iter_mut().filter(|b| !b.landed).min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)));
+                if let Some(b) = near { *b = Beacon { pos, floor: pos.y, next: c + 1.5, until: c + 90.0, landed: true } } else { self.beacons.push(Beacon { pos, floor: pos.y, next: c + 1.5, until: c + 90.0, landed: true }) }
+            }
+            Explosion { pos, radius } => {
+                let d = pos.distance(self.l.pos); let delay = travel(d); if d < 40.0 { self.heat = (self.heat + 0.3).min(1.2) }
+                let size = (radius / 5.0).clamp(0.6, 1.5); let rate = 1.08 - 0.08 * size; let nr = 1.0 - smooth(60.0, 200.0, d);
+                if nr > 0.02 { self.play(Sfx::Explosion, Play { pos: Some(pos), gain: nr, rate, delay, occ: occ * 0.6, ..Play::default() }); self.play(Sfx::Debris, Play { pos: Some(pos), delay: delay + 16_000, occ, ..Play::default() }) }
+                let fr = smooth(40.0, 150.0, d); if fr > 0.02 { self.play(Sfx::ExplosionFar, Play { pos: Some(pos), gain: fr, rate, delay, occ: occ * 0.5, ..Play::default() }) }
+            }
+            ProjectileTrail { pos, vel } => {
+                // rockets fly fast and straight; anything slower is a lobbed grenade: no motor
+                let c = self.clock; let i = self.trails.iter().position(|t| t.on && (t.pos + t.vel * (c - t.seen) as f32).distance(pos) < 8.0).or_else(|| self.trails.iter().position(|t| !t.on));
+                if let Some(i) = i { let t = self.trails[i]; let lob = if t.on { t.lob } else { vel.length() < 34.0 };
+                    self.trails[i] = Trail { pos, vel, seen: c, on: true, lob } }
+            }
+            GrenadeThrown { actor, pos, .. } => self.who(Sfx::Throw, me(actor), pos, 1.0, occ),
+            ConsumeCancelled { actor, .. } => self.end_consume(actor),
+            GrenadeBounce { pos } => self.play(Sfx::GrenadeBounce, Play { pos: Some(pos), occ, ..Play::default() }),
+            ConsumeStart { actor, item, pos } => {
+                self.end_consume(actor); let (id, rate) = match item { ItemKind::Medkit => (Sfx::LoopMedkit, 1.0), ItemKind::ShieldSmall => (Sfx::LoopCharge, 1.22), ItemKind::ShieldBig => (Sfx::LoopCharge, 0.92), _ => (Sfx::LoopWrap, 1.0) };
+                self.play(id, Play { pos: (!me(actor)).then_some(pos), rate, occ, tag: CONSUME_TAG | actor, ..Play::default() }); self.consume.push((actor, self.clock + 14.0))
+            }
+            ConsumeEnd { actor, item, pos } => { self.end_consume(actor); let sh = matches!(item, ItemKind::ShieldSmall | ItemKind::ShieldBig); self.play(if sh { Sfx::ConsumeDoneSh } else { Sfx::ConsumeDoneHp }, Play { pos: (!me(actor)).then_some(pos), rate: if item == ItemKind::ShieldSmall { 1.12 } else { 1.0 }, gain: if me(actor) { 1.0 } else { 0.6 }, occ, ..Play::default() }) }
+            TransportStart => { self.circle_t = -9.0; self.circles = 0; self.hushed = false; self.heat = 0.0; let p = self.ship.map(|s| s.0); self.play(Sfx::TransportHorn, Play { pos: p, ..Play::default() }) }
+            TransportJump { actor, pos } => self.who(Sfx::HatchJump, me(actor), pos, if me(actor) { 1.0 } else { 0.7 }, occ),
+            GliderOpen { actor, pos } => self.who(Sfx::GliderOpen, me(actor), pos, 1.0, occ),
+            GliderClose { actor, pos } => self.who(Sfx::GliderClose, me(actor), pos, 1.0, occ),
+            StormWarning { secs } => { self.circle_t = self.clock + secs.clamp(0.0, 60.0) as f64 + 5.0; if self.circles + 1 >= FINAL_CIRCLE { self.hushed = true } self.ui(Sfx::StormWarn, 1.0) }
+            StormMoving => { self.circle_t = self.clock + 32.0; self.circles += 1; self.hushed = false; self.ui(Sfx::StormMove, 1.0) }
+            StormDamage { actor } => if me(actor) && self.clock - self.zap_t > 0.25 { self.zap_t = self.clock; self.ui(Sfx::StormZap, 1.0) },
+            MatchWon { .. } | MatchLost { .. } => { self.beacons.clear(); self.heat = 0.0 } // stings come from MusicMood
+            Living(e) => if let Some((id, pos, actor, gain, rate)) = door(&e) { let m = actor == Some(local); self.play(id, Play { pos: Some(pos), gain: gain * if m { 0.75 } else { 1.0 }, rate, occ, threat: if m { -1.0 } else { 0.0 }, ..Play::default() }) },
+            Vehicle(v) => self.vehicle_event(v, local, occ), Sandbox(s) => self.sandbox_event(s, local, occ), Water(w) => self.water_event(&w, local, occ),
+            UiClick => self.ui_sound(UiSound::Press), UiHover => self.ui_sound(UiSound::Hover),
+            // new events may land in pal_core before this crate gives them a sound
+            #[allow(unreachable_patterns)] _ => {}
+        }
+    }
+    fn end_consume(&mut self, a: ActorId) { if let Some(i) = self.consume.iter().position(|c| c.0 == a) { self.consume.swap_remove(i); self.send(Cmd::Stop { tag: CONSUME_TAG | a, secs: 0.08 }) } }
+    fn tagged(&mut self, id: Sfx, actor: ActorId, mine: bool, pos: Vec3, occ: f32, delay: u32, rate: f32) { self.play(id, Play { pos: (!mine).then_some(pos), occ, delay, rate, tag: GUN_TAG | actor, ..Play::default() }) }
+    /// Other people's steps: floors above lose their weight, floors below lose their edge, so height reads at once.
+    fn foot(&mut self, id: Sfx, pos: Vec3, gain: f32, occ: f32) {
+        // compare with the player's own feet; the listener is a camera that swings up and down
+        let floor = self.feet.filter(|f| f.distance(self.l.pos) < 7.5).map_or(self.l.pos.y - 1.7, |f| f.y); let dy = pos.y - floor; let above = smooth(1.8, 3.6, dy); let below = smooth(1.8, 3.6, -dy);
+        let lp = 20_000.0 * (850.0f32 / 20_000.0).powf(below); self.play(id, Play { pos: Some(pos), gain: gain * step_reach(pos.distance(self.l.pos)) * (1.0 + 0.35 * above + 0.5 * below), hp: 520.0 * above, lp, occ, ..Play::default() })
+    }
+    fn shot(&mut self, item: ItemKind, mine: bool, pos: Vec3, occ: f32, actor: ActorId) {
+        use ItemKind::*; self.end_consume(actor); match self.last_gun.iter_mut().find(|g| g.0 == actor) { Some(g) => g.1 = item, None => { if self.last_gun.len() >= 128 { self.last_gun.remove(0); } self.last_gun.push((actor, item)) } }
+        let Some((near, tail, far)) = gun_layers(item) else { return };
+        // shooting ends a reload: its remaining beats must not play
+        if let Some(r) = self.reloads.iter_mut().find(|r| r.actor == actor && r.live) { r.live = false; self.send(Cmd::Stop { tag: GUN_TAG | actor, secs: 0.03 }) }
+        let out = 1.0 - 0.9 * self.indoors;
+        if mine {
+            self.heat = (self.heat + 0.05).min(1.2); self.ui(near, 1.0);
+            // two different tails left and right open the image around the player
+            self.play(tail, Play { gain: 0.72 * out, pan: -0.75, ..Play::default() }); self.play(tail, Play { gain: 0.85 * out, pan: 0.75, ..Play::default() });
+            if matches!(item, AssaultRifle | Smg | Pistol) { let delay = 48 * self.rng.range(330.0, 460.0) as u32; self.play(Sfx::Casing, Play { delay, pan: 0.45, ..Play::default() }) } else if item == TacShotgun { self.play(Sfx::ShellHull, Play { delay: 20_000, pan: 0.45, ..Play::default() }) }
+        } else {
+            let d = pos.distance(self.l.pos); if d < 30.0 { self.heat = (self.heat + 0.04).min(1.2) } let delay = travel(d);
+            let (n, f) = near_far(d); if n > 0.02 { self.play(near, Play { pos: Some(pos), gain: n, delay, occ, ..Play::default() }) }
+            if f > 0.02 { self.play(far, Play { pos: Some(pos), gain: f, delay, occ: occ * 0.6, ..Play::default() }) }
+            self.play(tail, Play { pos: Some(pos), gain: 0.9 * out, delay: delay + 500, occ: occ * 0.4, ..Play::default() });
+        }
+    }
+
+    /// Per frame: loops (wind by speed/altitude, glider, transport engine at pos, storm by distance, chest hum positions), volumes, music.
+    pub fn update(&mut self, l: &Listener, s: &Settings, mood: MusicMood, amb: &Ambient) { let dt = self.last.elapsed().min(Duration::from_millis(250)).as_secs_f32(); self.last = Instant::now(); self.update_dt(dt, l, s, mood, amb) }
+    /// Same with an explicit time step (deterministic tests).
+    pub fn update_dt(&mut self, dt: f32, l: &Listener, s: &Settings, mood: MusicMood, amb: &Ambient) {
+        let fin = |x: f32| if x.is_finite() { x } else { 0.0 };
+        self.clock += dt as f64; let c = self.clock;
+        if l.pos.is_finite() && l.yaw.is_finite() { self.l = Listener { pos: l.pos, yaw: l.yaw, vel: if l.vel.is_finite() { l.vel } else { Vec3::ZERO } } }
+        let (sy, cy) = self.l.yaw.sin_cos(); self.right = vec3(cy, 0.0, -sy); self.fwd = vec3(-sy, 0.0, -cy);
+        self.indoors = fin(amb.indoors).clamp(0.0, 1.0); self.in_storm = amb.in_storm;
+        let vol = fin(s.volume).clamp(0.0, 1.0).powf(1.6) * 1.1; let mus = fin(s.music).clamp(0.0, 1.0).powf(1.4) * 1.5 * vol;
+        let want = smooth(0.2, 0.7, self.heat); self.fight += (want - self.fight) * (dt * if want > self.fight { 2.5 } else { 0.5 }).min(1.0);
+        self.hush += (self.hushed as u8 as f32 - self.hush) * (dt * if self.hushed { 0.9 } else { 4.0 }).min(1.0);
+        // clothes rustle when the player whips round
+        let turned = (self.l.yaw - self.turn.0 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; self.turn.0 = self.l.yaw;
+        if dt > 1e-4 && amb.mode == MoveMode::Ground && mood != MusicMood::Menu && turned.abs() / dt > 7.0 && turned.abs() < 1.5 && c - self.turn.1 > 0.4 { self.turn.1 = c; let pan = 0.25 * -turned.signum(); self.play(Sfx::Rustle, Play { pan, ..Play::default() }) }
+        self.send(Cmd::Frame { pos: self.l.pos, right: self.right, fwd: self.fwd, volume: vol, music: mus, indoors: self.indoors, fight: self.fight });
+        self.vehicles_lost(); self.water_lost(); self.spots_lost(); self.loops(dt, amb, mood); self.world(c, amb, mood); self.score(dt, mood);
+        for i in (0..self.consume.len()).rev() { if self.consume[i].1 < c { let a = self.consume[i].0; self.end_consume(a) } }
+    }
+    fn bed(&mut self, slot: u8, id: Sfx, gain: f32, rate: f32, lp: f32) { self.send(Cmd::Loop(LoopSet { slot, id: id as u16, gain: gain.clamp(0.0, 1.5) * self.ambience * (1.0 - if self.in_storm && matches!(slot, L_SQUALL | L_STATIC) { 0.3 } else { 0.93 } * self.hush), rate, lp, pos: None, occ: 0.0, wide: true, threat: 0.0 })) }
+    fn loops(&mut self, dt: f32, a: &Ambient, mood: MusicMood) {
+        let sp = self.l.vel.length().min(90.0); let ind = self.indoors; let open = 1.0 - 0.75 * ind; let air = matches!(a.mode, MoveMode::Skydive | MoveMode::Glide); let alt = smooth(15.0, 180.0, a.altitude.max(self.l.pos.y * 0.4));
+        let end = matches!(mood, MusicMood::Victory | MusicMood::Defeat) as u8 as f32; let calm = if mood == MusicMood::Menu { 0.45 } else { 1.0 - 0.4 * end };
+        self.bed(L_WIND, Sfx::LoopWind, (0.13 + 0.5 * alt + if air { 0.2 } else { 0.0 }) * open * calm, 0.92 + 0.2 * alt, 20_000.0 * (1.0 - 0.9 * ind));
+        let rush = match a.mode { MoveMode::Skydive => 0.25 + 0.75 * smooth(15.0, 52.0, sp), MoveMode::Glide => 0.16 + 0.3 * smooth(8.0, 26.0, sp), MoveMode::Ground => 0.7 * smooth(12.0, 34.0, sp), _ => 0.0 };
+        self.bed(L_RUSH, Sfx::LoopRush, rush, 0.78 + sp / 130.0, 1500.0 + sp * 260.0);
+        self.bed(L_FLUT, Sfx::LoopFlutter, if a.mode == MoveMode::Glide { 0.55 + 0.25 * smooth(8.0, 22.0, sp) } else { 0.0 }, 0.86 + sp / 110.0, 20_000.0);
+        // courier: velocity from successive positions gives a gentle doppler
+        let ship = a.transport.filter(|p| p.is_finite());
+        if let Some(p) = ship {
+            if let Some((q, _)) = self.ship { if dt > 1e-4 { let v = (p - q) / dt; if v.length() < 200.0 { self.ship_vel += (v - self.ship_vel) * (dt * 4.0).min(1.0) } } } self.ship = Some((p, self.clock));
+            let to = (self.l.pos - p).normalize_or_zero(); let vr = (self.ship_vel - self.l.vel).dot(to).clamp(-60.0, 60.0); let aboard = a.mode == MoveMode::Transport; let rate = if aboard { 1.0 } else { 343.0 / (343.0 - vr) };
+            self.send(Cmd::Loop(LoopSet { slot: L_ROTOR, id: Sfx::LoopRotor as u16, gain: if aboard { 0.36 } else { 1.0 }, rate, lp: if aboard { 3600.0 } else { 20_000.0 }, pos: if aboard { Some(self.l.pos + self.fwd * 3.0) } else { Some(p) }, occ: 0.3 * ind, wide: false, threat: 0.0 }));
+        } else { self.ship = None; self.ship_vel = Vec3::ZERO; self.send(Cmd::Loop(LoopSet { slot: L_ROTOR, id: Sfx::LoopRotor as u16, gain: 0.0, rate: 1.0, lp: 20_000.0, pos: None, occ: 0.0, wide: false, threat: 0.0 })) }
+        let d = if a.in_storm { 0.0 } else if a.storm_dist.is_finite() && (a.storm_dist > 0.0 || self.circles > 0) { a.storm_dist.max(0.0) } else { 1e4 }; let near = (1.0 - d / 280.0).clamp(0.0, 1.0);
+        self.bed(L_SQUALL, Sfx::LoopSquall, if a.in_storm { 0.85 } else { 0.62 * near * near }, if a.in_storm { 1.04 } else { 0.95 }, if a.in_storm { 16_000.0 } else { 500.0 + 5000.0 * near.powi(3) } * (1.0 - 0.6 * ind));
+        self.bed(L_STATIC, Sfx::LoopStatic, if a.in_storm { 0.6 } else { 0.4 * (1.0 - d / 45.0).clamp(0.0, 1.0) }, 1.0, 20_000.0);
+        let low = 1.0 - 0.85 * smooth(20.0, 120.0, a.altitude); let quiet = if a.in_storm { 0.25 } else { 1.0 }; let (w, f) = (a.near_water.clamp(0.0, 1.0), a.forest.clamp(0.0, 1.0));
+        self.bed(L_SEA, Sfx::LoopSea, 0.75 * w * open * low * calm, 1.0, 20_000.0 * (1.0 - 0.85 * ind));
+        self.bed(L_LEAF, Sfx::LoopLeaves, (0.08 + 0.5 * f) * open * low * calm, 1.0, 20_000.0 * (1.0 - 0.85 * ind)); self.bed(L_BUG, Sfx::LoopInsects, (0.12 + 0.5 * f) * open * low * quiet * calm, 1.0, 20_000.0);
+        self.bed(L_ROOM, Sfx::LoopRoom, ind, 1.0, 20_000.0);
+        self.send(Cmd::Loop(LoopSet { slot: L_HEART, id: Sfx::LoopHeart as u16, gain: if a.low_health && !matches!(a.mode, MoveMode::Dead) && end == 0.0 { 0.85 } else { 0.0 }, rate: 1.0, lp: 20_000.0, pos: None, occ: 0.0, wide: false, threat: 0.0 }));
+        // lockers: keep each nearby one on a stable slot so its hum never jumps
+        let far = Sfx::LoopLocker.def().far; let me = self.l.pos; let mut near: [Option<(f32, Vec3)>; 4] = [None; 4];
+        for &p in a.chests.iter().filter(|p| p.is_finite()) { let mut x = (p.distance_squared(me), p); if x.0 > far * far { continue } for s in &mut near { match s { Some(o) if o.0 <= x.0 => {} Some(o) => std::mem::swap(o, &mut x), None => { *s = Some(x); break } } } }
+        let same = |a: Vec3, b: Vec3| a.distance_squared(b) < 0.25;
+        for s in &mut self.lockers { if let Some(p) = *s { if !near.iter().flatten().any(|n| same(n.1, p)) { *s = None } } }
+        for n in near.iter().flatten() { if !self.lockers.iter().flatten().any(|p| same(*p, n.1)) { if let Some(s) = self.lockers.iter_mut().find(|s| s.is_none()) { *s = Some(n.1) } } }
+        for i in 0..4 { let p = self.lockers[i]; self.send(Cmd::Loop(LoopSet { slot: L_LOCKER + i as u8, id: Sfx::LoopLocker as u16, gain: if p.is_some() { 1.0 } else { 0.0 }, rate: [1.0, 1.0, 1.0, 1.0][i], lp: 20_000.0, pos: p, occ: 0.0, wide: false, threat: 0.0 })) }
+        for i in 0..self.trails.len() { let c = self.clock; let t = &mut self.trails[i]; if !t.on { continue } if c - t.seen > 0.12 { t.on = false } if t.lob { continue } let (on, p, v) = (t.on, t.pos, t.vel);
+            let vr = v.dot((self.l.pos - p).normalize_or_zero()).clamp(-80.0, 80.0); self.send(Cmd::Loop(LoopSet { slot: L_ROCKET + i as u8, id: Sfx::LoopRocket as u16, gain: if on { 1.0 } else { 0.0 }, rate: 343.0 / (343.0 - vr), lp: 20_000.0, pos: Some(p), occ: 0.0, wide: false, threat: 0.0 })) }
+    }
+    /// Sparse one-shots: birds, gulls, thunder, supply beacons.
+    fn world(&mut self, c: f64, a: &Ambient, mood: MusicMood) {
+        let around = |s: &mut Self, r0: f32, r1: f32, h: f32| { let t = s.rng.f() * std::f32::consts::TAU; let r = s.rng.range(r0, r1); s.l.pos + vec3(t.cos() * r, h, t.sin() * r) };
+        let day = !a.in_storm && a.altitude < 60.0 && !matches!(a.mode, MoveMode::Transport); let k = (1.0 - 0.7 * self.indoors) * if mood == MusicMood::Menu { 0.6 } else { 1.0 } * self.ambience * (1.0 - self.fight) * (1.0 - self.hush);
+        if c > self.bird { let f = a.forest.clamp(0.0, 1.0); self.bird = c + (self.rng.range(1.2, 5.0) / (0.25 + 0.95 * f)) as f64; if day && k > 0.05 { let h = self.rng.range(4.0, 11.0); let p = around(self, 10.0, 38.0, h); let id = *self.rng.pick(&[Sfx::BirdA, Sfx::BirdA, Sfx::BirdB, Sfx::BirdC]); self.at(id, p, k) } }
+        if c > self.gull { let w = a.near_water.clamp(0.0, 1.0); self.gull = c + self.rng.range(4.0, 14.0) as f64; if day && w > 0.15 && k > 0.05 { let p = around(self, 20.0, 60.0, 18.0); self.at(Sfx::Gull, p, w * k) } }
+        if c > self.bolt { let near = a.in_storm || (a.storm_dist > 0.0 && a.storm_dist < 320.0); self.bolt = c + if a.in_storm { self.rng.range(2.5, 7.0) } else { self.rng.range(5.0, 14.0) } as f64; if near && mood != MusicMood::Menu { let r = if a.in_storm { 60.0 } else { 120.0 + a.storm_dist }; let p = around(self, r, r * 1.6, 60.0); self.at(Sfx::Thunder, p, 1.0) } }
+        for i in 0..self.beacons.len() { let b = &mut self.beacons[i]; if c >= b.next { b.next = c + if b.landed { 1.7 } else { 1.1 }; let (p, g) = (b.pos, if b.landed { 1.0 } else { 0.8 }); if !b.landed { b.pos.y = (b.pos.y - 6.05).max(b.floor) } self.at(Sfx::SupplyBeep, p, g) } }
+        self.beacons.retain(|b| b.until > c);
+    }
+    fn score(&mut self, dt: f32, mood: MusicMood) {
+        self.heat = (self.heat - dt * 0.045).max(0.0); let mut g = [0.0f32; Track::N]; if self.mood == MusicMood::Drop && mood == MusicMood::None { self.landed_t = self.clock + 11.0 }
+        match mood {
+            MusicMood::None if self.clock < self.landed_t => g[Track::Landing as usize] = 1.0, MusicMood::None if self.clock >= self.circle_t => {} MusicMood::Menu => g[Track::Menu as usize] = 1.0, MusicMood::Drop => g[Track::Drop as usize] = 1.0, MusicMood::Victory => g[Track::Victory as usize] = 1.0, MusicMood::Defeat => g[Track::Defeat as usize] = 1.0,
+            MusicMood::Tension | MusicMood::None if self.hushed => {} // silence before the last circle
+            // a closing circle brings its own layers, more of them each time; danger and the last few players add the rest
+            MusicMood::Tension | MusicMood::None => {
+                // hysteresis keeps layers from flickering in and out during a fight
+                let was = |t: Track| self.sent[t as usize] > 0.0; let late = self.circles as f32; let th = |on: bool, a: f32, b: f32| if on { b } else { a };
+                g[Track::Tension1 as usize] = 0.85; if late >= 3.0 || self.heat > th(was(Track::Tension2), 0.4, 0.15) { g[Track::Tension2 as usize] = 0.85 } if late >= 6.0 || self.heat > th(was(Track::Tension3), 0.85, 0.35) || self.in_storm && late >= 3.0 { g[Track::Tension3 as usize] = 0.9 }
+                if self.alive <= 3 || (self.alive == u32::MAX && self.circles >= FINAL_CIRCLE) { g[Track::Tension2 as usize] = 0.8; g[Track::Final as usize] = 0.95 }
+                if mood == MusicMood::None { for x in &mut g { *x *= 0.75 } }
+            }
+        }
+        let changed = mood != self.mood; if !changed && g == self.sent && self.clock < self.resend { return }
+        let on = |t: usize| Track::ALL[t].layered(); let silent = self.sent.iter().all(|x| *x == 0.0); let layers = (0..Track::N).any(|i| on(i) && self.sent[i] > 0.0);
+        let restart = (0..Track::N).filter(|&i| g[i] > 0.0 && self.sent[i] == 0.0 && !(on(i) && layers)).fold(0u32, |m, i| m | 1 << i);
+        // (fall, rise, bars to wait for). Layers come and go on a bar line over a bar; pieces hand over on one; a win answers within a beat.
+        if changed || g != self.sent {
+            let sting = matches!(mood, MusicMood::Victory | MusicMood::Defeat); let tense = (0..Track::N).any(|i| on(i) && g[i] > 0.0);
+            self.turnover = if self.hushed { (2.4, 0.5, 0.0) } else if sting { (0.15, 0.006, 0.25) } else if g[Track::Landing as usize] > 0.0 { (0.45, 0.006, 0.5) } else if layers && tense { (2.4, 1.2, 1.0) } else if tense { (0.8, 0.35, if silent { 0.0 } else { 1.0 }) } else if silent { (0.6, 0.05, 0.0) } else if mood == MusicMood::Menu { (0.8, 0.05, 0.25) } else if g.iter().all(|x| *x == 0.0) { (2.6, 0.5, 1.0) } else { (0.5, 0.02, 1.0) } }
+        let (fall, rise, unit) = self.turnover;
+        if mood == MusicMood::Menu && changed { // back at the menu: nothing from the match may linger
+            while let Some(&(a, _)) = self.consume.first() { self.end_consume(a) } self.alive = u32::MAX; self.circle_t = -9.0; self.landed_t = -9.0; self.beacons.clear(); self.trails.iter_mut().for_each(|t| t.seen = -9.0); self.feet = None; self.last_gun.clear(); self.heat = 0.0; self.circles = 0 }
+        self.mood = mood; self.sent = g; self.resend = self.clock + 1.0; self.send(Cmd::Cue { gains: g, fall, rise, restart, unit });
+    }
+}
+/// How much a sound made by someone else matters to survival, at this distance. Multiplies its level in the side-chain.
+fn threat(id: Sfx, d: f32) -> f32 {
+    use Sfx::*; let (k, a, b) = match id {
+        ShotAr | ShotPump | ShotTac | ShotSmg | ShotPistol | ShotSniper | ShotLauncher | FarLight | FarPistol | FarRifle | FarShotgun | FarTac | FarSniper | FarLauncher => (1.2, 60.0, 260.0), BulletWhiz => (1.5, 5.0, 40.0), Explosion => (1.0, 30.0, 150.0),
+        StepGrass | StepDirt | StepSand | StepStone | StepSnow | StepWood | StepMetal | StepWater | WadeAnkle | WadeKnee | WadeWaist | LandSoft | LandHard | JumpOff => (3.0, 18.0, 48.0), PlaceWood | PlaceBrick | PlaceMetal | EditConfirm => (1.6, 15.0, 55.0),
+        PumpRack | BoltCycle | MagOutLight | MagOutRifle | MagOutHeavy | MagInLight | MagInRifle | MagInHeavy | ChargeLight | ChargeRifle | ChargeHeavy | ShellInsert => (2.5, 10.0, 34.0), GrenadeBounce | Throw => (2.5, 12.0, 40.0), GliderOpen | GliderClose => (1.2, 20.0, 60.0), Swing => (1.5, 5.0, 20.0), DoorOpenWood | DoorOpenMetal | DoorBurstWood | DoorBurstMetal | DoorShutWood | DoorShutMetal | DoorKnockWood | DoorKnockMetal | DoorRattleWood | DoorRattleMetal => (2.0, 10.0, 36.0), SwimCrawl | SwimStroke | SwimPlunge | SwimExit | SwimEnter => (2.2, 14.0, 45.0), StartTruck | StartBuggy | StartSkiff => (1.2, 20.0, 110.0), VehicleDoor | VehicleHop => (2.0, 12.0, 45.0), CrashHeavy => (0.8, 20.0, 90.0), HullSlap | WheelsDown => (0.8, 15.0, 60.0), _ => return 0.0 };
+    k * (1.0 - smooth(a, b, d))
+}
+/// sound, place, who did it, level and pitch of a door event
+fn door(e: &LivingEvent) -> Option<(Sfx, Vec3, Option<ActorId>, f32, f32)> {
+    use LivingEvent::*; let g = |loud: f32| if loud.is_finite() { loud.clamp(0.0, 1.2).powf(0.8) } else { 0.0 }; let of = |s: Surface, w: Sfx, m: Sfx| if s == Surface::Metal { m } else { w };
+    #[allow(unreachable_patterns)] Some(match *e {
+        DoorOpen { actor, pos, surface, burst: true, .. } => (of(surface, Sfx::DoorBurstWood, Sfx::DoorBurstMetal), pos, actor, 1.0, 1.0), DoorOpen { actor, pos, surface, loud, .. } => (of(surface, Sfx::DoorOpenWood, Sfx::DoorOpenMetal), pos, actor, g(loud), 1.0),
+        DoorClose { actor, pos, surface, loud, .. } => (of(surface, Sfx::DoorCloseWood, Sfx::DoorCloseMetal), pos, actor, g(loud), 1.0), DoorShut { pos, surface, loud, .. } => (of(surface, Sfx::DoorShutWood, Sfx::DoorShutMetal), pos, None, g(loud), 1.06 - 0.10 * loud.clamp(0.0, 1.0)),
+        DoorStop { pos, surface, loud, .. } => (of(surface, Sfx::DoorStopWood, Sfx::DoorStopMetal), pos, None, g(loud) * if loud > 0.9 { 1.25 } else { 0.7 }, if loud > 0.9 { 0.88 } else { 1.05 }),
+        DoorKnock { actor, pos, surface, .. } => (of(surface, Sfx::DoorKnockWood, Sfx::DoorKnockMetal), pos, Some(actor), 0.7, 1.0), DoorRattle { actor, pos, surface, .. } => (of(surface, Sfx::DoorRattleWood, Sfx::DoorRattleMetal), pos, Some(actor), 0.7, 1.0), _ => return None })
+}
+/// near, tail and far layer of each gun
+fn gun_layers(i: ItemKind) -> Option<(Sfx, Sfx, Sfx)> {
+    use ItemKind::*; Some(match i {
+        AssaultRifle => (Sfx::ShotAr, Sfx::TailRifle, Sfx::FarRifle), PumpShotgun => (Sfx::ShotPump, Sfx::TailShotgun, Sfx::FarShotgun), TacShotgun => (Sfx::ShotTac, Sfx::TailTac, Sfx::FarTac), Smg => (Sfx::ShotSmg, Sfx::TailLight, Sfx::FarLight),
+        Pistol => (Sfx::ShotPistol, Sfx::TailPistol, Sfx::FarPistol), Sniper => (Sfx::ShotSniper, Sfx::TailSniper, Sfx::FarSniper), Launcher => (Sfx::ShotLauncher, Sfx::TailLauncher, Sfx::FarLauncher), _ => return None })
+}
+fn near_far(d: f32) -> (f32, f32) { (1.0 - smooth(35.0, 130.0, d), smooth(20.0, 110.0, d)) }
+/// Level of a usual outdoor ambience bed at full volume, K-weighted dB. `tests/mix.rs` measures it.
+const BED: f32 = -34.0;
+/// How clearly the player hears an event made by someone else: 0 = not at all, 1 = 30 dB clear of the outdoor ambience. Pure, so a visual
+/// sound indicator fed from it can never show what the mix does not play. `occlusion` is the value given to [`Audio::event_occluded`].
+/// The player's own sounds and head-locked cues return 0: they have no direction. Ambience, music and other fights may still mask a faint sound.
+pub fn audible(e: &GameEvent, listener: Vec3, local: ActorId, occlusion: f32) -> f32 {
+    use GameEvent::*; let occ = if occlusion.is_finite() { occlusion.clamp(0.0, 1.0) } else { 0.0 };
+    let layer = |id: Sfx, pos: Vec3, gain: f32, occ: f32| -> f32 {
+        let d = pos.distance(listener); if !d.is_finite() { return -99.0 } let f = id.def();
+        f.loud + dsp::to_db(gain * attenuation(d, f.near, f.far) * (1.0 - 0.55 * occ)) - dull(id, 20_000.0 * 2f32.powf(-3.6 * occ) / (1.0 + (d / 85.0).powf(1.15))) };
+    let (top, who) = match *e {
+        Shot { actor, item, muzzle, .. } => { let Some((near, tail, far)) = gun_layers(item) else { return 0.0 }; let (n, f) = near_far(muzzle.distance(listener)); let l = [layer(near, muzzle, n, occ), layer(far, muzzle, f, occ * 0.6), layer(tail, muzzle, 0.9, occ * 0.4)];
+            // the small gun's three layers are equally faint behind a wall and only heard together
+            (if item == ItemKind::Smg && occ > 0.3 { 10.0 * l.iter().map(|x| 10f32.powf(x / 10.0)).sum::<f32>().log10() } else { l[0].max(l[1]).max(l[2]) }, actor) }
+        Footstep { actor, pos, surface, loud } => (layer(step(surface), pos, step_gain(loud) * step_reach(pos.distance(listener)), occ), actor),
+        Land { actor, pos, speed, surface } => (layer(if speed > 11.0 { Sfx::LandHard } else { Sfx::LandSoft }, pos, 0.8, occ).max(layer(step(surface), pos, step_reach(pos.distance(listener)), occ)), actor), Jump { actor, pos } => (layer(Sfx::JumpOff, pos, 1.0, occ), actor),
+        PiecePlaced { actor, res, pos, .. } => (layer(match res { Resource::Wood => Sfx::PlaceWood, Resource::Brick => Sfx::PlaceBrick, Resource::Metal => Sfx::PlaceMetal }, pos, 1.0, occ), actor),
+        GliderOpen { actor, pos } => (layer(Sfx::GliderOpen, pos, 1.0, occ), actor), GrenadeThrown { actor, pos, .. } => (layer(Sfx::Throw, pos, 1.0, occ), actor),
+        HarvestHit { actor, pos, res, .. } => (layer(match res { Resource::Wood => Sfx::HarvestWood, Resource::Brick => Sfx::HarvestStone, Resource::Metal => Sfx::HarvestMetal }, pos, 0.95, occ), actor), EditConfirm { actor, pos } => (layer(Sfx::EditConfirm, pos, 1.0, occ), actor),
+        Living(e) => match door(&e) { Some((id, pos, who, gain, _)) => (layer(id, pos, gain, occ) - 2.0, /* a door is many small sounds, never all at once */ who.unwrap_or(!local)), None => return 0.0 },
+        ReloadStart { actor, item, pos } => (layer(mag_class(item).map_or(Sfx::SwapSoft, |k| [Sfx::MagOutLight, Sfx::MagOutRifle, Sfx::MagOutHeavy][k]), pos, 1.0, occ), actor), PumpAction { actor, pos } => (layer(Sfx::PumpRack, pos, 1.0, occ), actor),
+        Swap { actor, pos, .. } => (layer(Sfx::SwapSoft, pos, 1.0, occ), actor), ConsumeStart { actor, item, pos } => (layer(match item { ItemKind::Medkit => Sfx::LoopMedkit, ItemKind::ShieldSmall | ItemKind::ShieldBig => Sfx::LoopCharge, _ => Sfx::LoopWrap }, pos, 1.0, occ), actor),
+        Sandbox(pal_core::sandbox::SandboxEvent::FuelAlarm { pos, .. }) => (layer(Sfx::FuelBell, pos, 0.9, occ * 0.5) - 4.5, !local),
+        // which vehicle it is, and who sits in it, is not in the event: the caller leaves out the player's own
+        Vehicle(v) => { use VehicleEvent::*; let (id, pos, g, o) = match v { FireWarning { pos, .. } => (Sfx::VehicleAlarm, pos, 1.0, occ * 0.5), Horn { on: true, pos, .. } => (Sfx::HornTruck, pos, 0.9, occ), EngineStart { pos, .. } => (Sfx::StartTruck, pos, 0.85, occ), EngineStall { pos, .. } => (Sfx::EngineStall, pos, 1.0, occ),
+            Impact { pos, speed, .. } if speed > 7.5 => (Sfx::CrashHeavy, pos, (0.55 + speed / 34.0).min(1.2), occ), Impact { pos, speed, .. } if speed > 1.5 => (Sfx::CrashLight, pos, (0.25 + speed / 9.0).min(1.0), occ), Smash { pos, speed, .. } => (Sfx::CrashLight, pos, (0.5 + speed / 25.0).min(1.1), occ),
+            Land { pos, speed, air, .. } if speed + air * 4.0 > 1.6 => (Sfx::WheelsDown, pos, (0.25 + speed / 12.0 + air * 0.25).clamp(0.0, 1.1), occ), Splash { pos, speed, .. } => (Sfx::Plunge, pos, (0.35 + speed / 14.0).clamp(0.0, 1.1), occ), Ram { pos, speed, .. } => (Sfx::RamBody, pos, (0.5 + speed / 20.0).min(1.15), occ),
+            Enter { pos, actor, .. } | Exit { pos, actor, .. } => if actor == local { return 0.0 } else { (Sfx::VehicleHop, pos, 0.9, occ) }, _ => return 0.0 }; (layer(id, pos, g, o) - if id == Sfx::VehicleAlarm { 4.5 } else { 1.5 }, !local) }
+        GrenadeBounce { pos } => (layer(Sfx::GrenadeBounce, pos, 1.0, occ), !local), ChestOpened { pos } => (layer(Sfx::LockerOpen, pos, 1.0, occ), !local), SupplyLanded { pos } => (layer(Sfx::SupplyThud, pos, 1.0, 0.0), !local),
+        Explosion { pos, .. } => { let d = pos.distance(listener); (layer(Sfx::Explosion, pos, 1.0 - smooth(60.0, 200.0, d), occ * 0.6).max(layer(Sfx::ExplosionFar, pos, smooth(40.0, 150.0, d), occ * 0.5)), !local) }
+        _ => return 0.0 };
+    if who == local { 0.0 } else { ((top - BED) / 30.0).clamp(0.0, 1.0) }
+}
+/// The steady hum of a closed locker at `pos`, on the same scale as [`audible`].
+pub fn locker_audible(pos: Vec3, listener: Vec3) -> f32 { let d = pos.distance(listener); if !d.is_finite() { return 0.0 } let f = Sfx::LoopLocker.def(); ((f.loud + dsp::to_db(attenuation(d, f.near, f.far)) - BED) / 30.0).clamp(0.0, 1.0) }
+/// dB lost when everything above `fc` is taken away: bright sounds lose most. Fitted to the mix, erring towards `inaudible`.
+fn dull(id: Sfx, fc: f32) -> f32 {
+    use Sfx::*; let k = match id { ShotSmg => 9.0, FarLight => 4.0, ShotAr | ShotPistol | FarRifle | FarPistol | ShotSniper | FarSniper => 2.5, StepGrass | StepSand | StepSnow | StepDirt | StepWater => 3.2, ShotPump | FarShotgun | ShotLauncher | FarLauncher => 0.3, _ => 1.4 };
+    1.4 + k * (5000.0 / fc.max(200.0)).log2().max(0.0)
+}
+/// The sim sends 1.0 for a sprint, 0.6 walking, 0.35 aiming or swimming, 0.15 crouched.
+fn step_gain(loud: f32) -> f32 { if loud.is_finite() { loud.clamp(0.0, 1.5).powf(0.92) } else { 0.0 } }
+/// The player's own steps: always there, always below an enemy's at the same distance.
+fn own_step(loud: f32) -> f32 { if loud.is_finite() && loud > 0.0 { 0.30 * loud.min(1.5).powf(0.36) } else { 0.0 } }
+/// Steps fall off a little slower than other sounds in the middle distance, and keep growing inside the last metres.
+fn step_reach(d: f32) -> f32 { 1.0 + 0.42 * smooth(8.0, 22.0, d) + 0.60 * (1.0 - smooth(2.0, 8.0, d)) }
+fn travel(d: f32) -> u32 { ((d / 520.0).min(0.45) * 48_000.0) as u32 }
+fn mag_class(i: ItemKind) -> Option<usize> { use ItemKind::*; match i { Smg | Pistol => Some(0), AssaultRifle => Some(1), Sniper | Launcher => Some(2), _ => None } }
+fn impact(s: Surface) -> Sfx { use Surface::*; match s { Grass | Dirt => Sfx::ImpactDirt, Sand => Sfx::ImpactSand, Snow => Sfx::ImpactSnow, Rock | Concrete => Sfx::ImpactRock, Brick => Sfx::ImpactBrick, Wood => Sfx::ImpactWood, Metal => Sfx::ImpactMetal, Glass => Sfx::ImpactGlass, Foliage => Sfx::ImpactLeaf, Fabric => Sfx::ImpactFabric, Water => Sfx::ImpactWater, Flesh => Sfx::ImpactFlesh, Shield => Sfx::ImpactShield } }
+fn step(s: Surface) -> Sfx { use Surface::*; match s { Grass | Foliage => Sfx::StepGrass, Dirt | Fabric | Flesh => Sfx::StepDirt, Sand => Sfx::StepSand, Rock | Brick | Concrete | Glass | Shield => Sfx::StepStone, Snow => Sfx::StepSnow, Wood => Sfx::StepWood, Metal => Sfx::StepMetal, Water => Sfx::StepWater } }

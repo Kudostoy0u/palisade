@@ -1,0 +1,60 @@
+[package]
+name = "pal_qa"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["sim"]
+# synthetic field: controller, weapons, inventory, building, fuzz
+sim = ["dep:pal_gear", "dep:pal_build", "dep:pal_sim"]
+# shipped island + AI: pulls in every prop, so only build it for match runs
+world = ["sim", "dep:pal_props", "dep:pal_world", "dep:pal_ai", "dep:pal_character"]
+
+[dependencies]
+glam.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+pal_gear = { workspace = true, optional = true }
+pal_props = { workspace = true, optional = true }
+pal_world = { workspace = true, optional = true }
+pal_build = { workspace = true, optional = true }
+pal_sim = { workspace = true, optional = true }
+pal_ai = { workspace = true, optional = true }
+pal_character = { workspace = true, optional = true }
+pal_move.workspace = true
+
+[[test]]
+name = "weapons"
+required-features = ["sim"]
+
+[[test]]
+name = "inventory"
+required-features = ["sim"]
+
+[[test]]
+name = "building"
+required-features = ["sim"]
+
+[[test]]
+name = "robust"
+required-features = ["sim"]
+
+[[test]]
+name = "matches"
+required-features = ["world"]
+
+[[bin]]
+name = "balance"
+required-features = ["world"]
+
+[[bin]]
+name = "deaths"
+required-features = ["world"]
+
+[[test]]
+name = "roam"
+required-features = ["world"]
+
+[[test]]
+name = "basics"
+required-features = ["world"]

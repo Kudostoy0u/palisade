@@ -1,0 +1,59 @@
+//! Places in the hills and woods: Quillhaven, Zenith Station, Kerfwood, Gritstone Cut, Sluicegate, Emberside, Meridian Array.
+use super::*;
+
+/// Hillside homes around a loop. Story: laid out by surveyors for surveyors, every lot numbered. Landmark: the water tower at the top of the loop.
+pub fn quillhaven(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Quillhaven", 470., -600., 20., 110., true, seed);
+    s.pad(0., 0., 82., 84., 36.); s.street(&[(-80., 0.), (80., 0.)], 3.7, Cover::Asphalt); s.street(&[(-46., 0.), (-46., -36.), (-36., -46.), (36., -46.), (46., -36.), (46., 0.)], 3.3, Cover::Asphalt); s.street(&[(0., 0.), (0., 52.)], 3.3, Cover::Asphalt); s.pave(-9., 46., 9., 62., Cover::Asphalt);
+    // outer ring, inner ring, close: neighbours never share design, colour or garden
+    s.home(-34., -62., 2, house(0).tint(CREAM).roof_tint(0xB0B8E0), 5., 8., 7., Fence::Picket, Yard::Swings); s.home(-4., -63., 2, house(1).tint(MINT).accent(CORAL), 5., 8., 6., Fence::Hedge, Yard::Veg); s.home(24., -62., 2, house(4).tint(PEACH), 5., 8., 7., Fence::Wood, Yard::Boat); s.home(-64., -26., 3, house(3).tint(BLUE), 5., 10., 6., Fence::Hedge, Yard::Hoop); s.home(64., -26., 1, house(2).tint(STRAW).roof_tint(0x8FB0A8), 5., 9., 6., Fence::Picket, Yard::Picnic);
+    s.home(-18., -30., 0, house(6), 5., 8., 3., Fence::Picket, Yard::Camp); s.home(16., -31., 0, house(2).tint(ROSE), 5., 10., 3., Fence::Hedge, Yard::Workshop); s.home(-19., -11., 2, house(5).tint(CREAM).roof_tint(0xD8A088), 5., 3., 2., Fence::None, Yard::Hoop); s.home(20., -12., 2, house(0).tint(BLUE), 5., 3., 2., Fence::None, Yard::Orchard);
+    s.home(-62., 19., 0, house(7).accent(AMBER), 5., 8., 8., Fence::Hedge, Yard::Picnic); s.home(-29., 18., 0, house(1).tint(PEACH), 5., 8., 6., Fence::Picket, Yard::Swings); s.home(28., 18., 0, house(3).tint(MINT), 5., 8., 7., Fence::Wood, Yard::Veg); s.home(-22., 52., 3, house(4).tint(BLUE).roof_tint(0x9A6A70), 5., 8., 7., Fence::Hedge, Yard::Camp); s.home(23., 52., 1, house(5).tint(STRAW), 5., 8., 7., Fence::Picket, Yard::Boat);
+    s.put("water_tower", 62., -62., 0., Y::Ground, 1.15, mesh::rgb(0xF4EBD3)); s.stores(56., -56.);
+    // the green: play corner and the corner shop, only shop in the hills
+    s.bld(62., 18., 0, Bld::new("modern", Use::Shop, 3, 3, 1, Roof::Flat).roof_access().accent(CORAL)); s.pave(50., 34., 78., 58., Cover::Asphalt); s.prop("basketball_hoop", 64., 36.5, S); s.prop("basketball_hoop", 64., 56., N); s.fence_rect("fence_chain", 5., 50., 33., 80., 58., [&[4.], &[], &[], &[12.]]); s.prop("bench", 53., 50., E); s.loot(LootKind::Chest, 76., 54., W);
+    s.car(-14., 4.7, E); s.car(36., -4.8, W); s.car(4.6, 34., N); s.car(-50.6, -22., S); s.prop("sign_road", -76., 5.4, W); s.prop("sign_road", 76., -5.4, E);
+}
+
+/// Snow station under the peak. Story: they were listening for the Squall and heard it first. Landmark: the great dish. Coral marker poles lead in from the road.
+pub fn zenith(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Zenith Station", -330., -520., 92., 80., true, seed);
+    s.pad(0., 0., 52., 40., 30.); s.street(&[(-15., 38.), (-12., 14.), (30., 14.)], 3.0, Cover::Gravel); s.pave(-22., 0., 34., 20., Cover::Gravel);
+    s.bld(-4., -18., 2, Bld::new("modern", Use::Lab, 5, 3, 2, Roof::Flat).roof_access().accent(CORAL)); s.bld(26., -20., 2, Bld::new("modern", Use::Office, 3, 2, 3, Roof::Flat).roof_access().tint(0xDCE6F2).accent(AMBER)); s.bld(-38., -8., 3, Bld::new("cabin", Use::Inn, 4, 2, 2, Roof::Gable).tint(0xF0E8E0).roof_tint(0xE8F0F8)); s.bld(40., 20., 1, Bld::new("industrial", Use::Garage, 4, 2, 1, Roof::Gable).roof_tint(0xF0F4F8)); s.bld(-34., 26., 0, Bld::new("cabin", Use::Cabin, 3, 2, 1, Roof::Gable).roof_tint(0xE8F0F8));
+    s.put("antenna_dish", 8., 27., W * 0.6, Y::Ground, 4.2, WHITE); s.put("antenna_dish", 44., -6., E, Y::Ground, 1.8, WHITE); s.put("radio_mast", -20., -34., 0., Y::Ground, 0.9, WHITE); for i in 0..5 { s.prop("solar_panel", -14. + i as f32 * 3.4, 34., 0.) }
+    for (x, z) in [(-19., 36.), (-18., 22.), (-24., 10.), (-46., 12.), (48., 32.), (48., -30.), (-48., -30.), (12., -36.)] { s.tint("dock_post", x, z, 0., mesh::rgb(CORAL)) } s.stores(12., 2.); s.stores(-22., 16.); s.stores(30., 4.); s.tint("car_pickup", 22., 13., W, mesh::rgb(CORAL)); s.tint("van", 28., 27., 0.3, mesh::rgb(0xF4EBD3)); s.prop("container_open", -8., 8., 0.3); s.loot(LootKind::Chest, -8., 7.4, 0.3); s.loot(LootKind::Floor, 14., 33., 0.); s.row("barrel", 36., 9., 1., 0., 5, 0.);
+}
+
+/// Timber camp in the pinewood. Story: the saw stopped mid-log. Landmark: the four-storey fire watch. Log decks make waist-high lanes.
+pub fn kerfwood(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Kerfwood", -470., 110., 24., 90., true, seed);
+    s.pad(0., 0., 66., 50., 30.); s.street(&[(-70., 0.), (70., 0.)], 3.4, Cover::Dirt); s.street(&[(0., 0.), (0., 55.)], 3.2, Cover::Dirt); s.pave(-50., -14., 30., 14., Cover::Dirt);
+    s.bld(-28., -28., 2, Bld::new("industrial", Use::Garage, 5, 4, 2, Roof::Gable).hall(1).tint(0xFFE2C4).roof_tint(0xE09070)); s.bld(12., -26., 2, Bld::new("cabin", Use::Office, 3, 3, 4, Roof::Flat).roof_access().accent(AMBER)); s.bld(44., -24., 2, Bld::new("cabin", Use::Inn, 4, 2, 2, Roof::Gable).porch().roof_tint(0xE0C890)); s.bld(28., 24., 0, Bld::new("cabin", Use::Cabin, 3, 2, 1, Roof::Gable).porch()); s.bld(50., 26., 0, Bld::new("cabin", Use::Cabin, 2, 2, 1, Roof::Gable).tint(0xF0D8B8)); s.bld(-24., 28., 0, Bld::new("barn", Use::Barn, 4, 2, 1, Roof::Gable).tint(0xE8C8A0));
+    for (x, z, n) in [(-54., -8., 4), (-54., 12., 3), (-8., 10.5, 3), (-44., 24., 4)] { for k in 0..n { for i in 0..(n - k) { let q = i as f32 * 0.95 + k as f32 * 0.47; s.put("nature/log_a", x, z + q, 0.04 * i as f32, Y::Up(k as f32 * 0.78), 1.15, WHITE); s.put("nature/log_a", x + 3.7, z + q, 3.1, Y::Up(k as f32 * 0.78), 1.15, WHITE) } } }
+    for (x, z) in [(-10., -10.), (22., 9.), (56., 8.), (-36., 40.), (34., -9.), (12., 40.)] { s.prop("nature/stump_a", x, z, x) } s.tint("tractor", -14., -7., 0.8, mesh::rgb(MUSTARD)); s.tint("car_pickup", 20., -9.5, E, mesh::rgb(TEAL)); s.stores(-4., -16.); s.stores(38., 9.); s.row("pallet", -46., 8., 1.5, 0., 4, 0.); s.prop("campfire", 40., 12., 0.); s.prop("bench", 40., 14.6, N); s.prop("picnic_table", 45., 11., 0.4); s.loot(LootKind::Chest, -57.5, 4., E);
+}
+
+/// Working quarry. Story: the island's stone was cut here and numbered. Landmark: the derrick on the pit floor. Benches are the height advantage, the rim is another.
+pub fn gritstone(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Gritstone Cut", 235., -380., 8., 95., true, seed);
+    s.pad_y(0., 0., 30., 24., 6., 8.); s.pad_y(-99., 12., 14., 20., 14., 28.); s.pave(-29., -23., 29., 23., Cover::Gravel); s.put("crane", 4., 2., 0.7, Y::Ground, 0.95, WHITE);
+    s.bld(-17., -15., 2, Bld::new("industrial", Use::Garage, 4, 2, 2, Roof::Gable).hall(1).tint(0xFFD8A8)); s.bld(21., -10., 1, Bld::new("industrial", Use::Office, 3, 2, 2, Roof::Flat).roof_access().accent(AMBER)); s.bld(-21., 13., 3, Bld::new("cabin", Use::Cabin, 3, 2, 1, Roof::Gable)); s.bld(-101., 6., 1, Bld::new("brick", Use::Garage, 3, 3, 2, Roof::Gable).accent(AMBER)); s.bld(-100., 24., 1, Bld::new("suburb", Use::House, 2, 2, 1, Roof::Gable).tint(CREAM));
+    for (x, z, m) in [(12., 14., "nature/rock_l_a"), (17., 17., "nature/rock_m_a"), (-4., -7., "nature/rock_m_b"), (-8., 6., "nature/rock_l_b"), (9., -19., "nature/rock_l_a"), (26., 6., "nature/rock_m_a")] { s.prop(m, x, z, x) } s.tint("tractor", 9., 9., 2.2, mesh::rgb(AMBER)); s.tint("car_pickup", -6., 18., 0.2, mesh::rgb(CORAL)); s.stores(-11., -4.); s.stores(20., 21.); s.prop("dumpster", 14., -8., 0.3); s.loot(LootKind::Chest, 26., 20., W); s.loot(LootKind::Floor, 0., -20., 0.);
+}
+
+/// Brick dam and gatehouses. Story: whoever holds the crest holds the only dry crossing in the north. Landmark: the dam face, 24 m of masonry.
+pub fn sluicegate(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Sluicegate", -95., -290., 24., 95., true, seed);
+    s.pad(86., -36., 17., 17., 16.); s.pad(-84., 6., 15., 13., 14.); s.pave(70., -50., 102., -20., Cover::Gravel);
+    s.bld(82., -45., 1, Bld::new("brick", Use::Office, 3, 3, 4, Roof::Flat).roof_access().accent(CORAL).tint(0xFFF0E0)); s.bld(97., -33., 1, Bld::new("brick", Use::Garage, 3, 2, 1, Roof::Gable)); s.bld(-86., 7., 0, Bld::new("brick", Use::Lab, 4, 3, 2, Roof::Flat).roof_access().accent(TEAL)); s.stores(76., -26.); s.tint("van", 88., -22., E, mesh::rgb(TEAL)); s.stores(-74., -3.);
+    for x in [-44., -20., 6., 30., 52.] { s.put("barrier_road", x, -13. - (x as i32 % 3) as f32, 0.3, Y::Ground, 1.0, WHITE) } s.stores(-8., -19.5); s.tint("car_pickup", 18., -17.6, E, mesh::rgb(CORAL)); s.loot(LootKind::Chest, -30., -19.8, S); s.loot(LootKind::Floor, 40., -14., 0.);
+}
+
+/// Lakeless holiday camp in the northern oaks. Story: summer was meant to last one more week. Landmark: the old oak, twice the height of its forest.
+pub fn emberside(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Emberside", -20., -700., 12., 90., true, seed);
+    s.pad(0., 0., 58., 50., 34.); s.street(&[(10., 50.), (10., 22.), (-24., 10.), (-24., -14.), (10., -22.), (34., -8.), (34., 0.), (55., 0.)], 2.4, Cover::Dirt); s.street(&[(10., 22.), (34., 0.)], 2.0, Cover::Dirt); s.put("nature/oak_c", 4., 0., 0.5, Y::Ground, 2.1, [255, 250, 226]);
+    s.bld(6., -38., 2, Bld::new("cabin", Use::Inn, 6, 2, 2, Roof::Gable).porch().roof_tint(0xE0A070)); for (x, z, f, t) in [(-40., -18., 3, 0xFFFFFF), (-40., 6., 3, 0xF0D8B8), (-22., 30., 0, 0xFFE9C4), (46., -22., 1, 0xF0D8B8), (40., 20., 1, 0xFFFFFF)] { s.bld(x, z, f, Bld::new("cabin", Use::Cabin, 2, 2, 1, Roof::Gable).tint(t).roof_tint([0x9FC0A8, 0xE0C890, 0xE09070][(x.abs() as usize) % 3])); }
+    s.prop("campfire", 14., 6., 0.); for a in 0..5 { let t = a as f32 * 1.257; s.put("nature/log_a", 14. + t.sin() * 4.6, 6. + t.cos() * 4.6, t, Y::Ground, 0.8, WHITE) } for (i, (x, z)) in [(-8., 40.), (-2., 34.), (26., 36.), (32., 42.), (20., 44.), (-12., -8.), (52., 10.)].into_iter().enumerate() { s.tint("tent", x, z, i as f32 * 0.8, mesh::rgb([0xFFFFFF, 0xF0A080, 0xA0D8D0][i % 3])); if i % 2 == 0 { s.loot(LootKind::Floor, x + 3., z, 0.) } } for (x, z) in [(-14., 4.), (22., -14.), (28., 10.)] { s.prop("picnic_table", x, z, x) } s.prop("swing_set", -8., 18., 0.4); s.prop("slide", -16., 19., 0.2); s.stores(24., -30.); s.car(18., 30., 0.3); s.loot(LootKind::Chest, 2.4, 2.6, 0.6);
+}
+
+/// Survey headquarters. Story: every map of the Shoals was drawn from this hill. Landmark: a mast and four big dishes, all pointing at the same empty patch of sky.
+pub fn meridian(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Meridian Array", 700., -400., 32., 95., true, seed);
+    s.pad(0., 0., 56., 52., 34.); s.street(&[(-10., -55.), (-10., -12.), (0., 10.), (0., 55.)], 3.3, Cover::Asphalt); s.pave(-20., -10., 14., 22., Cover::Gravel); s.prop("statue_surveyor", 8., 6., W); s.row("planter", 5., 1., 0., 10., 2, 0.);
+    s.bld(-36., 6., 3, Bld::new("modern", Use::Office, 5, 4, 3, Roof::Flat).roof_access().accent(AMBER)); s.bld(18., -28., 2, Bld::new("modern", Use::Lab, 4, 3, 2, Roof::Flat).roof_access().tint(0xF0DCC4).accent(CORAL)); s.bld(-34., -32., 2, Bld::new("industrial", Use::Garage, 4, 2, 1, Roof::Flat).accent(AMBER)); s.bld(24., 40., 0, Bld::new("suburb", Use::Inn, 4, 2, 2, Roof::Gable).tint(CREAM).porch());
+    s.prop("radio_mast", 40., 2., 0.); for (x, z, k) in [(28., 16., 2.3f32), (46., 20., 1.9), (46., -18., 2.3), (30., -4., 1.7)] { s.put("antenna_dish", x, z, -0.5, Y::Ground, k, WHITE) } for i in 0..6 { s.prop("solar_panel", -46. + (i % 3) as f32 * 3.6, 36. + (i / 3) as f32 * 4., 0.) } s.parking(-26., -16., 3.2, 0., 4, N); s.stores(-14., 30.); s.stores(38., -34.); s.fence_rect("fence_chain", 5., -56., -52., 56., 52., [&[46.], &[40.], &[56.], &[70.]]); s.loot(LootKind::Chest, 50., 6., W);
+}

@@ -1,0 +1,20 @@
+[package]
+name = "pal_world"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+pal_preview.workspace = true
+pal_props = { workspace = true, optional = true }
+
+[features]
+# `props` links the real meshes; only the cache_props example needs it, so a broken props build never blocks world work.
+props = ["dep:pal_props"]
+
+[[example]]
+name = "cache_props"
+required-features = ["props"]

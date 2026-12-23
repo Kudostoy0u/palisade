@@ -1,0 +1,21 @@
+[package]
+name = "pal_profile"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# real matches for tuning (examples/career.rs). Off by default, so a broken world or AI build never blocks this crate or its tests.
+matches = ["dep:pal_sim", "dep:pal_ai", "dep:pal_world", "dep:pal_build", "dep:rayon"]
+
+[dependencies]
+glam.workspace = true
+pal_core.workspace = true
+pal_sim = { workspace = true, optional = true }
+pal_ai = { workspace = true, optional = true }
+pal_world = { workspace = true, optional = true }
+pal_build = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+
+[[example]]
+name = "career"
+required-features = ["matches"]

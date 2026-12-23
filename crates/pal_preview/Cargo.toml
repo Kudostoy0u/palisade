@@ -1,0 +1,9 @@
+[package]
+name = "pal_preview"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+rayon.workspace = true
+pal_core.workspace = true

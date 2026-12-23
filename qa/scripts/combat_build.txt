@@ -1,0 +1,8 @@
+# Fight, box, edit, shoot. Items are given; every action goes through the real keys.
+play ground; god on; spot open; res 500; ammo 300; give AssaultRifle Rare 1; give PumpShotgun Epic 2; press Slot1; wait 1.2; expect held=AssaultRifle
+bot 1 14 6; bot 2 60 -12; freeze on; face bot 1; wait 0.3; shot 30_two_enemies            # the second enemy is the 60 m readability check (VIS-02)
+hold Ads 2.2; wait 0.35; shot 31_ads; hold Fire 0.9; wait 0.45; shot 32_firing; wait 1.6; expect hits>=1
+press Slot2; wait 0.15; shot 33_swap; wait 0.6; expect held=PumpShotgun
+press Wall; hold Fire 0.05; wait 0.1; shot 34_wall_rising; look 90 0 0.15; wait 0.2; press Wall; hold Fire 0.05; wait 0.15; look 90 0 0.15; wait 0.2; press Wall; hold Fire 0.05; wait 0.15; look 90 0 0.15; wait 0.2; press Wall; hold Fire 0.05; wait 0.2; expect pieces>=4
+press Ramp; hold Fire 0.05; wait 0.3; expect pieces>=5; shot 35_boxed_camera               # camera inside a 5 m box is the hardest collision case
+look 90 0 0.2; wait 0.4; press Edit; wait 0.15; expect editing>=1; shot 36_edit_grid; hold Fire 0.1; wait 0.2; press Edit; wait 0.05; hold Fire 0.1; wait 0.1; shot 37_edit_shot; wait 0.4; expect shots>=2

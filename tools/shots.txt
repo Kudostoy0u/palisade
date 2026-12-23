@@ -1,0 +1,27 @@
+# name          seed  mean  changed  tile    what it protects. Phases follow VIS-01 in qa/TESTPLAN.md.
+menu            7     1.0   2.0      8.0     title screen, UI font and panels
+settings        7     1.0   2.0      8.0     settings layout
+courier         7     1.2   3.0      9.0     transport over the island, haze, sea
+skydive         7     1.2   3.0      9.0     freefall, far LODs and cards
+glide           7     1.2   3.0      9.0     glider fabric, mid LODs
+town            7     1.0   2.0      8.0     kit houses, roads, props, noon light
+interior        7     1.0   2.0      8.0     furniture, indoor light, windows
+forest          7     1.5   4.0      10.0    foliage, wind (looser: moving leaves)
+coast           7     1.5   4.0      10.0    water, sand, sea stacks
+snow            7     1.0   2.0      8.0     snow biome and snowy trees
+loot            7     1.0   2.0      8.0     locker open, floor loot, prompts
+fight           7     2.0   5.0      12.0    muzzle flash, tracers, damage numbers
+build           7     1.0   2.0      8.0     all pieces, three materials, construction dissolve
+edit            7     1.0   2.0      8.0     edit grid and hologram
+squall          7     2.0   5.0      12.0    storm wall, screen tint
+map             7     1.0   2.0      8.0     painted map and markers
+inventory       7     1.0   2.0      8.0     inventory screen
+lineup          7     1.0   2.0      8.0     the eight outfits holding weapons
+defeat          7     1.0   2.0      8.0     defeat screen
+victory         7     1.0   2.0      8.0     victory screen
+loading         7     1.0   2.0      8.0     loading screen
+land            7     1.2   3.0      9.0     ground pose after landing, near LODs
+harvest         7     2.0   5.0      12.0    pickaxe swing, chips, resource prompt
+supply          7     1.2   3.0      9.0     parachute and crate
+scope           7     1.0   2.0      8.0     sniper scope overlay
+paused          7     1.0   2.0      8.0     pause menu

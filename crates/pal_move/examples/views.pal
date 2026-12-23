@@ -1,0 +1,25 @@
+# Camera framing review: the same spots every time. Run through pal_app --script (see docs/FEEL.md).
+play ground; freeze on; god on; storm off; spot town; wait 3.2
+shot stand
+hold Forward 1.3; hold Sprint 1.3; wait 1.0; expect speed>=7; shot sprint
+wait 1.0; press Crouch; wait 0.6; expect crouch=1; shot crouch
+press Crouch; wait 0.4; expect crouch=0
+spot open; give AssaultRifle Epic 1; ammo 300; press Slot1; wait 1.0; bot 1 11 4 3; bot 2 24 -9 5; face bot 1; wait 0.4; shot hip_target
+hold Ads 1; wait 0.5; shot ads
+wait 1.0; press Crouch; wait 0.4; hold Ads 1; wait 0.5; shot ads_crouch
+wait 0.8; press Crouch; wait 0.4; expect crouch=0
+bot 1 2 0 3; wait 0.2; face bot 1; wait 0.2; shot near_2m
+hold Fire 0.05; wait 0.1; expect hits=1; shot near_2m_hit; wait 0.5
+bot 1 100 0 3; bot 2 40 80 5; wait 0.2; face bot 1; hold Ads 1.6; wait 0.6; shot far_100m
+hold Fire 0.05; wait 0.4; expect hits=2; shot far_100m_hit; wait 1.2
+# boxed in, then a ramp overhead
+spot open; res 500; wait 0.3; press Wall; wait 0.1; hold Fire 0.1; wait 0.3; look 90 0; wait 0.1; hold Fire 0.1; wait 0.3; look 90 0; wait 0.1; hold Fire 0.1; wait 0.3; look 90 0; wait 0.1; hold Fire 0.1; wait 0.4; expect pieces>=4; press Slot1; wait 0.7; shot box
+look 40 -10; wait 0.4; shot box_corner
+press Ramp; wait 0.2; hold Fire 0.1; wait 0.4; expect pieces>=5; press Slot1; wait 0.5; shot box_ramp
+look 100 14; wait 0.5; shot box_ramp_up
+spot interior 0; wait 0.9; shot interior
+look 150 0; wait 0.6; shot interior_back
+# out through that door: before, in and after the frame
+look -12 0; wait 0.3; hold Forward 0.9; wait 0.15; shot door_1; wait 0.15; shot door_2; wait 0.2; shot door_3; wait 0.5
+spot interior 1; wait 0.9; shot room_b
+quit

@@ -1,0 +1,2 @@
+//! macOS: cargo run -p pal_ui --example export_font -> crates/pal_ui/tests/font_atlas.bin, read by non-macOS builds. Rerun after changing faces or glyphs in font_mac.rs.
+fn main() -> std::io::Result<()> { if !cfg!(target_os = "macos") { eprintln!("needs CoreText (macOS)"); return Ok(()) } let p = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/font_atlas.bin"); let b = pal_ui::font_atlas_file(); std::fs::write(p, &b)?; println!("{p}: {} bytes", b.len()); Ok(()) }

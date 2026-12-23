@@ -1,0 +1,75 @@
+# glob (fnmatch on the path from the workspace root, * also crosses /) -> department. First match wins. From docs/ORG.md.
+crates/pal_core/*               CONTRACT (Director)
+crates/pal_render/*             Rendering
+crates/pal_textures/*           Materials
+crates/pal_gear/*               Hard surface
+crates/pal_props/src/region_city.rs  Region city
+crates/pal_world/src/places/r_city.rs  Region city
+crates/pal_props/src/region_lantern.rs  Region lantern
+crates/pal_world/src/places/r_lantern.rs  Region lantern
+crates/pal_props/src/region_farm.rs  Region farm
+crates/pal_world/src/places/r_farm.rs  Region farm
+crates/pal_props/src/region_plain.rs  Region plain
+crates/pal_world/src/places/r_plain.rs  Region plain
+crates/pal_props/src/region_high.rs  Region high
+crates/pal_world/src/places/r_high.rs  Region high
+crates/pal_props/src/region_north.rs  Region north
+crates/pal_world/src/places/r_north.rs  Region north
+crates/pal_props/src/region_east.rs  Region east
+crates/pal_world/src/places/r_east.rs  Region east
+crates/pal_props/src/region_south.rs  Region south
+crates/pal_world/src/places/r_south.rs  Region south
+crates/pal_props/src/region_water.rs  Region water
+crates/pal_world/src/places/r_water.rs  Region water
+crates/pal_props/src/nature*    Nature
+crates/pal_props/src/kit*       Architecture
+crates/pal_props/src/clutter*   Props
+crates/pal_props/examples/*nature*  Nature
+crates/pal_props/examples/*kit*     Architecture
+crates/pal_props/examples/*clutter* Props
+crates/pal_props/*              Nature/Architecture/Props (shared)
+crates/pal_world/*              World
+crates/pal_character/src/body*  Characters
+crates/pal_character/src/anim*  Animation
+crates/pal_character/*          Characters/Animation (shared)
+crates/pal_move/*               3C
+crates/pal_build/*              Building
+crates/pal_sim/*                Combat
+crates/pal_ai/*                 AI
+crates/pal_ui/src/ending.rs        Match endings
+crates/pal_ui/*                 UI
+crates/pal_fx/*                 VFX
+crates/pal_audio/*              Audio
+crates/pal_app/src/item_icons.rs   Icons
+crates/pal_app/src/ending.rs       Match endings
+crates/pal_bake/*                  Hero pipeline
+crates/pal_cloth/*                 Cloth
+docs/OWNER.md                      CONTRACT (Director)
+docs/STUDIO_REVIEW.md              Effectiveness
+crates/pal_living/*                Living world
+crates/pal_vehicle/*               Vehicles
+crates/pal_sandbox/*               World systems
+crates/pal_app/src/feel.rs         3C
+crates/pal_profile/*               Match endings
+crates/pal_input/*                 Input
+crates/pal_app/*                Integration
+crates/pal_preview/*            CONTRACT (Director)
+crates/pal_qa/*                 QA
+qa/perf/*                       Tooling
+qa/golden/*                     Tooling
+qa/BASICS.md                       Basics inspector
+docs/REGIONS.md                    Island director
+docs/PRODUCTION.md                 Head of production
+qa/gate/*                       Art direction
+qa/*                            QA
+tools/*                         Tooling
+docs/ENGINEERING.md             Tooling
+CLAUDE.md                       Tooling
+clippy.toml                     Tooling
+rustfmt.toml                    Tooling
+docs/ART_REVIEW.md              Art direction
+docs/*                          Director
+Cargo.toml                      CONTRACT (Director)
+Cargo.lock                      generated
+.gitignore                      Director
+shots/*                         output

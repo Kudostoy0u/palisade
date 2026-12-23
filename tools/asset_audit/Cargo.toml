@@ -1,0 +1,32 @@
+# Deliberately its own workspace: a mistake here can never stop other people's cargo. Built into the shared target dir by asset_audit.py,
+# which copies the root Cargo.lock first so that dependency versions match and nothing is downloaded.
+[workspace]
+
+[package]
+name = "asset_audit"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+gear = ["dep:pal_gear"]
+props = ["dep:pal_props"]
+build = ["dep:pal_build"]
+character = ["dep:pal_character"]
+textures = ["dep:pal_textures"]
+world = ["dep:pal_world"]
+
+[dependencies]
+pal_core = { path = "../../crates/pal_core" }
+pal_gear = { path = "../../crates/pal_gear", optional = true }
+pal_props = { path = "../../crates/pal_props", optional = true }
+pal_build = { path = "../../crates/pal_build", optional = true }
+pal_character = { path = "../../crates/pal_character", optional = true }
+pal_textures = { path = "../../crates/pal_textures", optional = true }
+pal_world = { path = "../../crates/pal_world", optional = true }
+
+# Same as the root profile, so compiled third-party crates are shared.
+[profile.dev]
+opt-level = 2
+debug = 0
+[profile.dev.package."*"]
+opt-level = 3

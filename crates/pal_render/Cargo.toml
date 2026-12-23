@@ -1,0 +1,46 @@
+[package]
+name = "pal_render"
+version.workspace = true
+edition.workspace = true
+
+# Examples that use real game content; off by default so a broken content crate never blocks renderer work.
+[features]
+bake = ["dep:pal_textures", "dep:pal_gear", "dep:pal_props", "dep:pal_build", "dep:pal_character", "dep:pal_world"]
+ui = ["dep:pal_ui"]
+content = ["dep:pal_character", "dep:pal_fx"]
+
+[[example]]
+name = "ui_check"
+required-features = ["ui"]
+
+[[example]]
+name = "bake"
+required-features = ["bake"]
+
+[[example]]
+name = "island"
+required-features = ["content"]
+
+[dependencies]
+pal_textures = { workspace = true, optional = true }
+pal_gear = { workspace = true, optional = true }
+pal_props = { workspace = true, optional = true }
+pal_build = { workspace = true, optional = true }
+pal_character = { workspace = true, optional = true }
+pal_world = { workspace = true, optional = true }
+pal_ui = { workspace = true, optional = true }
+pal_fx = { workspace = true, optional = true }
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSObject", "NSRange", "NSString", "NSProcessInfo", "NSData", "NSURL"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace"] }
+objc2-metal = "0.3"
+objc2-metal-fx = "0.3"
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics"] }

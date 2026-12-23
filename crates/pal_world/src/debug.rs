@@ -1,0 +1,28 @@
+//! CPU renders of the generated world through pal_preview: for authors and reviewers, not used by the game.
+use pal_core::*;
+use pal_preview::{render, Shot};
+use rayon::prelude::*;
+
+const PAL: [[f32; 3]; 8] = [[123., 176., 64.], [194., 178., 91.], [186., 150., 104.], [227., 201., 143.], [142., 135., 145.], [233., 241., 246.], [96., 97., 106.], [138., 92., 60.]];
+/// Blended ground colour (sRGB) at a heightfield vertex.
+pub fn ground_rgb(w: &WorldData, k: usize) -> [u8; 3] { let (a, b, t) = (w.terrain.splat_a[k], w.terrain.splat_b[k], w.terrain.tint[k]); let mut c = [0.0f32; 3]; let mut s = 0.01; for i in 0..4 { for (v, p) in [(a[i] as f32, PAL[i]), (b[i] as f32, PAL[i + 4])] { s += v; for q in 0..3 { c[q] += p[q] * v } } } // the grass tint is scaled for the engine's exposure and linear light: show it relative to the home meadow
+    let gs = ((a[0] as f32 + a[1] as f32) / 255.0).min(1.0); const HOME: [f32; 3] = [0.90, 0.69, 0.46]; std::array::from_fn(|q| { let m = t[q] as f32 / 128.0; let g = (m / HOME[q]).powf(0.4545); (c[q] / s * (m + (g - m) * gs)).clamp(0.0, 255.0) as u8 }) }
+/// Square terrain patch, `step` metres per quad.
+pub fn patch(w: &WorldData, c: Vec2, half: f32, step: i32) -> MeshData { let n = w.terrain.hf.n as i32; let mut m = MeshData::new(); let q = |v: f32| ((v + WORLD_HALF) as i32).clamp(0, n - 1) / step; let (i0, i1, j0, j1) = (q(c.x - half), q(c.x + half), q(c.y - half), q(c.y + half));
+    for j in j0..=j1 { for i in i0..=i1 { let (x, z) = ((i * step).min(n - 1), (j * step).min(n - 1)); let k = (z * n + x) as usize; let (wx, wz) = (x as f32 - WORLD_HALF, z as f32 - WORLD_HALF); let mut v = Vertex::new(vec3(wx, w.terrain.hf.h[k], wz), w.terrain.hf.normal(wx, wz), Vec2::ZERO); let g = ground_rgb(w, k); v.col = [g[0], g[1], g[2], 255]; v.mat = Mat::Flat as u8; m.verts.push(v) } }
+    let s = (i1 - i0 + 1) as u32; for j in 0..(j1 - j0) as u32 { for i in 0..(i1 - i0) as u32 { let a = j * s + i; m.idx.extend([a, a + s, a + s + 1, a, a + s + 1, a + 1]) } } m }
+fn plane(c: Vec2, h: Vec2, y: f32) -> MeshData { let mut m = MeshData::new(); for (x, z) in [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.0f32)] { m.verts.push(Vertex::new(vec3(c.x + h.x * x, y, c.y + h.y * z), Vec3::Y, Vec2::ZERO)) } m.idx = vec![0, 1, 2, 0, 2, 3]; m.paint(Mat::Flat, [44, 160, 170]) }
+/// Render the world from `eye` to `target`; objects within `radius` of the target or eye are drawn.
+pub fn view(w: &WorldData, reg: &MeshRegistry, eye: Vec3, target: Vec3, fov_deg: f32, size: (u32, u32), radius: f32) -> Image {
+    let c = vec2(target.x, target.z); let e = vec2(eye.x, eye.z); let mut ms = vec![patch(w, c, radius, if radius > 300.0 { 4 } else if radius > 130.0 { 2 } else { 1 })];
+    ms.push(plane(c, Vec2::splat(radius), 0.0)); for l in &w.water { if (l.center - c).length() < radius + l.half.length() { ms.push(plane(l.center, l.half, l.level)) } }
+    ms.par_extend(w.objects.par_iter().filter(|o| !reg.asset(o.mesh).name.starts_with("world/")).filter(|o| { let p = vec2(o.pos.x, o.pos.z); (p - c).abs().max_element() < radius || p.distance(e) < radius * 0.4 }).map(|o| { let a = reg.asset(o.mesh); let d = o.pos.distance(eye) * (fov_deg / 60.0); let l = a.lod_dist.iter().position(|x| d < *x).unwrap_or(a.lods.len() - 1); let mut m = a.lods[l].clone().transform(Mat4::from_scale_rotation_translation(Vec3::splat(o.scale), o.rot, o.pos)); let any = m.verts.iter().any(|v| v.flags != 0); for v in &mut m.verts { if v.flags & 1 != 0 || !any { for q in 0..3 { v.col[q] = (v.col[q] as u32 * o.tint[q] as u32 / 255) as u8 } } } m }));
+    for (k, col) in [(LootKind::Floor, [240u8, 160, 48]), (LootKind::Chest, [240, 70, 200]), (LootKind::AmmoBox, [70, 240, 90])] { for l in w.loot.iter().filter(|l| l.kind == k && vec2(l.pos.x, l.pos.z).distance(c) < radius.min(140.0)) { let s = if k == LootKind::Chest { vec3(1.1, 0.7, 0.65) } else { Vec3::splat(0.4) }; ms.push(mesh::bbox(s, 0.05, 1).at(vec3(0., s.y * 0.5, 0.)).ry(l.yaw).at(l.pos).paint(Mat::Flat, col)) } }
+    render(&ms, &Shot { eye, target, fov_deg, size, ground: false, transparent: false })
+}
+/// Bird's-eye 3/4 view of a place. `yaw` = direction the camera looks (0 = north).
+pub fn birds_eye(w: &WorldData, reg: &MeshRegistry, c: Vec2, r: f32, yaw: f32, size: (u32, u32)) -> Image { let y = w.terrain.hf.height(c.x, c.y).max(0.0); let t = vec3(c.x, y, c.y); let d = math::look_dir(yaw, -0.72); view(w, reg, t - d * r * 2.6, t, 48.0, size, r * 1.5) }
+/// Eye-height view (1.7 m) from p looking along yaw/pitch.
+pub fn street(w: &WorldData, reg: &MeshRegistry, p: Vec2, yaw: f32, pitch: f32, size: (u32, u32)) -> Image { let e = vec3(p.x, w.terrain.hf.height(p.x, p.y).max(0.0) + 2.2, p.y); let d = math::look_dir(yaw, pitch); let far = e + d * 60.0; view(w, reg, e, far, 65.0, size, 170.0) }
+/// Straight-down orthographic-looking view of a square, useful for layout checks; objects above `cut` metres (relative to ground) are removed so interiors show.
+pub fn debug_top_down(w: &WorldData, reg: &MeshRegistry, c: Vec2, half: f32, cut: f32, size: u32) -> Image { let y = w.terrain.hf.height(c.x, c.y); let v = WorldData { terrain: Terrain { hf: phys::HeightField { n: w.terrain.hf.n, spacing: 1.0, origin: w.terrain.hf.origin, h: w.terrain.hf.h.clone() }, splat_a: w.terrain.splat_a.clone(), splat_b: w.terrain.splat_b.clone(), tint: w.terrain.tint.clone() }, objects: w.objects.iter().filter(|o| o.pos.y < y + cut).cloned().collect(), loot: w.loot.iter().filter(|l| l.pos.y < y + cut).cloned().collect(), pois: vec![], water: w.water.clone(), map: Image::default(), lobby: w.lobby }; let t = vec3(c.x, y, c.y); let mut e = t + Vec3::Y * half * 5.7; e.z += 0.05 * half; view(&v, reg, e, t, 20.0, (size, size), half * 1.1) }

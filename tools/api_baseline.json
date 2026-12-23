@@ -1,0 +1,2404 @@
+{
+ "pal_ai": {
+  "AiConfig": [
+   "field skill:f32",
+   "struct"
+  ],
+  "AiDirector": [
+   "struct"
+  ],
+  "AiDirector.new": [
+   "fn(&Sim,AiConfig,u64)->Self"
+  ],
+  "AiDirector.think": [
+   "fn(&mut self,&Sim,&mut [InputFrame])"
+  ]
+ },
+ "pal_audio": {
+  "Ambient": [
+   "field altitude:f32",
+   "field chests:Vec<Vec3>",
+   "field forest:f32",
+   "field in_storm:bool",
+   "field indoors:f32",
+   "field low_health:bool",
+   "field mode:MoveMode",
+   "field near_water:f32",
+   "field storm_dist:f32",
+   "field transport:Option<Vec3>",
+   "struct"
+  ],
+  "Audio": [
+   "struct"
+  ],
+  "Audio.event": [
+   "fn(&mut self,&GameEvent,ActorId)"
+  ],
+  "Audio.new": [
+   "fn()->Audio"
+  ],
+  "Audio.update": [
+   "fn(&mut self,&Listener,&Settings,MusicMood,&Ambient)"
+  ],
+  "Listener": [
+   "field pos:Vec3",
+   "field vel:Vec3",
+   "field yaw:f32",
+   "struct"
+  ],
+  "MusicMood": [
+   "enum",
+   "variant Defeat",
+   "variant Drop",
+   "variant Menu",
+   "variant None",
+   "variant Tension",
+   "variant Victory"
+  ]
+ },
+ "pal_build": {
+  "BuildWorld": [
+   "field pieces:HashMap<u32,Piece>",
+   "field slots:HashMap<SlotKey,u32>",
+   "struct"
+  ],
+  "BuildWorld.apply_edit": [
+   "fn(&mut self,u32,u16,&mut PhysWorld)->bool"
+  ],
+  "BuildWorld.damage": [
+   "fn(&mut self,u32,f32,&mut PhysWorld)->Vec<Destroyed>"
+  ],
+  "BuildWorld.edit_cells": [
+   "fn(&self,u32)->Vec<[Vec3;4]>"
+  ],
+  "BuildWorld.edit_dims": [
+   "fn(PieceKind)->(u8,u8)"
+  ],
+  "BuildWorld.edit_legal": [
+   "fn(PieceKind,u16)->bool"
+  ],
+  "BuildWorld.edit_pick": [
+   "fn(&self,u32,Vec3,Vec3)->Option<u8>"
+  ],
+  "BuildWorld.mesh": [
+   "fn(&self,PieceKind,Resource,u16)->MeshId"
+  ],
+  "BuildWorld.new": [
+   "fn(&MeshRegistry)->Self"
+  ],
+  "BuildWorld.place": [
+   "fn(&mut self,&Placement,Resource,ActorId,&mut PhysWorld)->Option<u32>"
+  ],
+  "BuildWorld.placement_xform": [
+   "fn(&Placement)->Mat4"
+  ],
+  "BuildWorld.target": [
+   "fn(&self,Vec3,f32,f32,Vec3,PieceKind,u8,&PhysWorld)->Placement"
+  ],
+  "BuildWorld.tick": [
+   "fn(&mut self,f32,&mut PhysWorld)->Vec<Destroyed>"
+  ],
+  "BuildWorld.xform": [
+   "fn(&self,u32)->Mat4"
+  ],
+  "Destroyed": [
+   "field center:Vec3",
+   "field half:Vec3",
+   "field id:u32",
+   "field kind:PieceKind",
+   "field res:Resource",
+   "struct"
+  ],
+  "PIECE_COST": [
+   "const u32=10"
+  ],
+  "Piece": [
+   "field built:f32",
+   "field colliders:Vec<ColliderId>",
+   "field hit_flash:f32",
+   "field hp:f32",
+   "field id:u32",
+   "field key:SlotKey",
+   "field mask:u16",
+   "field max_hp:f32",
+   "field owner:ActorId",
+   "field res:Resource",
+   "field rot:u8",
+   "struct"
+  ],
+  "Placement": [
+   "field key:SlotKey",
+   "field rot:u8",
+   "field valid:bool",
+   "struct"
+  ],
+  "SlotKey": [
+   "field cell:IVec3",
+   "field edge:u8",
+   "field kind:PieceKind",
+   "struct"
+  ],
+  "register": [
+   "fn(&mut MeshRegistry)"
+  ]
+ },
+ "pal_character": {
+  "Animator": [
+   "field joints:Vec<Mat4>",
+   "field palette:Vec<Mat4>",
+   "field prev_palette:Vec<Mat4>",
+   "struct"
+  ],
+  "Animator.new": [
+   "fn()->Self"
+  ],
+  "Animator.update": [
+   "fn(&mut self,&AnimInput,f32,u8,&dyn Fn(f32,f32)->f32)"
+  ],
+  "Animator.weapon_xform": [
+   "fn(&self)->Mat4"
+  ],
+  "OUTFITS": [
+   "const usize=8"
+  ],
+  "OUTFIT_NAMES": [
+   "const [&str;OUTFITS]"
+  ],
+  "register": [
+   "fn(&mut MeshRegistry)"
+  ]
+ },
+ "pal_core": {
+  "ActionKind": [
+   "enum",
+   "variant BoltCycle",
+   "variant Celebrate",
+   "variant Consume",
+   "variant EditPiece",
+   "variant Fire",
+   "variant None",
+   "variant Open",
+   "variant PlacePiece",
+   "variant PumpCycle",
+   "variant Reload",
+   "variant ReloadShell",
+   "variant Swap",
+   "variant Swing",
+   "variant Throw"
+  ],
+  "ActorId": [
+   "type u32"
+  ],
+  "AnimInput": [
+   "field action:ActionKind",
+   "field action_seq:u32",
+   "field action_t:f32",
+   "field ads:f32",
+   "field aim_pitch:f32",
+   "field crouch:bool",
+   "field grounded:bool",
+   "field hold:Hold",
+   "field land_impact:f32",
+   "field mode:MoveMode",
+   "field slope:f32",
+   "field sprint:bool",
+   "field time_in_air:f32",
+   "field vel_local:Vec3",
+   "field yaw:f32",
+   "field yaw_rate:f32",
+   "struct"
+  ],
+  "Camera": [
+   "field fov_y:f32",
+   "field near:f32",
+   "field pos:Vec3",
+   "field rot:Quat",
+   "struct"
+  ],
+  "Camera.fwd": [
+   "fn(&self)->Vec3"
+  ],
+  "Camera.proj": [
+   "fn(&self,f32)->Mat4"
+  ],
+  "Camera.project": [
+   "fn(&self,Vec3,Vec2)->Option<Vec3>"
+  ],
+  "Camera.view": [
+   "fn(&self)->Mat4"
+  ],
+  "ColliderId": [
+   "struct"
+  ],
+  "Contact": [
+   "field depth:f32",
+   "field nrm:Vec3",
+   "field owner:Owner",
+   "struct"
+  ],
+  "DamageNumber": [
+   "field age:f32",
+   "field amount:f32",
+   "field head:bool",
+   "field pos:Vec3",
+   "field shield:bool",
+   "struct"
+  ],
+  "Decal": [
+   "field color:Vec4",
+   "field nrm:Vec3",
+   "field pos:Vec3",
+   "field rot:f32",
+   "field size:f32",
+   "field sprite:u32",
+   "struct"
+  ],
+  "EditView": [
+   "field cells:Vec<[Vec3;4]>",
+   "field cols:u8",
+   "field hover:Option<u8>",
+   "field kind:PieceKind",
+   "field rows:u8",
+   "field selected:Vec<bool>",
+   "struct"
+  ],
+  "FrameScene": [
+   "field bones:Vec<Mat4>",
+   "field cam:Camera",
+   "field cut:bool",
+   "field decals:Vec<Decal>",
+   "field dt:f32",
+   "field heal:f32",
+   "field hurt:f32",
+   "field instances:Vec<(MeshId,Instance)>",
+   "field lights:Vec<PointLight>",
+   "field particles:Vec<Particle>",
+   "field prev_bones:Vec<Mat4>",
+   "field saturation_loss:f32",
+   "field scope:f32",
+   "field skinned:Vec<SkinnedInstance>",
+   "field storm:Option<StormViz>",
+   "field time:f32",
+   "field ui:UiDrawList",
+   "struct"
+  ],
+  "GRID": [
+   "const f32=5.0"
+  ],
+  "GRID_H": [
+   "const f32=4.0"
+  ],
+  "GameEvent": [
+   "enum",
+   "variant BuildDenied{actor:ActorId}",
+   "variant ChestOpened{pos:Vec3}",
+   "variant ConsumeEnd{actor:ActorId,item:ItemKind,pos:Vec3}",
+   "variant ConsumeStart{actor:ActorId,item:ItemKind,pos:Vec3}",
+   "variant Damage{target:ActorId,by:Option<ActorId>,amount:f32,head:bool,shield:bool,pos:Vec3}",
+   "variant Dropped{pos:Vec3}",
+   "variant DryFire{actor:ActorId}",
+   "variant EditConfirm{actor:ActorId,pos:Vec3}",
+   "variant EditSelect{actor:ActorId}",
+   "variant EditStart{actor:ActorId}",
+   "variant Eliminated{actor:ActorId,by:Option<ActorId>,item:Option<ItemKind>,pos:Vec3}",
+   "variant Explosion{pos:Vec3,radius:f32}",
+   "variant Footstep{actor:ActorId,pos:Vec3,surface:Surface,loud:f32}",
+   "variant GliderClose{actor:ActorId,pos:Vec3}",
+   "variant GliderOpen{actor:ActorId,pos:Vec3}",
+   "variant GrenadeBounce{pos:Vec3}",
+   "variant HarvestHit{actor:ActorId,pos:Vec3,nrm:Vec3,surface:Surface,res:Resource,amount:u16,crit:bool}",
+   "variant Impact{pos:Vec3,nrm:Vec3,surface:Surface}",
+   "variant Jump{actor:ActorId,pos:Vec3}",
+   "variant Land{actor:ActorId,pos:Vec3,speed:f32,surface:Surface}",
+   "variant MatchLost{place:u32}",
+   "variant MatchWon{actor:ActorId}",
+   "variant ObjectDestroyed{object:u32,pos:Vec3,half:Vec3,surface:Surface}",
+   "variant Pickup{actor:ActorId,item:ItemKind,rarity:Rarity,pos:Vec3}",
+   "variant PieceDestroyed{piece:u32,kind:PieceKind,res:Resource,pos:Vec3,half:Vec3}",
+   "variant PieceHit{piece:u32,pos:Vec3,res:Resource}",
+   "variant PiecePlaced{actor:ActorId,piece:u32,kind:PieceKind,res:Resource,pos:Vec3}",
+   "variant ProjectileTrail{pos:Vec3,vel:Vec3}",
+   "variant PumpAction{actor:ActorId,pos:Vec3}",
+   "variant ReloadEnd{actor:ActorId,item:ItemKind,pos:Vec3}",
+   "variant ReloadShell{actor:ActorId,pos:Vec3}",
+   "variant ReloadStart{actor:ActorId,item:ItemKind,pos:Vec3}",
+   "variant ShieldBreak{actor:ActorId,pos:Vec3}",
+   "variant Shot{actor:ActorId,item:ItemKind,muzzle:Vec3,dir:Vec3}",
+   "variant StormDamage{actor:ActorId}",
+   "variant StormMoving",
+   "variant StormWarning{secs:f32}",
+   "variant SupplyLanded{pos:Vec3}",
+   "variant SupplySpawned{pos:Vec3}",
+   "variant Swap{actor:ActorId,item:ItemKind,pos:Vec3}",
+   "variant Swing{actor:ActorId,pos:Vec3}",
+   "variant Tracer{actor:ActorId,item:ItemKind,from:Vec3,to:Vec3}",
+   "variant TransportJump{actor:ActorId,pos:Vec3}",
+   "variant TransportStart",
+   "variant UiClick",
+   "variant UiHover"
+  ],
+  "Harvest": [
+   "field hp:f32",
+   "field res:Resource",
+   "field yield_:u16",
+   "struct"
+  ],
+  "HeightField": [
+   "field h:Vec<f32>",
+   "field n:usize",
+   "field origin:Vec2",
+   "field spacing:f32",
+   "struct"
+  ],
+  "HeightField.at": [
+   "fn(&self,i32,i32)->f32"
+  ],
+  "HeightField.flat": [
+   "fn(usize,f32,f32)->Self"
+  ],
+  "HeightField.height": [
+   "fn(&self,f32,f32)->f32"
+  ],
+  "HeightField.normal": [
+   "fn(&self,f32,f32)->Vec3"
+  ],
+  "Hold": [
+   "enum",
+   "variant BuildPlan",
+   "variant Consumable",
+   "variant Empty",
+   "variant Launcher",
+   "variant Pickaxe",
+   "variant Pistol",
+   "variant Rifle",
+   "variant Shotgun",
+   "variant Smg",
+   "variant Sniper",
+   "variant Throwable"
+  ],
+  "HudState": [
+   "field accuracy:f32",
+   "field ads:f32",
+   "field alive:u32",
+   "field altitude:Option<f32>",
+   "field banner:Option<(String,String,f32)>",
+   "field build_mat:Option<Resource>",
+   "field build_mode:bool",
+   "field build_piece:Option<PieceKind>",
+   "field cam:Camera",
+   "field crosshair:bool",
+   "field damage_dealt:f32",
+   "field damage_dirs:Vec<(f32,f32)>",
+   "field dt:f32",
+   "field edit:Option<EditView>",
+   "field elim_banner:Option<(String,f32)>",
+   "field feed:Vec<KillFeed>",
+   "field fps:f32",
+   "field gpu_ms:f32",
+   "field health:f32",
+   "field hit_age:f32",
+   "field hit_head:bool",
+   "field hit_kill:bool",
+   "field in_storm:bool",
+   "field item_name:String",
+   "field item_rarity:Option<Rarity>",
+   "field kills:u32",
+   "field loading:(String,f32)",
+   "field location:Option<(String,f32)>",
+   "field mag:u32",
+   "field marker:Option<Vec2>",
+   "field mouse:Vec2",
+   "field mouse_clicked:bool",
+   "field mouse_down:bool",
+   "field next_zone:Option<(Vec2,f32)>",
+   "field numbers:Vec<DamageNumber>",
+   "field place:u32",
+   "field player_pos:Vec3",
+   "field progress:Option<(String,f32)>",
+   "field prompt:Option<WorldPrompt>",
+   "field res:[u32;3]",
+   "field reserve:u32",
+   "field scale:f32",
+   "field scope:f32",
+   "field screen:Screen",
+   "field selected:u8",
+   "field settings:Settings",
+   "field shield:f32",
+   "field shotgun:bool",
+   "field show_perf:bool",
+   "field size:Vec2",
+   "field slots:[SlotView;5]",
+   "field spectating:Option<String>",
+   "field spread_px:f32",
+   "field storm_label:String",
+   "field storm_secs:f32",
+   "field survived:f32",
+   "field time:f32",
+   "field transport:Option<(Vec2,Vec2,f32)>",
+   "field yaw:f32",
+   "field zone:(Vec2,f32)",
+   "struct"
+  ],
+  "ITEM_KINDS": [
+   "const usize=22"
+  ],
+  "Image": [
+   "field h:u32",
+   "field px:Vec<[u8;4]>",
+   "field w:u32",
+   "struct"
+  ],
+  "Image.blit": [
+   "fn(&mut self,&Image,u32,u32)"
+  ],
+  "Image.new": [
+   "fn(u32,u32)->Self"
+  ],
+  "Image.save_png": [
+   "fn(&self,impl AsRef<Path>)->Result<()>"
+  ],
+  "InputFrame": [
+   "field ads:bool",
+   "field build_piece:Option<PieceKind>",
+   "field build_toggle:bool",
+   "field crouch_pressed:bool",
+   "field cycle_material:bool",
+   "field drop_pressed:bool",
+   "field edit_pressed:bool",
+   "field fire:bool",
+   "field fire_pressed:bool",
+   "field jump:bool",
+   "field jump_pressed:bool",
+   "field mv:Vec2",
+   "field pitch:f32",
+   "field reload_pressed:bool",
+   "field rotate_pressed:bool",
+   "field select_slot:Option<u8>",
+   "field slot_delta:i8",
+   "field sprint:bool",
+   "field use_held:bool",
+   "field use_pressed:bool",
+   "field yaw:f32",
+   "struct"
+  ],
+  "Instance": [
+   "field fx:Vec4",
+   "field prev:Mat4",
+   "field tint2:Vec4",
+   "field tint:Vec4",
+   "field xform:Mat4",
+   "struct"
+  ],
+  "Instance.new": [
+   "fn(Mat4)->Self"
+  ],
+  "ItemKind": [
+   "enum",
+   "variant AmmoHeavy",
+   "variant AmmoLight",
+   "variant AmmoMedium",
+   "variant AmmoRockets",
+   "variant AmmoShells",
+   "variant AssaultRifle",
+   "variant Bandage",
+   "variant Brick",
+   "variant BuildPlan",
+   "variant Grenade",
+   "variant Launcher",
+   "variant Medkit",
+   "variant Metal",
+   "variant Pickaxe",
+   "variant Pistol",
+   "variant PumpShotgun",
+   "variant ShieldBig",
+   "variant ShieldSmall",
+   "variant Smg",
+   "variant Sniper",
+   "variant TacShotgun",
+   "variant Wood"
+  ],
+  "ItemKind.ALL": [
+   "const [ItemKind;ITEM_KINDS]"
+  ],
+  "ItemKind.is_ammo_or_res": [
+   "fn(self)->bool"
+  ],
+  "ItemKind.is_consumable": [
+   "fn(self)->bool"
+  ],
+  "ItemKind.is_gun": [
+   "fn(self)->bool"
+  ],
+  "ItemKind.mesh_name": [
+   "fn(self)->&'staticstr"
+  ],
+  "JN": [
+   "const usize"
+  ],
+  "KillFeed": [
+   "field age:f32",
+   "field item:Option<ItemKind>",
+   "field killer:String",
+   "field mine:bool",
+   "field victim:String",
+   "struct"
+  ],
+  "LootKind": [
+   "enum",
+   "variant AmmoBox",
+   "variant Chest",
+   "variant Floor"
+  ],
+  "LootSpot": [
+   "field kind:LootKind",
+   "field pos:Vec3",
+   "field yaw:f32",
+   "struct"
+  ],
+  "M_CUTOUT": [
+   "const u32=1"
+  ],
+  "M_EMISSIVE": [
+   "const u32=8"
+  ],
+  "M_FOLIAGE": [
+   "const u32=2"
+  ],
+  "M_GLASS": [
+   "const u32=4"
+  ],
+  "M_OWNCOLOR": [
+   "const u32=32"
+  ],
+  "M_SKIN": [
+   "const u32=16"
+  ],
+  "Mat.from_u8": [
+   "fn(u8)->Mat"
+  ],
+  "Mat.info": [
+   "fn(self)->&'staticMatInfo"
+  ],
+  "MatInfo": [
+   "field flags:u32",
+   "field mat:Mat",
+   "field metallic:f32",
+   "field name:&'staticstr",
+   "field tile_m:f32",
+   "struct"
+  ],
+  "MaterialTextures": [
+   "field albedo:Vec<u8>",
+   "field layers:u32",
+   "field mips:u32",
+   "field nrm:Vec<u8>",
+   "field size:u32",
+   "struct"
+  ],
+  "MeshAsset": [
+   "field lod_dist:Vec<f32>",
+   "field lods:Vec<MeshData>",
+   "field max:Vec3",
+   "field min:Vec3",
+   "field name:String",
+   "field shapes:Vec<Shape>",
+   "struct"
+  ],
+  "MeshData": [
+   "field idx:Vec<u32>",
+   "field skin:Vec<SkinAttr>",
+   "field verts:Vec<Vertex>",
+   "struct"
+  ],
+  "MeshData.append": [
+   "fn(&mut self,&MeshData)->&mut Self"
+  ],
+  "MeshData.at": [
+   "fn(self,Vec3)->Self"
+  ],
+  "MeshData.bake_ao": [
+   "fn(mut self,usize,f32,bool)->Self"
+  ],
+  "MeshData.bind": [
+   "fn(mut self,u8)->Self"
+  ],
+  "MeshData.bounds": [
+   "fn(&self)->(Vec3,Vec3)"
+  ],
+  "MeshData.card_paint": [
+   "fn(mut self,Mat,[u8;3],u8)->Self"
+  ],
+  "MeshData.compact": [
+   "fn(&self)->MeshData"
+  ],
+  "MeshData.displace": [
+   "fn(mut self,f32,f32,u32)->Self"
+  ],
+  "MeshData.emissive": [
+   "fn(mut self,u8)->Self"
+  ],
+  "MeshData.flag": [
+   "fn(mut self,u8)->Self"
+  ],
+  "MeshData.gradient_y": [
+   "fn(mut self,f32,f32)->Self"
+  ],
+  "MeshData.map": [
+   "fn(mut self,impl FnMut(&mut Vertex))->Self"
+  ],
+  "MeshData.mirrored_x": [
+   "fn(self)->Self"
+  ],
+  "MeshData.new": [
+   "fn()->Self"
+  ],
+  "MeshData.optimized": [
+   "fn(mut self)->MeshData"
+  ],
+  "MeshData.paint": [
+   "fn(mut self,Mat,[u8;3])->Self"
+  ],
+  "MeshData.rot": [
+   "fn(self,Quat)->Self"
+  ],
+  "MeshData.rx": [
+   "fn(self,f32)->Self"
+  ],
+  "MeshData.ry": [
+   "fn(self,f32)->Self"
+  ],
+  "MeshData.rz": [
+   "fn(self,f32)->Self"
+  ],
+  "MeshData.scaled": [
+   "fn(self,Vec3)->Self"
+  ],
+  "MeshData.simplified": [
+   "fn(&self,f32,f32)->MeshData"
+  ],
+  "MeshData.smooth_normals": [
+   "fn(mut self,f32)->Self"
+  ],
+  "MeshData.transform": [
+   "fn(mut self,Mat4)->Self"
+  ],
+  "MeshData.tris": [
+   "fn(&self)->usize"
+  ],
+  "MeshData.uv_box": [
+   "fn(mut self)->Self"
+  ],
+  "MeshData.with": [
+   "fn(mut self,MeshData)->Self"
+  ],
+  "MeshId": [
+   "struct"
+  ],
+  "MeshRegistry": [
+   "field meshes:Vec<MeshAsset>",
+   "struct"
+  ],
+  "MeshRegistry.add": [
+   "fn(&mut self,&str,MeshData,Vec<Shape>)->MeshId"
+  ],
+  "MeshRegistry.add_lods": [
+   "fn(&mut self,&str,Vec<(MeshData,f32)>,Vec<Shape>)->MeshId"
+  ],
+  "MeshRegistry.asset": [
+   "fn(&self,MeshId)->&MeshAsset"
+  ],
+  "MeshRegistry.get": [
+   "fn(&self,&str)->Option<MeshId>"
+  ],
+  "MeshRegistry.id": [
+   "fn(&self,&str)->MeshId"
+  ],
+  "MeshRegistry.load": [
+   "fn(&Path)->Option<Self>"
+  ],
+  "MeshRegistry.merge": [
+   "fn(&mut self,MeshRegistry)"
+  ],
+  "MeshRegistry.names_with": [
+   "fn<'a>(&'aself,&'astr)->impl Iterator<Item=(&'astr,MeshId)>+'a"
+  ],
+  "MeshRegistry.new": [
+   "fn()->Self"
+  ],
+  "MeshRegistry.save": [
+   "fn(&self,&Path)->Result<()>"
+  ],
+  "MoveMode": [
+   "enum",
+   "variant Dead",
+   "variant Glide",
+   "variant Ground",
+   "variant Skydive",
+   "variant Transport"
+  ],
+  "Owner": [
+   "enum",
+   "variant Object(u32)",
+   "variant Piece(u32)",
+   "variant Prop(u32)",
+   "variant Terrain"
+  ],
+  "Particle": [
+   "field additive:f32",
+   "field color:[f32;4]",
+   "field lit:f32",
+   "field pos:[f32;3]",
+   "field rot:f32",
+   "field size:f32",
+   "field soft:f32",
+   "field sprite:u32",
+   "field stretch:[f32;3]",
+   "struct"
+  ],
+  "PhysWorld": [
+   "field hf:HeightField",
+   "struct"
+  ],
+  "PhysWorld.add": [
+   "fn(&mut self,&Shape,Vec3,Quat,f32,Owner)->ColliderId"
+  ],
+  "PhysWorld.add_all": [
+   "fn(&mut self,&[Shape],Vec3,Quat,f32,Owner)->Vec<ColliderId>"
+  ],
+  "PhysWorld.capsule_contacts": [
+   "fn(&self,Vec3,Vec3,f32,&mut Vec<Contact>,impl Fn(Owner)->bool)"
+  ],
+  "PhysWorld.ground": [
+   "fn(&self,f32,f32)->f32"
+  ],
+  "PhysWorld.line_clear": [
+   "fn(&self,Vec3,Vec3,impl Fn(Owner)->bool)->bool"
+  ],
+  "PhysWorld.new": [
+   "fn(HeightField)->Self"
+  ],
+  "PhysWorld.overlap_owners": [
+   "fn(&self,Vec3,Vec3)->Vec<Owner>"
+  ],
+  "PhysWorld.raycast": [
+   "fn(&self,Vec3,Vec3,f32,impl Fn(Owner)->bool)->Option<RayHit>"
+  ],
+  "PhysWorld.remove": [
+   "fn(&mut self,ColliderId)"
+  ],
+  "PieceKind": [
+   "enum",
+   "variant Floor",
+   "variant Pyramid",
+   "variant Ramp",
+   "variant Wall"
+  ],
+  "Poi": [
+   "field name:String",
+   "field named:bool",
+   "field pos:Vec2",
+   "field radius:f32",
+   "struct"
+  ],
+  "PointLight": [
+   "field color:Vec3",
+   "field pos:Vec3",
+   "field radius:f32",
+   "struct"
+  ],
+  "Rarity": [
+   "enum",
+   "variant Common",
+   "variant Epic",
+   "variant Legendary",
+   "variant Rare",
+   "variant Uncommon"
+  ],
+  "Rarity.color": [
+   "fn(self)->[u8;3]"
+  ],
+  "RayHit": [
+   "field nrm:Vec3",
+   "field owner:Owner",
+   "field pos:Vec3",
+   "field t:f32",
+   "struct"
+  ],
+  "Resource": [
+   "enum",
+   "variant Brick",
+   "variant Metal",
+   "variant Wood"
+  ],
+  "Rng": [
+   "struct"
+  ],
+  "Rng.below": [
+   "fn(&mut self,usize)->usize"
+  ],
+  "Rng.chance": [
+   "fn(&mut self,f32)->bool"
+  ],
+  "Rng.f": [
+   "fn(&mut self)->f32"
+  ],
+  "Rng.in_disc": [
+   "fn(&mut self)->Vec2"
+  ],
+  "Rng.new": [
+   "fn(u64)->Self"
+  ],
+  "Rng.on_sphere": [
+   "fn(&mut self)->Vec3"
+  ],
+  "Rng.pick": [
+   "fn<'a,T>(&mut self,&'a[T])->&'aT"
+  ],
+  "Rng.range": [
+   "fn(&mut self,f32,f32)->f32"
+  ],
+  "Rng.u32": [
+   "fn(&mut self)->u32"
+  ],
+  "Rng.weighted": [
+   "fn(&mut self,&[f32])->usize"
+  ],
+  "Screen": [
+   "enum",
+   "variant Defeat",
+   "variant Inventory",
+   "variant Loading",
+   "variant Map",
+   "variant Menu",
+   "variant Paused",
+   "variant Playing",
+   "variant Settings",
+   "variant Victory"
+  ],
+  "Settings": [
+   "field ads_sens:f32",
+   "field dynamic_res:bool",
+   "field fov:f32",
+   "field invert_y:bool",
+   "field music:f32",
+   "field render_scale:f32",
+   "field sens:f32",
+   "field show_fps:bool",
+   "field turbo_build:bool",
+   "field volume:f32",
+   "struct"
+  ],
+  "Shape": [
+   "enum",
+   "variant Box{c:Vec3,h:Vec3,rot:Quat}",
+   "variant Cyl{c:Vec3,r:f32,h:f32}",
+   "variant Sphere{c:Vec3,r:f32}"
+  ],
+  "Shape.boxy": [
+   "fn(Vec3,Vec3)->Shape"
+  ],
+  "SkinAttr": [
+   "field joints:[u8;4]",
+   "field weights:[u8;4]",
+   "struct"
+  ],
+  "SkinnedInstance": [
+   "field bone_base:u32",
+   "field bone_count:u32",
+   "field inst:Instance",
+   "field mesh:MeshId",
+   "struct"
+  ],
+  "SlotView": [
+   "field count:u32",
+   "field is_gun:bool",
+   "field item:Option<ItemKind>",
+   "field rarity:Option<Rarity>",
+   "struct"
+  ],
+  "Spring": [
+   "field v:f32",
+   "field x:f32",
+   "struct"
+  ],
+  "Spring.update": [
+   "fn(&mut self,f32,f32,f32,f32)->f32"
+  ],
+  "StormViz": [
+   "field active:bool",
+   "field center:Vec2",
+   "field radius:f32",
+   "struct"
+  ],
+  "Surface": [
+   "enum",
+   "variant Brick",
+   "variant Concrete",
+   "variant Dirt",
+   "variant Fabric",
+   "variant Flesh",
+   "variant Foliage",
+   "variant Glass",
+   "variant Grass",
+   "variant Metal",
+   "variant Rock",
+   "variant Sand",
+   "variant Shield",
+   "variant Snow",
+   "variant Water",
+   "variant Wood"
+  ],
+  "Terrain": [
+   "field hf:HeightField",
+   "field splat_a:Vec<[u8;4]>",
+   "field splat_b:Vec<[u8;4]>",
+   "field tint:Vec<[u8;4]>",
+   "struct"
+  ],
+  "TriBvh": [
+   "field tri_ids:Vec<u32>",
+   "struct"
+  ],
+  "TriBvh.hit": [
+   "fn(&self,Vec3,Vec3,f32)->Option<f32>"
+  ],
+  "TriBvh.hit_tri": [
+   "fn(&self,Vec3,Vec3,f32)->Option<(f32,u32)>"
+  ],
+  "TriBvh.new": [
+   "fn(&MeshData)->Self"
+  ],
+  "UiAction": [
+   "enum",
+   "variant Back",
+   "variant Click",
+   "variant DropSlot(u8)",
+   "variant Hover",
+   "variant NextOutfit(i8)",
+   "variant OpenSettings",
+   "variant Play",
+   "variant Quit",
+   "variant QuitToMenu",
+   "variant Resume",
+   "variant SetMarker(Vec2)",
+   "variant SetSettings(Settings)",
+   "variant SwapSlots(u8,u8)"
+  ],
+  "UiCmd": [
+   "field count:u32",
+   "field first:u32",
+   "field scissor:Option<[f32;4]>",
+   "field tex:UiTex",
+   "struct"
+  ],
+  "UiDrawList": [
+   "field cmds:Vec<UiCmd>",
+   "field verts:Vec<UiVertex>",
+   "struct"
+  ],
+  "UiTex": [
+   "enum",
+   "variant Font",
+   "variant Icons",
+   "variant Items",
+   "variant Map",
+   "variant None"
+  ],
+  "UiVertex": [
+   "field color:[u8;4]",
+   "field extra:[f32;4]",
+   "field mode:u32",
+   "field pos:[f32;2]",
+   "field rect:[f32;4]",
+   "field uv:[f32;2]",
+   "struct"
+  ],
+  "Vertex": [
+   "field col:[u8;4]",
+   "field emis:u8",
+   "field flags:u8",
+   "field mat:u8",
+   "field nrm:[i8;4]",
+   "field pos:[f32;3]",
+   "field uv:[f32;2]",
+   "field wind:u8",
+   "struct"
+  ],
+  "Vertex.n": [
+   "fn(&self)->Vec3"
+  ],
+  "Vertex.new": [
+   "fn(Vec3,Vec3,Vec2)->Self"
+  ],
+  "Vertex.p": [
+   "fn(&self)->Vec3"
+  ],
+  "Vertex.set_n": [
+   "fn(&mut self,Vec3)"
+  ],
+  "WORLD_HALF": [
+   "const f32=1024.0"
+  ],
+  "WaterBody": [
+   "field center:Vec2",
+   "field half:Vec2",
+   "field level:f32",
+   "struct"
+  ],
+  "WorldData": [
+   "field lobby:Vec3",
+   "field loot:Vec<LootSpot>",
+   "field map:Image",
+   "field objects:Vec<WorldObject>",
+   "field pois:Vec<Poi>",
+   "field terrain:Terrain",
+   "field water:Vec<WaterBody>",
+   "struct"
+  ],
+  "WorldObject": [
+   "field harvest:Option<Harvest>",
+   "field mesh:MeshId",
+   "field pos:Vec3",
+   "field rot:Quat",
+   "field scale:f32",
+   "field solid:bool",
+   "field surface:Surface",
+   "field tint:[u8;4]",
+   "struct"
+  ],
+  "WorldPrompt": [
+   "field item:Option<ItemKind>",
+   "field key:String",
+   "field pos:Vec3",
+   "field progress:f32",
+   "field rarity:Option<Rarity>",
+   "field sub:String",
+   "field title:String",
+   "struct"
+  ],
+  "bbox": [
+   "fn(Vec3,f32,u32)->MeshData"
+  ],
+  "capsule": [
+   "fn(Vec3,Vec3,Vec3,f32)->f32"
+  ],
+  "capsule_shape": [
+   "fn(&Shape,Vec3,Vec3,f32)->Option<(Vec3,f32)>"
+  ],
+  "card": [
+   "fn(f32,f32)->MeshData"
+  ],
+  "cone": [
+   "fn(Vec3,Vec3,Vec3,f32,f32)->f32"
+  ],
+  "cylinder": [
+   "fn(f32,f32,f32,u32,f32)->MeshData"
+  ],
+  "damp": [
+   "fn(f32,f32,f32,f32)->f32"
+  ],
+  "damp3": [
+   "fn(Vec3,Vec3,f32,f32)->Vec3"
+  ],
+  "damp_angle": [
+   "fn(f32,f32,f32,f32)->f32"
+  ],
+  "dir_to_yaw_pitch": [
+   "fn(Vec3)->(f32,f32)"
+  ],
+  "ellipsoid": [
+   "fn(Vec3,Vec3,Vec3)->f32"
+  ],
+  "extrude": [
+   "fn(&[Vec2],f32,f32)->MeshData"
+  ],
+  "fbm2": [
+   "fn(Vec2,u32,u32)->f32"
+  ],
+  "fbm2p": [
+   "fn(Vec2,u32,i32,u32)->f32"
+  ],
+  "fbm3": [
+   "fn(Vec3,u32,u32)->f32"
+  ],
+  "hash2": [
+   "fn(i32,i32,u32)->f32"
+  ],
+  "lathe": [
+   "fn(&[Vec2],u32)->MeshData"
+  ],
+  "lerp": [
+   "fn(f32,f32,f32)->f32"
+  ],
+  "loft": [
+   "fn(&[Vec3],impl Fn(usize,f32)->Vec2,u32)->MeshData"
+  ],
+  "look_dir": [
+   "fn(f32,f32)->Vec3"
+  ],
+  "look_rot": [
+   "fn(f32,f32)->Quat"
+  ],
+  "mix_rgb": [
+   "fn([u8;3],[u8;3],f32)->[u8;3]"
+  ],
+  "mul_rgb": [
+   "fn([u8;3],f32)->[u8;3]"
+  ],
+  "noise2": [
+   "fn(Vec2,u32)->f32"
+  ],
+  "noise2p": [
+   "fn(Vec2,i32,u32)->f32"
+  ],
+  "noise3": [
+   "fn(Vec3,u32)->f32"
+  ],
+  "ray_shape": [
+   "fn(&Shape,Vec3,Vec3,f32)->Option<(f32,Vec3)>"
+  ],
+  "rbox": [
+   "fn(Vec3,Vec3,Vec3,f32)->f32"
+  ],
+  "remap": [
+   "fn(f32,f32,f32,f32,f32)->f32"
+  ],
+  "rgb": [
+   "fn(u32)->[u8;3]"
+  ],
+  "ridged2": [
+   "fn(Vec2,u32,u32)->f32"
+  ],
+  "saturate": [
+   "fn(f32)->f32"
+  ],
+  "sdf_mesh": [
+   "fn(Vec3,Vec3,f32,impl Fn(Vec3)->f32+Sync,impl Fn(Vec3,Vec3,&mut Vertex)+Sync)->MeshData"
+  ],
+  "si": [
+   "fn(f32,f32,f32)->f32"
+  ],
+  "smoothstep": [
+   "fn(f32,f32,f32)->f32"
+  ],
+  "sphere": [
+   "fn(Vec3,Vec3,f32)->f32",
+   "fn(f32,u32)->MeshData"
+  ],
+  "ss": [
+   "fn(f32,f32,f32)->f32"
+  ],
+  "su": [
+   "fn(f32,f32,f32)->f32"
+  ],
+  "torus": [
+   "fn(Vec3,Vec3,Vec3,f32,f32)->f32"
+  ],
+  "triangulate": [
+   "fn(&[Vec2])->Vec<u32>"
+  ],
+  "tube": [
+   "fn(&[Vec3],&[f32],u32)->MeshData"
+  ],
+  "worley2": [
+   "fn(Vec2,u32)->(f32,f32,f32)"
+  ],
+  "worley2p": [
+   "fn(Vec2,i32,u32)->(f32,f32,f32)"
+  ],
+  "wrap_angle": [
+   "fn(f32)->f32"
+  ],
+  "yaw_dir": [
+   "fn(f32)->Vec3"
+  ],
+  "yaw_right": [
+   "fn(f32)->Vec3"
+  ]
+ },
+ "pal_fx": {
+  "Fx": [
+   "struct"
+  ],
+  "Fx.clear": [
+   "fn(&mut self)"
+  ],
+  "Fx.event": [
+   "fn(&mut self,&GameEvent,&Camera,ActorId)"
+  ],
+  "Fx.new": [
+   "fn()->(Fx,Image)"
+  ],
+  "Fx.update": [
+   "fn(&mut self,f32,f32,&dyn Fn(f32,f32)->f32,&mut FrameScene)"
+  ]
+ },
+ "pal_gear": {
+  "register": [
+   "fn(&mut MeshRegistry)"
+  ]
+ },
+ "pal_input": {
+  "ACT_N": [
+   "const usize"
+  ],
+  "ALL": [
+   "const u8=63"
+  ],
+  "Act.essential": [
+   "fn(self)->bool"
+  ],
+  "Act.group": [
+   "fn(self)->Group"
+  ],
+  "Act.label": [
+   "fn(self)->&'staticstr"
+  ],
+  "Act.layers": [
+   "fn(self,Device)->u8"
+  ],
+  "Act.name": [
+   "fn(self)->&'staticstr"
+  ],
+  "Act.parse": [
+   "fn(&str)->Option<Act>"
+  ],
+  "ActSet": [
+   "struct"
+  ],
+  "ActSet.fn of(a": [
+   "const &[Act])->ActSet{letmut s"
+  ],
+  "AimView": [
+   "field eye:Vec3",
+   "field fov_y:f32",
+   "field pitch:f32",
+   "field yaw:f32",
+   "struct"
+  ],
+  "BUILD": [
+   "const u8=4"
+  ],
+  "Bindings": [
+   "struct"
+  ],
+  "Bindings.assign": [
+   "fn(&mut self,Act,usize,Btn,Resolve,Family)->Result<(),String>"
+  ],
+  "Bindings.check": [
+   "fn(&self,Act,usize,Btn,Family)->Check"
+  ],
+  "Bindings.clear": [
+   "fn(&mut self,Act,Device,usize)->Result<(),String>"
+  ],
+  "Bindings.conflicts": [
+   "fn(&self)->Vec<Conflict>"
+  ],
+  "Bindings.glyph": [
+   "fn(&self,Act,Device,Family)->Option<Glyph>"
+  ],
+  "Bindings.is_default": [
+   "fn(&self,Act,Device)->bool"
+  ],
+  "Bindings.label": [
+   "fn(&self,Act)->String"
+  ],
+  "Bindings.label_on": [
+   "fn(&self,Act,Device,Family)->String"
+  ],
+  "Bindings.on": [
+   "fn(&self,Act,Device)->impl Iterator<Item=Btn>"
+  ],
+  "Bindings.repair": [
+   "fn(&mut self)"
+  ],
+  "Bindings.reset": [
+   "fn(&mut self,Act,Device)"
+  ],
+  "Bindings.reset_all": [
+   "fn(&mut self,Device)"
+  ],
+  "Bindings.resolve": [
+   "fn(&self,Btn,u8)->ActSet"
+  ],
+  "Bindings.set": [
+   "fn(&mut self,Act,Device,&[Btn])"
+  ],
+  "Bindings.slots": [
+   "fn(&self,Act,Device)->[Option<Btn>;2]"
+  ],
+  "Bindings.unbound": [
+   "fn(&self,Device)->Vec<Act>"
+  ],
+  "Bindings.varies": [
+   "fn(&self,Btn)->bool"
+  ],
+  "Btn": [
+   "enum",
+   "variant Key(Key)",
+   "variant Mouse(u8)",
+   "variant Pad(PadBtn)",
+   "variant Script(Act)",
+   "variant WheelDown",
+   "variant WheelUp"
+  ],
+  "Btn.glyph": [
+   "fn(self,Family)->Glyph"
+  ],
+  "Btn.is_pad": [
+   "fn(self)->bool"
+  ],
+  "Btn.key": [
+   "fn(&str)->Option<Btn>"
+  ],
+  "Btn.label": [
+   "fn(self)->String"
+  ],
+  "Btn.label_on": [
+   "fn(self,Family)->String"
+  ],
+  "Btn.name": [
+   "fn(self)->String"
+  ],
+  "Btn.parse": [
+   "fn(&str)->Option<Btn>"
+  ],
+  "Btn.parse_pad": [
+   "fn(&str)->Option<Btn>"
+  ],
+  "Btn.readable": [
+   "fn(self,Family)->String"
+  ],
+  "Caption": [
+   "field age:f32",
+   "field text:String",
+   "struct"
+  ],
+  "Captured": [
+   "enum",
+   "variant Button{act:Act,slot:usize,btn:Btn}",
+   "variant Cancelled"
+  ],
+  "Check": [
+   "field conflicts:Vec<Act>",
+   "field message:Option<String>",
+   "field refused:bool",
+   "struct"
+  ],
+  "Conflict": [
+   "field a:Act",
+   "field b:Act",
+   "field btn:Btn",
+   "field layers:u8",
+   "struct"
+  ],
+  "Conflict.message": [
+   "fn(&self,Family)->String"
+  ],
+  "Context": [
+   "field auto_crouch:bool",
+   "field building:bool",
+   "field crouched:bool",
+   "field driving:bool",
+   "field editing:bool",
+   "field near:bool",
+   "field turbo:bool",
+   "struct"
+  ],
+  "Curve": [
+   "enum",
+   "variant Fine",
+   "variant Linear",
+   "variant Steady"
+  ],
+  "Curve.NAMES": [
+   "const &'static[&'staticstr]"
+  ],
+  "Curve.at": [
+   "fn(self,f32)->f32"
+  ],
+  "Curve.from_index": [
+   "fn(usize)->Curve"
+  ],
+  "DRIVE": [
+   "const u8=32"
+  ],
+  "Device": [
+   "enum",
+   "variant Keys",
+   "variant Pad"
+  ],
+  "EDIT": [
+   "const u8=8"
+  ],
+  "Edit": [
+   "enum",
+   "variant Bind{act:Act,slot:usize,btn:Btn,how:Resolve}",
+   "variant Clear{act:Act,device:Device,slot:usize}",
+   "variant Listen{act:Act,device:Device,slot:usize}",
+   "variant ResetAct{act:Act,device:Device}",
+   "variant ResetBinds(Device)",
+   "variant ResetItem(&'staticstr)",
+   "variant ResetPage(Page)",
+   "variant Set(&'staticstr,f32)"
+  ],
+  "FIGHT": [
+   "const u8=1"
+  ],
+  "Family": [
+   "enum",
+   "variant Letters",
+   "variant Mirrored",
+   "variant Shapes"
+  ],
+  "Family.detect": [
+   "fn(&str,&str)->Family"
+  ],
+  "Gate": [
+   "enum",
+   "variant Full",
+   "variant MoveOnly",
+   "variant None"
+  ],
+  "GcSource": [
+   "struct"
+  ],
+  "GcSource.new": [
+   "fn()->Option<GcSource>"
+  ],
+  "Glyph": [
+   "field shape:Shape",
+   "field text:String",
+   "struct"
+  ],
+  "Group": [
+   "enum",
+   "variant Build",
+   "variant Fight",
+   "variant Interface",
+   "variant Items",
+   "variant Menus",
+   "variant Move"
+  ],
+  "Group.ALL": [
+   "const [Group;6]"
+  ],
+  "Group.label": [
+   "fn(self)->&'staticstr"
+  ],
+  "Input": [
+   "field in_menu:bool",
+   "field latency:Latency",
+   "field mouse:Vec2",
+   "field ui_clicked:bool",
+   "field ui_down:bool",
+   "struct"
+  ],
+  "Input.begin_capture": [
+   "fn(&mut self,Act,Device,usize)"
+  ],
+  "Input.binds": [
+   "fn(&self)->&Bindings"
+  ],
+  "Input.button": [
+   "fn(&mut self,Btn,bool)"
+  ],
+  "Input.button_at": [
+   "fn(&mut self,Btn,bool,Instant)"
+  ],
+  "Input.cancel_capture": [
+   "fn(&mut self)"
+  ],
+  "Input.capturing": [
+   "fn(&self)->Option<(Act,Device,usize)>"
+  ],
+  "Input.configure": [
+   "fn(&mut self,&Prefs)"
+  ],
+  "Input.drop_edges": [
+   "fn(&mut self)"
+  ],
+  "Input.end_frame": [
+   "fn(&mut self)"
+  ],
+  "Input.hit": [
+   "fn(&self,Act)->bool"
+  ],
+  "Input.look": [
+   "fn(&mut self,f32,&LookCx)->Vec2"
+  ],
+  "Input.menu": [
+   "fn(&mut self,f32)->MenuFrame"
+  ],
+  "Input.motion": [
+   "fn(&mut self,f64,f64)"
+  ],
+  "Input.new": [
+   "fn()->Self"
+  ],
+  "Input.pad_button": [
+   "fn(&mut self,PadBtn,bool,Instant,Family)"
+  ],
+  "Input.prefs": [
+   "fn(&self)->&Prefs"
+  ],
+  "Input.press": [
+   "fn(&mut self,Act)"
+  ],
+  "Input.release": [
+   "fn(&mut self,Act)"
+  ],
+  "Input.release_all": [
+   "fn(&mut self)"
+  ],
+  "Input.release_pad": [
+   "fn(&mut self)"
+  ],
+  "Input.stick_turn": [
+   "fn(&self)->Vec2"
+  ],
+  "Input.sticks": [
+   "fn(&mut self,Vec2,Vec2,Family)"
+  ],
+  "Input.take_capture": [
+   "fn(&mut self)->Option<Captured>"
+  ],
+  "Input.take_look": [
+   "fn(&mut self)->Vec2"
+  ],
+  "Input.tick": [
+   "fn(&mut self,f32,f32,Gate,Context)->InputFrame"
+  ],
+  "Input.triggers": [
+   "fn(&mut self,f32,f32)"
+  ],
+  "Input.using": [
+   "fn(&self)->Using"
+  ],
+  "Input.wheel": [
+   "fn(&mut self,f32)"
+  ],
+  "Input.with": [
+   "fn(Prefs)->Self"
+  ],
+  "Item": [
+   "field help:&'staticstr",
+   "field id:&'staticstr",
+   "field kind:Kind",
+   "field label:&'staticstr",
+   "field limits:(f32,f32)",
+   "field page:Page",
+   "struct"
+  ],
+  "Item.default": [
+   "fn(&self)->f32"
+  ],
+  "Item.get": [
+   "fn(&self,&Prefs)->f32"
+  ],
+  "Item.is_default": [
+   "fn(&self,&Prefs)->bool"
+  ],
+  "Item.nudge": [
+   "fn(&self,&mut Prefs,i32)"
+  ],
+  "Item.set": [
+   "fn(&self,&mut Prefs,f32)"
+  ],
+  "Item.text": [
+   "fn(&self,f32)->String"
+  ],
+  "Key": [
+   "struct"
+  ],
+  "Key.all": [
+   "fn()->impl Iterator<Item=Key>"
+  ],
+  "Key.label": [
+   "fn(self)->&'staticstr"
+  ],
+  "Key.name": [
+   "fn(self)->&'staticstr"
+  ],
+  "Key.parse": [
+   "fn(&str)->Option<Key>"
+  ],
+  "Key.readable": [
+   "fn(self)->&'staticstr"
+  ],
+  "Kind": [
+   "enum",
+   "variant Choice(&'static[&'staticstr])",
+   "variant Slider{lo:f32,hi:f32,step:f32,unit:Unit}",
+   "variant Toggle"
+  ],
+  "Latency": [
+   "field deferred:u64",
+   "field presses:u64",
+   "field total_ms:f64",
+   "field worst_ms:f32",
+   "struct"
+  ],
+  "LookCx": [
+   "field ads:f32",
+   "field building:bool",
+   "field scoped:bool",
+   "field slow:f32",
+   "field zoom:f32",
+   "struct"
+  ],
+  "MAX_LINES": [
+   "const usize=4"
+  ],
+  "MAX_MARKS": [
+   "const usize=10"
+  ],
+  "MENU": [
+   "const u8=16"
+  ],
+  "MIN_FACTOR": [
+   "const f32=0.42"
+  ],
+  "Mark": [
+   "field angle:f32",
+   "field dist:f32",
+   "field kind:SoundKind",
+   "field level:i8",
+   "field strength:f32",
+   "struct"
+  ],
+  "MenuFrame": [
+   "field accept:bool",
+   "field alt:bool",
+   "field back:bool",
+   "field nav:IVec2",
+   "field pointer:Vec2",
+   "field scroll:f32",
+   "field tab:i8",
+   "struct"
+  ],
+  "Modes": [
+   "field aim:bool",
+   "field crouch:bool",
+   "field edit:bool",
+   "field sprint:bool",
+   "struct"
+  ],
+  "NEAR": [
+   "const u8=2"
+  ],
+  "NoPads": [
+   "struct"
+  ],
+  "ON_FOOT": [
+   "const u8=15"
+  ],
+  "PAD_BTNS": [
+   "const usize"
+  ],
+  "PLAY": [
+   "const u8=47"
+  ],
+  "PadBtn": [
+   "enum",
+   "variant Down",
+   "variant East",
+   "variant L1",
+   "variant L2",
+   "variant L3",
+   "variant Left",
+   "variant Menu",
+   "variant North",
+   "variant Paddle1",
+   "variant Paddle2",
+   "variant Paddle3",
+   "variant Paddle4",
+   "variant R1",
+   "variant R2",
+   "variant R3",
+   "variant Right",
+   "variant Share",
+   "variant South",
+   "variant Touchpad",
+   "variant Up",
+   "variant View",
+   "variant West"
+  ],
+  "PadBtn.ALL": [
+   "const [PadBtn;PAD_BTNS]"
+  ],
+  "PadBtn.is_trigger": [
+   "fn(self)->bool"
+  ],
+  "PadEvent": [
+   "enum",
+   "variant Button{pad:PadId,btn:PadBtn,value:f32,pressed:bool,at:Instant}",
+   "variant Connected(PadInfo)",
+   "variant Disconnected(PadId)",
+   "variant Sticks{pad:PadId,left:Vec2,right:Vec2}"
+  ],
+  "PadId": [
+   "type u32"
+  ],
+  "PadInfo": [
+   "field family:Family",
+   "field id:PadId",
+   "field name:String",
+   "field rumble:bool",
+   "struct"
+  ],
+  "PadNotice": [
+   "enum",
+   "variant Connected(String)",
+   "variant Disconnected{name:String,in_use:bool}"
+  ],
+  "PadPrefs": [
+   "field ads:f32",
+   "field aim_help:f32",
+   "field auto_sprint:bool",
+   "field boost:f32",
+   "field build:f32",
+   "field curve:Curve",
+   "field inner_l:f32",
+   "field inner_r:f32",
+   "field invert_y:bool",
+   "field outer:f32",
+   "field rumble:f32",
+   "field scope:f32",
+   "field sens:f32",
+   "field trigger:f32",
+   "struct"
+  ],
+  "Pads": [
+   "struct"
+  ],
+  "Pads.active": [
+   "fn(&self)->Option<&PadInfo>"
+  ],
+  "Pads.list": [
+   "fn(&self)->impl Iterator<Item=&PadInfo>"
+  ],
+  "Pads.rumble": [
+   "fn(&mut self,Rumble,&Input)"
+  ],
+  "Pads.system": [
+   "fn()->Pads"
+  ],
+  "Pads.update": [
+   "fn(&mut self,&mut Input,f32)->Vec<PadNotice>"
+  ],
+  "Pads.with": [
+   "fn(Box<dyn PadSource>)->Pads"
+  ],
+  "Page": [
+   "enum",
+   "variant Access",
+   "variant Controller",
+   "variant Controls",
+   "variant Sound",
+   "variant Video"
+  ],
+  "Page.ALL": [
+   "const [Page;5]"
+  ],
+  "Page.label": [
+   "fn(self)->&'staticstr"
+  ],
+  "Palette": [
+   "field enemy:Rgb",
+   "field health:Rgb",
+   "field rarity:[Rgb;5]",
+   "field safe:Rgb",
+   "field shield:Rgb",
+   "field squall:Rgb",
+   "struct"
+  ],
+  "Palette.rarity": [
+   "fn(&self,Rarity)->Rgb"
+  ],
+  "Prefs": [
+   "field base:Settings",
+   "field binds:Bindings",
+   "field edit_release:bool",
+   "field extra:Vec<(String,String)>",
+   "field key_modes:Modes",
+   "field pad:PadPrefs",
+   "field pad_modes:Modes",
+   "field quick_place:bool",
+   "struct"
+  ],
+  "Prefs.apply": [
+   "fn(&mut self,&Edit,Family)->Result<(),String>"
+  ],
+  "Prefs.extra": [
+   "fn(&self,&str)->Option<&str>"
+  ],
+  "Prefs.parse": [
+   "fn(&str)->(Prefs,Report)"
+  ],
+  "Prefs.parse_bytes": [
+   "fn(&[u8])->(Prefs,Report)"
+  ],
+  "Prefs.set_base": [
+   "fn(&mut self,Settings)"
+  ],
+  "Prefs.set_extra": [
+   "fn(&mut self,&str,&str)"
+  ],
+  "Prefs.text": [
+   "fn(&self)->String"
+  ],
+  "RANGE": [
+   "const f32=110.0"
+  ],
+  "Report": [
+   "field problems:Vec<String>",
+   "field version:u32",
+   "struct"
+  ],
+  "Resolve": [
+   "enum",
+   "variant Both",
+   "variant Swap",
+   "variant Take"
+  ],
+  "Rgb": [
+   "type [u8;3]"
+  ],
+  "Rumble": [
+   "field high:f32",
+   "field low:f32",
+   "field secs:f32",
+   "struct"
+  ],
+  "Scripted": [
+   "field queue:Arc<Mutex<Vec<PadEvent>>>",
+   "field shaken:Arc<Mutex<Vec<(PadId,Rumble)>>>",
+   "struct"
+  ],
+  "Scripted.push": [
+   "fn(&self,PadEvent)"
+  ],
+  "Shape": [
+   "enum",
+   "variant Bumper",
+   "variant Circle",
+   "variant Cross",
+   "variant DpadDown",
+   "variant DpadLeft",
+   "variant DpadRight",
+   "variant DpadUp",
+   "variant Key",
+   "variant Letter",
+   "variant Menu",
+   "variant MouseLeft",
+   "variant MouseMiddle",
+   "variant MouseRight",
+   "variant MouseSide",
+   "variant Paddle",
+   "variant Share",
+   "variant Square",
+   "variant StickClick",
+   "variant Touchpad",
+   "variant Triangle",
+   "variant Trigger",
+   "variant View",
+   "variant WheelDown",
+   "variant WheelUp"
+  ],
+  "SoundKind": [
+   "enum",
+   "variant Build",
+   "variant Engine",
+   "variant Explosion",
+   "variant Glider",
+   "variant Handling",
+   "variant Locker",
+   "variant Shot",
+   "variant Step",
+   "variant Supply"
+  ],
+  "SoundKind.label": [
+   "fn(self)->&'staticstr"
+  ],
+  "SoundRing": [
+   "struct"
+  ],
+  "SoundRing.captions": [
+   "fn(&self)->&[Caption]"
+  ],
+  "SoundRing.clear": [
+   "fn(&mut self)"
+  ],
+  "SoundRing.event": [
+   "fn(&mut self,&GameEvent,ActorId,f32)"
+  ],
+  "SoundRing.marks": [
+   "fn(&self)->Vec<Mark>"
+  ],
+  "SoundRing.new": [
+   "fn()->Self"
+  ],
+  "SoundRing.steady": [
+   "fn(&mut self,SoundKind,Vec3,f32)"
+  ],
+  "SoundRing.update": [
+   "fn(&mut self,f32,Vec3,f32)"
+  ],
+  "Target": [
+   "field feet:Vec3",
+   "field height:f32",
+   "field radius:f32",
+   "struct"
+  ],
+  "Unit": [
+   "enum",
+   "variant Degrees",
+   "variant Percent",
+   "variant Plain"
+  ],
+  "Using": [
+   "enum",
+   "variant Keys",
+   "variant Pad(Family)"
+  ],
+  "Using.device": [
+   "fn(self)->Device"
+  ],
+  "Using.family": [
+   "fn(self)->Family"
+  ],
+  "VERSION": [
+   "const u32=2"
+  ],
+  "classify": [
+   "fn(&GameEvent)->Option<(SoundKind,Option<ActorId>,Vec3)>"
+  ],
+  "difference": [
+   "fn(Rgb,Rgb,Vision)->f32"
+  ],
+  "item": [
+   "fn(&str)->Option<&'staticItem>"
+  ],
+  "palette": [
+   "fn(Vision)->&'staticPalette"
+  ],
+  "self_test": [
+   "fn()->Result<String,String>"
+  ],
+  "shape": [
+   "fn(Vec2,f32,f32,Curve)->Vec2"
+  ],
+  "simulate": [
+   "fn(Rgb,Vision)->[f32;3]"
+  ],
+  "slowdown": [
+   "fn(&AimView,Vec2,&[Target],f32,impl FnMut(Vec3,Vec3)->bool)->f32"
+  ],
+  "trigger": [
+   "fn(f32,bool,f32)->bool"
+  ]
+ },
+ "pal_move": {
+  "CROUCH_HEIGHT": [
+   "const f32=1.25"
+  ],
+  "CamInput": [
+   "field ads:f32",
+   "field building:bool",
+   "field crouch:bool",
+   "field fov_deg:f32",
+   "field kick:Vec2",
+   "field mode:MoveMode",
+   "field pitch:f32",
+   "field pos:Vec3",
+   "field scoped:bool",
+   "field sprint:bool",
+   "field vel:Vec3",
+   "field yaw:f32",
+   "struct"
+  ],
+  "CameraRig": [
+   "field ads:f32",
+   "field scope:f32",
+   "field shake:f32",
+   "struct"
+  ],
+  "CameraRig.update": [
+   "fn(&mut self,&CamInput,&PhysWorld,f32)->Camera"
+  ],
+  "HEIGHT": [
+   "const f32=1.82"
+  ],
+  "MoveEvent": [
+   "enum",
+   "variant Footstep{loud:f32}",
+   "variant GliderClosed",
+   "variant GliderOpened",
+   "variant Jumped",
+   "variant Landed{speed:f32,fall_height:f32}"
+  ],
+  "MoveMods": [
+   "field ads:f32",
+   "field can_sprint:bool",
+   "field max_y:f32",
+   "field speed_mul:f32",
+   "struct"
+  ],
+  "MoveState": [
+   "field air_time:f32",
+   "field coyote:f32",
+   "field crouch:bool",
+   "field fall_from:f32",
+   "field ground_nrm:Vec3",
+   "field grounded:bool",
+   "field jump_buf:f32",
+   "field mode:MoveMode",
+   "field on:Option<Owner>",
+   "field pitch:f32",
+   "field pos:Vec3",
+   "field sprinting:bool",
+   "field step_offset:f32",
+   "field stride:f32",
+   "field vel:Vec3",
+   "field yaw:f32",
+   "struct"
+  ],
+  "MoveState.eye": [
+   "fn(&self)->Vec3"
+  ],
+  "RADIUS": [
+   "const f32=0.38"
+  ],
+  "aim": [
+   "fn(&MoveState,f32,&PhysWorld,f32)->(Vec3,Vec3,Vec3)"
+  ],
+  "step": [
+   "fn(&mut MoveState,&InputFrame,&PhysWorld,&MoveMods,f32,&mut Vec<MoveEvent>)"
+  ]
+ },
+ "pal_preview": {
+  "Shot": [
+   "field eye:Vec3",
+   "field fov_deg:f32",
+   "field ground:bool",
+   "field size:(u32,u32)",
+   "field target:Vec3",
+   "field transparent:bool",
+   "struct"
+  ],
+  "render": [
+   "fn(&[MeshData],&Shot)->Image"
+  ],
+  "sheet": [
+   "fn(&[&MeshData],u32,&str)"
+  ],
+  "turnaround": [
+   "fn(&MeshData,&str)"
+  ]
+ },
+ "pal_props": {
+  "register": [
+   "fn(&mut MeshRegistry)"
+  ]
+ },
+ "pal_render": {
+  "RenderInit": [
+   "field font:(u32,u32,&'a[u8])",
+   "field fx_atlas:&'aImage",
+   "field icons:&'aImage",
+   "field items:&'aImage",
+   "field materials:&'aMaterialTextures",
+   "field reg:&'aMeshRegistry",
+   "struct"
+  ],
+  "RenderSettings": [
+   "field dynamic:bool",
+   "field grass:f32",
+   "field scale:f32",
+   "field shadows:u8",
+   "field target_ms:f32",
+   "struct"
+  ],
+  "RenderStats": [
+   "field cpu_ms:f32",
+   "field draws:u32",
+   "field gpu_ms:f32",
+   "field passes:[f32;12]",
+   "field scale:f32",
+   "field tris:u64",
+   "struct"
+  ],
+  "Renderer": [
+   "struct"
+  ],
+  "Renderer.capture": [
+   "fn(&mut self,&FrameScene,u32,u32)->Image"
+  ],
+  "Renderer.layer": [
+   "fn(&self)->*mut c_void"
+  ],
+  "Renderer.new": [
+   "fn(&RenderInit)->Result<Renderer,String>"
+  ],
+  "Renderer.render": [
+   "fn(&mut self,&FrameScene)"
+  ],
+  "Renderer.resize": [
+   "fn(&mut self,u32,u32)"
+  ],
+  "Renderer.set_object_visible": [
+   "fn(&mut self,u32,bool)"
+  ],
+  "Renderer.set_world": [
+   "fn(&mut self,Arc<WorldData>)"
+  ],
+  "Renderer.settings": [
+   "fn(&mut self)->&mut RenderSettings"
+  ],
+  "Renderer.stats": [
+   "fn(&self)->RenderStats"
+  ]
+ },
+ "pal_sim": {
+  "Action": [
+   "field dur:f32",
+   "field kind:ActionKind",
+   "field seq:u32",
+   "field t:f32",
+   "struct"
+  ],
+  "Actor": [
+   "field action:Action",
+   "field ads:f32",
+   "field alive:bool",
+   "field ammo:[u32;5]",
+   "field bloom:f32",
+   "field bot:bool",
+   "field build_mat:Resource",
+   "field build_piece:Option<PieceKind>",
+   "field build_rot:u8",
+   "field damage_dealt:f32",
+   "field edit:Option<EditSession>",
+   "field fire_cd:f32",
+   "field health:f32",
+   "field hits:u32",
+   "field id:ActorId",
+   "field in_storm:bool",
+   "field input:InputFrame",
+   "field interact:Option<Interact>",
+   "field interact_t:f32",
+   "field kills:u32",
+   "field last_damage_time:f32",
+   "field last_hit_by:Option<ActorId>",
+   "field mods:MoveMods",
+   "field mv:MoveState",
+   "field name:String",
+   "field outfit:u8",
+   "field place:u32",
+   "field placement:Option<Placement>",
+   "field recoil:Vec2",
+   "field res:[u32;3]",
+   "field selected:u8",
+   "field shield:f32",
+   "field shots:u32",
+   "field slots:[Option<Stack>;5]",
+   "field weak_point:Option<(u32,Vec3)>",
+   "struct"
+  ],
+  "Chest": [
+   "field ammo:bool",
+   "field id:u32",
+   "field opened:bool",
+   "field pos:Vec3",
+   "field yaw:f32",
+   "struct"
+  ],
+  "DT": [
+   "const f32=1.0/60.0"
+  ],
+  "EditSession": [
+   "field drag:Option<bool>",
+   "field hover:Option<u8>",
+   "field mask:u16",
+   "field piece:u32",
+   "struct"
+  ],
+  "GunStats": [
+   "field ads_fov_mul:f32",
+   "field ads_spread_mul:f32",
+   "field air_spread:f32",
+   "field ammo:usize",
+   "field auto:bool",
+   "field base_spread:f32",
+   "field bloom_decay:f32",
+   "field bloom_max:f32",
+   "field bloom_per_shot:f32",
+   "field crouch_mul:f32",
+   "field damage:f32",
+   "field equip:f32",
+   "field falloff:(f32,f32,f32)",
+   "field head_mul:f32",
+   "field hold:Hold",
+   "field mag:u32",
+   "field move_spread:f32",
+   "field name:&'staticstr",
+   "field pellets:u32",
+   "field projectile:Option<(f32,f32)>",
+   "field rate:f32",
+   "field recoil:Vec2",
+   "field reload:f32",
+   "field scoped:bool",
+   "field shell_reload:bool",
+   "field structure:f32",
+   "struct"
+  ],
+  "Interact": [
+   "enum",
+   "variant Chest(u32)",
+   "variant Pickup(u32)",
+   "variant Supply(u32)"
+  ],
+  "ObjState": [
+   "field alive:bool",
+   "field colliders:Vec<ColliderId>",
+   "field hp:f32",
+   "field shake:f32",
+   "struct"
+  ],
+  "Phase": [
+   "enum",
+   "variant Lobby",
+   "variant Over",
+   "variant Playing",
+   "variant Transport"
+  ],
+  "Pickup": [
+   "field id:u32",
+   "field pos:Vec3",
+   "field resting:bool",
+   "field stack:Stack",
+   "field vel:Vec3",
+   "struct"
+  ],
+  "Projectile": [
+   "field fuse:f32",
+   "field id:u32",
+   "field item:ItemKind",
+   "field owner:ActorId",
+   "field pos:Vec3",
+   "field rarity:Rarity",
+   "field vel:Vec3",
+   "struct"
+  ],
+  "Sim": [
+   "field actors:Vec<Actor>",
+   "field build:BuildWorld",
+   "field chests:Vec<Chest>",
+   "field events:Vec<GameEvent>",
+   "field objects:Vec<ObjState>",
+   "field phase:Phase",
+   "field phys:PhysWorld",
+   "field pickups:Vec<Pickup>",
+   "field projectiles:Vec<Projectile>",
+   "field rng:Rng",
+   "field storm:Storm",
+   "field supplies:Vec<Supply>",
+   "field tick:u64",
+   "field time:f32",
+   "field transport:Transport",
+   "field winner:Option<ActorId>",
+   "field world:Arc<WorldData>",
+   "struct"
+  ],
+  "Sim.alive": [
+   "fn(&self)->usize"
+  ],
+  "Sim.anim_input": [
+   "fn(&self,ActorId)->AnimInput"
+  ],
+  "Sim.new": [
+   "fn(Arc<WorldData>,&MeshRegistry,&SimConfig)->Sim"
+  ],
+  "Sim.step": [
+   "fn(&mut self,&[InputFrame])"
+  ],
+  "SimConfig": [
+   "field bots:u32",
+   "field ground_start:bool",
+   "field seed:u64",
+   "struct"
+  ],
+  "Stack": [
+   "field count:u32",
+   "field item:ItemKind",
+   "field mag:u32",
+   "field rarity:Rarity",
+   "struct"
+  ],
+  "Storm": [
+   "field active:bool",
+   "field center:Vec2",
+   "field dps:f32",
+   "field next_center:Vec2",
+   "field next_radius:f32",
+   "field phase:u32",
+   "field radius:f32",
+   "field shrinking:bool",
+   "field timer:f32",
+   "struct"
+  ],
+  "Supply": [
+   "field ground_y:f32",
+   "field hp:f32",
+   "field id:u32",
+   "field landed:bool",
+   "field opened:bool",
+   "field pos:Vec3",
+   "struct"
+  ],
+  "Transport": [
+   "field active:bool",
+   "field dur:f32",
+   "field from:Vec3",
+   "field t:f32",
+   "field to:Vec3",
+   "struct"
+  ],
+  "Transport.pos": [
+   "fn(&self)->Vec3"
+  ],
+  "gun": [
+   "fn(ItemKind,Rarity)->Option<GunStats>"
+  ],
+  "item_name": [
+   "fn(ItemKind)->&'staticstr"
+  ]
+ },
+ "pal_textures": {
+  "build_materials": [
+   "fn(&Path)->MaterialTextures"
+  ]
+ },
+ "pal_ui": {
+  "Ui": [
+   "struct"
+  ],
+  "Ui.frame": [
+   "fn(&mut self,&HudState,&mut UiDrawList)->Vec<UiAction>"
+  ],
+  "Ui.new": [
+   "fn()->(Ui,UiTextures)"
+  ],
+  "UiTextures": [
+   "field font:(u32,u32,Vec<u8>)",
+   "field icons:Image",
+   "struct"
+  ]
+ },
+ "pal_world": {
+  "generate": [
+   "fn(u64,&MeshRegistry)->WorldData"
+  ]
+ }
+}

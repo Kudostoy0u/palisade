@@ -1,0 +1,4 @@
+# Lint thresholds. Which lints are on is decided in tools/check.py (CLIPPY), so plain `cargo clippy` is noisier than the gate.
+too-many-arguments-threshold = 16
+type-complexity-threshold = 1000
+array-size-threshold = 262144

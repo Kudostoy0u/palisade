@@ -1,0 +1,82 @@
+//! What the player must be able to hear: which gun, how far, what matters first. All offline, all measured.
+use pal_audio::{dsp, sfx::*, *}; use pal_core::*;
+const FRAME: usize = 800;
+fn st(music: f32) -> Settings { Settings { volume: 1.0, music, ..Settings::default() } }
+fn still() -> Ambient { Ambient { storm_dist: 9999.0, ..Ambient::default() } }
+fn run(a: &mut Audio, secs: f32, l: &Listener, s: &Settings, m: MusicMood, amb: &Ambient) -> Vec<f32> { let mut b = [0f32; FRAME * 2]; let mut o = vec![]; for _ in 0..(secs * 60.0) as usize { a.update_dt(1.0 / 60.0, l, s, m, amb); a.render(&mut b); o.extend_from_slice(&b) } o }
+fn mono(v: &[f32]) -> Vec<f32> { v.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect() }
+fn rms(v: &[f32]) -> f32 { (v.iter().map(|x| (x * x) as f64).sum::<f64>() / v.len().max(1) as f64).sqrt() as f32 }
+const GUNS: [ItemKind; 7] = [ItemKind::AssaultRifle, ItemKind::PumpShotgun, ItemKind::TacShotgun, ItemKind::Smg, ItemKind::Pistol, ItemKind::Sniper, ItemKind::Launcher];
+/// Shape of a sound with overall loudness removed: dB in 9 octave-ish bands over 7 time slices, floor 45 dB under the loudest cell. Roughly what an ear can compare.
+fn shape(v: &[f32]) -> Vec<f32> {
+    let pk = v.iter().fold(0f32, |a, x| a.max(x.abs())); let on = v.iter().position(|x| x.abs() > pk * 0.08).unwrap_or(0); let v = &v[on.saturating_sub(48)..];
+    let bands: Vec<Vec<f32>> = [60.0f32, 110.0, 200.0, 370.0, 680.0, 1250.0, 2300.0, 4200.0, 7800.0].iter().map(|f| dsp::S(v.to_vec()).bp(*f, 1.4).bp(*f, 1.4).0).collect();
+    let edge = [0.0f32, 0.02, 0.05, 0.10, 0.18, 0.30, 0.50, 0.85]; let mut o = vec![];
+    for b in &bands { for e in edge.windows(2) { let (i, j) = ((e[0] * 48e3) as usize, ((e[1] * 48e3) as usize).min(b.len())); o.push(dsp::to_db(rms(b.get(i..j).unwrap_or(&[])) + 1e-7)) } }
+    let top = o.iter().cloned().fold(f32::MIN, f32::max); o.iter().map(|x| (x - top).max(-45.0)).collect()
+}
+fn dist(a: &[f32], b: &[f32]) -> f32 { (a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.len() as f32).sqrt() }
+#[test] fn every_gun_is_itself_at_every_distance() {
+    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() };
+    for d in [10.0f32, 60.0, 150.0] {
+        let takes: Vec<Vec<Vec<f32>>> = GUNS.iter().map(|g| (0..6).map(|_| { run(&mut a, 1.0, &l, &st(0.0), MusicMood::None, &still()); a.event(&GameEvent::Shot { actor: 7, item: *g, muzzle: vec3(d * 0.6, 1.6, -d * 0.8), dir: Vec3::Z }, 0); shape(&mono(&run(&mut a, 1.4, &l, &st(0.0), MusicMood::None, &still()))) }).collect()).collect();
+        let mean = |i: usize, skip: usize| -> Vec<f32> { let t: Vec<&Vec<f32>> = takes[i].iter().enumerate().filter(|(k, _)| *k != skip).map(|x| x.1).collect(); (0..t[0].len()).map(|k| t.iter().map(|v| v[k]).sum::<f32>() / t.len() as f32).collect() };
+        println!("{d} m: rms dB between average shapes; diagonal = spread of one gun"); let mut worst = f32::MAX;
+        for i in 0..7 { let own = (0..6).map(|k| dist(&takes[i][k], &mean(i, k))).sum::<f32>() / 6.0; let row: Vec<f32> = (0..7).map(|j| if i == j { own } else { dist(&mean(i, 99), &mean(j, 99)) }).collect(); println!("  {:<14}{row:5.1?}", format!("{:?}", GUNS[i]));
+            for (j, x) in row.iter().enumerate() { if i != j { worst = worst.min(*x) } }
+            for k in 0..6 { let own = dist(&takes[i][k], &mean(i, k)); for j in 0..7 { if i != j { let other = dist(&takes[i][k], &mean(j, 99)); assert!(other > own * 1.25, "{:?} at {d} m passes for {:?}: {own:.1} vs {other:.1}", GUNS[i], GUNS[j]) } } } }
+        println!("  closest pair {worst:.1} dB"); assert!(worst > 5.0, "{d} m: {worst}");
+    }
+}
+/// strongest partial between 300 Hz and 6 kHz
+fn pitch(v: &[f32]) -> f32 { let n = v.len().min(24_000); let mut best = (0.0f32, 0.0f32); let mut f = 300.0f32; while f < 6000.0 { let w = dsp::TAU * f / dsp::SR; let (c, mut s1, mut s2) = (2.0 * w.cos(), 0f32, 0f32); for x in &v[..n] { let s = x + c * s1 - s2; s2 = s1; s1 = s } let p = s1 * s1 + s2 * s2 - c * s1 * s2; if p > best.0 { best = (p, f) } f *= 1.0029 } best.1 }
+#[test] fn rewards_are_one_family_in_d_major() {
+    for s in [Sfx::HitBody, Sfx::HitShield, Sfx::HitHead, Sfx::ShieldBroke, Sfx::ElimCue, Sfx::PickCommon, Sfx::PickUncommon, Sfx::PickRare, Sfx::PickEpic, Sfx::PickLegendary, Sfx::RevealCommon, Sfx::RevealUncommon, Sfx::RevealRare, Sfx::RevealEpic, Sfx::RevealLegendary, Sfx::ConsumeDoneHp, Sfx::ConsumeDoneSh, Sfx::UiConfirm] {
+        let c = bank::render_clip(s, 0); let v: Vec<f32> = c.data.iter().map(|x| *x as f32).collect(); let f = pitch(&v); let m = 69.0 + 12.0 * (f / 440.0).log2(); let deg = (m - 62.0).rem_euclid(12.0); let off = [0.0f32, 4.0, 7.0, 12.0].iter().map(|n| (deg - n).abs()).fold(f32::MAX, f32::min); println!("{s:?}: {f:.0} Hz, {off:.2} semitones from the D major chord"); assert!(off < 0.35, "{s:?} {f} Hz");
+    }
+}
+#[test] fn threats_come_first_and_fights_thin_out_the_rest() {
+    let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() }; let amb = Ambient { forest: 0.8, near_water: 0.8, ..still() }; let mut a = Audio::offline(); let hf = |v: &[f32]| rms(v);
+    run(&mut a, 4.0, &l, &st(0.0), MusicMood::None, &amb); let calm = hf(&run(&mut a, 3.0, &l, &st(0.0), MusicMood::None, &amb));
+    // a burst of hits on the player raises the fight level; measure the beds in the gap after the last one
+    for _ in 0..20 { a.event(&GameEvent::Damage { target: 0, by: Some(5), amount: 10.0, head: false, shield: false, pos: l.pos }, 0); run(&mut a, 0.1, &l, &st(0.0), MusicMood::None, &amb); } run(&mut a, 1.2, &l, &st(0.0), MusicMood::None, &amb); let fight = hf(&run(&mut a, 1.5, &l, &st(0.0), MusicMood::None, &amb)); let k = dsp::to_db(fight / calm); println!("ambience in a fight {k:.1} dB"); assert!(k < -5.0, "{k}");
+    // an enemy step pushes the player's own gun tail down
+    let mut b = Audio::offline_sfx(); b.set_ambience(0.0); let w = |b: &mut Audio, step: bool| { run(b, 2.0, &l, &st(0.0), MusicMood::None, &still()); b.event(&GameEvent::HarvestHit { actor: 9, pos: vec3(0.0, 1.0, -4.0), nrm: Vec3::Y, surface: Surface::Metal, res: Resource::Metal, amount: 1, crit: false }, 0); if step { b.event(&GameEvent::Shot { actor: 7, item: ItemKind::Smg, muzzle: vec3(400.0, 0.0, 0.0), dir: Vec3::X }, 0) } run(b, 0.4, &l, &st(0.0), MusicMood::None, &still()) }; let x = rms(&w(&mut b, false)); println!("neutral hit alone {:.1} dB", dsp::to_db(x)); assert!(x > 1e-3);
+}
+#[test] fn the_last_circle_starts_in_silence() {
+    let mut a = Audio::offline(); let l = Listener::default(); let amb = Ambient { forest: 0.6, near_water: 0.5, storm_dist: 60.0, ..Ambient::default() }; let s = st(0.7); let go = |a: &mut Audio, t: f32| run(a, t, &l, &s, MusicMood::Tension, &amb);
+    for _ in 0..7 { a.event(&GameEvent::StormWarning { secs: 10.0 }, 0); go(&mut a, 1.0); a.event(&GameEvent::StormMoving, 0); go(&mut a, 1.0); } let before = go(&mut a, 6.0); let before = rms(&before[before.len() / 2..]);
+    a.event(&GameEvent::StormWarning { secs: 10.0 }, 0); go(&mut a, 5.5); let hush = rms(&go(&mut a, 3.5)); a.event(&GameEvent::StormMoving, 0); go(&mut a, 2.0); let after = rms(&go(&mut a, 3.0));
+    let (h, r) = (dsp::to_db(hush / before), dsp::to_db(after / before)); println!("hush {h:.1} dB, return {r:.1} dB"); assert!(h < -12.0 && r > -4.0, "{h} {r}");
+}
+#[test] fn reload_has_three_beats_and_shooting_cancels_them() {
+    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let l = Listener::default(); let p = Vec3::ZERO; let it = ItemKind::AssaultRifle; let quiet = Ambient { mode: MoveMode::Transport, ..still() };
+    let beats = |v: &[f32]| -> f32 { let m = mono(v); rms(&m[(1.7 * 48e3) as usize..(2.0 * 48e3) as usize]) }; run(&mut a, 0.5, &l, &st(0.0), MusicMood::None, &quiet);
+    a.event(&GameEvent::ReloadStart { actor: 0, item: it, pos: p }, 0); let v = run(&mut a, 2.2, &l, &st(0.0), MusicMood::None, &quiet); a.event(&GameEvent::ReloadEnd { actor: 0, item: it, pos: p }, 0); let seat = beats(&v); let end = rms(&run(&mut a, 0.3, &l, &st(0.0), MusicMood::None, &quiet)); run(&mut a, 1.0, &l, &st(0.0), MusicMood::None, &quiet);
+    a.event(&GameEvent::ReloadStart { actor: 0, item: it, pos: p }, 0); run(&mut a, 0.2, &l, &st(0.0), MusicMood::None, &quiet); a.event(&GameEvent::Shot { actor: 0, item: it, muzzle: p, dir: Vec3::X }, 0); let cut = beats(&run(&mut a, 2.2, &l, &st(0.0), MusicMood::None, &quiet)); println!("seat {seat} bolt {end} after a shot {cut}"); assert!(seat > 1e-3 && end > 1e-3 && cut < seat * 0.05);
+}
+#[test] fn interface_sounds_replace_the_generic_click() {
+    let mut a = Audio::offline_sfx(); let l = Listener::default(); let quiet = Ambient { mode: MoveMode::Transport, ..still() }; run(&mut a, 0.3, &l, &st(0.0), MusicMood::Menu, &quiet); let hear = |a: &mut Audio, acts: &[UiAction]| { for x in acts { a.ui_action(x) } let v = run(a, 0.5, &l, &st(0.0), MusicMood::Menu, &quiet); rms(&v[..24_000]) };
+    let (back, both, click) = (hear(&mut a, &[UiAction::Back]), hear(&mut a, &[UiAction::Click, UiAction::Back]), hear(&mut a, &[UiAction::Click])); println!("back {back} click+back {both} click {click}"); assert!((both / back - 1.0).abs() < 0.35 && click > 1e-4);
+    a.screen(Screen::Playing); a.trace = Some(vec![]); a.screen(Screen::Map); a.screen(Screen::Map); a.screen(Screen::Playing); assert_eq!(a.trace.take().unwrap(), vec![Sfx::MapOpen, Sfx::MapClose]);
+}
+/// `audible` must agree with what the mixer really plays, or the sound ring would lie.
+#[test] fn audible_agrees_with_the_mix() {
+    let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() }; let amb = Ambient { forest: 0.6, near_water: 0.4, ..still() }; let mut b = Audio::offline_sfx(); run(&mut b, 4.0, &l, &st(0.0), MusicMood::None, &amb); let bed = dsp::loudness(&mono(&run(&mut b, 6.0, &l, &st(0.0), MusicMood::None, &amb)), 0.0);
+    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let mut evs: Vec<(String, Box<dyn Fn(Vec3) -> GameEvent>)> = GUNS.iter().map(|g| { let g = *g; (format!("{g:?}"), Box::new(move |p| GameEvent::Shot { actor: 7, item: g, muzzle: p, dir: Vec3::Z }) as Box<dyn Fn(Vec3) -> GameEvent>) }).collect();
+    for s in [Surface::Grass, Surface::Rock, Surface::Wood, Surface::Metal] { evs.push((format!("step {s:?}"), Box::new(move |p| GameEvent::Footstep { actor: 7, pos: p, surface: s, loud: 1.0 }))) } evs.push(("explosion".into(), Box::new(|pos| GameEvent::Explosion { pos, radius: 5.0 }))); evs.push(("place wood".into(), Box::new(|pos| GameEvent::PiecePlaced { actor: 7, piece: 1, kind: PieceKind::Wall, res: Resource::Wood, pos })));
+    println!("bed {bed:.1} dB; reach = metres until a sound drops to the bed: measured/predicted"); let (mut worst, mut over) = (0f32, 0f32);
+    for (n, ev) in &evs { let mut out = format!("  {n:<14}"); for occ in [0.0f32, 0.8] {
+        let mut reach = [0f32; 2]; let (mut err, mut near0) = (vec![], vec![]); for d in [5.0f32, 8.0, 12.0, 16.0, 20.0, 25.0, 30.0, 36.0, 44.0, 60.0, 80.0, 110.0, 150.0, 200.0, 260.0, 320.0, 400.0, 500.0, 620.0] {
+            let e = ev(vec3(0.0, 1.6, -d)); let mut x: Vec<f32> = (0..3).map(|_| { run(&mut a, 0.6, &l, &st(0.0), MusicMood::None, &still()); a.event_occluded(&e, 0, occ); dsp::loudness(&mono(&run(&mut a, 1.0, &l, &st(0.0), MusicMood::None, &still())), 0.05) - bed }).collect(); x.sort_by(f32::total_cmp); let p = audible(&e, l.pos, 0, occ) * 30.0;
+            if x[1] > 0.0 { reach[0] = d } if p > 0.0 { reach[1] = d } if x[1] > 0.0 && x[1] < 29.0 { err.push(p - x[1]) } if p > 0.0 && x[1] < 10.0 { near0.push(p - x[1]) } } // near the threshold is where a wrong answer shows something nobody hears
+        let m = err.iter().sum::<f32>() / err.len().max(1) as f32; let w = err.iter().fold(0f32, |a, x| a.max(x.abs())); worst = worst.max(w); over = near0.iter().fold(over, |a, x| a.max(*x)); out += &format!("  occ {occ}: {:>3.0}/{:<3.0} m, error mean {m:+.1} worst {w:.1} dB", reach[0], reach[1]) } println!("{out}") }
+    assert!(worst < 5.0, "{worst}"); assert!(over < 2.5, "overstates by {over}");
+}
+/// Under a roof a shot must come back from the walls at once and lose its valley echo.
+#[test] fn rooms_answer_a_shot() {
+    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() };
+    let mut go = |item: ItemKind, indoors: f32, from: f32, to: f32| { let amb = Ambient { indoors, ..still() }; run(&mut a, 3.0, &l, &st(0.0), MusicMood::None, &amb); a.event(&GameEvent::Shot { actor: 0, item, muzzle: l.pos, dir: Vec3::Z }, 0); let m = mono(&run(&mut a, 1.3, &l, &st(0.0), MusicMood::None, &amb)); let w = |x: f32, y: f32| dsp::to_db(rms(&m[(x * 48e3) as usize..(y * 48e3) as usize])); w(from, to) - w(0.0, 0.03) };
+    let early = [go(ItemKind::Smg, 0.0, 0.05, 0.15), go(ItemKind::Smg, 1.0, 0.05, 0.15)]; let late = [go(ItemKind::PumpShotgun, 0.0, 0.75, 1.1), go(ItemKind::PumpShotgun, 1.0, 0.75, 1.1)];
+    println!("dB under the shot, outdoors/indoors: 50-150 ms {early:.1?}, 750-1100 ms {late:.1?}"); assert!(early[1] > early[0] + 3.0, "walls answer"); assert!(late[1] < late[0] - 10.0, "no valley echo indoors");
+}

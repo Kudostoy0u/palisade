@@ -1,0 +1,11 @@
+[package]
+name = "pal_core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+meshopt.workspace = true
+png.workspace = true

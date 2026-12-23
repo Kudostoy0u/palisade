@@ -1,0 +1,2 @@
+# The code base is hand-formatted and dense on purpose; a stray `cargo fmt` would rewrite every file under 18 concurrent editors.
+disable_all_formatting = true

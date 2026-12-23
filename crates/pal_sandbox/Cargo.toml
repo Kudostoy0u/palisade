@@ -1,0 +1,16 @@
+[package]
+name = "pal_sandbox"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pal_core.workspace = true
+pal_move.workspace = true
+pal_build.workspace = true
+pal_sim.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+pal_preview.workspace = true
+pal_world.workspace = true
+pal_props.workspace = true

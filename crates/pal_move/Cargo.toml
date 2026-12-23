@@ -1,0 +1,8 @@
+[package]
+name = "pal_move"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+pal_core.workspace = true

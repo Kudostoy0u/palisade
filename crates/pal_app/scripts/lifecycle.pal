@@ -1,0 +1,17 @@
+# Menu -> match -> pause -> map -> inventory -> defeat -> replay -> victory -> menu, checking nothing sticks or leaks.
+expect screen=Menu
+ui settings; wait 0.3; expect screen=Settings; press Menu; wait 0.1; expect screen=Menu
+play transport; expect screen=Playing; expect living; expect alive>=2
+until phase=transport 40; expect mode=transport
+wait 6; press Jump; until mode=skydive 5
+look 0 -70; hold Forward 60; until mode=glide 60; look 0 60; until mode=ground 60; expect living
+press Menu; wait 0.2; expect screen=Paused; press Menu; wait 0.1; expect screen=Playing
+press Map; wait 0.3; expect screen=Map; press Map; wait 0.1; expect screen=Playing
+press Inventory; wait 0.3; expect screen=Inventory; press Menu; wait 0.1; expect screen=Playing
+storm kill; until living<1 10; until screen=Defeat 10; until spectating=1 10
+ui back; wait 0.2; expect screen=Playing; expect spectating=1
+press Menu; wait 0.1; expect screen=Paused; ui menu; wait 0.2; expect screen=Menu
+play ground; expect living; expect alive>=2; expect pieces=0; expect destroyed=0; expect spectating=0
+god on; freeze on; storm win; until won 20; until screen=Victory 10; wait 1
+ui play; expect screen=Playing; expect living; expect kills=0; expect pieces=0
+ui menu; wait 0.2; expect screen=Menu; expect matches=3

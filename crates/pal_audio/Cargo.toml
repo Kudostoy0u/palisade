@@ -1,0 +1,12 @@
+[package]
+name = "pal_audio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+
+[dev-dependencies]
+png.workspace = true

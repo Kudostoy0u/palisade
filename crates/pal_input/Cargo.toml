@@ -1,0 +1,14 @@
+[package]
+name = "pal_input"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+pal_core.workspace = true
+
+# Controllers come from Apple's GameController framework. Elsewhere the crate builds with a source that never finds one.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSObject", "NSString"] }

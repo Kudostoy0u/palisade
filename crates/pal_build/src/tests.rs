@@ -1,0 +1,247 @@
+use super::*;
+use pal_core::mesh::TriBvh;
+use pal_move::{MoveEvent, MoveMods, MoveState};
+use std::collections::BTreeSet;
+use std::f32::consts::FRAC_PI_2;
+use PieceKind::*;
+use Resource::*;
+
+fn flat(y: f32) -> PhysWorld { PhysWorld::new(HeightField::flat(513, 4.0, y)) }
+fn put(b: &mut BuildWorld, ph: &mut PhysWorld, key: SlotKey, rot: u8) -> Option<u32> { b.place(&Placement { key, rot, valid: true }, Wood, 0, ph) }
+fn w(x: i32, y: i32, z: i32, d: u8) -> SlotKey { SlotKey::wall(ivec3(x, y, z), d) }
+fn f(k: PieceKind, x: i32, y: i32, z: i32) -> SlotKey { SlotKey::flat(k, ivec3(x, y, z)) }
+
+// ---------------------------------------------------------------- a player: the real controller plus the sim's build order (move, then build)
+struct Player { b: BuildWorld, ph: PhysWorld, m: MoveState, i: InputFrame, last: Option<Placement>, log: Vec<(u32, SlotKey, u8)>, tick: u32, cd: u32, ev: Vec<MoveEvent>, deepest: f32, top: f32, /// aim with velocity, as the sim should
+    moving: bool }
+impl Player {
+    fn new(pos: Vec3, yaw: f32) -> Self { Player { b: BuildWorld::default(), ph: flat(0.0), m: MoveState::spawn(pos, yaw, MoveMode::Ground), i: InputFrame { yaw, ..Default::default() }, last: None, log: vec![], tick: 0, cd: 0, ev: vec![], deepest: 0.0, top: pos.y, moving: true } }
+    fn aim(&self, k: PieceKind) -> Placement { if self.moving { self.b.target_moving(self.last.as_ref(), self.m.eye(), self.i.yaw, self.i.pitch, self.m.pos, self.m.vel, k, 0, &self.ph) } else { self.b.target_sticky(self.last.as_ref(), self.m.eye(), self.i.yaw, self.i.pitch, self.m.pos, k, 0, &self.ph) } }
+    /// One tick; `held` = piece whose build button is down (turbo repeat every 3 ticks, a change of piece is immediate).
+    fn step(&mut self, held: Option<PieceKind>) -> bool {
+        self.tick += 1; self.cd = self.cd.saturating_sub(1); self.m.yaw = self.i.yaw; self.m.pitch = self.i.pitch;
+        pal_move::step(&mut self.m, &self.i, &self.ph, &MoveMods::default(), 1.0 / 60.0, &mut self.ev); self.i.jump_pressed = false; self.top = self.top.max(self.m.pos.y); self.deepest = self.deepest.max(self.top - self.m.pos.y);
+        self.b.tick(1.0 / 60.0, &mut self.ph); let Some(k) = held else { return false };
+        if self.last.is_some_and(|l| l.key.kind != k) { self.cd = 0 } let p = self.aim(k); self.last = Some(p);
+        if self.cd == 0 && p.valid { assert!(self.b.place(&p, Wood, 0, &mut self.ph).is_some(), "a valid preview must place: {p:?}"); self.log.push((self.tick, p.key, p.rot)); self.cd = 3; self.last = Some(self.aim(k)); return true } false
+    }
+    fn run(&mut self, n: u32, held: Option<PieceKind>) { for _ in 0..n { self.step(held); } }
+    /// Fraction of the ramp under the feet that has been run up, 0 when not on one facing up it.
+    fn climbed(&self) -> f32 { let c = cell_of(self.m.pos + Vec3::Y * 0.35); let d = ((self.i.yaw / FRAC_PI_2).round() as i32).rem_euclid(4) as u8; let mid = (vec3(c.x as f32, 0.0, c.z as f32) + vec3(0.5, 0.0, 0.5)) * GRID;
+        let u = (self.m.pos - mid).dot(dir_step(d).as_vec3()) / GRID + 0.5; for y in [c.y, c.y - 1] { if (self.m.pos.y - (y as f32 + u) * GRID_H - TOP).abs() < 0.15 && self.b.at(&f(Ramp, c.x, y, c.z)).is_some_and(|r| r.rot == d) { return u } } 0.0 }
+    fn keys(&self, k: PieceKind) -> Vec<IVec3> { self.log.iter().filter(|l| l.1.kind == k).map(|l| l.1.cell).collect() }
+    fn has(&self, k: SlotKey) -> bool { self.b.slots.contains_key(&k) }
+}
+
+#[test] fn first_piece_on_open_ground() {
+    let b = BuildWorld::default(); let ph = flat(0.0); let at = |k, yaw: f32, pitch: f32, p: Vec3| b.target(p + Vec3::Y * 1.62, yaw, pitch, p, k, 0, &ph); let mid = vec3(2.5, 0.0, 2.5);
+    for d in 0..4u8 { let yaw = d as f32 * FRAC_PI_2; let c = ivec3(0, 0, 0); let ahead = c + dir_step(d);
+        for wob in [-0.7f32, -0.3, 0.0, 0.3, 0.7] { let t = at(Wall, yaw + wob, 0.0, mid); assert!(t.valid && t.key == SlotKey::wall(c, d) && t.rot == d, "{t:?}"); let r = at(Ramp, yaw + wob, 0.1, mid); assert!(r.valid && r.key == SlotKey::flat(Ramp, ahead) && r.rot == d) }
+        let fl = at(Floor, yaw, 0.0, mid); assert!(fl.valid && fl.key == SlotKey::flat(Floor, ahead)); assert_eq!(at(Floor, yaw, -0.9, mid).key, SlotKey::flat(Floor, c)); assert_eq!(at(Pyramid, yaw, 0.0, mid).key, SlotKey::flat(Pyramid, ahead)); assert_eq!(at(Pyramid, yaw, -0.9, mid).key, SlotKey::flat(Pyramid, c)) }
+    // at the back of a cell the ramp starts right in front of the toes instead of a whole cell away
+    assert_eq!(at(Ramp, 0.0, 0.0, vec3(2.5, 0.0, 4.6)).key, f(Ramp, 0, 0, 0));
+    // standing on the line: next edge, not one through the body
+    assert_eq!(at(Wall, 0.0, 0.0, vec3(2.5, 0.0, 0.1)).key, w(0, 0, -1, 0));
+    // yaw wraps
+    assert_eq!(at(Wall, 0.1 + 40.0 * std::f32::consts::PI, 0.0, mid).key, w(0, 0, 0, 0)); assert_eq!(at(Wall, -FRAC_PI_2 * 3.0, 0.0, mid).key, w(0, 0, 0, 1));
+}
+
+#[test] fn pitch_moves_walls_and_floors_a_level() {
+    let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); let p = vec3(2.5, 0.0, 2.5); let e = p + Vec3::Y * 1.62;
+    // nothing to stand on up there yet: falls back to the buildable one
+    assert_eq!(b.target(e, 0.0, 0.8, p, Wall, 0, &ph).key, w(0, 0, 0, 0)); put(&mut b, &mut ph, w(0, 0, 0, 0), 0).unwrap();
+    let t = b.target(e, 0.0, 0.8, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 1, 0, 0)); let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert!(!t.valid && t.key == w(0, 0, 0, 0), "level view must not stack walls: {t:?}");
+    let t = b.target(e, 0.0, 0.9, p, Floor, 0, &ph); assert!(t.valid && t.key == f(Floor, 0, 1, 0)); let t = b.target(e, 0.0, 0.9, p, Pyramid, 0, &ph); assert!(t.valid && t.key == f(Pyramid, 0, 1, 0));
+}
+
+#[test] fn uneven_terrain() {
+    // feet 2.9 m into a layer: the first wall barely shows, holding the button adds the one that gives cover
+    let mut b = BuildWorld::default(); let mut ph = flat(2.9); let p = vec3(2.5, 2.9, 2.5); let e = p + Vec3::Y * 1.62; let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 0, 0, 0)); b.place(&t, Wood, 0, &mut ph).unwrap();
+    let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 1, 0, 0)); b.place(&t, Wood, 0, &mut ph).unwrap(); assert!(!b.target(e, 0.0, 0.0, p, Wall, 0, &ph).valid);
+    // a cliff rising ahead: the wall at foot level is underground, use the next layer
+    let n = 65; let mut hf = HeightField::flat(n, 4.0, 1.0); for j in 0..n { for i in 0..n { if hf.origin.y + j as f32 * 4.0 < 1.0 { hf.h[j * n + i] = 5.0 } } } let ph = PhysWorld::new(hf); let b = BuildWorld::default(); let p = vec3(2.5, 1.0, 4.9); let t = b.target(p + Vec3::Y * 1.62, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 1, 0, 0), "{t:?}");
+}
+
+#[test] fn ramp_rush_ramps_only() {
+    let mut p = Player::new(vec3(2.5, 0.0, 2.5), 0.0); p.i.pitch = 0.1; p.i.mv = vec2(0.0, 1.0); p.i.sprint = true; let mut n = 0; while p.m.pos.y < 40.0 && n < 1500 { p.step(Some(Ramp)); n += 1 }
+    let c = p.keys(Ramp); assert!(p.m.pos.y >= 40.0, "climbed {:.1}", p.m.pos.y); for (i, k) in c.iter().enumerate() { assert_eq!(*k, ivec3(0, i as i32, -1 - i as i32)) } assert!(p.deepest < 0.3, "fell {}", p.deepest);
+}
+#[test] fn ramp_rush_ramp_wall_floor() {
+    for order in [[Ramp, Wall, Floor], [Ramp, Floor, Wall], [Floor, Wall, Ramp], [Wall, Ramp, Floor]] { for phase in 0..5 {
+        let mut p = Player::new(vec3(2.5, 0.0, 2.5 + phase as f32 * 0.45), 0.0); p.i.mv = vec2(0.0, 1.0); p.i.sprint = true; p.i.pitch = 0.05; p.run(1, Some(Ramp)); let mut n = 0; while p.m.pos.y < 36.0 && n < 1200 { p.step(Some(order[(n / 4 % 3) as usize])); n += 1 }
+        assert!(p.m.pos.y >= 36.0, "{order:?}/{phase}: stuck at {} after {n}, {:?}", p.m.pos, p.log); assert!(p.deepest < 0.6);
+        // every climbed cell from the second level on is a full set: ramp, floor under it, wall at its high end
+        let r = p.keys(Ramp); for c in r.iter().filter(|c| c.y >= 1 && c.y < 8) { assert!(p.has(SlotKey::wall(*c, 0)) && p.has(SlotKey::flat(Floor, *c)), "{order:?}: gap at {c}") }
+        assert!(p.keys(Wall).iter().all(|c| !r.contains(c) || p.has(SlotKey::wall(*c, 0))), "wall across the path") } }
+}
+
+/// Two walls and a ramp per level, jump and turn left at the top, floor underneath, repeat: a 1x1 turning tower.
+#[test] fn turning_tower() {
+    for side in [1i32, -1] { // left-hand and right-hand turns
+        let s = side as f32; let mut p = Player::new(vec3(2.5 + 1.7 * s, 0.0, 4.4), 0.0); p.i.sprint = true; let mut worst = 0;
+        for lvl in 0..8 { let d = (lvl * side).rem_euclid(4) as u8; let yaw = d as f32 * FRAC_PI_2; let t0 = p.tick; let fwd = dir_step(d).as_vec3(); let outer = (d as i32 - side).rem_euclid(4) as u8;
+            if lvl > 0 { let mut k = 0; while !p.has(f(Floor, 0, lvl, 0)) && k < 20 { p.step(Some(Floor)); k += 1 } assert!(p.has(f(Floor, 0, lvl, 0)), "level {lvl}: no floor under the turn, at {}", p.m.pos) }
+            p.i.yaw = yaw; p.i.pitch = 0.0; p.i.mv = Vec2::ZERO; let mut k = 0; while !p.has(w(0, lvl, 0, d)) && k < 6 { p.step(Some(Wall)); k += 1 } assert!(p.has(w(0, lvl, 0, d)), "level {lvl}: front wall, at {} last {:?}", p.m.pos, p.last);
+            p.i.yaw = outer as f32 * FRAC_PI_2; p.step(Some(Wall)); p.run(3, Some(Wall)); assert!(p.has(w(0, lvl, 0, outer)), "level {lvl}: outer wall {:?}", p.last);
+            p.i.yaw = yaw; p.run(2, Some(Ramp)); let r = p.b.at(&f(Ramp, 0, lvl, 0)); assert!(r.is_some_and(|r| r.rot == d), "level {lvl}: ramp in the same cell, at {} got {:?}", p.m.pos, p.last);
+            // up the ramp along the outer wall, turn at the top
+            p.i.mv = vec2(0.0, 1.0); let mut n = 0; while p.m.pos.y < lvl as f32 * 4.0 + 3.55 && n < 90 { let along = (p.m.pos - vec3(2.5, 0., 2.5)).dot(fwd); if along > 1.2 && p.m.grounded { p.i.jump_pressed = true; p.i.jump = true } p.step((along > 1.55).then_some(Wall)); n += 1 } p.i.jump = false; assert!(p.has(w(0, lvl + 1, 0, d)), "level {lvl}: wall ahead of the turn while still climbing"); assert!(n < 90, "level {lvl}: stuck climbing at {}", p.m.pos);
+            p.i.mv = Vec2::ZERO; p.i.yaw = ((lvl + 1) * side).rem_euclid(4) as f32 * FRAC_PI_2; worst = worst.max(p.tick - t0); }
+        assert!(p.m.pos.y > 31.0 && worst < 80, "{} worst level {worst} ticks", p.m.pos); assert!(p.log.iter().all(|l| l.1.cell.x.abs() <= 1 && l.1.cell.z.abs() <= 1)); }
+}
+
+#[test] fn box_up_while_spinning() {
+    for start in [vec3(2.5, 0.0, 2.5), vec3(1.2, 0.0, 3.6), vec3(3.9, 0.0, 1.0)] { for dir in [1.0f32, -1.0] { let mut p = Player::new(start, 0.3); for k in 0..24 { p.i.yaw = 0.3 + dir * k as f32 * std::f32::consts::TAU / 24.0; p.step(Some(Wall)); }
+        assert_eq!(p.log.len(), 4, "{:?}", p.log); for d in 0..4 { assert!(p.has(w(0, 0, 0, d))) } p.step(Some(Ramp)); assert!(p.has(f(Ramp, 0, 0, 0)), "ramp belongs inside the box {:?}", p.last); p.step(Some(Pyramid)); assert!(p.has(f(Pyramid, 0, 1, 0)), "roof closes the box {:?}", p.last); assert!(p.tick <= 30);
+        // and the player is not left stuck inside the ramp
+        p.i.mv = vec2(0.3, 1.0).normalize(); let a = p.m.pos; p.run(30, None); let q = p.m.pos; assert!(q.x > 0.1 && q.x < 4.9 && q.z > 0.1 && q.z < 4.9 && q.is_finite() && q.y > -0.05, "{a} -> {q}") } }
+}
+
+#[test] fn side_jump() {
+    for d in [1u8, 3] { let mut p = Player::new(vec3(2.5, 0.0, 2.5), 0.0); p.i.mv = vec2(0.0, 1.0); p.i.sprint = true; let mut n = 0; while p.m.pos.y < 11.2 && n < 600 { p.step(Some(Ramp)); n += 1 } let from = p.m.pos; let c = cell_of(from);
+        // leave the ramp sideways near its top, ramp under the landing while in the air
+        p.i.yaw = d as f32 * FRAC_PI_2; p.i.jump_pressed = true; p.i.jump = true; let mut placed = None; for _ in 0..20 { if p.step(Some(Ramp)) { placed = p.log.last().copied(); break } } let (_, k, rot) = placed.expect("no ramp during the side jump"); assert_eq!((k.cell, rot), (ivec3(c.x, 3, c.z) + dir_step(d), d), "from {from}");
+        p.i.jump = false; p.top = 0.0; let mut n = 0; while p.m.pos.y < from.y + 6.0 && n < 240 { p.step(Some(Ramp)); n += 1 } assert!(p.m.pos.y >= from.y + 6.0, "fell to {}", p.m.pos) }
+}
+
+#[test] fn bridging_and_turbo_floors() {
+    let mut p = Player::new(vec3(2.5, 0.0, 2.5), 0.0); p.i.mv = vec2(0.0, 1.0); p.i.sprint = true; let mut n = 0; while p.m.pos.y < 8.2 && n < 400 { p.step(Some(Ramp)); n += 1 } let z = p.m.pos.z; let y = p.m.pos.y; p.i.pitch = 0.0; p.log.clear(); p.top = y; p.deepest = 0.0;
+    // stop climbing: run a level bridge straight on
+    let mut n = 0; while z - p.m.pos.z < 60.0 && n < 900 { p.step(Some(Floor)); n += 1 } assert!(p.m.pos.y > 8.0, "fell off the bridge to {}", p.m.pos); let zs: BTreeSet<i32> = p.keys(Floor).iter().map(|c| c.z).collect(); assert_eq!(zs.len() as i32, zs.last().unwrap() - zs.first().unwrap() + 1); assert!(zs.len() >= 11);
+    let mut p = Player::new(vec3(2.5, 0.0, 2.5), 0.0); p.i.pitch = -0.5; p.i.mv = vec2(0.0, 1.0); p.i.sprint = true; for _ in 0..600 { p.step(Some(Floor)); } let zs: BTreeSet<i32> = p.keys(Floor).iter().map(|c| c.z).collect(); assert!(zs.len() >= 15 && zs.len() as i32 == zs.last().unwrap() - zs.first().unwrap() + 1);
+}
+
+#[test] fn preview_is_stable_near_boundaries() {
+    let (b, ph) = (BuildWorld::default(), flat(0.0)); let mut r = math::Rng::new(3); let mut prev: Option<Placement> = None; let mut flips = 0; let p = vec3(2.5, 0.0, 2.5);
+    for _ in 0..500 { let t = b.target_sticky(prev.as_ref(), p, std::f32::consts::FRAC_PI_4 + r.range(-0.05, 0.05), 0.0, p, Wall, 0, &ph); if prev.is_some_and(|q| q.key != t.key) { flips += 1 } prev = Some(t) } assert_eq!(flips, 0);
+    for k in [Wall, Floor, Ramp, Pyramid] { for _ in 0..4000 { let p = vec3(r.range(-9., 9.), r.range(-1., 30.), r.range(-9., 9.)); let t = b.target(p, r.range(-9., 9.), r.range(-1.6, 1.6), p, k, 0, &ph); let (c, h) = bounds(&t.key); assert!(t.key.kind == k && ((p - c).abs() - h).max(Vec3::ZERO).length() < 7.6, "reach {p} {t:?}") } }
+}
+
+#[test] fn slots_are_shared_and_exclusive() {
+    let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); assert_eq!(w(0, 0, 0, 2), w(0, 0, 1, 0)); assert_eq!(w(0, 0, 0, 3), w(1, 0, 0, 1)); let id = put(&mut b, &mut ph, w(0, 0, 0, 2), 2).unwrap(); assert!(put(&mut b, &mut ph, w(0, 0, 1, 0), 0).is_none());
+    // mismatched rot is snapped to the wall's own axis
+    let id2 = put(&mut b, &mut ph, w(3, 0, 0, 1), 0).unwrap(); assert_eq!(b.pieces[&id2].rot & 1, 1); let h = ph.raycast(vec3(2.5, 2.0, 8.0), -Vec3::Z, 20.0, |_| false).unwrap(); assert!(h.owner == Owner::Piece(id) && (h.pos.z - 5.11).abs() < 1e-3);
+    assert!(put(&mut b, &mut ph, f(Floor, 0, 3, 0), 0).is_none(), "floating"); assert!(put(&mut b, &mut ph, w(0, -2, 0, 0), 0).is_none(), "underground"); assert!(put(&mut b, &mut ph, f(Floor, 0, 1, 9999), 0).is_none());
+    let m = b.xform(id); assert_eq!(m.transform_point3(vec3(2.5, 0.0, 0.0)), vec3(0.0, 0.0, 5.0));
+}
+
+#[test] fn world_objects_support_until_removed() {
+    let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); let post = ph.add(&Shape::boxy(vec3(2.5, 6.0, 2.5), vec3(3.0, 12.0, 3.0)), Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(7)); let near = ph.add(&Shape::Sphere { c: vec3(12.5, 9.3, 2.5), r: 1.0 }, Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(8));
+    assert!(put(&mut b, &mut ph, f(Floor, 2, 2, 0), 0).is_none(), "close but not touching"); ph.remove(near); let a = put(&mut b, &mut ph, f(Floor, 0, 2, 0), 0).unwrap(); let c = put(&mut b, &mut ph, f(Floor, 1, 2, 0), 0).unwrap();
+    ph.remove(post); b.object_removed(7, &ph); assert!(b.is_falling(a) && b.is_falling(c)); let mut gone = vec![]; for _ in 0..60 { gone.extend(b.tick(1.0 / 60.0, &mut ph).iter().map(|d| d.id)) } assert_eq!(gone, [a, c]); assert!(ph.overlap_owners(Vec3::splat(-50.), Vec3::splat(50.)).is_empty());
+}
+
+#[test] fn construction_and_damage() {
+    for (r, hp, secs) in [(Wood, 150.0, 3.5), (Brick, 300.0, 9.0), (Metal, 450.0f32, 15.0f32)] { let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); let id = b.place(&Placement { key: w(0, 0, 0, 0), rot: 0, valid: true }, r, 5, &mut ph).unwrap(); let p = &b.pieces[&id]; assert!(p.hp >= hp * 0.4 && p.hp <= hp * 0.551 && p.max_hp == hp && p.built == 0.0 && p.owner == 5);
+        let mut t = 0.0; while b.pieces[&id].built < 1.0 { b.tick(1.0 / 60.0, &mut ph); t += 1.0 / 60.0 } assert!((t - secs).abs() < 0.05 && (b.pieces[&id].hp - hp).abs() < 0.1, "{t}");
+        assert!(b.damage(id, 30.0, &mut ph).is_empty() && b.pieces[&id].hit_flash == 1.0); assert!(b.damage(id, f32::NAN, &mut ph).is_empty() && b.damage(id, -5.0, &mut ph).is_empty()); assert!((b.pieces[&id].hp - hp + 30.0).abs() < 0.1); for _ in 0..30 { b.tick(1.0 / 60.0, &mut ph); } assert_eq!(b.pieces[&id].hit_flash, 0.0); assert!(b.active.is_empty());
+        let d = b.damage(id, 1e6, &mut ph); assert!(d.len() == 1 && d[0].id == id && d[0].res == r && d[0].center == vec3(2.5, 2.0, 0.0)); assert!(b.damage(id, 1e6, &mut ph).is_empty() && b.pieces.is_empty() && b.slots.is_empty()) }
+    // damage during construction stays lost
+    let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); let id = put(&mut b, &mut ph, w(0, 0, 0, 0), 0).unwrap(); b.damage(id, 40.0, &mut ph); for _ in 0..240 { b.tick(1.0 / 60.0, &mut ph); } assert!((b.pieces[&id].hp - 110.0).abs() < 0.2);
+}
+
+#[test] fn strength_and_refusals_reach_the_hud() {
+    let mut p = Player::new(vec3(2.5, 0.0, 2.5), 0.0); let id = put(&mut p.b, &mut p.ph, w(0, 0, 0, 0), 0).unwrap(); let far = put(&mut p.b, &mut p.ph, w(0, 0, -4, 0), 0).unwrap(); let eye = p.m.eye(); let see = |p: &Player, o: Vec3, d: Vec3| p.b.strengths(o, d, eye, 60.0, &p.ph);
+    let s = see(&p, eye, -Vec3::Z); assert!(s.len() == 1 && s[0].piece == id && s[0].aimed && s[0].hit_age.is_none() && s[0].hp < s[0].max_hp && s[0].built == 0.0, "{s:?}");
+    assert_eq!(see(&p, eye + Vec3::Z * 3.5, -Vec3::Z).len(), 1, "the camera behind the player does not shorten the reach"); assert!(see(&p, eye, Vec3::Z).is_empty());
+    // hit pieces show for 1.5 s wherever the crosshair is, freshest first, and only near ones
+    p.b.damage(far, 10.0, &mut p.ph); p.run(6, None); p.b.damage(id, 10.0, &mut p.ph); let s = see(&p, eye, Vec3::Z); assert!(s.len() == 2 && s[0].piece == id && s[1].piece == far && !s[0].aimed && s[1].hit_age.unwrap() > 0.09, "{s:?}"); assert_eq!(p.b.strengths(eye, Vec3::Z, eye, 8.0, &p.ph).len(), 1);
+    p.run(80, None); assert_eq!(see(&p, eye, Vec3::Z).len(), 2); p.run(12, None); assert!(see(&p, eye, Vec3::Z).is_empty()); p.b.damage(id, 1.0, &mut p.ph); p.b.destroy(id, &mut p.ph); assert!(see(&p, eye, Vec3::Z).is_empty());
+    // one beyond 12 m is out of reach
+    let q = eye + vec3(0.0, 0.0, -3.0); assert_eq!(p.b.strengths(q, -Vec3::Z, q, 60.0, &p.ph).len(), 0); let q = eye + vec3(0.0, 0.0, -11.0); assert_eq!(p.b.strengths(q, -Vec3::Z, q, 60.0, &p.ph).len(), 1);
+    // wear follows strength against what the piece should have by now, so a young piece is not drawn damaged
+    let x = &p.b.pieces[&far]; assert_eq!(BuildWorld::wear_stage(x), 0); p.run(300, None); let full = p.b.pieces[&far].hp; p.b.damage(far, full * 0.5, &mut p.ph); assert_eq!(BuildWorld::wear_stage(&p.b.pieces[&far]), 1); p.b.damage(far, full * 0.3, &mut p.ph); assert_eq!(BuildWorld::wear_stage(&p.b.pieces[&far]), 2);
+    let r = |p: &Player, k, m| p.b.refusal(&Placement { key: k, rot: 0, valid: true }, m, &p.ph); assert_eq!(r(&p, w(0, 0, 0, 0), true), None); assert_eq!(r(&p, w(0, 0, 0, 0), false), Some(BuildRefusal::NoMaterial)); assert_eq!(r(&p, w(0, 0, -4, 0), false), Some(BuildRefusal::Blocked)); assert_eq!(r(&p, f(Floor, 0, 3, 0), true), Some(BuildRefusal::NoSupport));
+}
+
+#[test] fn collapse_ripples_and_can_be_saved() {
+    let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); let col: Vec<u32> = (0..6).map(|y| put(&mut b, &mut ph, w(0, y, 0, 0), 0).unwrap()).collect(); let fl = put(&mut b, &mut ph, f(Floor, 0, 6, 0), 0).unwrap(); let far = put(&mut b, &mut ph, w(4, 0, 0, 0), 0).unwrap();
+    assert_eq!(b.damage(col[0], 999.0, &mut ph).len(), 1); let mut when = vec![]; for t in 0..120 { for d in b.tick(1.0 / 60.0, &mut ph) { when.push((t, d.id)) } } let ids: Vec<u32> = when.iter().map(|x| x.1).collect(); assert_eq!(ids, [&col[1..], &[fl][..]].concat(), "in order, bottom to top"); assert!(when.windows(2).all(|p| (2..=9).contains(&(p[1].0 - p[0].0))), "{when:?}"); assert!(b.pieces.len() == 1 && b.pieces.contains_key(&far));
+    // two legs: losing one is fine
+    let l = put(&mut b, &mut ph, w(0, 0, 0, 1), 1).unwrap(); let r = put(&mut b, &mut ph, w(0, 0, 0, 3), 3).unwrap(); let top = put(&mut b, &mut ph, f(Floor, 0, 1, 0), 0).unwrap(); b.damage(l, 999., &mut ph); assert!(!b.is_falling(top)); b.damage(r, 999., &mut ph); assert!(b.is_falling(top));
+    // a new leg slipped in before it drops catches it; a piece hung on doomed ones is refused
+    assert!(put(&mut b, &mut ph, f(Floor, 1, 1, 0), 0).is_none()); put(&mut b, &mut ph, w(0, 0, 0, 1), 1).unwrap(); assert!(!b.is_falling(top)); for _ in 0..60 { assert!(b.tick(1.0 / 60.0, &mut ph).is_empty()) } b.graph.audit();
+}
+
+#[test] fn support_matches_brute_force() {
+    let mut r = math::Rng::new(11); let mut fell = 0; for _ in 0..12 { let (mut b, mut ph) = (BuildWorld::default(), flat(0.0));
+        for step in 0..1500 { let c = ivec3(r.below(5) as i32, r.below(9) as i32, r.below(5) as i32); let rot = r.below(4) as u8;
+            if r.chance(if step / 150 % 2 == 0 { 0.9 } else { 0.1 }) { let key = match r.below(4) { 0 | 1 => SlotKey::wall(c, rot), 2 => SlotKey::flat(Floor, c), _ => SlotKey::flat(if r.chance(0.8) { Ramp } else { Pyramid }, c) }; put(&mut b, &mut ph, key, rot); }
+            else { let mut ids: Vec<u32> = b.pieces.keys().copied().collect(); ids.sort(); if !ids.is_empty() { let mut id = *r.pick(&ids); for _ in 0..3 { let o = *r.pick(&ids); if b.pieces[&o].key.cell.y < b.pieces[&id].key.cell.y { id = o } } if r.chance(0.2) { let l = legal_masks(b.pieces[&id].key.kind); b.apply_edit(id, *r.pick(l), &mut ph); } else { b.damage(id, 1e4, &mut ph); } } }
+            fell += b.tick(1.0 / 60.0, &mut ph).len(); if step % 10 == 0 { b.graph.audit(); let s = b.graph.standing(); for id in b.pieces.keys() { assert_eq!(b.is_falling(*id), !s.contains(id), "piece {id} at step {step}") } assert_eq!(b.falling.len(), b.pieces.len() - s.len()) } }
+        for _ in 0..400 { b.tick(1.0 / 60.0, &mut ph); } let mut ids: Vec<u32> = b.pieces.keys().copied().collect(); ids.sort(); for id in ids { b.damage(id, 1e6, &mut ph); } for _ in 0..400 { b.tick(1.0 / 60.0, &mut ph); }
+        assert!(b.pieces.is_empty() && b.slots.is_empty() && b.falling.is_empty() && ph.overlap_owners(Vec3::splat(-99.), Vec3::splat(99.)).is_empty()) } assert!(fell > 60, "only {fell} pieces ever collapsed");
+}
+
+// ---------------------------------------------------------------- editing
+#[test] fn edit_vocabulary() {
+    for (k, n) in [(Wall, 9), (Floor, 4), (Ramp, 4), (Pyramid, 4)] { let l = legal_masks(k); let s: BTreeSet<u16> = l.iter().copied().collect(); assert!(s.len() == l.len() && l[0] == 0 && l.iter().all(|m| *m < (1 << n) - 1)); let (c, r) = BuildWorld::edit_dims(k); assert_eq!((c * r) as usize, n);
+        // mirror images are always available too
+        for m in l { let mut q = 0; for i in 0..n { if m >> i & 1 == 1 { q |= 1 << (i / c as usize * c as usize + (c as usize - 1 - i % c as usize)) } } assert!(s.contains(&q), "{k:?} {m:b} has no mirror") } }
+    let bits = |b: &[u16]| b.iter().fold(0u16, |a, i| a | 1 << i); for (b, ok) in [(&[1, 4][..], true), (&[0, 3], true), (&[2, 5], true), (&[4], true), (&[0, 1, 3, 4], true), (&[6, 7, 8], true), (&[3, 4, 5, 6, 7, 8], true), (&[3, 6, 7], true), (&[0, 8], false), (&[1], false), (&[0, 1, 2], false), (&[1, 3, 5, 7], false)] { assert_eq!(BuildWorld::edit_legal(Wall, bits(b)), ok, "{b:?}") }
+}
+#[test] fn removed_cells_are_open_and_the_rest_is_solid() {
+    for &m in legal_masks(Wall) { for i in 0..9 { let q = edit::cells(Wall)[i]; let c = (q[0] + q[2]) * 0.5; let open = piece_shapes(Wall, m).iter().all(|s| ray_shape(s, c + Vec3::Z * 3.0, -Vec3::Z, 6.0).is_none()); if m >> i & 1 == 1 { assert!(open, "wall {m:b} cell {i} blocked"); for q in q { let p = c.lerp(q, 0.9); assert!(piece_shapes(Wall, m).iter().all(|s| ray_shape(s, p + Vec3::Z * 3.0, -Vec3::Z, 6.0).is_none()), "wall {m:b} cell {i} corner blocked") } } } }
+    for &m in legal_masks(Floor) { for i in 0..4 { let q = edit::cells(Floor)[i]; let c = (q[0] + q[2]) * 0.5; let open = piece_shapes(Floor, m).iter().all(|s| ray_shape(s, c + Vec3::Y * 3.0, -Vec3::Y, 6.0).is_none()); assert_eq!(open, m >> i & 1 == 1) } }
+}
+#[test] fn edit_round_trip_and_picking() {
+    let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); for d in 0..4u8 { let id = put(&mut b, &mut ph, w(0, 0, 0, d), d).unwrap(); b.damage(id, 20.0, &mut ph); let hp = b.pieces[&id].hp; let eye = vec3(2.5, 1.6, 2.5); let cells = b.edit_cells(id); assert_eq!(cells.len(), 9);
+        for (i, q) in cells.iter().enumerate() { let c = (q[0] + q[2]) * 0.5; assert_eq!(b.edit_pick(id, eye, (c - eye).normalize()), Some(i as u8)) } let out = dir_step(d).as_vec3(); let n = (cells[0][1] - cells[0][0]).cross(cells[0][3] - cells[0][0]).normalize(); assert!(n.dot(out) > 0.99, "cells wind CCW seen from outside");
+        assert!(!b.apply_edit(id, 0b101, &mut ph) && b.pieces[&id].mask == 0); assert!(b.apply_edit(id, 0b10010, &mut ph)); assert_eq!(b.pieces[&id].hp, hp); let c = vec3(2.5, 1.0, 2.5); assert!(ph.raycast(c, out, 4.0, |_| false).is_none(), "door is open"); assert!(b.edit_pick(id, c, out) == Some(1), "removed cells can be picked");
+        assert!(b.apply_edit(id, 0, &mut ph)); assert!(ph.raycast(c, out, 4.0, |_| false).is_some()); assert_eq!(b.edit_pick(id, c, -out), None) }
+    for k in [Floor, Ramp, Pyramid] { let id = put(&mut b, &mut ph, f(k, 4, 0, 4), 1).unwrap(); let eye = vec3(22.5, 7.0, 22.6); for (i, q) in b.edit_cells(id).iter().enumerate() { let c = (q[0] + q[1] + q[2] + q[3]) * 0.25; assert_eq!(b.edit_pick(id, eye, (c - eye).normalize()), Some(i as u8), "{k:?}") } }
+}
+/// Walk every edited ramp from its low edge: the real controller must come out at the top.
+#[test] fn edited_ramps_are_walkable() {
+    // way points in local plan coordinates (x right, z toward the builder)
+    let far = |m: u16| -> Vec<Vec2> { let q = 1.25; match m { 0 => vec![vec2(0., 2.8), vec2(0., -2.4)], 5 => vec![vec2(q, 2.8), vec2(q, -2.4)], 10 => vec![vec2(-q, 2.8), vec2(-q, -2.4)], 1 => vec![vec2(q, 2.8), vec2(q, -q), vec2(-2.4, -q)], 2 => vec![vec2(-q, 2.8), vec2(-q, -q), vec2(2.4, -q)], 4 => vec![vec2(-2.8, q), vec2(q, q), vec2(q, -2.4)], 8 => vec![vec2(2.8, q), vec2(-q, q), vec2(-q, -2.4)], 3 => vec![vec2(2.8, -q), vec2(-2.4, -q)], 12 => vec![vec2(-2.8, q), vec2(2.4, q)], 9 => vec![vec2(q, 2.8), vec2(q, -q), vec2(-q, -q), vec2(-q, 2.4)], _ => vec![vec2(-q, 2.8), vec2(-q, -q), vec2(q, -q), vec2(q, 2.4)] } };
+    for &m in legal_masks(Ramp) { for rot in 0..4u8 { let way = far(m); let mut p = Player::new(Vec3::ZERO, 0.0); let id = put(&mut p.b, &mut p.ph, f(Ramp, 0, 0, 0), rot).unwrap(); assert!(p.b.apply_edit(id, m, &mut p.ph)); let x = p.b.xform(id); let at = |q: Vec2| x.transform_point3(vec3(q.x, 0.0, q.y)); p.m.pos = at(way[0]);
+        for q in &way[1..] { let g = at(*q); let mut n = 0; while (g - p.m.pos).with_y(0.0).length() > 0.25 && n < 200 { p.i.yaw = math::dir_to_yaw_pitch((g - p.m.pos).with_y(0.0)).0; p.i.mv = vec2(0., 1.); p.step(None); n += 1 } assert!(n < 200, "ramp {m:04b} rot {rot}: stuck at {} going to {g}", p.m.pos) } assert!(p.m.pos.y > 3.7, "ramp {m:04b} rot {rot} ends at {}", p.m.pos) } }
+}
+#[test] fn doors_are_walkable() { for (m, x) in [(0b10010u16, 0.0f32), (0b1001, 1.667), (0b100100, -1.667), (0b11011, 0.8), (0b10010010, 0.0)] { for floor in [false, true] { let mut p = Player::new(vec3(2.5 + x, 0.0, 2.0), 0.0); let id = put(&mut p.b, &mut p.ph, w(0, 0, 0, 0), 0).unwrap(); if floor { put(&mut p.b, &mut p.ph, f(Floor, 0, 0, 0), 0); put(&mut p.b, &mut p.ph, f(Floor, 0, 0, -1), 0); } assert!(p.b.apply_edit(id, m, &mut p.ph)); p.i.mv = vec2(0., 1.); p.run(60, None); assert!(p.m.pos.z < -1.5, "{m:b}: {}", p.m.pos) } } }
+
+// ---------------------------------------------------------------- geometry
+/// Shoot a grid of rays at every shape, both ways: what you see is what stops a bullet.
+#[test] fn meshes_match_colliders() {
+    use rayon::prelude::*; let all: Vec<(PieceKind, u16)> = KINDS.iter().flat_map(|k| legal_masks(*k).iter().map(move |m| (*k, *m))).collect();
+    all.par_iter().for_each(|&(k, m)| for r in RES { for (lod, worn) in [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2)] { let mesh = piece_mesh_worn(k, r, m, lod, worn); let bvh = TriBvh::new(&mesh); let sh = piece_shapes(k, m); let (mut bad, mut n, mut deep) = (0, 0, 0.0f32); const N: i32 = 46;
+        for i in 0..N { for j in 0..N { let (u, v) = ((i as f32 + 0.5) / N as f32 - 0.5, (j as f32 + 0.5) / N as f32 - 0.5); for s in [1.0f32, -1.0] { let (o, d) = if k == Wall { (vec3(u * GRID, (v + 0.5) * GRID_H, 3.0 * s), -Vec3::Z * s) } else { (vec3(u * GRID, 2.0 + 5.0 * s, v * GRID), -Vec3::Y * s) };
+            let a = bvh.hit(o, d, 20.0); let b = sh.iter().filter_map(|q| ray_shape(q, o, d, 20.0)).map(|h| h.0).min_by(f32::total_cmp); n += 1; match (a, b) { (Some(a), Some(b)) => { deep = deep.max((a - b).abs()); if (a - b).abs() > 0.2 { bad += 1 } } (None, None) => {} _ => bad += 1 } } } }
+        assert!((bad as f32) < n as f32 * 0.03, "{k:?} {r:?} {m:b} lod {lod} worn {worn}: {bad}/{n} rays disagree, worst depth {deep:.2}") } });
+}
+#[test] fn mesh_quality() {
+    let mut reg = MeshRegistry::new(); register(&mut reg); for k in KINDS { for r in RES { for m in legal_masks(k) { let a = reg.asset(reg.id(&mesh_name(k, r, *m))); let t = a.lods[0].tris(); assert!((60..=1200).contains(&t), "{} has {t} tris", a.name); assert!(a.lods.len() == 3 && a.lods[1].tris() < 200 && a.lods[2].tris() <= 64, "{} {} {}", a.name, a.lods[1].tris(), a.lods[2].tris());
+        for l in &a.lods { for v in &l.verts { assert!(v.p().is_finite() && v.uv[0].is_finite() && v.uv[1].is_finite()) } for c in l.idx.chunks(3) { let [p, q, s] = [0, 1, 2].map(|i| l.verts[c[i] as usize]); let n = (q.p() - p.p()).cross(s.p() - p.p()); if n.length() > 1e-5 { assert!(n.normalize().dot((p.n() + q.n() + s.n()).normalize()) > 0.2, "{}: normal against winding", a.name) } } }
+        assert!(a.min.x >= -2.6 && a.max.x <= 2.6 && a.min.z >= -2.6 && a.max.z <= 2.6 && a.min.y >= -0.3 && a.max.y <= 4.15, "{} {} {}", a.name, a.min, a.max) } } }
+    // worn stages: registered for every piece, within budget, visibly different, same outline (colliders do not change with damage)
+    let mut most = (0, String::new()); for k in KINDS { for r in RES { for m in legal_masks(k) { let whole = reg.asset(reg.id(&mesh_name(k, r, *m))); let mut last = whole.lods[0].clone(); for s in 1..STAGES as u8 { let a = reg.asset(reg.id(&stage_name(k, r, *m, s))); let l = &a.lods[0]; if l.tris() > most.0 { most = (l.tris(), a.name.clone()) }
+        assert!(l.verts.len() != last.verts.len() || l.verts.iter().zip(&last.verts).any(|(a, b)| a.pos != b.pos), "{} looks like the stage before", a.name); assert!((a.min - whole.min).abs().max_element() < 0.12 && (a.max - whole.max).abs().max_element() < 0.12, "{} {} {}", a.name, a.min - whole.min, a.max - whole.max); last = l.clone();
+        for c in l.idx.chunks(3) { let [p, q, s] = [0, 1, 2].map(|i| l.verts[c[i] as usize]); let n = (q.p() - p.p()).cross(s.p() - p.p()); if n.length() > 1e-5 { assert!(n.normalize().dot((p.n() + q.n() + s.n()).normalize()) > 0.2, "{}: normal against winding", a.name) } } } } } }
+    println!("largest worn piece: {most:?}"); assert!(most.0 <= 1500, "{most:?}");
+    let b = BuildWorld::new(&reg); assert_eq!(b.mesh(Wall, Metal, 0b10010), reg.id("build/metal/wall/18")); assert_eq!(b.mesh(Floor, Wood, 0), reg.id("build/wood/floor/0")); for k in KINDS { assert_eq!(b.ghost(k), reg.id(ghost_name(k))); }
+}
+
+/// Hold ramp and forward, tap wall in between, turn a quarter as soon as `at` of a level has been climbed: QA-004.
+#[test] fn quarter_turns_climb_from_70_percent() {
+    let mut bad = vec![]; let mut tally = std::collections::BTreeMap::new(); for flick in [false, true] { for moving in [true, false] { for side in [1.0f32, -1.0] { for at in [0.7f32, 0.75, 0.8, 0.85, 0.9, 0.96] { for jump in [0u32, 1, 5] { for x in [1.8f32, 2.5, 3.2] {
+        let mut p = Player::new(vec3(x, 0.0, 2.5), 0.0); p.moving = moving; p.i.mv = vec2(0.0, 1.0); p.i.sprint = true; let mut last = 0.0f32; let mut turns = 0; let mut due = 0; while p.m.pos.y < 24.0 && p.tick < 1200 { let y = p.m.pos.y; let last0 = last; let k = p.tick % 6; let up = if flick { p.climbed() >= at } else { y - last > GRID_H * at }; if up { last = (last + GRID_H).min(y); p.i.yaw += side * FRAC_PI_2; due = jump; turns += 1 } if due > 0 { due -= 1; p.i.jump_pressed = due == 0 } if k % 3 == 0 { p.cd = 0 } p.step(Some(if y - if flick { last0 } else { last } > 0.8 && k < 3 { Wall } else { Ramp })); }
+        let s = format!("wall on turn tick {flick} vel {moving} side {side} at {at} jump {jump} x {x}: {:.1} m in {:.1} s, {turns} turns, fell {:.1}", p.m.pos.y, p.tick as f32 / 60.0, p.deepest); println!("{s}"); if p.m.pos.y < 24.0 || p.tick > 720 { *tally.entry((flick, moving, jump)).or_insert(0) += 1; bad.push(s) } } } } } } }
+    println!("failures of 36 by (wall on turn tick, velocity known, jump delay): {tally:?}"); let n = |f: bool, v: bool| [0u32, 1, 5].iter().map(|j| tally.get(&(f, v, *j)).copied().unwrap_or(0)).sum::<i32>();
+    // turn, then ramp: always climbs once the sim passes the velocity, nearly always without it
+    assert_eq!(n(false, true), 0, "{bad:#?}"); assert!(n(false, false) <= 4, "{bad:#?}");
+    // turn with the wall key still down: known to be imperfect (no jump below 85% cannot reach the next foot; blind scripts drift over a corner). Floors, not goals
+    assert!(n(true, true) <= 28, "{} of 108: {bad:#?}", n(true, true));
+}
+
+/// Coral rail caps sit only at the two ends of a run of wood walls, whichever way the walls face.
+#[test] fn rail_caps_only_where_a_run_ends() {
+    let mut reg = MeshRegistry::new(); register(&mut reg); for dir in 0..2u8 { for flip in [0u8, 2] { let mut b = BuildWorld::new(&reg); let mut ph = Player::new(Vec3::ZERO, 0.0).ph; let step = if dir == 0 { IVec3::X } else { IVec3::Z };
+        let ids: Vec<u32> = (0..3).map(|i| put(&mut b, &mut ph, SlotKey::wall(step * i, dir), dir + flip).unwrap()).collect(); let ends: Vec<u8> = ids.iter().map(|i| b.wall_ends(&b.pieces[i])).collect();
+        assert_eq!(ends[1], 0, "{dir} {flip} {ends:?}"); assert!(ends[0].count_ones() == 1 && ends[2].count_ones() == 1 && ends[0] != ends[2], "{dir} {flip} {ends:?}");
+        // the cap is on the outer side in the world
+        for (i, out) in [(0usize, -1.0f32), (2, 1.0)] { let x = b.xform(ids[i]); let mid = b.bounds(ids[i]).unwrap().0; let m = &reg.asset(b.mesh_of(&b.pieces[&ids[i]])).lods[0]; let coral: Vec<f32> = m.verts.iter().filter(|v| v.mat == Mat::MetalPainted as u8).map(|v| (x.transform_point3(v.p()) - mid).dot(step.as_vec3()) * out).collect();
+            assert!(!coral.is_empty() && coral.iter().all(|c| *c > 2.0), "{dir} {flip} wall {i}: coral at {:?}", coral.first()) }
+        let p = &b.pieces[&ids[1]]; assert_eq!(b.mesh_of(p), reg.id("build/wood/wall/0")); assert_eq!(b.mesh_of(&b.pieces[&ids[0]]), reg.id(&end_name(0, 0, ends[0])));
+    } }
+    for m in legal_masks(Wall) { for s in 0..STAGES as u8 { for e in 1..4 { let t = reg.asset(reg.id(&end_name(*m, s, e))).lods[0].tris(); assert!(t <= if s == 0 { 1200 } else { 1500 }, "{m} {s} {e}: {t}") } } }
+}

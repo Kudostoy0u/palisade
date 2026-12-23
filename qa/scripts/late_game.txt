@@ -1,0 +1,5 @@
+# Squall, defeat, spectate, victory and the way back to the menu.
+play ground; spot open; storm 40; wait 1.5; shot 50_squall_near; storm -20; wait 2.5; shot 51_inside_squall
+until health<100 12; shot 52_storm_damage; storm kill; until screen=Defeat 20; wait 1.2; shot 53_defeat; wait 2; shot 54_spectate
+ui menu; wait 1.0; expect screen=Menu; shot 55_menu_again
+play ground; spot open; god on; wait 0.5; storm win; until screen=Victory 20; wait 1.2; shot 56_victory; ui menu; wait 0.8; expect screen=Menu

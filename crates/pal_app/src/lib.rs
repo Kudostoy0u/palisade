@@ -1,0 +1,64 @@
+//! PALISADE application: window, asset pipeline, game loop, scene assembly, automation.
+//!
+//! Layering (each only uses the ones above it):
+//! `paths/log/crash/config` + pal_input -> `assets` -> `play` (one match) -> `game` (screens and flow, no window) -> `window` | `headless` hosts.
+pub mod assets;
+pub mod autorun;
+pub mod bench;
+pub mod cheats;
+pub mod cli;
+pub mod config;
+pub mod connect;
+pub mod crash;
+pub mod ending;
+pub mod feel;
+pub mod game;
+pub mod gate;
+pub mod gfx;
+pub mod headless;
+pub mod hud;
+pub mod icon;
+pub mod item_icons;
+pub mod lobby;
+pub mod log;
+pub mod paths;
+pub mod play;
+pub mod scene;
+pub mod soundscape;
+pub mod threads;
+pub mod transition;
+#[cfg(target_os = "macos")]
+pub mod window;
+pub mod world_cache;
+
+#[cfg(target_os = "macos")]
+fn windowed(o: cli::Opts, p: paths::Paths) -> i32 { window::run(o, p) }
+#[cfg(not(target_os = "macos"))]
+fn windowed(_: cli::Opts, _: paths::Paths) -> i32 { eprintln!("palisade: this platform only supports --bake, --headless and --script"); 2 }
+
+#[cfg(target_os = "macos")]
+fn pad_test() -> i32 { let r = pal_input::mac::self_test(); println!("{r:?}"); r.is_err() as i32 }
+#[cfg(not(target_os = "macos"))]
+fn pad_test() -> i32 { println!("no controllers on this system"); 2 }
+
+/// Entry point. Returns the process exit code.
+pub fn run(args: Vec<String>) -> i32 {
+    let opts = match cli::parse(&args) {
+        Ok(cli::Parsed::Run(o)) => *o,
+        Ok(cli::Parsed::Text(t)) => { println!("{t}"); return 0 }
+        Err(e) => { eprintln!("palisade: {e}\n\n{}", cli::USAGE); return 2 }
+    };
+    let paths = paths::Paths::resolve();
+    log::init(&paths, opts.verbose);
+    crash::install(&paths);
+    threads::boost_current_thread();
+    crate::info!("app", "PALISADE {} starting, args {:?}", env!("CARGO_PKG_VERSION"), args);
+    let code = if let Some(dir) = &opts.write_icon { icon::write_iconset(dir) }
+        else if opts.clear_cache { paths.clear_cache() }
+        else if opts.pad_test { pad_test() } else if opts.bake { headless::bake(opts, paths) }
+        else if opts.no_window { headless::run(opts, paths) }
+        else { windowed(opts, paths) };
+    crate::info!("app", "exit code {code}");
+    log::flush();
+    code
+}

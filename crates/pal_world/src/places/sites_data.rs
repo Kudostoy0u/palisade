@@ -1,0 +1,20 @@
+// Positions proposed by `examples/propose_sites.rs` on the finished terrain; kinds and facings chosen by hand to suit ground, shore and road.
+pub const SITES: &[Spot] = &[
+    s(-390., 430., 12., 2, Kind::Hayfield), s(-170., 740., 28., 3, Kind::Cabin), s(290., -90., 32., 2, Kind::Orchard), s(-210., 170., 12., 3, Kind::Pumphouse),
+    s(160., 350., 4., 2, Kind::Fuel), s(410., 90., 4., 3, Kind::Boathouse), s(80., -520., 36., 1, Kind::Cabin), s(-280., 20., 24., 2, Kind::Fuel),
+    s(250., 190., 20., 1, Kind::Croft), s(-150., -50., 8., 2, Kind::Watch), s(250., -620., 20., 1, Kind::Camp), s(-690., -210., 28., 1, Kind::Cabin),
+    s(-780., -330., 20., 3, Kind::Ruin), s(-760., -480., 20., 3, Kind::Pumphouse), s(-280., -260., 36., 0, Kind::Salvage), s(10., 460., 12., 1, Kind::Croft),
+    s(440., -340., 40., 3, Kind::Mast), s(-120., -520., 24., 2, Kind::Camp), s(840., 280., 12., 3, Kind::Plot), s(-840., -190., 16., 1, Kind::Overlook),
+    s(-330., 290., 20., 2, Kind::Hayfield), s(-390., -710., 20., 0, Kind::Watch), s(60., 600., 8., 3, Kind::Orchard), s(-490., 540., 8., 2, Kind::Plot),
+    s(850., 130., 4., 1, Kind::Cabin), s(-250., -760., 4., 0, Kind::Boathouse), s(-670., 590., 4., 1, Kind::Salvage), s(-560., 690., 4., 0, Kind::Wreck),
+    s(-410., 680., 4., 1, Kind::Boathouse), s(810., 610., 4., 3, Kind::Wreck), s(-40., -910., 20., 0, Kind::Overlook), s(690., -630., 4., 0, Kind::Boathouse),
+    s(-780., -630., 28., 2, Kind::Ruin), s(-910., -710., 20., 1, Kind::Overlook), s(-410., -80., 44., 3, Kind::Watch), s(620., -760., 20., 3, Kind::Croft),
+    s(410., 780., 12., 2, Kind::Camp), s(-40., 820., 20., 1, Kind::Overlook), s(260., 550., 4., 1, Kind::Salvage), s(380., -200., 36., 2, Kind::Ruin),
+    s(-910., -430., 20., 1, Kind::Mast), s(400., 630., 12., 1, Kind::Watch), s(-530., -790., 28., 1, Kind::Cabin), s(590., 260., 4., 0, Kind::Wreck),
+    s(240., -780., 4., 0, Kind::Salvage), s(-840., 190., 12., 1, Kind::Croft), s(-110., 90., 4., 3, Kind::Camp), s(-110., 930., 20., 2, Kind::Mast),
+    s(-690., -730., 24., 3, Kind::Camp), s(70., 740., 4., 3, Kind::Boathouse), s(130., 140., 12., 3, Kind::Ruin), s(890., 490., 12., 3, Kind::Overlook),
+    s(520., 500., 24., 3, Kind::Pumphouse), s(-280., -130., 32., 0, Kind::Cabin), s(-340., 790., 4., 2, Kind::Camp), s(230., 60., 32., 3, Kind::Hayfield),
+    s(90., -260., 20., 2, Kind::Fuel), s(770., -860., 20., 0, Kind::Overlook), s(-50., 690., 16., 3, Kind::Plot), s(-920., 320., 4., 1, Kind::Wreck),
+    s(830., -540., 28., 3, Kind::Watch), s(-510., -630., 80., 1, Kind::Mast), s(370., -780., 16., 0, Kind::Ruin), s(-710., 780., 16., 2, Kind::Cabin),
+    s(-540., -210., 44., 2, Kind::Salvage), s(-530., -350., 64., 1, Kind::Camp), s(-190., -630., 28., 0, Kind::Cabin), s(940., 0., 4., 3, Kind::Overlook),
+];

@@ -1,0 +1,13 @@
+[package]
+name = "pal_vehicle"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+
+[dev-dependencies]
+pal_preview.workspace = true

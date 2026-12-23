@@ -1,0 +1,22 @@
+[package]
+name = "pal_bake"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+meshopt.workspace = true
+pal_core.workspace = true
+pal_textures.workspace = true
+pal_character = { workspace = true, optional = true }
+pal_gear = { workspace = true, optional = true }
+
+# Content crates are optional so that one crate in mid-edit cannot block the other's bake or this crate's tests.
+[features]
+character = ["dep:pal_character"]
+gear = ["dep:pal_gear"]
+
+[[example]]
+name = "bake"

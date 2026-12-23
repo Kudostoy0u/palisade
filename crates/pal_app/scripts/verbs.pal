@@ -1,0 +1,24 @@
+# Every player verb once, driven through the real input path.
+play ground; freeze on; god on; spot open; wait 0.3
+mark; hold Forward 1.0; wait 1.05; expect moved>=4.5; wait 0.3; expect speed<=0.2
+hold Forward 1.0; hold Sprint 1.0; wait 0.8; expect speed>=7.4; wait 0.6
+press Jump; wait 0.15; expect grounded=0; wait 1.0; expect grounded=1
+press Crouch; wait 0.2; expect crouch=1; press Crouch; wait 0.2; expect crouch=0
+give AssaultRifle Rare 1; give PumpShotgun Epic 2; ammo 200; res 300
+press Slot1; wait 1.0; expect held=AssaultRifle; expect mag=30
+press Fire; wait 0.2; expect mag=29; hold Fire 1.0; wait 1.1; expect mag<=25
+hold Ads 0.6; wait 0.4; expect ads>=0.95; wait 0.5; expect ads<=0.05
+press Reload; wait 0.1; expect action=Reload; wait 3.5; expect mag=30
+press Slot2; wait 1.0; expect held=PumpShotgun; press NextItem; wait 0.8; expect slot=0
+press Slot1; press Pickaxe; wait 0.8; expect held=Pickaxe
+# building: one press, one piece
+press Wall; wait 0.1; expect piece=Wall; press Fire; wait 0.15; expect pieces=1; expect wood=290
+press Material; wait 0.1; press Ramp; wait 0.1; look 90 0; press Fire; wait 0.15; expect pieces=2; expect brick=290
+look -90 0; wait 1.0; press BuildMode; wait 0.1; expect piece=None
+press Edit; wait 0.2; expect editing=1; hold Fire 0.15; wait 0.3; press Edit; wait 0.3; expect editing=0; expect pieces=2
+# inventory operations
+ui swap 1 2; wait 0.1; press Slot1; wait 0.8; expect held=PumpShotgun
+ui drop 1; wait 0.6; expect items=1
+# loot and harvest
+locker 1.6; wait 0.3; hold Use 1.0; wait 1.4; expect opened>=1; expect pickups>=1
+near nature/oak 1.9; wait 0.3; press Pickaxe; wait 0.8; res 0; hold Fire 12; until wood>=20 12

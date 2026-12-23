@@ -1,0 +1,15 @@
+[package]
+name = "pal_props"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+pal_core.workspace = true
+pal_preview.workspace = true
+
+[dev-dependencies]
+pal_textures.workspace = true
+pal_move.workspace = true
