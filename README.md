@@ -44,4 +44,4 @@ PALISADE is an independent game with its own name, art, sound and code. It is no
 
 ## Licence
 
-No licence has been chosen yet, so all rights are reserved for now.
+Copyright (c) 2026 Kudostoy0u. All rights reserved. The source is public to read; no permission is given to copy, change, distribute or sell it.
