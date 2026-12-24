@@ -27,7 +27,7 @@ struct Style { k: f32, lean: (f32, f32), facets: usize, tilt: (f32, f32), slant:
 struct Cap { mat: Mat, t: f32, h: f32, m: f32, k: f32, y0: f32, patchy: f32, tint: Rgb, deep: f32, on: u32, rim: f32 }
 /// Jointed relief: gently dipping bands split into staggered blocks, each pushed in or out and slightly tilted, with a soft groove between.
 struct Strata { bands: Vec<(f32, f32)>, amp: f32, wide: f32, tilt: f32, dip: Vec2, warp: f32, wf: f32, groove: f32, gw: f32 }
-struct Rock { ch: Vec<Chunk>, lean: Vec2, join: f32, st: Strata, cut: Vec<Plane>, cap: Option<Cap>, seed: u32, nf: f32, base: f32, moss: f32, wear: f32 }
+struct Rock { ch: Vec<Chunk>, lean: Vec2, join: f32, st: Strata, cut: Vec<Plane>, cap: Option<Cap>, seed: u32, nf: f32, base: f32, moss: f32 }
 
 fn dir(a: f32) -> Vec3 { vec3(a.cos(), 0.0, a.sin()) }
 fn tilt(a: f32, up: f32) -> Vec3 { dir(a) * up.cos() + Vec3::Y * up.sin() }
@@ -131,8 +131,9 @@ fn no_crumbs(m: &MeshData, min: f32) -> MeshData {
 }
 /// Field with a coarse cache: exact near the surface, nearest coarse sample far from it. Makes dense surface nets several times cheaper.
 fn cached<'a>(lo: Vec3, hi: Vec3, cell: f32, f: impl Fn(Vec3) -> f32 + Sync + 'a) -> impl Fn(Vec3) -> f32 + Sync + 'a {
-    let s = cell * 5.0; let d = ((hi - lo) / s).ceil().as_uvec3() + 3; let g: Vec<f32> = (0..d.x * d.y * d.z).into_par_iter().map(|i| f(lo + vec3((i % d.x) as f32, (i / d.x % d.y) as f32, (i / d.x / d.y) as f32) * s)).collect();
-    move |p| { let q = ((p - lo) / s).round().max(Vec3::ZERO).as_uvec3().min(d - 1); let v = g[(q.z * d.x * d.y + q.y * d.x + q.x) as usize]; if v.abs() > s * 1.5 { v } else { f(p) } }
+    let grid = |s: f32, g: &(dyn Fn(Vec3) -> f32 + Sync)| { let d = ((hi - lo) / s).ceil().as_uvec3() + 3; ((0..d.x * d.y * d.z).into_par_iter().map(|i| g(lo + vec3((i % d.x) as f32, (i / d.x % d.y) as f32, (i / d.x / d.y) as f32) * s)).collect::<Vec<f32>>(), d, s) };
+    let near = move |(g, d, s): &(Vec<f32>, UVec3, f32), p: Vec3| { let q = ((p - lo) / *s).round().max(Vec3::ZERO).as_uvec3().min(*d - 1); let v = g[(q.z * d.x * d.y + q.y * d.x + q.x) as usize]; (v.abs() > s * 1.5).then_some(v) };
+    let a = grid(cell * 6.0, &f); let b = grid(cell * 2.0, &|p| near(&a, p).unwrap_or_else(|| f(p))); move |p| near(&b, p).unwrap_or_else(|| f(p))
 }
 fn reduce(m: &MeshData, tris: usize) -> MeshData { if m.tris() <= tris.max(8) { m.clone() } else { m.simplified(tris as f32 / m.tris() as f32, 0.25) } }
 
@@ -195,7 +196,7 @@ fn finish(k: Rock, cell: f32, lods: &[(usize, f32)], fit: Fit) -> Built {
     let (lo, hi) = k.bounds(); let nop = |_: Vec3, _: Vec3, _: &mut Vertex| {}; let size = (hi - lo).max_element();
     let body = sdf_mesh(lo, hi, cell, cached(lo, hi, cell, |p| k.f(p)), nop);
     let cap = k.cap.as_ref().map(|c| { let l = vec3(lo.x, (c.y0 - c.h * 2.0).max(lo.y), lo.z); let s = sdf_mesh(l, hi, cell * 0.9, cached(l, hi, cell, |p| k.g(c, p, k.f(p))), nop); no_crumbs(&cull(&s, |p| k.f(p) < -c.t * 0.3), c.h * c.h * if c.mat == Mat::Snow { 1.6 } else { 4.5 }) });
-    let union = match &k.cap { None => body.clone(), Some(_) => sdf_mesh(lo, hi, cell * 1.5, cached(lo, hi, cell, |p| k.all(p)), nop) };
+    let union = match &k.cap { None => body.clone(), Some(_) => sdf_mesh(lo, hi, cell * 1.8, cached(lo, hi, cell * 1.8, |p| k.all(p)), nop) };
     let rock = match &k.cap { None => body, Some(c) => { let bvh = TriBvh::new(cap.as_ref().unwrap_or(&body)); // hide rock only where turf that survived the crumb filter really covers it
         let hid: Vec<bool> = body.verts.par_iter().map(|v| { let (p, n) = (v.p(), v.n()); k.g(c, p, k.f(p)) < -c.t * 0.4 && bvh.hit(p, (n + Vec3::Y * 0.3).normalize(), c.t * 3.0).is_some() && bvh.hit(p, Vec3::Y, c.t * 4.0).is_some() }).collect();
         let mut o = body.clone(); o.idx = body.idx.chunks(3).filter(|t| !t.iter().all(|i| hid[*i as usize])).flatten().copied().collect(); o.compact() } };
@@ -205,7 +206,8 @@ fn finish(k: Rock, cell: f32, lods: &[(usize, f32)], fit: Fit) -> Built {
     // (at the farthest LOD turf only counts on up-facing triangles: a green cliff side reads as a hole)
     let far = |mut p: Vec3, n: Vec3| k.cap.is_some_and(|c| { for _ in 0..4 { p -= n * k.all(p).clamp(-c.h, c.h) * 0.9 } let d = k.f(p); k.g(&c, p, d) < d - c.t * 0.35 }); let n = lods.len();
     let out = lods.par_iter().enumerate().map(|(i, (t, d))| {
-        let m = if i + 2 < n || cap.is_none() { let hair = tufts(i); let t = t - hair.as_ref().map_or(0, |h| h.tris()); let share = if cap.is_some() { 0.22 } else { 0.0 }; let mut m = dress(&k, reduce(&rock, (t as f32 * (1.0 - share)) as usize), |_, _| false, size); if let Some(c) = &cap { m.append(&dress(&k, reduce(c, (t as f32 * share) as usize), |_, _| true, size)); } if let Some(h) = hair { m.append(&h); } m } else { let up = if i + 1 == n && k.cap.is_some_and(|c| c.mat == Mat::Grass) { 0.3 } else { -2.0 }; let hair = tufts(i); let mut m = dress(&k, reduce(&union, t - hair.as_ref().map_or(0, |h| h.tris())), |p, q| q.y > up && far(p, q), size); if let Some(h) = hair { m.append(&h); } m };
+        let m = if i + 2 < n || cap.is_none() { let hair = tufts(i); let t = t - hair.as_ref().map_or(0, |h| h.tris()); let share = if cap.is_some() { 0.22 } else { 0.0 }; let mut m = dress(&k, reduce(&rock, (t as f32 * (1.0 - share)) as usize), |_, _| false, size); if let Some(c) = &cap { m.append(&dress(&k, reduce(c, (t as f32 * share) as usize), |_, _| true, size)); }
+            if let Some(h) = hair { m.append(&h); } m } else { let up = if i + 1 == n && k.cap.is_some_and(|c| c.mat == Mat::Grass) { 0.3 } else { -2.0 }; let hair = tufts(i); let mut m = dress(&k, reduce(&union, t - hair.as_ref().map_or(0, |h| h.tris())), |p, q| q.y > up && far(p, q), size); if let Some(h) = hair { m.append(&h); } m };
         (m, *d) }).collect();
     Built { lods: out, shapes }
 }
@@ -233,34 +235,45 @@ fn tuft(o: &mut MeshData, path: &[Vec3], yaw: f32, hw: f32, tone: f32) {
 fn blocks(r: &mut Rng, sp: &[Spec], y: &Style) -> Vec<Chunk> { sp.iter().map(|s| chunk(r, *s, y)).collect() }
 fn small(seed: u32, sp: &[Spec], moss: f32) -> Built {
     let mut r = Rng::new(seed as u64); let ch = blocks(&mut r, sp, &Style { k: 0.05, lean: (0.0, 13.0), facets: 2, tilt: (0.3, 0.75), slant: 1.0, tuck: 0.6, gain: (0.4, 1.0), diag: seed as f32 * 2.4, spall: 0.3, nick: 0, prof: 0.0 }); let st = Strata::new(&mut r, -0.5, 1.2, (0.25, 0.5), 0.05, 0.45, 0.10, 0.006, 0.05, 0.03);
-    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.055, st, cut: vec![], cap: None, seed, nf: 2.2, base: -0.3, moss, wear: 0.9 }, 0.024, &[(800, 16.0), (320, 45.0), (96, 160.0)], Fit { boxes: sp.len(), solid: sp.len(), iters: 1600, keep_out: None, blades: 0.0 })
+    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.055, st, cut: vec![], cap: None, seed, nf: 2.2, base: -0.3, moss }, 0.024, &[(800, 16.0), (320, 45.0), (96, 160.0)], Fit { boxes: sp.len(), solid: sp.len(), iters: 1600, keep_out: None, blades: 0.0 })
 }
 fn medium(seed: u32, sp: &[Spec], moss: f32) -> Built {
     let mut r = Rng::new(seed as u64); let ch = blocks(&mut r, sp, &Style { k: 0.1, lean: (3.0, 16.0), facets: 2, tilt: (0.25, 0.65), slant: 1.0, tuck: 0.45, gain: (0.5, 1.1), diag: seed as f32 * 2.4, spall: 0.5, nick: 0, prof: 0.0 }); let st = Strata::new(&mut r, -0.8, 2.6, (0.6, 1.2), 0.07, 900.0, 0.0, 0.0, 0.10, 0.06);
-    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.09, st, cut: vec![], cap: None, seed, nf: 1.0, base: -0.45, moss, wear: 0.9 }, 0.042, &[(1700, 28.0), (680, 75.0), (200, 180.0), (90, 350.0)], Fit { boxes: sp.len(), solid: sp.len(), iters: 2600, keep_out: None, blades: 0.0 })
+    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.09, st, cut: vec![], cap: None, seed, nf: 1.0, base: -0.45, moss }, 0.042, &[(1700, 28.0), (680, 75.0), (200, 180.0), (90, 350.0)], Fit { boxes: sp.len(), solid: sp.len(), iters: 2600, keep_out: None, blades: 0.0 })
 }
+/// Pale growth in the hollows of stones without turf.
+const LICHEN: f32 = 0.22;
 fn large(seed: u32, sp: &[Spec], cap: Option<Cap>) -> Built {
     let mut r = Rng::new(seed as u64); let ch = blocks(&mut r, sp, &Style { k: 0.13, lean: (2.0, 12.0), facets: 2, tilt: (0.12, 0.45), slant: 0.8, tuck: 0.25, gain: (0.7, 1.15), diag: seed as f32 * 2.4, spall: 0.6, nick: 1, prof: 0.3 }); let st = Strata::new(&mut r, -1.2, 5.0, (1.0, 2.2), 0.12, 900.0, 0.0, 0.0, 0.14, 0.1); let blades = if cap.is_some_and(|c| c.mat == Mat::Grass) { 2.2 } else { 0.0 };
-    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.09, st, cut: vec![], cap, seed, nf: 0.6, base: -0.8, moss: 0.0, wear: 0.9 }, 0.085, &[(2800, 45.0), (1120, 120.0), (340, 300.0), (130, 700.0)], Fit { boxes: sp.len(), solid: sp.len(), iters: 2600, keep_out: None, blades })
+    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.09, st, cut: vec![], moss: if cap.is_none() { LICHEN } else { 0.0 }, cap, seed, nf: 0.6, base: -0.8 }, 0.085, &[(2800, 45.0), (1120, 120.0), (340, 300.0), (130, 700.0)], Fit { boxes: sp.len(), solid: sp.len(), iters: 2600, keep_out: None, blades })
 }
 struct Grand<'a> { seed: u32, sp: &'a [Spec], base: f32, cap: Option<Cap>, cut: Vec<Plane>, lean: (f32, f32), keep_out: Option<(Vec3, Vec3)>, prof: f32 }
 /// Cliffs: a few big leaning planes per buttress, deep breaks where buttresses meet, a hard cap over a soft band, small blocks only at the foot.
 fn grand(g: Grand) -> Built {
     let mut r = Rng::new(g.seed as u64); let n = g.sp.len(); let big = |s: &Spec| s.3 - s.6.unwrap_or(0.0) > 2.4; let base = Style { k: 0.17, lean: g.lean, facets: 1, tilt: (0.10, 0.30), slant: 0.35, tuck: 0.0, gain: (0.7, 1.1), diag: g.seed as f32 * 2.4, spall: 0.35, nick: 4, prof: g.prof };
     let ch = g.sp.iter().map(|s| if big(s) { chunk(&mut r, *s, &Style { lean: (g.lean.0.min(1.0), g.lean.1.min(58.0 / s.3)), ..base }) } else { chunk(&mut r, *s, &Style { k: 0.11, lean: (2.0, 16.0), facets: 1, tilt: (0.2, 0.5), slant: 0.9, spall: 0.0, nick: 0, prof: 0.0, ..base }) }).collect(); let st = Strata::new(&mut r, -3.5, 19.0, (2.2, 4.6), 0.16, 900.0, 0.0, 0.0, 0.22, 0.3);
-    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.10, st, cut: g.cut, cap: g.cap, seed: g.seed, nf: 0.3, base: g.base, moss: 0.0, wear: 0.9 }, 0.17, &[(4400, 90.0), (1760, 220.0), (530, 600.0), (150, 1800.0)], Fit { boxes: 14, solid: n, iters: 9000, keep_out: g.keep_out, blades: 1.6 })
+    finish(Rock { ch, lean: vec2(0.06, -0.02), join: 0.10, st, cut: g.cut, moss: if g.cap.is_none() { LICHEN } else { 0.0 }, cap: g.cap, seed: g.seed, nf: 0.3, base: g.base }, 0.185, &[(4400, 90.0), (1760, 220.0), (530, 600.0), (150, 1800.0)], Fit { boxes: 14, solid: n, iters: 9000, keep_out: g.keep_out, blades: 1.6 })
 }
 fn cliff(seed: u32, on: u32, sp: &[Spec]) -> Built { grand(Grand { seed, sp, base: -2.2, cap: turf(0.07, 0.5, 1.0, on), cut: vec![], lean: (2.0, 8.0), keep_out: None, prof: 1.0 }) }
 
 fn rock_s_a() -> Built { small(14, &[(-0.04, 0.03, 0.88, 0.58, 0.68, 12.0, None), (0.3, -0.2, 0.5, 0.3, 0.42, -25.0, None)], 0.75) }
 fn rock_s_b() -> Built { small(35, &[(-0.08, 0.03, 0.66, 0.68, 0.58, -18.0, None), (0.28, -0.08, 0.46, 0.38, 0.46, 24.0, None)], 0.75) }
-fn rock_m_a() -> Built { medium(42, &[(-0.1, 0.1, 1.75, 1.5, 1.4, 10.0, None), (0.75, -0.2, 1.05, 0.85, 1.1, -22.0, None), (-0.55, -0.62, 0.9, 0.5, 0.75, 28.0, None)], 0.8) }
+const M_A: [Spec; 3] = [(-0.1, 0.1, 1.75, 1.5, 1.4, 10.0, None), (0.75, -0.2, 1.05, 0.85, 1.1, -22.0, None), (-0.55, -0.62, 0.9, 0.5, 0.75, 28.0, None)];
+fn rock_m_a() -> Built { medium(42, &M_A, 0.8) }
+/// The `_bare` stones share shape, colliders and distances with their namesakes, without lawn: for steep faces.
+fn rock_m_a_bare() -> Built { medium(42, &M_A, LICHEN * 0.8) }
 fn rock_m_b() -> Built { medium(47, &[(0.2, 0.0, 1.25, 1.9, 1.2, -14.0, None), (-0.55, 0.12, 1.2, 1.15, 1.25, 16.0, None), (0.55, -0.62, 0.85, 0.55, 0.7, 34.0, None)], 0.8) }
-fn rock_l_a() -> Built { large(58, &[(-0.3, 0.3, 3.3, 3.0, 2.6, 8.0, None), (1.35, 0.0, 1.9, 2.0, 2.2, -16.0, None), (-1.45, -0.55, 1.6, 1.35, 1.7, 22.0, None), (0.35, -1.25, 1.5, 0.85, 1.2, -8.0, None)], turf(0.06, 0.26, 0.9, 0b0001)) }
-fn rock_l_b() -> Built { large(67, &[(0.4, 0.2, 3.0, 4.2, 2.6, -10.0, None), (-1.0, 0.3, 2.4, 2.6, 2.4, 14.0, None), (1.6, -0.45, 1.6, 1.7, 1.7, 26.0, None), (-0.5, -1.15, 1.9, 1.1, 1.4, -20.0, None)], turf(0.06, 0.26, 0.9, 0b0011)) }
+const L_A: [Spec; 4] = [(-0.3, 0.3, 3.3, 3.0, 2.6, 8.0, None), (1.35, 0.0, 1.9, 2.0, 2.2, -16.0, None), (-1.45, -0.55, 1.6, 1.35, 1.7, 22.0, None), (0.35, -1.25, 1.5, 0.85, 1.2, -8.0, None)];
+fn rock_l_a() -> Built { large(58, &L_A, turf(0.06, 0.26, 0.9, 0b0001)) }
+fn rock_l_a_bare() -> Built { large(58, &L_A, None) }
+const L_B: [Spec; 4] = [(0.4, 0.2, 3.0, 4.2, 2.6, -10.0, None), (-1.0, 0.3, 2.4, 2.6, 2.4, 14.0, None), (1.6, -0.45, 1.6, 1.7, 1.7, 26.0, None), (-0.5, -1.15, 1.9, 1.1, 1.4, -20.0, None)];
+fn rock_l_b() -> Built { large(67, &L_B, turf(0.06, 0.26, 0.9, 0b0011)) }
+fn rock_l_b_bare() -> Built { large(67, &L_B, None) }
 fn rock_snow_a() -> Built { large(71, &[(-0.2, 0.2, 3.0, 2.5, 2.4, 12.0, None), (1.3, 0.1, 1.8, 1.6, 2.0, -18.0, None), (-1.35, -0.4, 1.5, 1.1, 1.5, 24.0, None), (0.3, -1.2, 1.3, 0.7, 1.1, -10.0, None)], Some(Cap { mat: Mat::Snow, t: 0.17, h: 0.5, m: 0.19, k: 0.16, y0: 0.05, patchy: 0.15, tint: [252, 253, 255], deep: 0.255, on: !0, rim: 0.0 })) }
 // buttresses first, then ledges, then foot blocks; `on` marks the chunks with turf
-fn cliff_a() -> Built { cliff(83, 0b0101, &[(3.4, 1.0, 7.6, 12.0, 4.6, -7.0, None), (-3.2, 1.2, 7.8, 9.2, 4.4, 6.0, None), (-4.9, -0.6, 5.2, 4.4, 3.8, -5.0, None), (6.6, -0.2, 2.8, 6.6, 3.8, 16.0, None), (0.3, -1.0, 2.4, 2.9, 2.6, 22.0, None), (2.0, -1.9, 1.6, 1.3, 1.5, -18.0, None), (-1.6, -2.1, 1.1, 0.8, 1.0, 35.0, None), (0.4, 1.9, 5.0, 8.6, 2.8, 3.0, None)]) }
+const C_A: [Spec; 8] = [(3.4, 1.0, 7.6, 12.0, 4.6, -7.0, None), (-3.2, 1.2, 7.8, 9.2, 4.4, 6.0, None), (-4.9, -0.6, 5.2, 4.4, 3.8, -5.0, None), (6.6, -0.2, 2.8, 6.6, 3.8, 16.0, None), (0.3, -1.0, 2.4, 2.9, 2.6, 22.0, None), (2.0, -1.9, 1.6, 1.3, 1.5, -18.0, None), (-1.6, -2.1, 1.1, 0.8, 1.0, 35.0, None), (0.4, 1.9, 5.0, 8.6, 2.8, 3.0, None)];
+fn cliff_a() -> Built { cliff(83, 0b0101, &C_A) }
+fn cliff_a_bare() -> Built { grand(Grand { seed: 83, sp: &C_A, base: -2.2, cap: None, cut: vec![], lean: (2.0, 8.0), keep_out: None, prof: 1.0 }) }
 fn cliff_b() -> Built { cliff(97, 0b0101, &[(-4.6, 1.1, 8.4, 9.2, 4.6, 5.0, None), (3.0, 0.8, 7.4, 8.4, 4.4, -6.0, None), (-0.9, -0.7, 5.6, 3.7, 3.6, 8.0, None), (7.4, 0.8, 4.0, 5.6, 4.2, 14.0, None), (-7.9, -0.4, 2.4, 2.8, 3.0, -20.0, None), (4.6, -1.7, 1.9, 1.5, 1.7, 26.0, None), (6.1, -1.8, 1.1, 0.8, 1.1, -30.0, None), (-4.8, -1.8, 1.4, 1.0, 1.3, 18.0, None), (-0.8, 1.8, 5.0, 7.6, 2.8, -3.0, None)]) }
 fn cliff_c() -> Built { cliff(109, 0b0101, &[(0.9, 1.0, 6.9, 13.7, 4.8, 6.0, None), (-3.1, 0.9, 4.9, 9.8, 4.4, -9.0, None), (3.1, -0.7, 4.4, 5.8, 3.8, -8.0, None), (-1.2, -1.1, 2.6, 4.0, 2.4, 20.0, None), (-3.6, -1.7, 1.8, 1.4, 1.6, -24.0, None), (-1.6, 1.7, 4.0, 9.0, 2.8, 3.0, None), (0.3, -2.3, 1.3, 0.8, 1.2, 32.0, None)]) }
 fn cliff_wall_a() -> Built { cliff(151, 0b0101, &[(-2.9, 0.9, 6.8, 8.7, 4.6, 4.0, None), (3.3, 1.3, 6.2, 9.0, 4.2, -5.0, None), (3.9, -0.5, 4.4, 3.1, 3.6, 6.0, None), (0.6, 0.0, 2.2, 6.4, 3.4, 18.0, None), (-1.0, -1.7, 1.7, 1.3, 1.6, -22.0, None), (-4.9, -1.6, 1.2, 0.7, 1.1, 30.0, None), (0.4, 2.0, 4.6, 8.2, 2.6, 2.0, None)]) }
@@ -282,7 +295,7 @@ fn rubble(seed: u32, half: Vec2, n: usize, big: (f32, f32), ellipse: bool) -> Bu
     while sp.len() < n && tries < 4000 { tries += 1; let u = sp.len() as f32 / n as f32; let s = (lerp(big.1, big.0, r.f() * 0.5) * (1.0 - u).powf(1.5) + 0.2).min(big.1); let q = if ellipse { Vec2::from_angle(r.f() * std::f32::consts::TAU) * r.f().sqrt() * half } else { vec2(r.range(-1.0, 1.0) * half.x, half.y * (0.75 - 1.75 * (r.f() * (0.45 + 0.75 * u)))) };
         if sp.iter().any(|o| vec2(o.0, o.1).distance(q) < (o.2 + s) * 0.40) || q.x.abs() > half.x - s * 0.4 { continue } sp.push((q.x, q.y, s * r.range(0.85, 1.2), s * r.range(0.45, 0.75), s * r.range(0.7, 1.0), r.range(0.0, 90.0), None)) }
     let solid = sp.iter().filter(|s| s.2.max(s.4) > 0.55).count().min(10); let ch = sp.iter().map(|s| { let k = s.2.min(s.4); chunk(&mut r, *s, &Style { k: 0.03 + 0.05 * k, lean: (-4.0, 18.0), facets: 1, tilt: (0.3, 0.7), slant: 1.0, tuck: 0.6, gain: (0.0, 0.0), diag: r_f(s), spall: 0.0, nick: 0, prof: 0.0 }) }).collect(); let st = Strata::new(&mut r, -0.9, 1.6, (0.5, 0.9), 0.0, 900.0, 0.0, 0.0, 0.1, 0.05);
-    finish(Rock { ch, lean: Vec2::ZERO, join: 0.02, st, cut: vec![], cap: None, seed, nf: 1.6, base: -0.4, moss: 0.35, wear: 0.9 }, 0.04, &[(1480, 30.0), (600, 80.0), (190, 180.0), (60, 380.0)], Fit { boxes: solid, solid, iters: 1500, keep_out: None, blades: 0.0 })
+    finish(Rock { ch, lean: Vec2::ZERO, join: 0.02, st, cut: vec![], cap: None, seed, nf: 1.6, base: -0.4, moss: 0.35 }, 0.04, &[(1480, 30.0), (600, 80.0), (190, 180.0), (60, 380.0)], Fit { boxes: solid, solid, iters: 1500, keep_out: None, blades: 0.0 })
 }
 /// Each fallen block slants its own way.
 fn r_f(s: &Spec) -> f32 { s.5 * 7.0 + s.0 * 3.0 }
@@ -304,7 +317,7 @@ fn grass_lip_a() -> Built { lip(233, 4.0) }
 fn grass_lip_b() -> Built { lip(239, 2.5) }
 
 pub fn entries() -> Vec<Entry> {
-    vec![("cliff_a", cliff_a), ("cliff_b", cliff_b), ("cliff_c", cliff_c), ("arch_a", arch_a), ("sea_stack_a", sea_stack_a), ("rock_l_a", rock_l_a), ("rock_l_b", rock_l_b), ("rock_snow_a", rock_snow_a), ("rock_m_a", rock_m_a), ("rock_m_b", rock_m_b), ("rock_s_a", rock_s_a), ("rock_s_b", rock_s_b),
+    vec![("cliff_a", cliff_a), ("cliff_b", cliff_b), ("cliff_c", cliff_c), ("arch_a", arch_a), ("sea_stack_a", sea_stack_a), ("rock_l_a", rock_l_a), ("rock_l_b", rock_l_b), ("rock_l_a_bare", rock_l_a_bare), ("rock_l_b_bare", rock_l_b_bare), ("rock_m_a_bare", rock_m_a_bare), ("cliff_a_bare", cliff_a_bare), ("rock_snow_a", rock_snow_a), ("rock_m_a", rock_m_a), ("rock_m_b", rock_m_b), ("rock_s_a", rock_s_a), ("rock_s_b", rock_s_b),
         ("cliff_wall_a", cliff_wall_a), ("cliff_wall_b", cliff_wall_b), ("cliff_end_a", cliff_end_a), ("cliff_low_a", cliff_low_a), ("cliff_tall_a", cliff_tall_a), ("rubble_a", rubble_a), ("rubble_b", rubble_b), ("rubble_c", rubble_c), ("grass_lip_a", grass_lip_a), ("grass_lip_b", grass_lip_b)]
 }
 
@@ -317,6 +330,12 @@ mod t {
         let b = arch_a(); let hit = |o: Vec3, d: Vec3| b.shapes.iter().any(|s| phys::ray_shape(s, o, d, 30.0).is_some()); let bvh = TriBvh::new(&b.lods[0].0);
         for i in 0..=8 { for j in 0..=8 { let o = vec3(i as f32 * 0.5 - 2.0, 0.1 + j as f32 * 0.4875, -12.0); assert!(!hit(o, Vec3::Z), "collider in the opening at {o}"); assert!(bvh.hit(o, Vec3::Z, 30.0).is_none(), "rock in the opening at {o}") } }
         assert!(hit(vec3(0.0, 20.0, 0.0), -Vec3::Y));
+    }
+    /// The bare stones can be swapped one for one.
+    #[test]
+    fn bare_twins() {
+        for (n, a, b) in [("rock_m_a", rock_m_a as fn() -> Built, rock_m_a_bare as fn() -> Built), ("rock_l_a", rock_l_a, rock_l_a_bare), ("rock_l_b", rock_l_b, rock_l_b_bare), ("cliff_a", cliff_a, cliff_a_bare)] { let (a, b) = (a(), b()); let ((al, ah), (bl, bh)) = (a.lods[0].0.bounds(), b.lods[0].0.bounds()); println!("{n}: top {:.2} -> {:.2} m, width {:.2} -> {:.2}, boxes {} -> {}, tris {:?} -> {:?}", ah.y, bh.y, (ah - al).x, (bh - bl).x, a.shapes.len(), b.shapes.len(), a.lods.iter().map(|l| l.0.tris()).collect::<Vec<_>>(), b.lods.iter().map(|l| l.0.tris()).collect::<Vec<_>>());
+            assert!(a.shapes.len() == b.shapes.len() && a.lods.iter().zip(&b.lods).all(|(a, b)| a.1 == b.1)); /* each is fitted to its own surface: together they must fill the same space */ let span = |b: &Built| b.shapes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), s| if let Shape::Box { c, h: e, rot } = s { let r = (*rot * Vec3::X * e.x).abs() + (*rot * Vec3::Y * e.y).abs() + (*rot * Vec3::Z * e.z).abs(); (l.min(*c - r), h.max(*c + r)) } else { (l, h) }); let (p, q) = (span(&a), span(&b)); let off = (p.0 - q.0).abs().max((p.1 - q.1).abs()).max_element(); println!("   colliders differ by {off:.2} m"); assert!(off < 0.5, "{n}: colliders {off}"); assert!((ah.y - bh.y).abs() < 0.5) }
     }
     /// Every collider stays within 0.35 m of the bounds of its mesh, and every mesh within its triangle budget.
     #[test]

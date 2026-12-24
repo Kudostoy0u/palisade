@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 build = "build.rs"
 
+[features]
+# counts heap allocations per frame for tools/perf_scenes.py; never in a build for players
+count_alloc = []
+
 [lib]
 name = "pal_app"
 
@@ -33,6 +37,7 @@ pal_input = { path = "../pal_input" }
 pal_profile = { path = "../pal_profile" }
 pal_sandbox = { path = "../pal_sandbox" }
 pal_living = { path = "../pal_living" }
+pal_vehicle = { path = "../pal_vehicle" }
 libc = "0.2"
 
 # The game needs macOS. Everything except the window and the renderer also builds on Linux, for baking, soaks and tests on the build box.

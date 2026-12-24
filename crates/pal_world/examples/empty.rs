@@ -4,7 +4,7 @@ use pal_core::*;
 use pal_world::*;
 const LIMIT: f32 = 35.0; const N: usize = 1024;
 fn main() {
-    let seed = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(7u64); let tag = std::env::args().nth(2).unwrap_or_default(); let reg = proxy::dev_registry(); let g = generate_full(seed, &reg); let w = &g.world; let hf = &w.terrain.hf;
+    let seed = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(1u64); let tag = std::env::args().nth(2).unwrap_or_default(); let reg = proxy::dev_registry(); let g = generate_full(seed, &reg); let w = &g.world; let hf = &w.terrain.hf;
     let at = |k: usize| vec2((k % N) as f32, (k / N) as f32) * 2.0 + 1.0 - WORLD_HALF; let mut src = vec![false; N * N]; let mut set = |p: Vec2, r: f32| { let q = |v: f32| (((v + WORLD_HALF) * 0.5) as i32).clamp(0, N as i32 - 1); for j in q(p.y - r)..=q(p.y + r) { for i in q(p.x - r)..=q(p.x + r) { src[j as usize * N + i as usize] = true } } };
     for o in &w.objects { let a = reg.asset(o.mesh); let n = a.name.as_str(); let skip = n.starts_with("world/") || ["lamp_post", "power_pole", "sign_road", "traffic_cone"].iter().any(|s| n.ends_with(s)); let nature = n.starts_with("nature/") && !["nature/rock_l", "nature/cliff", "nature/arch", "nature/sea_stack", "nature/log", "nature/crop"].iter().any(|s| n.starts_with(s)); if skip || nature { continue } set(vec2(o.pos.x, o.pos.z), 1.0) }
     for l in &w.loot { set(vec2(l.pos.x, l.pos.z), 1.0) } for r in &g.plan.roads { for q in terrain::road_line(r).windows(2) { let n = (q[0].distance(q[1]) / 1.5).ceil().max(1.0) as i32; for k in 0..=n { set(q[0].lerp(q[1], k as f32 / n as f32), r.half) } } }

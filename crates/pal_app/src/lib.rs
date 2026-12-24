@@ -5,6 +5,7 @@
 pub mod assets;
 pub mod autorun;
 pub mod bench;
+pub mod blows;
 pub mod cheats;
 pub mod cli;
 pub mod config;
@@ -21,7 +22,9 @@ pub mod icon;
 pub mod item_icons;
 pub mod lobby;
 pub mod log;
+pub mod pace;
 pub mod paths;
+pub mod perf;
 pub mod play;
 pub mod scene;
 pub mod soundscape;
@@ -54,6 +57,7 @@ pub fn run(args: Vec<String>) -> i32 {
     threads::boost_current_thread();
     crate::info!("app", "PALISADE {} starting, args {:?}", env!("CARGO_PKG_VERSION"), args);
     let code = if let Some(dir) = &opts.write_icon { icon::write_iconset(dir) }
+        else if opts.content_list { for f in assets::content_files(opts.world_seed) { println!("{f}") } 0 }
         else if opts.clear_cache { paths.clear_cache() }
         else if opts.pad_test { pad_test() } else if opts.bake { headless::bake(opts, paths) }
         else if opts.no_window { headless::run(opts, paths) }

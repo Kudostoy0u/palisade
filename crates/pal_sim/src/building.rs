@@ -4,7 +4,7 @@ use pal_build::{BuildWorld, PIECE_COST};
 
 const TURBO: f32 = 0.05;
 /// A click lasts 60 to 150 ms. Until this long after the press, the slot the target falls through to when the first one fills is not built.
-const CLICK: f32 = 0.2;
+const CLICK: f32 = 0.17;
 const EDIT_REACH: f32 = 7.5;
 const RES: [Resource; 3] = [Resource::Wood, Resource::Brick, Resource::Metal];
 
@@ -21,7 +21,7 @@ impl Sim {
         a.build_piece = Some(k); a.edit = None;
     }
     pub(crate) fn exit_build(&mut self, i: usize) {
-        let a = &mut self.actors[i];
+        let a = &mut self.actors[i]; a.edit = None;
         if a.build_piece.take().is_some() { a.placement = None; let s = a.selected; self.equip(i, s, 0.5); }
     }
     pub(crate) fn build_buttons(&mut self, i: usize) {
@@ -76,11 +76,8 @@ impl Sim {
         let first = self.phys.raycast(o, d, EDIT_REACH, |_| false);
         if let Some(RayHit { owner: Owner::Piece(id), .. }) = first { if own(id) { return Some(id) } }
         let limit = first.map_or(EDIT_REACH, |h| h.t);
-        self.phys.overlap_owners(eye - EDIT_REACH, eye + EDIT_REACH).into_iter().filter_map(|w| {
-            let Owner::Piece(id) = w else { return None }; if !own(id) { return None }
-            let cell = self.build.edit_pick(id, o, d)?; let q = *self.build.edit_cells(id).get(cell as usize)?;
-            let t = ((q[0] + q[1] + q[2] + q[3]) * 0.25 - o).dot(d); (t > 0.0 && t < limit + 0.6).then_some((id, t))
-        }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+        let ids = self.phys.overlap_owners(eye - EDIT_REACH, eye + EDIT_REACH).into_iter().filter_map(|w| match w { Owner::Piece(id) if own(id) => Some(id), _ => None });
+        self.build.edit_aim(ids, o, d, limit)
     }
     pub(crate) fn edit_start(&mut self, i: usize) {
         let id = i as ActorId;
@@ -91,9 +88,9 @@ impl Sim {
     }
     pub(crate) fn edit_update(&mut self, i: usize) {
         let Some(mut e) = self.actors[i].edit.take() else { return }; let id = i as ActorId;
-        let Some(p) = self.build.pieces.get(&e.piece) else { return }; let key = p.key;
+        let Some(p) = self.build.pieces.get(&e.piece) else { return self.edit_over(i) }; let key = p.key;
         let c = vec3(key.cell.x as f32 + 0.5, 0.0, key.cell.z as f32 + 0.5) * GRID + Vec3::Y * (key.cell.y as f32 + 0.5) * GRID_H;
-        if c.distance(self.actors[i].mv.eye()) > EDIT_REACH + 4.0 { return }
+        if c.distance(self.actors[i].mv.eye()) > EDIT_REACH + 4.0 { return self.edit_over(i) }
         let (o, d, _) = self.aim_ray(i); let a = &mut self.actors[i]; let inp = a.input;
         let look = vec2(a.mv.yaw, a.mv.pitch); let from = std::mem::replace(&mut a.edit_look, look);
         a.fire_buf = 0.0;
@@ -113,14 +110,15 @@ impl Sim {
         if e.mask != was { self.events.push(GameEvent::EditSelect { actor: id }) }
         self.actors[i].edit = Some(e);
     }
+    /// Confirmed, or the piece is gone or out of reach: back to the gun or the piece that was in the hand before.
+    /// A trigger still held from dragging must neither fire nor build; a fresh press does, immediately.
+    pub(crate) fn edit_over(&mut self, i: usize) { let a = &mut self.actors[i]; a.edit = None; a.action.kind = ActionKind::None; a.fire_lock = !a.input.fire_pressed; }
     pub(crate) fn edit_confirm(&mut self, i: usize) {
         let Some(e) = self.actors[i].edit.clone() else { return }; let id = i as ActorId;
-        let Some(p) = self.build.pieces.get(&e.piece) else { self.actors[i].edit = None; return };
+        let Some(p) = self.build.pieces.get(&e.piece) else { return self.edit_over(i) };
         let (kind, old) = (p.key.kind, p.mask); let pos = self.build.xform(e.piece).w_axis.truncate();
         if e.mask != old && (!BuildWorld::edit_legal(kind, e.mask) || !self.build.apply_edit(e.piece, e.mask, &mut self.phys)) { self.events.push(GameEvent::BuildDenied { actor: id }); return }
-        let a = &mut self.actors[i];
-        // a trigger still held from dragging must not fire the gun; a fresh press does, immediately
-        a.edit = None; a.action.kind = ActionKind::None; a.fire_lock = !a.input.fire_pressed;
+        self.edit_over(i);
         self.events.push(GameEvent::EditConfirm { actor: id, pos });
     }
 }

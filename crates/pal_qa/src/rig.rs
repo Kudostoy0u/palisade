@@ -23,7 +23,7 @@ impl Rig {
     pub fn flat(others: u32) -> Rig { Rig::with(flat_world(), others, 7) }
     pub fn put(&mut self, i: usize, pos: Vec3, yaw: f32) { let a = &mut self.sim.actors[i]; a.mv = standing(pos, yaw); self.inp[i].yaw = yaw; self.inp[i].pitch = 0.0; }
     pub fn a(&self) -> &Actor { &self.sim.actors[0] }
-    pub fn give(&mut self, i: usize, slot: usize, item: ItemKind, rarity: Rarity, count: u32) { let mag = gun(item, rarity).map_or(0, |g| g.mag); self.sim.actors[i].slots[slot] = Some(Stack { item, rarity, count, mag }); }
+    pub fn give(&mut self, i: usize, slot: usize, item: ItemKind, rarity: Rarity, count: u32) { let mag = gun(item, rarity).map_or(item.def().charges, |g| g.mag); self.sim.actors[i].slots[slot] = Some(Stack { item, rarity, count, mag }); }
     pub fn stock(&mut self, i: usize, ammo: u32, res: u32) { let a = &mut self.sim.actors[i]; a.ammo = [ammo; 5]; a.res = [res; 3]; }
     /// One tick with the current inputs; edges are released afterwards.
     pub fn tick(&mut self) { self.sim.step(&self.inp); let t = self.sim.tick; self.log.extend(self.sim.events.drain(..).map(|e| (t, e))); for i in &mut self.inp { release_edges(i) } }

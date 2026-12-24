@@ -50,16 +50,20 @@ pub fn weigh(p: Vec3, mask: Mask) -> [f32; JN] {
         if matches!(mask, Mask::Arm) { a = ss(-0.07, 0.07, s).max(ss(0.09, 0.13, s)) } if mask == Mask::Hand { a = 1.0 }
         if mask == Mask::Collar { a *= 0.25 }
         let fore = ss(ELBOW - 0.06, ELBOW + 0.06, s); let hand = if mask == Mask::Hand { ss(WRIST - 0.05, WRIST + 0.005, s) } else { ss(WRIST - 0.04, WRIST + 0.03, s) };
-        let (mut f1, mut f2, mut th) = (ss(WRIST + 0.078, WRIST + 0.108, s), ss(WRIST + 0.116, WRIST + 0.144, s), 0.0);
+        let (mut f1, mut f2, mut th) = (ss(WRIST + 0.083, WRIST + 0.105, s), ss(WRIST + 0.121, WRIST + 0.141, s), 0.0);
         if mask == Mask::Hand {
             let seg = |a: Vec3, b: Vec3| { let ab = b - a; let t = ((c - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0); (c - a - ab * t).length() };
             let dt = seg(TH0, TH1).min(seg(TH1, TH2)); let di = seg(vec3(WRIST + 0.055, 0.0, 0.028), vec3(WRIST + 0.18, -0.03, 0.031));
             th = ss(0.010, -0.008, dt - di) * ss(-0.012, 0.022, (c - TH0).dot((TH1 - TH0).normalize()));
         }
+        // one joint curls the fingers: the index takes less of it and lies straighter (at a trigger, along a handle), the others close one after the other
+        let mut idx = 0.0; // part of the right index finger: it hangs on joints of its own alone (a trigger finger), at the same pivots as the others; the animator decides how far it curls
+        if mask == Mask::Hand { let z = c.z / 1.18; idx = if right { ss(0.0198, 0.0222, z - 0.037 * (s / 1.18 - WRIST / 1.18 - 0.090).max(0.0)) } else { 0.0 }; let own = 1.0 - (0.36 * ss(0.017, 0.025, z) + 0.07 * ss(-0.005, 0.004, z)) * (1.0 - idx); f1 *= own; f2 *= own }
         f1 *= 1.0 - th; f2 *= 1.0 - th;
         w[arm + 1] = a * (1.0 - fore); w[arm + 2] = a * fore * (1.0 - hand);
         let h = a * hand; w[arm + 6] = h * th; w[arm + 3] = h * (1.0 - th) * (1.0 - f1); w[arm + 4] = h * f1 * (1.0 - f2) ; w[arm + 5] = h * f1 * f2;
         let sum = w[arm + 6] + w[arm + 3] + w[arm + 4] + w[arm + 5]; if sum > 1e-6 && h > 0.0 { let k = h / sum; for j in 3..7 { w[arm + j] *= k } }
+        if idx > 0.0 { for (from, to) in [(J::FingersR, J::IndexR), (J::Fingers2R, J::Index2R)] { let m = w[from as usize] * idx; w[from as usize] -= m; w[to as usize] += m } }
         rest = 1.0 - a;
         let cl = rest * ss(0.05, 0.14, q.x) * ss(1.32, 1.42, y) * 0.75; w[arm] = cl; rest -= cl;
     }
@@ -97,22 +101,29 @@ pub fn pack(w: &[f32; JN]) -> SkinAttr {
 pub fn attr(p: Vec3, mask: Mask) -> SkinAttr { pack(&weigh(p, mask)) }
 
 #[derive(Clone)]
-pub struct Part { pub m: MeshData, /// triangle share multiplier in LODs
+pub struct Part { pub m: MeshData, /// set with `Kit::tag`; empty for most parts
+    pub name: &'static str, /// triangle share multiplier in LODs
     pub imp: f32, /// last LOD this part appears in
     pub last: u8, /// UVs come from charts and may be recomputed
     pub chart: bool }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Kit { pub parts: Vec<Part> }
 impl Kit {
     /// Sculpted (SDF) surface: smooth weights, limb-aligned UVs. Paint first.
-    pub fn cloth(&mut self, m: MeshData, mask: Mask, imp: f32, last: u8) { if m.idx.is_empty() { return } let mut m = charts(m); m.skin = m.verts.par_iter().map(|v| attr(v.p(), mask)).collect(); self.parts.push(Part { m, imp, last, chart: true }) }
+    pub fn cloth(&mut self, m: MeshData, mask: Mask, imp: f32, last: u8) { if m.idx.is_empty() { return } let mut m = charts(m); m.skin = m.verts.par_iter().map(|v| attr(v.p(), mask)).collect(); self.parts.push(Part { m, name: "", imp, last, chart: true }) }
     /// Laid-on gear with its own UVs; bends with the surface below.
-    pub fn gear(&mut self, mut m: MeshData, mask: Mask, imp: f32, last: u8) { if m.idx.is_empty() { return } m.skin = m.verts.par_iter().map(|v| attr(v.p(), mask)).collect(); self.parts.push(Part { m, imp, last, chart: false }) }
+    pub fn gear(&mut self, mut m: MeshData, mask: Mask, imp: f32, last: u8) { if m.idx.is_empty() { return } m.skin = m.verts.par_iter().map(|v| attr(v.p(), mask)).collect(); self.parts.push(Part { m, name: "", imp, last, chart: false }) }
     /// Stiff item that follows the surface at `anchor` without bending.
-    pub fn stiff(&mut self, mut m: MeshData, anchor: Vec3, mask: Mask, imp: f32, last: u8) { if m.idx.is_empty() { return } m.skin = vec![attr(anchor, mask); m.verts.len()]; self.parts.push(Part { m, imp, last, chart: false }) }
-    pub fn bone(&mut self, m: MeshData, j: J, imp: f32, last: u8) { if m.idx.is_empty() { return } self.parts.push(Part { m: m.bind(j as u8), imp, last, chart: false }) }
+    pub fn stiff(&mut self, mut m: MeshData, anchor: Vec3, mask: Mask, imp: f32, last: u8) { if m.idx.is_empty() { return } m.skin = vec![attr(anchor, mask); m.verts.len()]; self.parts.push(Part { m, name: "", imp, last, chart: false }) }
+    pub fn bone(&mut self, m: MeshData, j: J, imp: f32, last: u8) { if m.idx.is_empty() { return } self.parts.push(Part { m: m.bind(j as u8), name: "", imp, last, chart: false }) }
     /// Custom weights per position.
-    pub fn custom(&mut self, mut m: MeshData, chart: bool, f: impl Fn(Vec3) -> [f32; JN], imp: f32, last: u8) { if m.idx.is_empty() { return } if chart { m = charts(m) } m.skin = m.verts.iter().map(|v| pack(&f(v.p()))).collect(); self.parts.push(Part { m, imp, last, chart }) }
+    pub fn custom(&mut self, mut m: MeshData, chart: bool, f: impl Fn(Vec3) -> [f32; JN], imp: f32, last: u8) { if m.idx.is_empty() { return } if chart { m = charts(m) } m.skin = m.verts.iter().map(|v| pack(&f(v.p()))).collect(); self.parts.push(Part { m, name: "", imp, last, chart }) }
+    /// Names the part added last, so variants and the baker can find it.
+    pub fn tag(&mut self, name: &'static str) { if let Some(p) = self.parts.last_mut() { p.name = name } }
+    /// Names every part from index `from` on.
+    pub fn tag_from(&mut self, from: usize, name: &'static str) { for p in self.parts.iter_mut().skip(from) { p.name = name } }
+    /// The same outfit without the named parts.
+    pub fn less(&self, names: &[&str]) -> Kit { Kit { parts: self.parts.iter().filter(|p| p.name.is_empty() || !names.contains(&p.name)).cloned().collect() } }
     pub fn tris(&self) -> usize { self.parts.iter().map(|p| p.m.tris()).sum() }
     pub fn merged(&self) -> MeshData { let mut o = MeshData::new(); for p in &self.parts { o.append(&p.m); } o }
 

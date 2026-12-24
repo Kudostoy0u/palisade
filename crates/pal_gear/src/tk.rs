@@ -61,7 +61,7 @@ impl Asm {
     #[track_caller]
     pub fn add(&mut self, m: MeshData) -> &mut Self { if std::env::var_os("PAL_PARTS").is_some() { let l = std::panic::Location::caller(); eprintln!("part {}:{} {}", l.file().rsplit('/').next().unwrap_or(""), l.line(), m.tris()) } self.0.append(&m); self }
     /// Tessellate, grade and bake. `edge` = max edge length, `ao` = AO reach, both metres.
-    pub fn done(self, edge: f32, ao: f32, ground: bool) -> MeshData { bake(grade(tessellate(self.0, edge), 0.12), 72, ao, ground) }
+    pub fn done(self, edge: f32, ao: f32, ground: bool) -> MeshData { bake(grade(tessellate(self.0, edge), 0.12), 48, ao, ground) }
 }
 
 fn area(p: &[Vec2]) -> f32 { (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f32>() * 0.5 }
@@ -71,6 +71,33 @@ fn seal(mut m: MeshData, angle: f32) -> MeshData {
     let mut idx = Vec::with_capacity(m.idx.len()); for t in m.idx.chunks(3) { let [a, b, c] = [0, 1, 2].map(|k| m.verts[t[k] as usize].p()); if (b - a).cross(c - a).length_squared() > 1e-18 { idx.extend_from_slice(t) } } m.idx = idx;
     if volume(&m) < 0.0 { for t in m.idx.chunks_mut(3) { t.swap(1, 2) } } m.smooth_normals(angle) }
 
+/// `sdf_mesh` for a costly field: asks it only near the surface. The field is first asked in the middle of blocks of 4 cells; where that value is larger
+/// than the way to the farthest neighbour of the block (with half as much again in reserve), no surface can pass and the value stands for the whole block.
+pub fn field(min: Vec3, max: Vec3, cell: f32, f: impl Fn(Vec3) -> f32 + Sync) -> MeshData {
+    let n = (((max - min) / cell).ceil().as_uvec3() + 2) / 4 + 1; let side = cell * 4.0; let far = cell * 3.0 * 1.732 * 1.5; let (nx, ny) = (n.x as usize, n.y as usize);
+    let mid: Vec<f32> = (0..nx * ny * n.z as usize).into_par_iter().map(|i| f(min + vec3((i % nx) as f32 + 0.5, (i / nx % ny) as f32 + 0.5, (i / nx / ny) as f32 + 0.5) * side)).collect();
+    sdf_mesh(min, max, cell, |p| { let b = (p - min) / side; if b.min_element() >= 0.0 { let b = b.as_uvec3(); if b.cmplt(n).all() { let m = mid[(b.z as usize * ny + b.y as usize) * nx + b.x as usize]; if m.abs() > far { return m } } } f(p) }, |_, _, _| {})
+}
+static KEPT: std::sync::Mutex<std::collections::BTreeMap<&'static str, MeshData>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// A costly piece that several meshes of one gun share: built once, until `forget`. Only for pieces that are always the same.
+pub fn kept(name: &'static str, f: impl FnOnce() -> MeshData) -> MeshData {
+    if let Some(m) = KEPT.lock().ok().and_then(|k| k.get(name).cloned()) { return m } let m = f(); if let Ok(mut k) = KEPT.lock() { k.insert(name, m.clone()); } m
+}
+pub fn keep(name: &'static str, m: MeshData) { if let Ok(mut k) = KEPT.lock() { k.insert(name, m); } }
+pub fn forget() { if let Ok(mut k) = KEPT.lock() { k.clear() } }
+/// Signed distance to a closed outline (negative inside). A field in space asks for the same point of its outlines again for every x, so the last
+/// answers of this thread are kept: an entry counts only for the same point and the same outline (place, length, three corners).
+pub fn poly(p: Vec2, o: &[Vec2]) -> f32 {
+    type Kept = ([u32; 8], usize, f32); thread_local! { static KEPT: std::cell::RefCell<([Kept; 8], usize)> = const { std::cell::RefCell::new(([([0; 8], 0, 0.0); 8], 0)) } }
+    let n = o.len(); if n < 3 { return f32::MAX } let (a, b, c) = (o[0], o[n / 2], o[n - 1]);
+    let key = [p.x, p.y, a.x, a.y, b.x, b.y, c.x, c.y].map(f32::to_bits); let id = o.as_ptr() as usize ^ n;
+    KEPT.with_borrow_mut(|(kept, next)| { if let Some(k) = kept.iter().find(|k| k.1 == id && k.0 == key) { return k.2 } let d = outline(p, o); kept[*next] = (key, id, d); *next = (*next + 1) % kept.len(); d })
+}
+fn outline(p: Vec2, o: &[Vec2]) -> f32 {
+    let mut d = f32::MAX; let mut s = 1.0f32; let n = o.len();
+    for i in 0..n { let (a, b) = (o[i], o[(i + n - 1) % n]); let (e, w) = (b - a, p - a); let q = w - e * (w.dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0); d = d.min(q.length_squared()); let c = [p.y >= a.y, p.y < b.y, e.x * w.y > e.y * w.x]; if c == [true; 3] || c == [false; 3] { s = -s } }
+    s * d.sqrt()
+}
 /// Round polygon corners: (x, y, radius). `n` segments per corner.
 pub fn rnd(p: &[(f32, f32, f32)], n: u32) -> Vec<Vec2> {
     let k = p.len(); let v = |i: usize| vec2(p[i % k].0, p[i % k].1); let mut o = vec![];

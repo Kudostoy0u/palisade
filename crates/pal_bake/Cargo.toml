@@ -12,11 +12,13 @@ pal_core.workspace = true
 pal_textures.workspace = true
 pal_character = { workspace = true, optional = true }
 pal_gear = { workspace = true, optional = true }
+pal_cloth = { path = "../pal_cloth", optional = true }
 
 # Content crates are optional so that one crate in mid-edit cannot block the other's bake or this crate's tests.
 [features]
 character = ["dep:pal_character"]
 gear = ["dep:pal_gear"]
+cloth = ["character", "dep:pal_cloth"]
 
 [[example]]
 name = "bake"

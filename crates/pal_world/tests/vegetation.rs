@@ -7,8 +7,8 @@ use veg::{class, Class};
 
 struct World { w: WorldData, plan: plan::Plan, g: terrain::Ground, reg: MeshRegistry }
 fn build() -> World {
-    let mut reg = MeshRegistry::new(); proxy::fill(&mut reg); let (w, tm, plan) = generate_timed(7, &reg); println!("{:?}", tm.0);
-    let g = terrain::build(7, &plan); World { w, plan, g, reg }
+    let mut reg = MeshRegistry::new(); proxy::fill(&mut reg); let (w, tm, plan) = generate_timed(1, &reg); println!("{:?}", tm.0);
+    let g = terrain::build(1, &plan); World { w, plan, g, reg }
 }
 fn world() -> &'static World { static W: OnceLock<World> = OnceLock::new(); W.get_or_init(build) }
 impl World {
@@ -79,10 +79,19 @@ fn open_ground_with_cover() {
     println!("open {:.0} %, open without cover {:.1} %", open * 100.0, bare * 100.0); assert!((0.35..0.75).contains(&open) && bare < 0.12, "open {open} bare {bare}");
 }
 
-/// No wild tree or bush stands in or at the edge of a ploughed or planted field (owner, 23 Dec: "that farmland looks like it has trees in it").
+/// No wild tree or bush stands in or at the edge of a ploughed or planted field.
 #[test]
 fn fields_are_free_of_trees() {
     let w = world(); assert!(w.plan.paves.iter().any(|p| p.cover == plan::Cover::Field) || !w.plan.crops.is_empty(), "no field to check");
     let bad: Vec<_> = w.wild().into_iter().filter(|(o, c)| matches!(c, Class::Tree | Class::Bush) && w.plan.no_wild(xz(o), 3.0)).map(|(o, _)| (w.reg.asset(o.mesh).name.clone(), xz(o))).collect();
     assert!(bad.is_empty(), "{} in fields: {:?}", bad.len(), &bad[..bad.len().min(5)]);
+}
+/// Woods are groves of one kind: the nearest neighbour of a tree is nearly always its own kind.
+#[test]
+fn groves_are_one_kind() {
+    let g = world(); let kind = |n: &str| -> Option<&'static str> { let n = n.strip_prefix("nature/")?; Some(match n { "maple_a" => "green maple", "maple_c" | "maple_old" => "crimson", _ if n.starts_with("maple") => "gold", _ if n.starts_with("pine_c") => "upland", _ if n.starts_with("pine_snow") => "snow", _ if n.starts_with("pine") => "pine", _ if n.starts_with("oak") => "oak", _ if n.starts_with("birch") => "birch", _ if n.starts_with("poplar") => "poplar", _ => return None }) };
+    let t: Vec<(Vec2, &str)> = g.w.objects.iter().filter_map(|o| kind(&g.reg.asset(o.mesh).name).map(|k| (vec2(o.pos.x, o.pos.z), k))).collect(); let mut tally: std::collections::BTreeMap<&str, usize> = Default::default(); for q in &t { *tally.entry(q.1).or_default() += 1 }
+    let near: Vec<(f32, bool)> = t.iter().enumerate().filter_map(|(i, a)| t.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, b)| (a.0.distance(b.0), a.1 == b.1)).min_by(|x, y| x.0.total_cmp(&y.0))).collect();
+    let mut d: Vec<f32> = near.iter().map(|x| x.0).collect(); d.sort_by(f32::total_cmp); let close: Vec<&(f32, bool)> = near.iter().filter(|x| x.0 < 8.0).collect(); let same = close.iter().filter(|x| x.1).count() as f32 / close.len() as f32;
+    println!("groves: {tally:?}; nearest neighbour median {:.1} m; {:.1} % of {} close neighbours are the same kind", d[d.len() / 2], same * 100.0, close.len()); assert!(same > 0.88 && d[d.len() / 2] < 8.0);
 }

@@ -22,7 +22,47 @@ pub enum LivingEvent {
     SearchStart { object: u32, what: StoreKind, actor: ActorId, pos: Vec3 },
     /// it is open and stays open; what was in it drops at the same moment
     SearchDone { object: u32, what: StoreKind, actor: ActorId, pos: Vec3 },
+    /// Furniture came apart, in the same tick as its `ObjectDestroyed`: what was in it, for the second sound and the dust of its own kind. `pos` = middle.
+    Broke { object: u32, what: BreakKind, pos: Vec3, half: Vec3 },
+    /// A tree is cut through: it leans and cracks for 0.4 s, then falls along `dir`. Comes directly before the `ObjectDestroyed` of the same object,
+    /// so whoever draws or plays it can leave out the ordinary burst. `pos` = middle of the cut, `radius` = of the trunk there
+    TreeCrack { object: u32, pos: Vec3, dir: Vec3, height: f32, radius: f32 },
+    /// the lean is over, now it goes: creak and rush of leaves. `pos` = middle of the tree
+    TreeFall { object: u32, pos: Vec3, dir: Vec3, height: f32 },
+    /// It is down. It touches along the line `from` .. `to` (trunk to tip), `crown` = radius of the crown, `speed` = of the tip in m/s, `leaf` = sRGB, none for a bare tree
+    TreeDown { object: u32, from: Vec3, to: Vec3, crown: f32, speed: f32, surface: Surface, leaf: Option<[u8; 3]> },
+    /// half a second later it breaks up along `from` .. `to`: leaves, dust and splinters hide that the logs go. Only the stump stays
+    TreeBreak { object: u32, from: Vec3, to: Vec3, crown: f32, leaf: Option<[u8; 3]> },
+    /// Something big begins to move, or goes on after it had to wait. `actor` = who pulled the lever; its running sound comes from `pal_living::Movers::sounds`
+    MoverStart { object: u32, what: MoverKind, pos: Vec3, actor: Option<ActorId> },
+    /// somebody or something is in its way: it has stopped and gives its signal (horn, creak). Again every 6 s while it waits
+    MoverHold { object: u32, what: MoverKind, pos: Vec3 },
+    /// Gulls go up from their roof or from the sand: wings and cries. `actor` = who frightened them
+    GullsUp { flock: u32, pos: Vec3, count: u8, actor: Option<ActorId> },
+    /// it has reached a stop and rests there; 0 = as the world placed it
+    MoverRest { object: u32, what: MoverKind, pos: Vec3, stop: u8 },
 }
+/// What a piece of furniture is full of. Append only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum BreakKind { /// boards and nails
+    Timber, /// plates and mugs: a clatter of china
+    Crockery, /// books, papers: thumps and loose sheets
+    Books, /// tins, boxes, tools rolling
+    Goods, /// springs, stuffing, torn cloth
+    Cushion, /// a screen pops: glass and sparks
+    Screen, /// enamel, and water for a few seconds
+    Plumbing, /// sheet metal, a hiss, sparks
+    Appliance, /// bulb and shade
+    Lamp, /// hollow metal
+    Tin, /// a soft burst of stalks
+    Straw }
+/// Big slow things that move by themselves or by a lever. Append only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum MoverKind { /// old diesel, belts, a reel; horn
+    Harvester, /// a great iron drum on a hinge: creaks
+    Drum }
 /// Small things one can search. Append only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]

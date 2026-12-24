@@ -58,7 +58,10 @@ impl Builder {
                 else if mats(a) == 0 { self.cancel(); return false }
                 else if self.gap <= 0.0 && wrap_angle(aim.yaw - yaw).abs() < 0.55 && (aim.pitch - pitch).abs() < 0.25 {
                     let t = sim.build.target(a.mv.eye(), aim.yaw, aim.pitch, a.mv.pos, kind, a.build_rot, &sim.phys);
-                    if !t.valid { next = true } else { cmd.build = Some(kind); cmd.fire = true; cmd.press = true; self.seq = a.action.seq; self.sub = 1; self.t = 0.0 }
+                    if !t.valid { next = true } else {
+                        // a wall that ends below the head gets a second one on top, unless a ramp is about to look over it
+                        if kind == PieceKind::Wall && !matches!(self.q.get(1), Some(Step::Place { kind: PieceKind::Ramp, .. } | Step::Run { .. })) && sim.build.cover_above(&t, a.mv.pos, mats(a) as u32).is_some() { self.q.insert(1, s) }
+                        cmd.build = Some(kind); cmd.fire = true; cmd.press = true; self.seq = a.action.seq; self.sub = 1; self.t = 0.0 }
                 } else if self.t > 1.2 { next = true }
             }
             Step::Edit { piece, cells, n } => {

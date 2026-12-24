@@ -48,6 +48,13 @@ impl Pools {
     }
     pub fn pool_at(&self, p: Vec3) -> Option<usize> { self.pools.iter().position(|q| q.holds(p)) }
     pub fn charging(&self, id: ActorId) -> bool { self.who.get(id as usize).is_some_and(|w| w.charging) }
+    /// A cell that broke, as another machine says.
+    pub(crate) fn hear(&mut self, sim: &mut Sim, k: usize, changed: &mut Vec<(Vec3, Vec3)>) { let Some(c) = self.cells.get_mut(k).filter(|c| !c.dead) else { return }; c.dead = true; c.hp = 0.0; for k in c.cols.drain(..) { sim.phys.remove(k) } if changed.len() < 64 { changed.push((c.pos - 0.4, c.pos + vec3(0.4, 1.0, 0.4))) } }
+    /// Who stands in which pool, for the eye alone: gives nothing.
+    pub(crate) fn coast(&mut self, sim: &Sim) {
+        self.busy.fill(false); if self.pools.is_empty() { return }
+        for (w, a) in self.who.iter_mut().zip(&sim.actors) { let now = if a.alive && a.mv.mode == MoveMode::Ground { self.pools.iter().position(|q| q.holds(a.mv.pos)) } else { None }; w.t = if now.is_some() && sim.time - a.last_damage_time >= SHOCK { w.t + DT } else { 0.0 }; w.charging = w.t >= SOAK && a.shield < 100.0; if let Some(k) = now { self.busy[k] = true } }
+    }
     pub fn listen(&mut self, sim: &mut Sim, changed: &mut Vec<(Vec3, Vec3)>) {
         if self.cells.iter().all(|c| c.dead) { return }
         let mut hit: [(usize, Option<ActorId>, f32); 16] = [(0, None, 0.0); 16]; let mut n = 0; let cells = &self.cells; let mut add = |i: usize, by, d| if n < hit.len() { hit[n] = (i, by, d); n += 1 };

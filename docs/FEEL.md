@@ -1,5 +1,5 @@
 # Game feel specification
-Owner: Game Feel lead (3C). This says what every frequent action must do on five channels and how fast. Numbers are targets; a lead who
+This says what every frequent action must do on five channels and how fast. Numbers are targets; a lead who
 disagrees changes the number here first, then the code. Row ids (`MOV-1`) are for bug reports and reviews.
 
 Times are milliseconds after the simulation tick that causes the event. One tick or frame is 16.7 ms. "0" means the first picture drawn after
@@ -20,7 +20,7 @@ that tick. Camera numbers are at shake setting 100 %.
    off. Recoil stays, because it is gameplay.
 8. **Own actions are clear, danger is clearer.** Shots, hits, building and pickups: same sound, 4-6 dB louder and drier for the local player.
    Footsteps and landings are the opposite: the player's own are quieter than an enemy's at the same distance, always audible, and different by
-   surface, because players must hear danger first (Director's decision).
+   surface, because players must hear danger first.
 
 Trauma: `shake = trauma^2`; trauma falls by 1.5 per second. Full shake is 1.4 degrees of roll and 3 cm of re-aimed offset.
 
@@ -101,7 +101,7 @@ Tracer: visible for at least 2 frames; first point at the muzzle, not at the cam
 | CMB-10 | Harvest weak point | push 2.5 cm, zoom in 0.4 % | same | brighter burst | rising note per hit in a row | marker moves within 1 frame, pulses |
 | CMB-11 | Swing and miss | none | follow-through 250 | faint arc | whoosh at 60 | none |
 
-| CMB-12 | You are knocked out | push back 4 cm, trauma 0.55, zoom out 1 %, 500, then the match ending takes over | falls away from the hit | as CMB-5 | see docs/MATCH_END.md | see docs/MATCH_END.md |
+| CMB-12 | You are knocked out | push back 4 cm, trauma 0.55, zoom out 1 %, 500, then the match ending takes over | falls away from the hit | as CMB-5 | the match ending | the match ending |
 | CMB-13 | A tree falls nearby | push back up to 2.5 cm, zoom out 0.6 %, trauma up to 0.45, 0 beyond 14 m | none | hinge 0-900, dust at 900 | creak from 0, thud at 900 | none |
 
 ## Building

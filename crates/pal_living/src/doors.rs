@@ -96,7 +96,7 @@ impl Doors {
     /// What the use key could do for this actor. `pos` lies just in front of the leaf, on the actor's side.
     pub fn offers(&self, a: &Actor, mut f: impl FnMut(UseOffer)) {
         if !a.alive || a.mv.mode != MoveMode::Ground { return } let c = a.center();
-        self.near(c, USE_REACH + WIDTH, |_, d| if let Some(o) = d.offer(c) { f(o) });
+        self.near(c, USE_REACH + WIDTH, |_, d| if let Some(o) = d.offer(c).filter(|_| d.goal == 0.0 || !a.mv.sprinting) { f(o) });
     }
     /// The use key was pressed on this door.
     pub fn toggle(&mut self, sim: &mut Sim, actor: ActorId, object: u32) {

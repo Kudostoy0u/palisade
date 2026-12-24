@@ -19,13 +19,22 @@ use std::collections::HashMap;
 pub mod atlas;
 mod ambient;
 mod chunks;
+mod drift;
 mod emitters;
-mod events;
+mod living;
+mod events; mod held;
+mod felling;
 mod sandbox;
+mod swing;
 mod vehicles;
+mod victory;
+mod arms;
 mod water;
+mod yard;
 pub mod sim;
+pub use victory::register;
 pub use atlas::spr;
+pub use drift::DriftMap;
 pub use chunks::{Chunk, Shatter, MAX_CHUNKS};
 pub use emitters::Emitter;
 pub use water::Swimmer;
@@ -62,7 +71,7 @@ pub(crate) const WIND: Vec3 = Vec3::new(0.8304, 0.0, 0.5572);
 
 /// Something that keeps spawning for a while after an event.
 #[derive(Clone, Copy)]
-pub(crate) enum BurstKind { SmokeColumn(f32), Embers(f32), Confetti, BuildSparkle(Vec3), DustFall(Vec3, Vec3) }
+pub(crate) enum BurstKind { SmokeColumn(f32), Embers(f32), BuildSparkle(Vec3), DustFall(Vec3, Vec3) }
 #[derive(Clone, Copy)]
 pub(crate) struct Burst { kind: BurstKind, pos: Vec3, age: f32, life: f32, acc: f32 }
 
@@ -70,11 +79,13 @@ pub struct Fx {
     pub(crate) pool: Pool, pub(crate) tracers: Tracers, pub(crate) lights: Lights, pub(crate) decals: Decals, pub(crate) bursts: Vec<Burst>, pub(crate) chunks: Vec<chunks::Flying>,
     pub(crate) cars: Vec<vehicles::Car>,
     /// grenades in the air: last position, velocity, time of the last sighting
-    pub(crate) thrown: Vec<(Vec3, Vec3, f32)>,
+    /// where, velocity, last heard of, thrown at
+    pub(crate) thrown: Vec<(Vec3, Vec3, f32, f32)>,
     pub(crate) lasting: Vec<sandbox::Lasting>, pub(crate) soaked: Vec<water::Soaked>, pub(crate) ripples: Vec<water::Ripple>, /// time of the last plunge of each actor
     pub(crate) plunged: Vec<(ActorId, f32)>,
     /// wing-tip ribbons, one per glider side and in a fixed order
-    pub(crate) ribbons: Vec<emitters::Ribbon>,
+    pub(crate) shots: Vec<held::Shot>, pub(crate) fires: Vec<held::Fire>, pub(crate) guns: Vec<held::GunAt>,
+    pub(crate) ribbons: Vec<emitters::Ribbon>, pub(crate) traces: Vec<swing::Trace>, pub(crate) barrels: Vec<arms::Barrel>,
     pub(crate) emitters: HashMap<u64, emitters::State>, pub(crate) amb: ambient::Ambience, pub(crate) rng: Rng,
     /// frame scratch: immediate billboards and lights
     pub(crate) now: Vec<(f32, Particle)>, pub(crate) held: Vec<PointLight>, sorter: Sorter,
@@ -82,7 +93,15 @@ pub struct Fx {
     /// destruction load of the last moments, thins out debris when a whole tower comes down
     pub(crate) load: f32,
     pub(crate) last_gun: HashMap<ActorId, ItemKind>, /// direction of the last shot of each actor, and of the last hit each actor took
-    pub(crate) aim: HashMap<ActorId, Vec3>, pub(crate) hit_dir: HashMap<ActorId, Vec3>, pub(crate) biome: Option<Biome>, pub(crate) dusk: f32, stats: FxStats,
+    /// who folded the glider last, and when: a landing in the same tick is a touchdown
+    pub(crate) folded: Option<(ActorId, f32)>,
+    /// building parts that stand: where and what, because an edit reports only the place
+    pub(crate) parts: Vec<(Vec3, PieceKind)>,
+    /// trees cut in the last moment: object, when. Cloth of a won match, and its meshes
+    pub(crate) felled: Vec<(u32, f32)>, pub(crate) flags: Vec<victory::Flag>, pub(crate) cloth: Vec<MeshId>,
+    /// a chalk mark whose tree is gone: never drawn again at that place, even if the game still reports it
+    pub(crate) mark_off: Option<Vec3>,
+    pub(crate) aim: HashMap<ActorId, Vec3>, pub(crate) hit_dir: HashMap<ActorId, Vec3>, pub(crate) biome: Option<Biome>, pub(crate) drift: Option<DriftMap>, pub(crate) dusk: f32, stats: FxStats,
     /// ground height above which it snows when no biome hint is given
     pub snow_line: f32,
 }
@@ -92,8 +111,10 @@ impl Fx {
     /// For apps that cache the atlas on disk.
     pub fn without_atlas() -> Fx {
         let cam = Camera::default();
-        Fx { pool: Pool::new(), tracers: Default::default(), lights: Default::default(), decals: Default::default(), bursts: vec![], chunks: vec![], cars: vec![], thrown: vec![], ribbons: vec![], lasting: vec![], soaked: vec![], ripples: vec![], plunged: vec![], emitters: HashMap::new(), amb: Default::default(), rng: Rng::new(0xF1A5), now: Vec::with_capacity(MAX_PARTICLES), held: vec![], sorter: Default::default(), view: View::new(&cam), cam, time: 0.0, wind: vec3(1.2, 0.0, 0.4), load: 0.0, last_gun: HashMap::new(), aim: HashMap::new(), hit_dir: HashMap::new(), biome: None, dusk: 0.0, stats: Default::default(), snow_line: 95.0 }
+        Fx { shots: vec![], fires: vec![], guns: vec![], pool: Pool::new(), tracers: Default::default(), lights: Default::default(), decals: Default::default(), bursts: vec![], chunks: vec![], cars: vec![], thrown: vec![], folded: None, parts: vec![], felled: vec![], flags: vec![], cloth: vec![], mark_off: None, ribbons: vec![], traces: vec![], barrels: vec![], lasting: vec![], soaked: vec![], ripples: vec![], plunged: vec![], emitters: HashMap::new(), amb: Default::default(), rng: Rng::new(0xF1A5), now: Vec::with_capacity(MAX_PARTICLES), held: vec![], sorter: Default::default(), view: View::new(&cam), cam, time: 0.0, wind: vec3(1.2, 0.0, 0.4), load: 0.0, last_gun: HashMap::new(), aim: HashMap::new(), hit_dir: HashMap::new(), biome: None, drift: None, dusk: 0.0, stats: Default::default(), snow_line: 95.0 }
     }
+    /// How many chips, sparks, leaves and motes appear, 1 = as designed. Smoke, dust and flashes never change, so nobody sees further through them than others do.
+    pub fn set_detail(&mut self, k: f32) { self.pool.extra = if k.is_finite() { k.clamp(0.1, 2.0) - 1.0 } else { 0.0 } }
     pub fn set_biome(&mut self, b: Option<Biome>) { self.biome = b }
     /// 0 = full daylight (default), 1 = dusk: brings out the lamp-flies and sends the midges home.
     pub fn set_dusk(&mut self, k: f32) { self.dusk = if k.is_finite() { k.clamp(0.0, 1.0) } else { 0.0 } }
@@ -110,14 +131,14 @@ impl Fx {
         let g = 0.75 + 0.35 * (time * 0.37).sin() + 0.2 * (time * 1.13 + 1.0).sin(); let a = WIND.z.atan2(WIND.x) + 0.16 * (time * 0.05).sin(); self.wind = vec3(a.cos(), 0.0, a.sin()) * 1.7 * g;
         self.load = (self.load - dt * 14.0).max(0.0); self.held.clear(); self.now.clear();
         if dt > 0.0 { self.step_bursts(dt); self.step_ambient(dt, ground, open, out.storm, out.cut) }
-        self.step_chunks(dt, ground, &mut out.instances); self.step_vehicles(dt); self.step_emitters(dt, ground); self.step_ribbons(dt); self.step_water(dt); self.step_sandbox(dt, ground); self.draw_birds(dt, ground);
+        self.step_chunks(dt, ground, &mut out.instances); self.step_vehicles(dt); self.step_emitters(dt, ground); self.step_ribbons(dt); self.step_traces(dt); self.step_fuses(dt); self.step_held(dt); self.step_barrels(dt); self.step_water(dt); self.step_sandbox(dt, ground); self.step_flags(dt, ground, open, &mut out.instances); self.draw_birds(dt, ground);
         self.tracers.step(dt, &v, &mut self.now); self.pool.step(dt, time, self.wind, &v, ground, &mut self.now);
         let n = out.particles.len(); if self.now.len() > MAX_PARTICLES { self.now.sort_unstable_by(|a, b| a.0.total_cmp(&b.0)); self.now.truncate(MAX_PARTICLES) }
         for (_, p) in &mut self.now { to_renderer(p) }
         self.sorter.flush(&self.now, &mut out.particles); self.lights.step(dt, &v, &self.held, &mut out.lights); self.decals.step(dt, &v, &mut out.decals);
         self.stats = FxStats { alive: self.pool.len(), drawn: out.particles.len() - n, lights: out.lights.len(), decals: self.decals.len(), emitters: self.emitters.len() };
     }
-    pub fn clear(&mut self) { self.pool.clear(); self.tracers.0.clear(); self.lights.v.clear(); self.decals.clear(); self.bursts.clear(); self.chunks.clear(); self.thrown.clear(); self.cars.clear(); self.ribbons.clear(); self.lasting.clear(); self.soaked.clear(); self.ripples.clear(); self.plunged.clear(); self.emitters.clear(); self.amb = Default::default(); self.last_gun.clear(); self.aim.clear(); self.hit_dir.clear(); self.load = 0.0 }
+    pub fn clear(&mut self) { self.shots.clear(); self.fires.clear(); self.guns.clear(); self.pool.clear(); self.tracers.0.clear(); self.lights.v.clear(); self.decals.clear(); self.bursts.clear(); self.chunks.clear(); self.thrown.clear(); self.felled.clear(); self.parts.clear(); self.flags.clear(); self.cars.clear(); self.ribbons.clear(); self.traces.clear(); self.barrels.clear(); self.lasting.clear(); self.soaked.clear(); self.ripples.clear(); self.plunged.clear(); self.emitters.clear(); self.amb = Default::default(); self.last_gun.clear(); self.aim.clear(); self.hit_dir.clear(); self.load = 0.0 }
 
     // ---------------------------------------------------------------- shared building blocks
     pub(crate) fn dist(&self, p: Vec3) -> f32 { (p - self.cam.pos).length() }
@@ -142,7 +163,8 @@ impl Fx {
         Spawn { pos, vel, size: (size, size * 0.92), life, col: (col, col), sprite, rot: self.r(0.0, 6.28), spin: self.r(-14.0, 14.0), lit: 1.0, soft: 0.0, fade: (0.0, 0.82), drag: 0.25, accel: -16.0, hit: Hit::Bounce(0.36), ..Default::default() } }
     pub(crate) fn spark(&mut self, pos: Vec3, vel: Vec3, w: f32, life: f32, col: Vec3, accel: f32) { self.pool.add(&Self::spark_of(pos, vel, w, life, col, accel)) }
     pub(crate) fn spark_of(pos: Vec3, vel: Vec3, w: f32, life: f32, col: Vec3, accel: f32) -> Spawn { Spawn { pos, vel, size: (w, w * 0.4), life, col: (col, col * vec3(0.8, 0.4, 0.2)), sprite: spr::SPARK, additive: 1.0, soft: 0.0, fade: (0.0, 0.5), drag: 1.6, accel, stretch: Stretch::Vel(0.045, w * 1.6, w * 14.0), hit: Hit::Bounce(0.45), ..Default::default() } }
-    pub(crate) fn flash(&mut self, sprite: u32, pos: Vec3, size: (f32, f32), life: f32, col: Vec3, alpha: f32) { let s = Spawn { pos, size, life, col: (col, col), alpha, sprite, rot: self.r(0.0, 6.28), additive: if sprite == spr::RING { 0.55 } else if sprite == spr::GLOW && col.min_element() < col.max_element() * 0.3 { 0.6 } else { 1.0 }, soft: (size.1 * 0.24).clamp(0.05, 1.6), ease: 2.0, fade: (0.0, 0.25), prio: Prio::High, ..Default::default() }; self.pool.add(&s) }
+    pub(crate) fn flash(&mut self, sprite: u32, pos: Vec3, size: (f32, f32), life: f32, col: Vec3, alpha: f32) { let s = self.flash_of(sprite, pos, size, life, col, alpha); self.pool.add(&s) }
+    pub(crate) fn flash_of(&mut self, sprite: u32, pos: Vec3, size: (f32, f32), life: f32, col: Vec3, alpha: f32) -> Spawn { Spawn { pos, size, life, col: (col, col), alpha, sprite, rot: self.r(0.0, 6.28), additive: if sprite == spr::RING { 0.55 } else if sprite == spr::GLOW && col.min_element() < col.max_element() * 0.3 { 0.6 } else { 1.0 }, soft: (size.1 * 0.24).clamp(0.05, 1.6), ease: 2.0, fade: (0.0, 0.25), prio: Prio::High, ..Default::default() } }
     /// Immediate billboard for this frame only.
     pub(crate) fn draw(&mut self, pos: Vec3, size: f32, sprite: u32, col: Vec3, a: f32, additive: f32, stretch: Vec3, rot: f32) { let r = size.max(stretch.length()) * 0.71; if a > 0.004 { if let Some(z) = self.view.depth(pos, r) { self.now.push((z, Particle { pos: pos.to_array(), size, color: [col.x, col.y, col.z, a], stretch: stretch.to_array(), rot, sprite, additive, lit: 0.0, soft: 0.3 })) } } }
     pub(crate) fn burst(&mut self, kind: BurstKind, pos: Vec3, life: f32) { if self.bursts.len() < 96 { self.bursts.push(Burst { kind, pos, age: 0.0, life, acc: 0.0 }) } }

@@ -34,6 +34,8 @@ impl Datum {
         let mut d = su(self.fr.leg(p) - t, self.fr.torso(p) - 0.011, 0.035);
         if d < 0.035 { d -= self.leg_folds(p) * smoothstep(1.00, 0.93, y) * smoothstep(0.430, 0.470, y); let kp = self.knee(p); d -= 0.0038 * smoothstep(0.002, -0.002, kp);
             if fine { if q.x > 0.13 { d -= seam(q.z - 0.004, y, 0.0022) } if p.z < 0.0 { d -= seam(kp + 0.007, q.x + y, 0.0011) } d -= 0.0009 * noise3(p * 30.0, 6) } }
+        // under the coat skirt the cloth keeps 15 mm away from its outside, so no fold shows through it in any stride
+        if y > HEM - 0.02 && d < 0.03 { let [a, f, b] = self.hem.at(y.min(1.10)); let s = smoothstep(HEM - 0.02, HEM + 0.045, y); d = d.max(super_ell(p.x, -p.z, a, f, b, 2.2) + lerp(-0.060, 0.015, s)) }
         d = ss(d, (q.x - 0.007).max(y - 0.800), 0.012); si(d, (y - 1.05).max(0.402 - y), 0.006)
     }
     /// Canvas gaiter, taut over the calf, peaked over the shin, spreading on the boot.

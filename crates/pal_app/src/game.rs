@@ -13,26 +13,25 @@ pub struct FrameIn { pub dt: f32, pub size: Vec2, pub scale: f32, pub gpu_ms: f3
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Timing { pub posed: u32, pub ai_ms: f32, pub sim_ms: f32, pub anim_ms: f32, pub scene_ms: f32, pub fx_ms: f32, pub ui_ms: f32, pub total_ms: f32, pub ticks: u32 }
 
-pub struct Game {
+pub struct Game { /// settings pages, sound marks and captions
+    pub options: crate::connect::options::Options,
     pub ending: crate::ending::Endings, pub cfg: Config, paths: Paths, pub opts: Opts, pub assets: Assets, ui: Ui, fx: Fx, /// None when muted: no output device is opened
-    audio: Option<Audio>, pub screen: Screen, back: Screen, pub m: Option<Match>, pub(crate) stage: Stage, feel: crate::feel::Feel, pub track: HudTrack, lobby: Lobby, sound: Soundscape,
+    pub(crate) audio: Option<Audio>, pub screen: Screen, back: Screen, pub m: Option<Match>, pub(crate) stage: Stage, feel: crate::feel::Feel, pub track: HudTrack, pub(crate) lobby: Lobby, sound: Soundscape,
     pub scene: FrameScene, hud: HudState, /// (object, visible) changes for the renderer, drained by the host
     pub cmds: Vec<(u32, bool)>, /// a match ended: every world object is back
     pub show_all: bool, starting: Option<Receiver<Result<Match, String>>>, pub quit: bool, /// ask the host to flip fullscreen
-    pub toggle_fullscreen: bool, pub want_shot: bool, time: f32, events: Vec<GameEvent>, last_cam: Camera, seed_n: u64, pub timing: Timing, pub matches_played: u32, pub show_perf: bool, pub over_t: f32, veil: Veil, fly: Fly, /// what happens once the veil is shut
+    pub toggle_fullscreen: bool, pub want_shot: bool, time: f32, events: Vec<GameEvent>, pub last_cam: Camera, seed_n: u64, pub timing: Timing, pub matches_played: u32, pub show_perf: bool, pub pace: crate::pace::Pace, pub over_t: f32, veil: Veil, fly: Fly, /// what happens once the veil is shut
     next: Option<Next>, ready: Option<Box<Match>>, /// scripts can take clean pictures
     pub no_hud: bool, dismissed: bool, pub error: Option<String>, cut: bool, /// automation may hold a screen that the flow would leave
     pub pinned: bool, /// scripted camera for screenshots
     pub cam_override: Option<Camera>, scripted: bool, /// the device the prompts show
     using: Option<Using>, /// controller vibration, drained by the host
-    pub rumbles: Vec<Rumble>,
+    pub rumbles: Vec<Rumble>, vision: Vision, /// the window is the one being used
+    pub focused: bool,
 }
 enum Next { Match, Menu, View(ActorId) }
 /// Beyond this a flying camera would be a blur: dip instead.
 const FLY_MAX: f32 = 130.0;
-/// The winner keeps control in the live world before the results page.
-const VICTORY_PAGE: f32 = 6.0;
-const DEFEAT_PAGE: f32 = 3.4;
 impl Game {
     /// Scripts and headless runs want states now, not after a fade.
     fn instant(&self) -> bool { self.opts.no_window || self.opts.script.is_some() }
@@ -47,14 +46,14 @@ impl Game {
         let Some(id) = self.m.as_mut().and_then(|m| m.want_view.take()) else { return }; let from = self.last_cam; let Some(m) = &mut self.m else { return }; let Some(to) = m.sim.actors.get(id as usize) else { return }; let d = to.mv.pos.distance(from.pos);
         if d < FLY_MAX && !self.opts.no_window { m.set_view(id); self.fly.start(from, d) } else { self.request(Next::View(id), input) }
     }
-    fn begin(&mut self, m: Match, input: &mut Input) { self.stage = Stage::new(m.sim.actors.len()); m.extra.begin(&mut self.cmds); self.ending.begin(&m); self.m = Some(m); self.cut = true; self.go(Screen::Playing, input) }
+    fn begin(&mut self, m: Match, input: &mut Input) { self.stage = Stage::new(m.sim.actors.len()); m.extra.begin(&mut self.cmds); self.options.new_match(); self.ending.begin(&m); self.m = Some(m); self.cut = true; self.go(Screen::Playing, input) }
     pub fn new(opts: Opts, cfg: Config, paths: Paths, assets: Assets, mut ui: Ui, fx: Fx) -> Game {
-        ui.set_pois(&assets.world.pois); ui.keys = keys(&Input::with(cfg.prefs.clone())); ui.outfit = cfg.outfit as usize; ui.outfit_names = pal_character::OUTFIT_NAMES.iter().take(pal_character::OUTFITS_READY).map(|s| s.to_string()).collect();
+        ui.set_pois(&assets.world.pois); ui.moments = true; ui.keys = keys(&Input::with(cfg.prefs.clone())); ui.outfit = cfg.outfit as usize; ui.outfit_names = pal_character::OUTFIT_NAMES.iter().take(pal_character::OUTFITS_READY).map(|s| s.to_string()).collect();
         let (lobby, sound) = (Lobby::new(&assets), Soundscape::new(&assets)); let seed_n = opts.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
-        let loud = !opts.mute && !opts.no_window;
+        let loud = !opts.mute && !opts.no_window; let tape = opts.sound.is_some() && opts.no_window;
         let ending = crate::ending::Endings::new(&paths.support, !(opts.autoplay || opts.script.is_some() || opts.bench.is_some() || opts.shot.is_some()), &assets.world.pois);
-        Game { ending, cfg, paths, assets, ui, fx, audio: loud.then(Audio::new), screen: Screen::Menu, back: Screen::Menu, m: None, stage: Stage::new(0), feel: Default::default(), track: HudTrack::default(), lobby, sound, scene: FrameScene::default(), hud: HudState::default(), cmds: vec![], show_all: false, starting: None, quit: false,
-            toggle_fullscreen: false, want_shot: false, scripted: false, time: 0.0, events: vec![], last_cam: Camera::default(), seed_n, timing: Timing::default(), matches_played: 0, show_perf: false, over_t: 0.0, veil: Veil::default(), fly: Fly::default(), next: None, ready: None, no_hud: false, dismissed: false, error: None, cut: true, pinned: false, cam_override: None, using: None, rumbles: vec![], opts }
+        Game { vision: Vision::Normal, focused: true, options: Default::default(), ending, cfg, paths, assets, ui, fx, audio: if tape { Some(Audio::offline()) } else { loud.then(Audio::new) }, screen: Screen::Menu, back: Screen::Menu, m: None, stage: Stage::new(0), feel: Default::default(), track: HudTrack::default(), lobby, sound, scene: FrameScene::default(), hud: HudState::default(), cmds: vec![], show_all: false, starting: None, quit: false,
+            toggle_fullscreen: false, want_shot: false, scripted: false, time: 0.0, events: vec![], last_cam: Camera::default(), seed_n, timing: Timing::default(), matches_played: 0, pace: Default::default(), show_perf: false, over_t: 0.0, veil: Veil::default(), fly: Fly::default(), next: None, ready: None, no_hud: false, dismissed: false, error: None, cut: true, pinned: false, cam_override: None, using: None, rumbles: vec![], opts }
     }
     pub fn wants_cursor_lock(&self) -> bool { self.screen == Screen::Playing && self.m.is_some() }
     pub fn automated(&self) -> bool { self.opts.autoplay || self.opts.script.is_some() || self.opts.bench.is_some() || self.opts.shot.is_some() }
@@ -64,7 +63,9 @@ impl Game {
     pub fn start_match(&mut self, input: &mut Input) {
         if self.starting.is_some() { return }
         self.retire_match(); let seed = self.seed_n; self.seed_n = self.seed_n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let cfg = MatchCfg { seed, bots: self.opts.bots, skill: self.opts.skill, start: self.opts.start.clone(), autoplay: self.opts.autoplay, outfit: self.cfg.outfit, time_scale: self.opts.time_scale, realtime: !self.opts.no_window };
+        // the player's own choice, unless the command line or a test says otherwise
+        let (b, auto) = (&self.cfg.prefs.base, self.automated()); let bots = if auto || self.opts.bots_given { self.opts.bots } else { b.players.max(2) as u32 - 1 }; let skill = if auto || self.opts.skill_given { self.opts.skill } else { b.skill };
+        let cfg = MatchCfg { seed, bots, skill, start: self.opts.start.clone(), autoplay: self.opts.autoplay, outfit: self.cfg.outfit, time_scale: self.opts.time_scale, realtime: !self.opts.no_window };
         let a = Assets2::from(&self.assets); let (tx, rx) = std::sync::mpsc::channel();
         let r = std::thread::Builder::new().name("match-builder".into()).stack_size(8 << 20).spawn(move || { let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Match::new(&a, cfg))).map_err(|e| crate::crash::payload(&*e)); let _ = tx.send(r); });
         if let Err(e) = r { self.error = Some(format!("Could not start the match: {e}")); return }
@@ -92,6 +93,8 @@ impl Game {
     fn hotkeys(&mut self, dt: f32, input: &mut Input) {
         input.configure(&self.cfg.prefs); input.in_menu = self.screen != Screen::Playing; let nav = input.menu(dt);
         if self.using != Some(input.using()) { self.using = Some(input.using()); self.ui.keys = keys(input) }
+        self.ui.minimap_rotate = self.cfg.prefs.base.minimap_turns; self.ui.minimap_range = self.cfg.prefs.base.minimap_range;
+        if self.vision != self.cfg.prefs.base.vision { self.vision = self.cfg.prefs.base.vision; self.ui.recolour = recolour(self.vision) }
         if input.hit(Act::Perf) { self.show_perf = !self.show_perf } if input.hit(Act::Fullscreen) { self.toggle_fullscreen = true } if input.hit(Act::Screenshot) { self.want_shot = true }
         let (menu, map, inv) = (input.hit(Act::Menu) || nav.back, input.hit(Act::Map), input.hit(Act::Inventory));
         match self.screen {
@@ -99,13 +102,14 @@ impl Game {
                 if menu { self.go(Screen::Paused, input) } else if map { self.go(Screen::Map, input) } else if inv && !dead { self.go(Screen::Inventory, input) }
                 else if dead { if let Some(m) = &mut self.m { if input.hit(Act::Fire) { m.cycle_spectate(1) } else if input.hit(Act::Ads) { m.cycle_spectate(-1) } } } }
             Screen::Paused => if menu { self.go(Screen::Playing, input) }, Screen::Map => if menu || map { self.go(Screen::Playing, input) }, Screen::Inventory => if menu || inv { self.go(Screen::Playing, input) },
-            Screen::Settings => if menu { self.leave_settings(input) }, Screen::Defeat => if menu { self.dismissed = true; self.go(Screen::Playing, input) }, _ => {}
+            Screen::Settings => { self.options.listen(&mut self.cfg.prefs, input); self.options.update(dt, self.hud.fps, self.hud.gpu_ms, &mut self.cfg.prefs); if nav.tab != 0 { self.options.turn(nav.tab as i32, &mut self.cfg.prefs, input) }
+                if nav.alt { if let Some((id, slot)) = self.ui.option_focus() { let a = if id >= 1000 { OptAction::Clear(id, slot) } else { OptAction::Reset(id) }; self.ui_action(UiAction::Opt(a), input) } }
+                if menu && !self.options.close(&mut self.cfg.prefs, input) { self.leave_settings(input) } } Screen::Defeat => if menu { self.dismissed = true; self.go(Screen::Playing, input) }, _ => {}
         }
-        if matches!(self.screen, Screen::Defeat | Screen::Victory) { use pal_ui::Nav; for (on, n) in [(nav.nav.x < 0, Nav::Left), (nav.nav.x > 0, Nav::Right), (nav.nav.y < 0, Nav::Up), (nav.nav.y > 0, Nav::Down), (nav.accept, Nav::Accept)] { if on { self.ui.nav(n) } } }
-        // Until the pages have a focus of their own, "choose" presses each page's main button.
-        if nav.accept { match self.screen { Screen::Menu => self.request(Next::Match, input), Screen::Paused => self.go(Screen::Playing, input), _ => {} } }
+        if matches!(self.screen, Screen::Settings | Screen::Map) && nav.scroll != 0.0 { self.ui.scroll(nav.scroll * dt * 14.0) }
+        if !matches!(self.screen, Screen::Playing | Screen::Loading) && input.capturing().is_none() { use pal_ui::Nav; for (on, n) in [(nav.nav.x < 0, Nav::Left), (nav.nav.x > 0, Nav::Right), (nav.nav.y < 0, Nav::Up), (nav.nav.y > 0, Nav::Down), (nav.accept, Nav::Accept)] { if on { self.ui.nav(n) } } }
     }
-    fn leave_settings(&mut self, input: &mut Input) { self.save(); let b = self.back; self.go(b, input) }
+    fn leave_settings(&mut self, input: &mut Input) { self.options.close(&mut self.cfg.prefs, input); self.ui.keys = keys(input); self.save(); let b = self.back; self.go(b, input) }
     pub fn save(&self) { if !self.automated() { self.cfg.save(&self.paths.settings()) } }
 
     /// Advance by one rendered frame and rebuild `scene`.
@@ -123,50 +127,54 @@ impl Game {
                 let d = input.look(f.dt, &m.look_cx(slow)); m.look(d) } else { input.take_look(); }
             if running {
                 m.advance(f.dt, input, gate, &self.cfg.prefs.base, &mut self.events); self.timing.ai_ms = m.cost.ai_ms; self.timing.sim_ms = m.cost.sim_ms; self.timing.ticks = m.cost.ticks;
-                let pad = input.using().device() == Device::Pad; let local = m.view_of; let cam = self.last_cam; let mut rays = 10;
+                let pad = input.using().device() == Device::Pad; let local = m.view_of; let cam = self.last_cam; let mut rays = 10; let hear = self.cfg.prefs.base.sound_ring || self.cfg.prefs.base.captions;
                 // The squall reports each bite twice (StormDamage and an ownerless Damage); only the first makes a sound.
                 let blasts: Vec<Vec3> = self.events.iter().filter_map(|e| if let GameEvent::Explosion { pos, .. } = e { Some(*pos) } else { None }).collect();
                 let stormed: Vec<ActorId> = self.events.iter().filter_map(|e| if let GameEvent::StormDamage { actor } = e { Some(*actor) } else { None }).collect();
-                for mut e in self.events.drain(..) { self.stage.refine(&mut e, &self.assets); if self.stage.owns_step(&e) { continue } self.stage.event(&e, &mut self.cmds); self.track.event(&e, m); self.ending.event(&e, m); if pad { self.rumbles.extend(rumble_for(&e, local, m.viewed().mv.pos)) } self.feel.event(&e, m, &mut self.stage); if let Some((s, c)) = self.stage.fragments(&e, &blasts, m, &self.assets) { self.fx.shatter(&s, &c, &cam) } else { self.fx.event(&e, &cam, local) } if let (GameEvent::ChestOpened { pos }, Some(a)) = (&e, &mut self.audio) {
+                for mut e in self.events.drain(..) { self.stage.refine(&mut e, &self.assets); if self.stage.owns_step(&e) { continue } self.stage.event(&e, &mut self.cmds); self.track.event(&e, m); self.ending.event(&e, m); if let GameEvent::Living(l) = &e { self.fx.living(l, &cam) } if pad { self.rumbles.extend(rumble_for(&e, local, m.viewed().mv.pos)) } self.feel.event(&e, m, &mut self.stage); if let Some((s, c)) = self.stage.fragments(&e, &blasts, m, &self.assets) { self.fx.shatter(&s, &c, &cam) } else if !crate::connect::watch::veiled(m, &e) { self.fx.event(&e, &cam, local) } if let (GameEvent::ChestOpened { pos }, Some(a)) = (&e, &mut self.audio) {
                         // What jumped out is lying (or still flying) right beside it: the best of it decides the sound.
                         if let Some(r) = m.sim.pickups.iter().filter(|p| p.pos.distance_squared(*pos) < 9.0 && !p.stack.item.is_ammo_or_res()).map(|p| p.stack.rarity).max_by_key(|r| *r as u8) { a.chest_rarity(*pos, r) }
                     }
-                    let twice = matches!(e, GameEvent::Damage { target, by: None, .. } if stormed.contains(&target)); if let Some(a) = self.audio.as_mut().filter(|_| !twice) { let occ = if rays > 0 { source(&e, local).filter(|p| p.distance_squared(cam.pos) < 8100.0).map_or(0.0, |p| { rays -= 1; if m.sim.phys.line_clear(cam.pos, p + Vec3::Y * 0.3, |_| false) { 0.0 } else { 0.8 } }) } else { 0.0 }; a.event_occluded(&e, local, occ) } }
+                    let twice = matches!(e, GameEvent::Damage { target, by: None, .. } if stormed.contains(&target)); let occ = if rays > 0 && (hear || self.audio.is_some()) { source(&e, local).filter(|p| p.distance_squared(cam.pos) < 8100.0).map_or(0.0, |p| { rays -= 1; if m.sim.phys.line_clear(cam.pos, p + Vec3::Y * 0.3, |_| false) { 0.0 } else { 0.8 } }) } else { 0.0 }; if hear { self.options.heard(&e, local, cam.pos, occ) } if let Some(a) = self.audio.as_mut().filter(|_| !twice) { a.event_occluded(&e, local, occ) } }
+                if let Some(a) = &mut self.audio { self.feel.bodies(m, &mut |i, what, p| a.body(i, what, p, local)) }
                 self.track.update(m, f.dt * m.cfg.time_scale.min(4.0)); self.ending.update(m, f.dt, self.cfg.prefs.base.reduced_motion);
             }
         }
         self.outcome(f.dt, input);
         // --- picture ---
         let t1 = std::time::Instant::now(); let s = &mut self.scene; let aspect = f.size.x / f.size.y.max(1.0);
-        s.instances.clear(); s.skinned.clear(); s.bones.clear(); s.prev_bones.clear(); s.particles.clear(); s.decals.clear(); s.lights.clear(); s.storm = None; s.time = self.time; s.dt = f.dt; s.hurt = 0.0; s.heal = 0.0; s.scope = 0.0; s.saturation_loss = 0.0; s.cut = std::mem::take(&mut self.cut);
+        s.instances.clear(); s.skinned.clear(); s.bones.clear(); s.prev_bones.clear(); s.particles.clear(); s.decals.clear(); s.lights.clear(); s.storm = None; s.time = self.time; s.dt = f.dt; s.hurt = 0.0; s.heal = 0.0; s.scope = 0.0; s.clear = 0.0; s.saturation_loss = 0.0; s.blow = [0.0; 4]; s.cut = std::mem::take(&mut self.cut);
         let vdt = if running { f.dt } else { 0.0 };
         if let Some(m) = &mut self.m {
             if std::mem::take(&mut m.cut) { s.cut = true; m.rig.snap() }
-            let mut cam = m.camera(vdt, &self.cfg.prefs.base); cam = self.ending.camera(cam, m, vdt); s.cut |= m.rig.cut && !self.fly.active() && !self.ending.travelling(); s.cut |= self.ending.take_cut(); if self.fly.active() { cam = self.fly.apply(cam, f.dt) } m.rig_view = self.cam_override.is_none() && !self.fly.active() && !self.ending.travelling(); if let Some(c) = self.cam_override { cam = c }
+            let mut cam = m.camera(vdt, &self.cfg.prefs.base, &|eye, head| self.ending.clear(eye, head)); cam = self.ending.camera(cam, m, vdt); self.cmds.extend(self.ending.hide().map(|i| (i, false))); if let Some((feet, cam)) = self.ending.victory() { self.fx.victory(feet, cam) } s.cut |= m.rig.cut && !self.fly.active() && !self.ending.travelling(); s.cut |= self.ending.take_cut(); if self.fly.active() { cam = self.fly.apply(cam, f.dt) } m.rig_view = self.cam_override.is_none() && !self.fly.active() && !self.ending.travelling(); if let Some(c) = self.cam_override { cam = c }
             // a scripted camera that appears, ends or jumps: the renderer must drop its history, once
             let (on, l) = (self.cam_override.is_some(), &self.last_cam); s.cut |= on != self.scripted || on && (l.pos.distance(cam.pos) > 1.0 || l.rot.angle_between(cam.rot) > 0.35); self.scripted = on;
-            s.cam = cam; self.stage.build(m, &self.assets, &cam, aspect, vdt, self.time, &mut self.fx, s, &mut self.cmds); m.extra.draw(&self.assets.world, m.alpha, &cam, aspect, &self.stage.shaking, &mut self.fx, s, &mut self.cmds);
-            let a = m.viewed(); s.hurt = self.track.hurt; s.heal = self.track.heal; s.scope = m.rig.scope; s.saturation_loss = if !m.me().alive && m.view_of == ME { 0.0 } else { math::remap(a.health, 5.0, 35.0, 0.45, 0.0) };
-            for (actor, pos, surface, loud) in self.stage.steps.drain(..) { let e = GameEvent::Footstep { actor, pos, surface, loud }; self.fx.event(&e, &cam, m.view_of); if let Some(a) = &mut self.audio { a.event(&e, m.view_of) } }
-            self.fx.set_biome(Some(self.sound.biome(cam.pos))); let t2 = std::time::Instant::now(); let phys = &m.sim.phys; self.fx.update(vdt * m.cfg.time_scale.min(4.0), self.time, &|x, z| phys.ground(x, z), s); self.timing.fx_ms = ms(t2);
+            s.cam = cam; self.stage.canvas = self.ending.glider(); self.stage.build(m, &self.assets, &cam, aspect, vdt, self.time, &mut self.fx, s, &mut self.cmds); self.ending.dress(&self.assets, aspect, s); let body = m.rig_view.then(|| m.viewed().mv.pos); m.extra.draw(&m.sim, &self.assets.world, &self.assets.reg, body, vdt, m.alpha, &cam, aspect, &self.stage.shaking, &mut self.fx, s, &mut self.cmds);
+            let a = m.viewed(); s.hurt = self.track.hurt * 0.45; s.heal = self.track.heal; s.scope = m.rig.scope; s.clear = m.rig.reach(); s.open = if m.rig.indoor { m.rig.open() } else { 0.0 }; s.saturation_loss = if !m.me().alive && m.view_of == ME { 0.0 } else { math::remap(a.health, 5.0, 35.0, 0.45, 0.0) };
+            for (actor, pos, surface, loud) in self.stage.steps.drain(..) { let e = GameEvent::Footstep { actor, pos, surface, loud }; self.fx.event(&e, &cam, m.view_of); if self.cfg.prefs.base.sound_ring || self.cfg.prefs.base.captions { self.options.heard(&e, m.view_of, cam.pos, 0.0) } if let Some(a) = &mut self.audio { a.event(&e, m.view_of) } }
+            self.fx.set_biome(Some(self.sound.biome(cam.pos))); let t2 = std::time::Instant::now(); let phys = &m.sim.phys; self.fx.update_with(vdt * m.cfg.time_scale.min(4.0), self.time, &|x, z| phys.ground(x, z), &|a, b| phys.line_clear(a, b, |_| false), s); self.timing.fx_ms = ms(t2);
         } else {
             let mouse = if f.size.x > 0.0 { (input.mouse / f.size * 2.0 - 1.0).clamp(Vec2::NEG_ONE, Vec2::ONE) } else { Vec2::ZERO }; let hf = &self.assets.world.terrain.hf;
-            s.cam = self.lobby.build(&self.assets, self.cfg.outfit, mouse, f.dt, self.time, s); self.fx.update(f.dt, self.time, &|x, z| hf.height(x, z), s);
+            self.lobby.aside = if self.screen == Screen::Settings { ((2.3 - f.size.x / f.size.y.max(1.0)) / 0.7).clamp(0.0, 1.0) } else { 0.0 }; s.cam = self.lobby.build(&self.assets, self.cfg.outfit, mouse, f.dt, self.time, s); self.fx.update(f.dt, self.time, &|x, z| hf.height(x, z), s);
         }
         let cam = s.cam; self.last_cam = cam; self.timing.anim_ms = self.stage.anim_ms; self.timing.posed = self.stage.posed; self.timing.scene_ms = ms(t1) - self.timing.fx_ms - self.timing.anim_ms;
         // --- interface ---
-        let t3 = std::time::Instant::now(); let h = &mut self.hud; h.screen = self.screen; h.size = f.size; h.scale = f.scale; h.time = self.time; h.dt = f.dt; h.fps = f.fps; h.gpu_ms = f.gpu_ms; h.show_perf = self.show_perf; h.cam = cam; h.settings = self.cfg.prefs.base; h.mouse = input.mouse; h.mouse_down = input.ui_down; h.mouse_clicked = input.ui_clicked;
+        let t3 = std::time::Instant::now(); let h = &mut self.hud; h.screen = self.screen; h.size = f.size; h.scale = f.scale; h.time = self.time; h.dt = f.dt; h.fps = f.fps; h.gpu_ms = f.gpu_ms; h.show_perf = self.show_perf; h.frames = self.pace.stats; h.cam = cam; h.settings = self.cfg.prefs.base; h.mouse = input.mouse; h.mouse_down = input.ui_down; h.mouse_clicked = input.ui_clicked;
         if self.screen == Screen::Playing { h.mouse_down = false; h.mouse_clicked = false }
         if self.screen == Screen::Loading { h.loading = ("Boarding the Courier".into(), (h.loading.1 + f.dt * 0.6).min(0.95)) } else { h.loading.1 = 0.0 }
-        if let Some(m) = &self.m { self.track.fill(h, m, &cam, input) }
+        if let Some(m) = &self.m { self.track.fill(h, m, &cam, input); self.scene.blow = crate::blows::Blows::light(&h.blows) } self.options.hud(&self.cfg.prefs.base, &cam, f.dt, h); if self.screen == Screen::Settings { h.options = self.options.view(&self.cfg.prefs, input) }
         self.ending.fill(h, self.m.as_ref());
         let acts = self.ui.frame(h, &mut self.scene.ui); if self.no_hud { self.scene.ui.verts.clear(); self.scene.ui.cmds.clear() } self.veil.draw(f.size, &mut self.scene.ui); self.timing.ui_ms = ms(t3);
+        self.ending.beats(self.ui.take_ending()); if let Some(a) = &mut self.audio { for x in self.ending.sounds() { a.ui_sound(x) } }
         if let Some(s) = &mut self.audio { s.screen(self.screen); for a in &acts { s.ui_action(a) } } for a in acts { self.ui_action(a, input) }
         // --- sound ---
-        if let Some(audio) = &mut self.audio {
-            let (y, _) = math::dir_to_yaw_pitch(cam.fwd()); let vel = self.m.as_ref().map_or(Vec3::ZERO, |m| m.viewed().mv.vel); let mut st = self.cfg.prefs.base; if self.screen == Screen::Paused { st.volume *= 0.35 }
-            if let Some(m) = &self.m { m.extra.sound(audio) }
-            let (mood, amb) = match &self.m { Some(m) => self.sound.sample(m, &self.assets, &cam, f.dt), None => self.sound.menu() }; audio.update(&Listener { pos: cam.pos, yaw: y, vel }, &st, mood, amb);
+        let hear = self.m.is_some() && (self.cfg.prefs.base.sound_ring || self.cfg.prefs.base.captions); let heard = (hear || self.audio.is_some()).then(|| match &self.m { Some(m) => self.sound.sample(m, &self.assets, &cam, f.dt), None => self.sound.menu() });
+        if let (true, Some((_, amb))) = (hear, &heard) { self.options.hum(&amb.chests, cam.pos) }
+        if let (Some(audio), Some((mood, amb))) = (&mut self.audio, heard) {
+            let (y, _) = math::dir_to_yaw_pitch(cam.fwd()); let vel = self.m.as_ref().map_or(Vec3::ZERO, |m| m.viewed().mv.vel); let mut st = self.cfg.prefs.base; let quiet = if self.focused { st.master } else { st.master * st.unfocused }; st.volume *= quiet; st.music *= quiet; if self.screen == Screen::Paused { st.volume *= 0.35 }
+            if let Some(m) = &self.m { m.extra.sound(&m.sim, m.view_of, audio) }
+            audio.set_ambience(st.ambience); audio.set_interface(st.interface_volume); let ear = Listener { pos: cam.pos, yaw: y, vel }; if self.opts.sound.is_some() && self.opts.no_window { audio.update_dt(f.dt, &ear, &st, mood, amb) } else { audio.update(&ear, &st, mood, amb) } if hear { let o = &mut self.options; audio.ticking(|p, k| o.ticking(p, k)) }
         }
         input.end_frame(); self.timing.total_ms = ms(t0);
     }
@@ -175,6 +183,7 @@ impl Game {
         let Some(m) = &self.m else { return }; if self.pinned { return }
         let (won, dead, decided) = (m.won_for, m.dead_for, m.decided_for.is_some_and(|t| t > 10.0)); let live = matches!(self.screen, Screen::Playing | Screen::Map | Screen::Inventory);
         let _ = (dead, live); let auto = self.automated(); if let Some(p) = self.ending.page(self.screen, won.is_some(), auto, self.dismissed) { self.go(p, input) }
+        if self.opts.match_run.is_some() { if decided { self.quit = true } else if self.screen == Screen::Defeat { self.dismissed = true; self.go(Screen::Playing, input) } return }
         if self.opts.autoplay && matches!(self.screen, Screen::Victory | Screen::Defeat) { self.over_t += dt; if self.over_t > 4.0 && (decided || self.opts.bench.is_some() || !self.opts.no_window) { self.over_t = 0.0; self.request(Next::Match, input) } }
     }
     pub fn ui_action(&mut self, a: UiAction, input: &mut Input) {
@@ -183,7 +192,7 @@ impl Game {
             UiAction::Back => match self.screen { Screen::Settings => self.leave_settings(input), Screen::Defeat => { self.dismissed = true; self.go(Screen::Playing, input) } Screen::Map | Screen::Inventory | Screen::Paused => self.go(Screen::Playing, input), _ => {} },
             UiAction::Resume => { if self.screen == Screen::Defeat { self.dismissed = true } if self.m.is_some() { self.go(Screen::Playing, input) } }
             UiAction::QuitToMenu => self.request(Next::Menu, input), UiAction::Quit => { self.save(); self.ending.close(self.m.as_ref()); self.quit = true }
-            UiAction::SetSettings(s) => self.cfg.prefs.set_base(s),
+            UiAction::SetSettings(s) => self.cfg.prefs.set_base(s), UiAction::Opt(o) => self.options.act(o, &mut self.cfg.prefs, input), UiAction::SwapCommission(_) | UiAction::ToggleFinish(_) | UiAction::FinishesSeen => self.ending.log_action(a),
             UiAction::SetMarker(p) => self.track.marker = if self.track.marker.is_some_and(|m| m.distance(p) < 12.0) { None } else { Some(p) },
             UiAction::SwapSlots(a, b) => if let Some(m) = &mut self.m { m.sim.swap_slots(ME, a, b) }, UiAction::DropSlot(i) => if let Some(m) = &mut self.m { m.sim.drop_slot(ME, i) },
             UiAction::NextOutfit(d) => { let n = pal_character::OUTFITS_READY as i32; self.cfg.outfit = (self.cfg.outfit as i32 + d as i32).rem_euclid(n) as u8; self.ui.outfit = self.cfg.outfit as usize; self.lobby.celebrate(); self.save() }
@@ -198,6 +207,12 @@ impl Game {
     /// Back to a fresh title screen between scripted scenarios.
     pub fn reset(&mut self, input: &mut Input) { *input = Input::new(); self.pinned = false; self.no_hud = false; self.cam_override = None; self.starting = None; self.ready = None; self.next = None; self.veil.clear(); self.seed_n = self.opts.seed.unwrap_or(1); self.retire_match(); self.go(Screen::Menu, input) }
     pub fn retire(&mut self) { self.retire_match() }
+}
+/// Colours of the interface to exchange for a kind of colour vision: the opponents' and the Squall's coral, health, shield and the five rarities.
+pub(crate) fn recolour(v: Vision) -> Vec<([u8; 3], [u8; 3])> {
+    if v == Vision::Normal { return vec![] } let (a, b) = (pal_input::palette::palette(Vision::Normal), pal_input::palette::palette(v)); let mut o = vec![(a.enemy, b.enemy), (a.health, b.health), (a.shield, b.shield)];
+    // the slots use their own, stronger rarity colours for the same five steps
+    let slot = [[0x7F, 0x8A, 0x94], [0x62, 0xC2, 0x36], [0x3D, 0xAE, 0xEA], [0xAE, 0x5A, 0xE0], [0xF2, 0xA2, 0x33]]; for i in 0..5 { o.push((a.rarity[i], b.rarity[i])); o.push((slot[i], b.rarity[i])) } o
 }
 /// Where a sound comes from, for events worth testing for walls in between.
 fn source(e: &GameEvent, local: ActorId) -> Option<Vec3> {

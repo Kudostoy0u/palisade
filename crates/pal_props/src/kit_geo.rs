@@ -93,12 +93,13 @@ pub struct Sheet<'a> {
 }
 
 #[derive(Default)]
-pub struct G { pub m: MeshData, pub lod: u8 }
+pub struct G { pub m: MeshData, pub lod: u8, /// extra vertex rows (heights) in outside sheets, for shading that fades upward
+    pub rows: Vec<f32> }
 #[derive(Clone, Copy)]
 struct Pv { p: Vec2, d: f32, n: Vec3 }
 
 impl G {
-    pub fn new(lod: u8) -> Self { G { m: MeshData::new(), lod } }
+    pub fn new(lod: u8) -> Self { G { m: MeshData::new(), lod, rows: vec![] } }
     fn push(&mut self, p: Vec3, n: Vec3, uv: Vec2, pt: Paint) -> u32 {
         let mut v = Vertex::new(p, n, uv); v.mat = pt.mat as u8; v.col = [pt.col[0], pt.col[1], pt.col[2], 255]; v.flags = pt.flag; v.emis = pt.emis; self.m.verts.push(v); self.m.verts.len() as u32 - 1
     }
@@ -156,12 +157,15 @@ impl G {
         let mut tc: Vec<f32> = vec![]; let mut cc: Vec<f32> = vec![]; for h in s.holes { let q = ax(h); tc.extend([q.0, q.1]); cc.extend([q.2, q.3]); if sup_on { if full { sup(h, &mut tc, true) } if full || relief_sup { sup(h, &mut cc, false) } } }
         // support loops along the panel border keep contact shadows from smearing over the whole field
         if full && sup_on { if let (Some(f), Some(l)) = (s.segs.first(), s.segs.last()) { if l.t1 - f.t0 > 3.0 { tc.extend([f.t0 + 0.4, l.t1 - 0.65]); if s.segs.len() == 2 { tc.extend([f.t1 - 0.2, f.t1 + 0.25]) } } if s.c1 - s.c0 > 2.0 { cc.extend([s.c0 + 0.55, s.c1 - 0.55]) } } }
+        // shade hidden behind a rail or dado must not spread over the field next to it
+        if full && sup_on && self.lod == 0 && s.side > 0.0 && s.segs.len() > 2 { for w in s.segs.windows(2) { tc.push(w[0].t1 + 0.14) } }
+        let rows = s.side < 0.0 && !self.rows.is_empty(); if rows { if s.along_y { tc.extend(&self.rows) } else { cc.extend(&self.rows) } }
         let cut = |a: f32, b: f32, c: &[f32]| -> Vec<f32> { let mut v = vec![a]; let mut c: Vec<f32> = c.iter().copied().filter(|x| *x > a + 1e-3 && *x < b - 1e-3).collect(); c.sort_by(f32::total_cmp); let keep: Vec<f32> = s.holes.iter().map(ax).flat_map(|q| [q.0, q.1, q.2, q.3]).collect(); let hard = |x: f32| keep.iter().any(|k| (k - x).abs() < 1e-4); c.dedup_by(|a, b| (*a - *b).abs() < 1e-3); let mut o: Vec<f32> = vec![]; for x in c { if !hard(x) && (x - a < 0.12 || b - x < 0.12 || o.last().is_some_and(|l| x - l < 0.12)) { continue } if hard(x) { while o.last().is_some_and(|l| !hard(*l) && x - l < 0.12) { o.pop(); } } o.push(x) } v.extend(o); v.push(b); v };
         // texture origin at the sheet corner, so relief steps land on the painted board and course lines
         let t_first = s.segs.first().map_or(0.0, |g| g.t0); let org = if s.along_y { vec2(s.c0, t_first) } else { vec2(t_first, s.c0) };
         for g in s.segs { let lip = (g.t1 - g.t0).abs() < 1e-5; let ts = if lip { vec![g.t0, g.t1] } else { cut(g.t0, g.t1, &tc) };
             for w in ts.windows(2) { let mid = (w[0] + w[1]) * 0.5; let act: Vec<(f32, f32)> = s.holes.iter().map(ax).filter(|q| mid > q.0 && mid < q.1).map(|q| (q.2, q.3)).collect(); let drip = self.lod == 0 && s.along_y && s.cw >= 0.0 && s.holes.iter().any(|h| mid < h.y0 && mid > h.y0 - if s.holes.len() > 1 { 0.22 } else { 0.62 }); // streaks need vertices
-                let cs = if full { cut(s.c0, s.c1, &cc) } else if act.is_empty() && !drip { vec![s.c0, s.c1] } else { cut(s.c0, s.c1, &cc) };
+                let cs = if full || rows && !s.along_y { cut(s.c0, s.c1, &cc) } else if act.is_empty() && !drip { vec![s.c0, s.c1] } else { cut(s.c0, s.c1, &cc) };
                 for c in cs.windows(2) { let cm = (c[0] + c[1]) * 0.5; if act.iter().any(|q| cm > q.0 && cm < q.1) { continue }
                     let pv = |t: f32, e: usize, c: f32| { let f = if lip { e as f32 } else { (t - g.t0) / (g.t1 - g.t0) }; let (d, n) = (lerp(g.d0, g.d1, f), g.n0.lerp(g.n1, f)); if s.along_y { Pv { p: vec2(c, t), d, n: vec3(0.0, n.x, n.y * s.side) } } else { Pv { p: vec2(t, c), d, n: vec3(n.x, 0.0, n.y * s.side) } } };
                     let mut poly = vec![pv(w[0], 0, c[0]), pv(w[0], 0, c[1]), pv(w[1], 1, c[1]), pv(w[1], 1, c[0])];
@@ -197,7 +201,7 @@ impl G {
 pub fn weather(m: &mut MeshData, sills: &[Rect], y0: f32, y1: f32, base: f32) {
     for v in &mut m.verts { let role = v.flags >> 2; if role != 1 && role != 2 || v.pos[2] > 0.0 { continue } let (x, y) = (v.pos[0], v.pos[1]);
         let n = noise2p(vec2(x * 1.3, y * 0.7), 0, 41) * 0.5 + noise2p(vec2(x * 4.1, 3.0), 0, 43) * 0.5; let lo = 1.0 - smoothstep(0.0, 0.62 + n * 0.18, y - y0); let hi = smoothstep(y1 - 0.55, y1 - 0.1, y) * 0.09;
-        let drip = sills.iter().map(|r| { let d = r.y0 - y; if !(0.0..0.7).contains(&d) { return 0.0 } let e = smoothstep(r.x0 - 0.22, r.x0 + 0.02, x) * (1.0 - smoothstep(r.x1 - 0.02, r.x1 + 0.22, x)); e * (1.0 - d / 0.7) * (0.75 + n * 0.5) }).fold(0.0f32, f32::max);
+        let drip = sills.iter().map(|r| { let d = r.y0 - y; if !(0.0..0.7).contains(&d) { return 0.0 } let e = smoothstep(r.x0 - 0.22, r.x0 + 0.02, x) * (1.0 - smoothstep(r.x1 - 0.02, r.x1 + 0.22, x)); let c = (1.0 - ((x - r.x0).abs().min((x - r.x1).abs()) / 0.3).min(1.0)) * 0.9; /* water leaves a sill at its ends */ e * (1.0 - d / 0.7) * (0.6 + n * 0.4 + c) }).fold(0.0f32, f32::max);
         let dirt = (lo * base + drip * 0.17).min(0.4); let k = [1.0 - dirt * 0.85 - hi, 1.0 - dirt - hi, 1.0 - dirt * 1.3 - hi * 0.85]; for c in 0..3 { v.col[c] = (v.col[c] as f32 * k[c]).clamp(0.0, 255.0) as u8 } }
 }
 /// Horizontal occluder rectangle for bakes.

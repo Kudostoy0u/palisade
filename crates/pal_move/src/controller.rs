@@ -10,6 +10,10 @@ const AIR_STEP: f32 = 0.3;
 const SNAP: f32 = 0.5;
 /// Feet keep standing on a ledge until the centre is this far beyond it (and step onto it this early).
 const FOOT_R: f32 = 0.28;
+/// Radius that keeps the shins out of things a little too high to step on.
+const SHIN_R: f32 = 0.30;
+/// How fast somebody climbs out of a place they are caught in, metres per tick (6 m/s).
+const CLIMB: f32 = 0.10;
 const TERMINAL: f32 = 50.0;
 /// Fastest the body may be squeezed out of something that appeared around it, metres per tick.
 const EJECT: f32 = 0.13;
@@ -24,7 +28,7 @@ thread_local! { static SCRATCH: [Cell<Vec<Near>>; NEST] = const { [const { Cell:
 /// Run `f` with a reused broadphase buffer. Does not allocate once the buffers have grown, also when nested.
 pub(crate) fn with_near<R>(phys: &PhysWorld, lo: Vec3, hi: Vec3, water: f32, f: impl FnOnce(&Near3) -> R) -> R {
     let d = DEPTH.get(); let k = d.min(NEST - 1); DEPTH.set(d + 1);
-    let mut v = SCRATCH.with(|s| s[k].take()); phys.gather(lo, hi, &mut v); let r = f(&Near3 { shapes: &v, hf: &phys.hf, water }); SCRATCH.with(|s| s[k].set(v)); DEPTH.set(d); r
+    let mut v = SCRATCH.with(|s| s[k].take()); phys.gather(lo, hi, &mut v); let r = f(&Near3 { shapes: &v, hf: &phys.hf, water, lens: false, own: None, past: [None; 3] }); SCRATCH.with(|s| s[k].set(v)); DEPTH.set(d); r
 }
 fn h2(v: Vec3) -> Vec2 { vec2(v.x, v.z) }
 /// Climb rate of horizontal velocity `v` on a surface with normal `n`.
@@ -41,16 +45,27 @@ impl Near3<'_> {
         let floor = centre.map_or(p.y - SNAP, |c| c.y + 0.08);
         if !self.shapes.iter().any(|c| c.hi.y > floor && c.lo.y <= p.y + up && c.lo.x < p.x + FOOT_R && c.hi.x > p.x - FOOT_R && c.lo.z < p.z + FOOT_R && c.hi.z > p.z - FOOT_R) { return None }
         let mut best: Option<Surf> = None;
-        for d in RING {
-            let o = d * FOOT_R; let Some(mut s) = self.shape_column(p.x + o.x, p.z + o.y, p.y + up + 0.02, floor - 0.3) else { continue };
+        // eight points on a ring step over a rim or a chair back, so the nearest point of every upright thing in reach is tried as well
+        let near = self.shapes.iter().filter(|c| c.hi.y > floor && c.lo.y <= p.y + up && c.lo.x < p.x + FOOT_R && c.hi.x > p.x - FOOT_R && c.lo.z < p.z + FOOT_R && c.hi.z > p.z - FOOT_R).filter_map(|c| nearest(&c.shape, p)).filter(|o| { let l = o.length_squared(); l < FOOT_R * FOOT_R && l > 1e-6 });
+        for o in RING.iter().map(|d| *d * FOOT_R).chain(near) {
+            let Some(mut s) = self.shape_column(p.x + o.x, p.z + o.y, p.y + up + 0.02, floor - 0.3) else { continue };
             if s.n.y < WALK_COS { continue }
             // a slope the centre already stands on explains this height: not a ledge
-            if let Some(c) = centre { if c.n.y > 0.1 && c.y - (c.n.x * o.x + c.n.z * o.y) / c.n.y > s.y - 0.08 { continue } }
+            // (a side face too steep to stand on explains nothing: with the top edge still within reach the feet stay on top instead of sinking down along it)
+            if let Some(c) = centre { if c.n.y >= WALK_COS * 0.95 && c.y - (c.n.x * o.x + c.n.z * o.y) / c.n.y > s.y - 0.08 { continue } }
             s.y = (s.y + (s.n.x * o.x + s.n.z * o.y) / s.n.y).min(s.top);
             if s.y <= floor || s.y > p.y + up + 0.02 || best.map_or(false, |b| b.y >= s.y) { continue } best = Some(s);
         }
         best
     }
+}
+
+/// Horizontal way from `p` to the nearest point over an upright primitive, a hair inside its edge.
+fn nearest(s: &Shape, p: Vec3) -> Option<Vec2> {
+    match *s {
+        Shape::Box { c, h, rot } if (rot * Vec3::Y).y > 0.97 => { let ax = rot * Vec3::X; let a = vec2(ax.x, ax.z).normalize_or(Vec2::X); let b = vec2(-a.y, a.x); let c = c + rot * Vec3::Y * h.y; /* the top face: a leaning back is not over its own middle */ let d = vec2(p.x - c.x, p.z - c.z); let q = vec2(d.dot(a), d.dot(b)); let e = (vec2(h.x, h.z) - 0.004).max(Vec2::ZERO); let g = q.clamp(-e, e) - q; Some(a * g.x + b * g.y) }
+        Shape::Cyl { c, r, .. } => { let d = vec2(p.x - c.x, p.z - c.z); let l = d.length(); (l > r).then(|| d * ((r - 0.004).max(0.0) / l - 1.0)) }
+        _ => None }
 }
 
 /// Everything one tick needs while moving.
@@ -77,7 +92,8 @@ impl Mover<'_> {
             if let Some(l) = self.w.ledge(p, STEP_UP, sup.as_ref()) { sup = Some(l) }
             if let Some(s) = &sup { p.y = s.y }
             let lift = if sup.is_some() { STEP_UP } else { AIR_STEP };
-            let Some((n, d)) = self.w.deepest(p.x, p.z, p.y + lift, p.y + self.height, 0.0005, |n| n.y < 0.95) else { break };
+            let body = self.w.deepest(p.x, p.z, p.y + lift, p.y + self.height, 0.0005, |n| n.y < 0.95); let shins = if sup.is_some() && self.eject.is_none() { self.w.shins(p.x, p.z, p.y, SHIN_R) } else { None };
+            let Some((n, d)) = (match (body, shins) { (Some(a), Some(b)) => Some(if b.1 > a.1 { b } else { a }), (a, b) => a.or(b) }) else { break };
             let l = h2(n).length();
             let (dir, dist) = if l > 0.2 { (h2(n) / l, d / l) } else {
                 // flat ceiling: back down the slope that carried us up into it
@@ -146,11 +162,17 @@ pub fn step(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, m: &MoveMods, d
     if s.mode == MoveMode::Transport { s.grounded = false; s.on = None; s.air_time = 0.0; s.fall_from = s.pos.y; s.step_offset = 0.0; s.step_vel = 0.0; s.sprinting = false; s.crouch = false; return }
     if !(s.pos.is_finite() && s.vel.is_finite()) { s.vel = Vec3::ZERO; if !s.pos.is_finite() { s.pos = vec3(0.0, phys.ground(0.0, 0.0).max(0.0), 0.0) } }
     s.vel = s.vel.clamp_length_max(80.0);
-    let reach = s.vel.abs() * dt + vec3(RADIUS + 0.45, 0.0, RADIUS + 0.45);
+    let by = std::mem::take(&mut s.floor_by); s.floor_turn = 0.0; let by = if by.is_finite() && s.grounded && s.mode == MoveMode::Ground { by.clamp_length_max(1.0) } else { Vec3::ZERO }; s.floor_v = if dt > 1e-6 { h2(by) / dt } else { Vec2::ZERO };
+    let reach = s.vel.abs() * dt + by.abs() + vec3(RADIUS + 0.45, 0.0, RADIUS + 0.45);
     let lo = s.pos - vec3(reach.x, SNAP + 0.1 + reach.y + 0.5, reach.z); let hi = s.pos + vec3(reach.x, HEIGHT + reach.y + 0.6, reach.z);
     let prev = s.pos;
-    with_near(phys, lo, hi, s.water_level, |w| advance(s, i, phys, w, m, dt, ev));
+    with_near(phys, lo, hi, s.water_level, |w| {
+        // the floor takes him along, unless something stands in the way: then it slides through under his feet
+        if by != Vec3::ZERO { let to = s.pos + by; let into = |p: Vec3| w.body(p, STEP_UP, s.height(), 0.01).map_or(0.0, |x| x.1); if into(to) <= into(s.pos) + 0.002 { s.pos = to } else { s.pos.y = to.y; s.floor_v = Vec2::ZERO } }
+        advance(s, i, phys, w, m, dt, ev) });
     if !(s.pos.is_finite() && s.vel.is_finite()) { s.pos = prev; s.vel = Vec3::ZERO }
+    let goal = if s.see_over && s.mode == MoveMode::Ground && !s.swimming { crate::camera::over_crop(s.crop, s.crouch) } else { 0.0 }; if !s.raised.is_finite() { s.raised = 0.0 }
+    let to = damp(s.raised, goal, 14.0, dt) - s.raised; s.raised += to.clamp(-3.2 * dt, 3.2 * dt); if goal == 0.0 && s.raised < 0.002 { s.raised = 0.0 }
     swim::settle(s, phys, dt)
 }
 
@@ -164,7 +186,8 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     if !dead { if let Some(up) = embedded(w, s) { s.pos.y += up; lifted = up; s.vel.y = 0.0; if !flying { s.grounded = true } }
         if let Some((n, d)) = w.body(s.pos, STEP_UP, s.height(), 0.1) { eject = Some(EJECT + h2(s.vel).length() * dt); if n.y < -0.9 && !s.crouch && d < HEIGHT - CROUCH_HEIGHT + 0.05 { s.crouch = true; s.auto_crouch = true } } }
     if !dead && !flying { let y = s.pos.y; if s.freeing.is_none() { free_if_caught(s, phys, mv.length() > 0.3 || i.jump_pressed); }
-        if let Some(to) = s.freeing { // rise at once (the picture eases after), glide sideways
+        if let Some(to) = s.freeing { // climb first, then glide sideways, along the way `free_if_caught` found clear
+            if to.y - s.pos.y > CLIMB { s.pos.y += CLIMB; spring0(&mut s.step_offset, &mut s.step_vel, 0.0, STEP_W, dt); s.vel = Vec3::ZERO; s.grounded = true; s.fall_from = to.y; s.air_time = 0.0; s.moved = 1.0; return }
             let d = h2(to - s.pos); let l = d.length(); let k = if l > EJECT { EJECT / l } else { s.freeing = None; 1.0 }; let (x, z) = (s.pos.x + d.x * k, s.pos.z + d.y * k); s.pos = vec3(x, to.y.max(terrain(w.hf, x, z).0), z); s.step_offset = (s.step_offset - (s.pos.y - y)).clamp(-2.6, 0.7); spring0(&mut s.step_offset, &mut s.step_vel, 0.0, STEP_W, dt);
             s.vel = Vec3::ZERO; s.grounded = true; s.fall_from = to.y; s.air_time = 0.0; s.moved = 1.0; if i.jump_pressed { s.jump_buf = JUMP_BUFFER } return } } else { s.freeing = None; s.caught = 0 }
     let from = s.pos;
@@ -181,7 +204,7 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     if s.grounded { s.coyote = COYOTE } else { s.coyote = (s.coyote - dt).max(0.0) }
     let mut jumped = false;
     let ask = !flying && s.jump_buf > 0.0 && s.coyote > 0.0 && can_stand(s);
-    if let Some(up) = if !ask { None } else if s.swimming { swim::leap(s, phys, wish, dt) } else { Some(JUMP_APEX) } { s.crouch = false; s.auto_crouch = false; s.jump_buf = 0.0; s.coyote = 0.0; s.grounded = false; s.wet.hop = s.swimming; s.vel.y = (2.0 * GRAVITY * up).sqrt(); s.air_time = 0.0; s.fall_from = s.pos.y; s.swimming = false; jumped = true; ev.push(MoveEvent::Jumped) }
+    if let Some(up) = if !ask { None } else if s.swimming { swim::leap(s, phys, wish, dt) } else { Some(JUMP_APEX) } { s.crouch = false; s.auto_crouch = false; s.jump_buf = 0.0; s.coyote = 0.0; s.grounded = false; s.wet.hop = s.swimming; s.vel.y = (2.0 * GRAVITY * up).sqrt(); s.air_time = 0.0; s.fall_from = s.pos.y; s.swimming = false; jumped = true; let v = s.floor_v; s.vel.x += v.x; s.vel.z += v.y; ev.push(MoveEvent::Jumped) }
     // ---- horizontal velocity
     let mut gravity = GRAVITY; let mut vh = h2(s.vel);
     if flying { gravity = 0.0; fly(s, i, phys, m, mv, wish, dt, ev) } else {
@@ -204,6 +227,7 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     let d = h2(mo.p - s.pos); let most = h2(s.vel).length() * dt + EJECT; let l = d.length(); if l > most { let k = most / l; mo.p.x = s.pos.x + d.x * k; mo.p.z = s.pos.z + d.y * k }
     s.pos = mo.p; s.vel = mo.v; s.grounded = mo.grounded; if mo.height < s.height() { s.crouch = true; s.auto_crouch = true }
     // sliding down something too steep: lose height at a bounded speed and without storing up a lethal fall
+    s.sliding = mo.steep && !s.grounded && !flying && !s.swimming;
     if mo.steep && !s.grounded && !flying { s.vel = s.vel.clamp_length_max(13.0); s.fall_from = s.pos.y + s.vel.y * s.vel.y / (2.0 * GRAVITY) }
     let e = WORLD_HALF - 2.0; for a in [0, 2] { if s.pos[a].abs() > e { s.pos[a] = s.pos[a].clamp(-e, e); if s.vel[a] * s.pos[a] > 0.0 { s.vel[a] = 0.0 } } }
     if s.pos.y > m.max_y { s.pos.y = m.max_y; s.vel.y = s.vel.y.min(0.0) }

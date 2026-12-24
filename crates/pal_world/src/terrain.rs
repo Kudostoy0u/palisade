@@ -3,7 +3,7 @@
 //! Two scales. COARSE (4 m, 513^2): coast distance -> directed base heights -> stream-power erosion -> screened-Poisson "pull" of the land
 //! toward pads, lakes and road profiles, so authored levels sit in the landform. FINE (1 m, 2049^2): cubic B-spline upsample, shore and
 //! cliff profiles, rock detail, water carving, then exact pads and roads. Materials come last.
-use crate::biome::{biome, gfb, gn};
+use crate::biome::{biome_with, gfb, gn};
 use crate::plan::*;
 use pal_core::math::*;
 use pal_core::phys::HeightField;
@@ -145,7 +145,7 @@ fn road_profiles(plan: &Plan, h: &[f32]) -> Vec<Seg> { let open = open_ends(plan
             let (mut a, mut b) = (y.clone(), y); for i in 1..n { let e = g * (s[i] - s[i - 1]); a[i] = a[i].min(a[i - 1] + e); b[i] = b[i].max(b[i - 1] - e) } for i in (0..n - 1).rev() { let e = g * (s[i + 1] - s[i]); a[i] = a[i].min(a[i + 1] + e); b[i] = b[i].max(b[i + 1] - e) }
             y = a.iter().zip(&b).map(|(a, b)| (a + b) * 0.5).collect(); for _ in 0..16 { let o = y.clone(); for i in 1..n - 1 { if pin[i].is_nan() { y[i] = o[i] * 0.5 + (o[i - 1] + o[i + 1]) * 0.25 } } } }
         let (o0, o1) = (open.iter().any(|e| e.0 == i && e.2), open.iter().any(|e| e.0 == i && !e.2)); let to = (open.iter().find(|e| e.0 == i && e.2).map_or(0, |e| e.3), open.iter().find(|e| e.0 == i && !e.2).map_or(0, |e| e.3)); let total = s[n - 1]; let k = 24.0 / (total * 0.45).clamp(1.0, 24.0); let fade = |s: f32| (if o0 { s * k } else { 1e3 }).min(if o1 { (total - s) * k } else { 1e3 });
-        for i in 1..n { if span((v[i] + v[i - 1]) * 0.5).is_none() { segs.push(Seg { a: v[i - 1], b: v[i], ya: y[i - 1], yb: y[i], half: r.half, cover: r.cover, fa: fade(s[i - 1]), fb: fade(s[i]), to: if s[i] * 2.0 < total { to.0 } else { to.1 } }) } }
+        for i in 1..n { if span((v[i] + v[i - 1]) * 0.5).is_none() { segs.push(Seg { a: v[i - 1], b: v[i], ya: y[i - 1], yb: y[i], half: r.half + if r.street && r.cover == Cover::Asphalt { 0.45 } else { 0.0 } /* the tar runs under the kerb */, cover: r.cover, fa: fade(s[i - 1]), fb: fade(s[i]), to: if s[i] * 2.0 < total { to.0 } else { to.1 } }) } }
         ends.push((v[0], y[0])); ends.push((v[n - 1], y[n - 1])); done.extend(v.iter().zip(&y).map(|(a, b)| (*a, *b))); }
     segs }
 
@@ -219,8 +219,8 @@ fn sea_bed(e: f32, c: f32, p: Vec2) -> f32 { let x = 0.05 * e + 0.00042 * e * e;
 pub fn build(seed: u64, plan: &Plan) -> Ground { build_timed(seed, plan).0 }
 /// As `build`, with stage timings in milliseconds.
 pub fn build_timed(seed: u64, plan: &Plan) -> (Ground, Vec<(&'static str, f32)>) {
-    let sd = seed as u32; let mut co = coarse(sd, plan); let mut ms = std::mem::take(&mut co.ms); let t0 = std::time::Instant::now();
-    let seg_bins = Bins::new(co.segs.iter().map(|s| { let m = if s.half < 1.2 { 5.0 } else { 24.0 }; (s.a.min(s.b) - m, s.a.max(s.b) + m) })); let pad_bins = Bins::new(plan.pads.iter().map(|a| (a.c - a.half - a.blend * 1.6 - 1.0, a.c + a.half + a.blend * 1.6 + 1.0))); let pave_bins = Bins::new(plan.paves.iter().map(|a| (a.lo - 3.0, a.hi + 3.0)));
+    let _ = seed; /* the land is the same for every seed: regions are built by hand on exactly this ground */ let sd = crate::ISLAND_SEED as u32; let mut co = coarse(sd, plan); let mut ms = std::mem::take(&mut co.ms); let t0 = std::time::Instant::now();
+    let seg_bins = Bins::new(co.segs.iter().map(|s| { let m = if s.half < 1.2 { 5.0 } else { 24.0 }; (s.a.min(s.b) - m, s.a.max(s.b) + m) })); let pad_bins = Bins::new(plan.pads.iter().map(|a| (a.c - a.half - a.blend * 1.6 - 1.0, a.c + a.half + a.blend * 1.6 + 1.0))); let pave_bins = Bins::new(plan.paves.iter().map(|a| (a.lo - 8.0, a.hi + 8.0)));
     let lake_bins = Bins::new(co.lakes.iter().map(|l| (l.c - l.half - 24.0, l.c + l.half + 24.0)));
     let bs = bspline(); let mut hv = vec![0.0f32; NV * NV]; let mut cells = vec![Cell::default(); NV * NV]; let co = &co;
     hv.par_chunks_mut(NV).zip(cells.par_chunks_mut(NV)).enumerate().for_each(|(j, (hr, cr))| {
@@ -235,7 +235,7 @@ pub fn build_timed(seed: u64, plan: &Plan) -> (Ground, Vec<(&'static str, f32)>)
         for z in q(lo.y - 0.5).ceil() as usize..=q(hi.y + 0.5).floor() as usize { for x in q(lo.x - 0.5).ceil() as usize..=q(hi.x + 0.5).floor() as usize { under[z * NV + x] = 1 } } }
     let hf = HeightField { n: NV, spacing: 1.0, origin: vec2(-WORLD_HALF, -WORLD_HALF), h: hv }; let water: Vec<WaterBody> = co.lakes.iter().map(|l| WaterBody { center: l.c, half: l.half, level: l.l.level }).collect();
     let mut a = vec![[0u8; 4]; NV * NV]; let mut b = vec![[0u8; 4]; NV * NV]; let mut t = vec![[0u8; 4]; NV * NV];
-    a.par_chunks_mut(NV).zip(b.par_chunks_mut(NV)).zip(t.par_chunks_mut(NV)).enumerate().for_each(|(j, ((a, b), t))| for i in 0..NV { (a[i], b[i], t[i]) = material(i, j, &hf, &cells[j * NV + i], under[j * NV + i] != 0, &water, sd) });
+    a.par_chunks_mut(NV).zip(b.par_chunks_mut(NV)).zip(t.par_chunks_mut(NV)).enumerate().for_each(|(j, ((a, b), t))| for i in 0..NV { (a[i], b[i], t[i]) = material(i, j, &hf, &cells[j * NV + i], under[j * NV + i] != 0, &water, &plan.snowlines, sd) });
     dressed(plan, &cells, sd, &mut a, &mut b, &mut t);
     let (mut road, mut coast) = (vec![0u8; NV * NV], vec![0.0f32; NV * NV]); road.par_iter_mut().zip(coast.par_iter_mut()).zip(&cells).for_each(|((r, c), s)| { *r = s.road; *c = s.coast }); ms.push(("materials", t0.elapsed().as_secs_f32() * 1000.0));
     (Ground { t: Terrain { hf, splat_a: a, splat_b: b, tint: t }, water, road, coast }, ms)
@@ -277,17 +277,31 @@ fn fine(p: Vec2, i: usize, j: usize, f: F, slope: f32, sd: u32, plan: &Plan, co:
     for &q in pb.at(i, j) { let a = &plan.pads[q as usize]; let e = pad_dist(a, p); if e <= 0.0 { let s = a.half.x * a.half.y; if s <= ia { ia = s; inside = a.y } continue } if !inside.is_nan() { continue } if wn.is_nan() { wn = gfb(p / 18.0, 2, sd + 55) } let ee = e * (1.0 + 0.55 * wn); if ee < a.blend { let w = 1.0 - smoothstep(0.0, a.blend, ee); keep *= 1.0 - w; let k = w / (e * e + 0.01); yw += k * a.y; ws += k } }
     if !inside.is_nan() { h = inside; rock = 0.0; c.cov[5] = 0; c.verge = 165 } else if ws > 0.0 { let y = yw / ws; h = lerp(y, h, keep); rock *= keep.max(smoothstep(1.5, 5.0, (h - y).abs())) }
     // roads
-    let (mut wy, mut wt) = (0.0f32, 0.0f32); let mut edge = [99.0f32; 3]; let mut mid = 99.0f32;
+    let (mut wy, mut wt) = (0.0f32, 0.0f32); let mut edge = [99.0f32; 3]; let mut mid = 99.0f32; let mut thin = 1.0f32;
     for &q in sb.at(i, j) { let s = &co.segs[q as usize]; let (e, t) = seg_dist(p, s.a, s.b); if e > 22.0 { continue } let w = 1.0 / (e * e + 0.4).powi(4); wy += w * lerp(s.ya, s.yb, t); wt += w; let k = rank(s.cover) as usize; let f = lerp(s.fa, s.fb, t);
         // an open end: broken edge, gravel, then ruts that close up
-        if f < 32.0 { let x = f + 3.4 * gn(p / 3.4, sd + 60) + 1.6 * gn(p / 1.3, sd + 61); let own = e - s.half; let gone = |a: f32, b: f32| (s.half + 2.0) * (1.0 - smoothstep(a, b, x)); if k == 2 { edge[2] = edge[2].min(own + gone(12.0, 18.0)); edge[1] = edge[1].min(own + 0.2 + if s.to == 2 { 0.0 } else { gone(5.0, 11.0) }) } else if k == 1 { edge[1] = edge[1].min(own + gone(7.0, 14.0)) } let d = own + 0.2 + if s.to > 0 { 0.0 } else { gone(-3.0, 5.0) }; if d < edge[0] { edge[0] = d; mid = if s.half < 2.0 { 99.0 } else { e } } continue }
-        if e - s.half < edge[k] { edge[k] = e - s.half; if k == 0 { mid = if s.half < 2.0 { 99.0 } else { e } } } }
+        if f < 32.0 { let x = f + 6.5 * gn(p / 4.4, sd + 60) + 2.0 * gn(p / 1.5, sd + 61); let own = e - s.half; let gone = |a: f32, b: f32| (s.half + 2.0) * (1.0 - smoothstep(a, b, x)); if k == 2 { /* the break depends on the place across the road only: it runs ragged but leaves no loose scrap behind */ let u = (s.b - s.a).normalize_or_zero(); let v = (p - s.a).dot(u.perp()); let cut = f + 2.6 * gn(vec2(v / 2.3, s.b.x * 0.37), sd + 60) + 0.9 * gn(vec2(v / 0.9, s.b.y * 0.37), sd + 61); let tar = own + (s.half + 2.0) * (1.0 - smoothstep(14.0, 15.5, cut)); if tar < edge[2] { edge[2] = tar; /* the tar wears thin long before it breaks off: more and more gravel shows over the last 8 m or so */ thin = lerp(0.42, 1.0, smoothstep(15.0, 27.0, f + 1.6 * gn(p / 2.1, sd + 62))) } edge[1] = edge[1].min(own + 0.2 + if s.to == 2 { 0.0 } else { gone(5.0, 11.0) }) } else if k == 1 { edge[1] = edge[1].min(own + gone(7.0, 14.0)) } let d = own + 0.2 + if s.to > 0 { 0.0 } else { gone(-3.0, 5.0) }; if d < edge[0] { edge[0] = d; mid = if s.half < 2.0 { 99.0 } else { e } } continue }
+        if e - s.half < edge[k] { edge[k] = e - s.half; if k == 2 { thin = 1.0 } if k == 0 { mid = if s.half < 2.0 { 99.0 } else { e } } } }
     if wt > 0.0 { let bd = edge[0].min(edge[1]).min(edge[2]); let y = wy / wt; let sh = (2.5 + 1.9 * (h - y).abs()).min(20.0); let k = 1.0 - smoothstep(0.7, 0.7 + sh, bd); if inside.is_nan() { h = lerp(h, y, k) } rock *= 1.0 - k; let en = gn(p / 2.6, sd + 56); let en2 = gn(p / 7.0, sd + 57); let mut road = 0.0f32;
-        for (q, (soft, amp)) in [(0.55f32, 0.5f32), (0.45, 0.32), (0.5, 0.12)].into_iter().enumerate() { let mut w = 1.0 - smoothstep(-soft, soft, edge[q] + amp * (0.6 * en + 0.6 * en2)); if q == 0 && w > 0.0 { road = road.max(w); w *= 1.0 - 0.72 * (1.0 - smoothstep(0.22, 0.62, mid + 0.25 * en)) } if w > 0.0 { for z in &mut c.cov[..5] { *z = (*z as f32 * (1.0 - w)) as u8 } c.cov[q] = (w * 255.0) as u8; road = road.max(w) } }
-        c.road = (road * 255.0) as u8; c.verge = c.verge.min((255.0 * (0.42 * smoothstep(0.7, 1.5, bd + 0.5 * en) + 0.58 * smoothstep(2.6, 6.5, bd + 1.4 * en2))) as u8); if bd > 0.0 && bd < 2.6 { let w = 0.62 * (1.0 - smoothstep(0.0, 2.2, bd + 0.9 * en2)); let o = c.cov[0] as f32 / 255.0; if c.road < 128 { c.cov[0] = (o.max(w * (1.0 - road)) * 255.0) as u8 } } }
+        for (q, (soft, amp)) in [(0.8f32, 0.85f32), (0.5, 0.45), (0.5, 0.12)].into_iter().enumerate() { let mut w = 1.0 - smoothstep(-soft, soft, edge[q] + amp * (0.6 * en + 0.6 * en2)); if q == 0 && w > 0.0 { road = road.max(w); w *= 1.0 - 0.72 * (1.0 - smoothstep(0.22, 0.62, mid + 0.25 * en)) } if w > 0.0 { for z in &mut c.cov[..5] { *z = (*z as f32 * (1.0 - w)) as u8 } c.cov[q] = (w * 255.0) as u8; road = road.max(w); if q == 2 && thin < 1.0 { c.cov[2] = (w * thin * 255.0) as u8; c.cov[1] = c.cov[1].max((w * 255.0) as u8) } } }
+        c.road = (road * 255.0) as u8; c.verge = c.verge.min((255.0 * (0.30 * smoothstep(0.7, 1.7, bd + 0.6 * en) + 0.70 * smoothstep(2.4, 7.0, bd + 1.6 * en2))) as u8); if bd > 0.0 && bd < 2.6 { let w = 0.62 * (1.0 - smoothstep(0.0, 2.2, bd + 0.9 * en2)); let o = c.cov[0] as f32 / 255.0; if c.road < 128 { c.cov[0] = (o.max(w * (1.0 - road)) * 255.0) as u8 } } }
     for &q in vb.at(i, j) { let v = &plan.paves[q as usize]; let m = (p - v.lo).min(v.hi - p).min_element(); let (soft, amp, k) = match v.cover { Cover::Asphalt => (0.3, 0.1, 2), Cover::Gravel => (0.5, 0.35, 1), Cover::Dirt => (0.7, 0.6, 0), Cover::Field => (0.7, 0.5, 3), Cover::Lawn => (0.6, 0.4, 4), Cover::Sand => (0.7, 0.6, 5) };
+        if m < 0.0 && matches!(v.cover, Cover::Asphalt | Cover::Gravel | Cover::Dirt) { let (d, n) = (-m, gn(p / 5.0, sd + 74)); c.verge = c.verge.min((255.0 * (0.25 * smoothstep(0.3, 1.3, d + 0.6 * n) + 0.75 * smoothstep(1.6, 6.5, d + 1.5 * n))) as u8); let o = c.cov[0] as f32 / 255.0; let k = 0.55 * (1.0 - smoothstep(0.0, 2.0, d + 1.1 * n)); if c.road < 128 && k > o { c.cov[0] = (k * 255.0) as u8 } }
         let w = smoothstep(-soft, soft, m + amp * gn(p / 3.0, sd + 58)) * (1.0 - if v.cover == Cover::Dirt { (c.cov[1] as f32 + c.cov[2] as f32).min(255.0) } else { c.road as f32 } / 255.0); if w > 0.0 { for (z, o) in c.cov.iter_mut().enumerate() { if z != k { *o = (*o as f32 * (1.0 - w)) as u8 } } c.cov[k] = c.cov[k].max((w * 255.0) as u8); if !matches!(v.cover, Cover::Field | Cover::Lawn) { c.road = c.road.max((w * 255.0) as u8) } rock *= 1.0 - w } }
     if c.road > 60 || !inside.is_nan() { bare = 0.0 } c.rock = if bare > 0.05 { 200 + (bare * 55.0) as u8 } else { (saturate(rock) * 200.0) as u8 }; (h, c)
+}
+
+/// No blade grows under a footway: `slabs` are (middle, direction, half size). One metre further on all sides, because density blends between the grid points.
+pub fn under_flags(g: &mut Ground, slabs: &[(Vec2, Vec2, Vec2)]) { for (m, u, e) in slabs { let r = e.length() + 1.0; let q = |v: f32| (v + WORLD_HALF).clamp(0.0, NV as f32 - 1.0) as usize; for j in q(m.y - r)..=q((m.y + r).ceil()) { for i in q(m.x - r)..=q((m.x + r).ceil()) { let d = vec2(i as f32 - WORLD_HALF, j as f32 - WORLD_HALF) - *m; if d.dot(*u).abs() < e.x + 1.0 && d.dot(u.perp()).abs() < e.y + 1.0 { g.t.tint[j * NV + i][3] = 0 } } } } }
+
+/// Where people and roots wear the grass: along walls and under trees it is short and thin, with bare soil at the foot. `trees`: (trunk, radius of the worn ring).
+pub fn worn(g: &mut Ground, walls: &[(Vec2, Vec2)], trees: &[(Vec2, f32)]) {
+    let road = &g.road; let t = &mut g.t; let mut at = |lo: Vec2, hi: Vec2, d: &dyn Fn(Vec2) -> f32, bare: f32, r: f32, thin: f32| { let q = |v: f32| (v + WORLD_HALF).clamp(0.0, NV as f32 - 1.0) as usize;
+        for j in q(lo.y)..=q(hi.y.ceil()) { for i in q(lo.x)..=q(hi.x.ceil()) { let k = j * NV + i; let p = vec2(i as f32 - WORLD_HALF, j as f32 - WORLD_HALF); let e = d(p); if !(0.0..r).contains(&e) || road[k] > 100 { continue } let n = gn(p / 1.9, 881); let (a, b) = (&mut t.splat_a[k], &mut t.splat_b[k]); if (a[0] as u32 + a[1] as u32) < 90 { continue }
+            let w = bare * (1.0 - smoothstep(0.0, r * 0.62, e + 0.35 * r * n)); if w > 0.02 { for z in a.iter_mut().chain(b.iter_mut()) { *z = (*z as f32 * (1.0 - w)) as u8 } a[2] = a[2].saturating_add((w * 255.0) as u8) }
+            let g = &mut t.tint[k][3]; *g = (*g as f32 * lerp(thin, 1.0, smoothstep(r * 0.25, r, e + 0.25 * r * n))) as u8 } } };
+    for (lo, hi) in walls { let (lo, hi) = (*lo, *hi); at(lo - 5.0, hi + 5.0, &|p| (lo - p).max(p - hi).max(Vec2::ZERO).length(), 0.55, 4.0, 0.10) }
+    for (c, r) in trees { let c = *c; at(c - *r, c + *r, &|p| p.distance(c), 0.50, *r, 0.05) }
 }
 
 /// Tilled soil under standing crops, then the looks a region asks for.
@@ -301,24 +315,28 @@ fn dressed(plan: &Plan, cells: &[Cell], sd: u32, a: &mut [[u8; 4]], b: &mut [[u8
         for c in 0..3 { t[k][c] = (t[k][c] as f32 * lerp(1.0, l.tint[c], w)).clamp(40.0, 230.0) as u8 } t[k][3] = (t[k][3] as f32 * lerp(1.0, l.grass, w)).clamp(0.0, 255.0) as u8 } } }
 }
 /// Tint of grass along the patch scale 0 (straw) .. 1 (cool). Solved from engine captures of 23 Dec 16:04, where a tint near (1.10, 1.02, 0.86) gave L* 74-83, hue 121-127.
-const GRASS_HUES: [[f32; 3]; 5] = [[1.34, 0.70, 0.52], [1.14, 0.70, 0.46], [0.90, 0.69, 0.46], [0.68, 0.68, 0.52], [0.54, 0.65, 0.78]];
+const GRASS_HUES: [[f32; 3]; 5] = [[1.16, 0.71, 0.50], [1.04, 0.70, 0.46], [0.90, 0.69, 0.46], [0.68, 0.68, 0.52], [0.54, 0.65, 0.78]];
 fn grass_hue(s: f32) -> Vec3 { let x = saturate(s) * 4.0; let i = (x as usize).min(3); Vec3::from(GRASS_HUES[i]).lerp(Vec3::from(GRASS_HUES[i + 1]), smoothstep(0.0, 1.0, x - i as f32)) }
 /// Ground layers, macro tint and grass density at a vertex.
-fn material(i: usize, j: usize, hf: &HeightField, c: &Cell, under: bool, water: &[WaterBody], sd: u32) -> ([u8; 4], [u8; 4], [u8; 4]) {
+fn material(i: usize, j: usize, hf: &HeightField, c: &Cell, under: bool, water: &[WaterBody], lines: &[crate::plan::Snowline], sd: u32) -> ([u8; 4], [u8; 4], [u8; 4]) {
     let p = vec2(i as f32 - WORLD_HALF, j as f32 - WORLD_HALF); let h = hf.h[j * NV + i]; if h < -6.0 { let s = 0.5 + 0.5 * gn(p / 30.0, 61); let r = (smoothstep(0.62, 0.8, s) * 160.0) as u8; return ([0, 0, 0, 255 - r], [r, 0, 0, 0], [118, 124, 128, 0]) }
     let (x, z) = (i as i32, j as i32); let g = vec2(hf.at(x + 1, z) - hf.at(x - 1, z), hf.at(x, z + 1) - hf.at(x, z - 1)) * 0.5; let sl = g.length(); let curv = hf.at(x + 3, z) + hf.at(x - 3, z) + hf.at(x, z + 3) + hf.at(x, z - 3) - 4.0 * h;
-    let b = biome(p, h); let n1 = gfb(p / 22.0, 3, sd + 62); let n2 = gn(p / 6.0, sd + 63); let mut w = [0.0f32; 8]; let mut rest = 1.0f32; let mut put = |w: &mut [f32; 8], k: usize, x: f32| { let x = saturate(x) * rest; w[k] += x; rest -= x };
+    let b = biome_with(lines, p, h); let n1 = gfb(p / 22.0, 3, sd + 62); let n2 = gn(p / 6.0, sd + 63); let mut w = [0.0f32; 8]; let mut rest = 1.0f32; let mut put = |w: &mut [f32; 8], k: usize, x: f32| { let x = saturate(x) * rest; w[k] += x; rest -= x };
     let alt = 0.24 * smoothstep(45.0, 85.0, h); let rock = smoothstep(0.80 - alt, 1.02 - alt, sl + 0.13 * n2 + 0.05 * n1).max(if c.rock > 200 { (c.rock - 200) as f32 / 55.0 } else { c.rock as f32 / 200.0 * smoothstep(0.1, 0.5, sl + 0.25 + 0.2 * n2) }); let wat = water.iter().find(|w| (p - w.center).abs().cmple(w.half).all()).map_or(h, |w| h - w.level);
     put(&mut w, 5, b.snow * (1.0 - smoothstep(0.75, 1.15, sl + 0.15 * n2)) + smoothstep(100.0, 112.0, h) * (1.0 - smoothstep(0.95, 1.4, sl + 0.2 * n2))); put(&mut w, 4, rock);
     let sandy = if c.coast < 170.0 { 1.0 - smoothstep(1.9, 3.1, h + 0.55 * n1 + 0.3 * n2 + 0.02 * (c.coast - 20.0).max(0.0) + 3.0 * b.wet) } else { 0.0 }; let rim = 1.0 - smoothstep(0.12, 0.75, wat + 0.25 * n2); put(&mut w, 3, sandy.max(rim * if b.wet > 0.3 { 0.25 } else { 1.0 }).max(c.cov[5] as f32 / 255.0));
     if b.wet > 0.0 { put(&mut w, 2, b.wet * (1.0 - smoothstep(0.1, 0.9, h + 0.3 * n2)) * 0.9) }
     let forest = b.pine.max(b.broad).max(b.autumn); put(&mut w, 2, 0.62 * forest * smoothstep(-0.12, 0.42, n1) * (1.0 - b.meadow * 0.5) + smoothstep(0.7, 2.6, curv) * 0.45 + smoothstep(0.45, 0.8, sl) * 0.4 * (0.6 + n2)); put(&mut w, 1, (0.72 * b.meadow * smoothstep(-0.42, 0.30, n1) + 0.35 * b.farm * smoothstep(0.0, 0.5, n1) + 0.4 * smoothstep(0.18, 0.5, gfb(p / 60.0, 2, sd + 64)) + 0.5 * b.wet * smoothstep(-0.2, 0.4, n1) + 0.35 * (1.0 - smoothstep(3.0, 7.0, h)) * (1.0 - smoothstep(60.0, 140.0, c.coast))) * (1.0 - 0.6 * forest)); put(&mut w, 0, 1.0);
-    let (mut hard, mut lawn) = (0.0f32, 0.0f32); for (k, v) in c.cov[..5].iter().enumerate() { if *v == 0 { continue } let r = *v as f32 / 255.0; for x in &mut w { *x *= 1.0 - r } match k { 0 => w[2] += r, 1 => { w[6] += r * 0.46; w[2] += r * 0.54 } 2 => w[6] += r, 3 => w[7] += r, _ => { w[0] += r; lawn = r } } if k < 4 { hard += r } }
+    let (mut hard, mut lawn, mut stone) = (0.0f32, 0.0f32, 0.0f32); for (k, v) in c.cov[..5].iter().enumerate() { if *v == 0 { continue } let r = *v as f32 / 255.0; for x in &mut w { *x *= 1.0 - r } match k { 0 => w[2] += r, 1 => { w[2] += r; stone += r } 2 => { w[6] += r; if c.cov[1] as u16 + c.cov[2] as u16 > 256 { stone *= 1.0 - r } /* gravel under worn tar */ } 3 => w[7] += r, _ => { w[0] += r; lawn = r } } if k < 4 { hard += r } }
     let cold = (b.snow * (1.0 - hard)).min(1.0); let mut gr = (w[0] + 0.85 * w[1]) * (1.0 - 0.35 * lawn) * (1.0 - 0.55 * forest * (1.0 - lawn)); if c.road > 8 || c.cov[3] > 60 || c.cov[1] > 60 || c.cov[2] > 60 || under || wat < 0.05 || h < 0.05 || w[3] > 0.45 || w[4] > 0.45 || cold > 0.5 || w[5] > 0.4 { gr = 0.0 } else { gr *= smoothstep(0.25, 0.7, w[0] + w[1]) * c.verge as f32 / 255.0 }
     // macro tint after the art bible's biome table, relative to the home-meadow grass
     let mut t = Vec3::ONE; let mix = |t: Vec3, k: f32, c: [f32; 3]| t.lerp(t * Vec3::from(c), k); t = mix(t, b.pine, [0.86, 0.90, 1.16]); t = mix(t, b.broad * (1.0 - b.pine), [0.92, 0.94, 0.98]); t = mix(t, b.meadow, [1.10, 1.02, 0.86]); t = mix(t, b.autumn, [1.24, 0.95, 0.78]); t = mix(t, b.wet, [0.92, 0.95, 0.88]); t = mix(t, b.farm, [1.06, 1.0, 0.90]); t = mix(t, w[5].min(1.0), [0.98, 1.0, 1.03]);
     // grass has its own scale: broad patches of hue from straw to cool, all near one lightness (sunlit L* 64-69 in the engine, see docs/ORDERS.md row 5)
     let g_share = saturate(w[0] + w[1]); if g_share > 0.0 { let s = 0.46 + 0.62 * gfb(p / 190.0, 2, sd + 66) + 0.30 * gfb(p / 48.0, 2, sd + 67) - 0.20 * b.meadow - 0.30 * b.autumn - 0.16 * b.farm + 0.26 * b.pine + 0.14 * b.broad + 0.10 * b.wet; t = t.lerp(grass_hue(s), g_share) }
+    // roads and yards keep their own colour whatever the biome: the pine tint turned asphalt violet
+    t = t.lerp(vec3(1.04, 1.0, 0.92), 0.85 * hard.min(1.0)).lerp(vec3(1.10, 1.0, 0.84), saturate(w[6] * 2.0));
+    // gravel is the dirt layer in stone grey: mixed with the tar layer it showed dark stains that looked like scraps of road
+    t = t.lerp(vec3(0.80, 0.93, 1.42), 0.6 * stone.min(1.0));
     if wat < 0.35 && h > -6.0 { t *= lerp(0.80, 1.0, smoothstep(-0.2, 0.35, wat)) } t *= 1.0 + 0.075 * gfb(p / 75.0, 3, sd + 65) + 0.045 * n2 - 0.05 * smoothstep(0.2, 2.0, curv) + 0.04 * smoothstep(0.2, 2.0, -curv);
     let q = |x: f32| (x * 255.0 + 0.5).clamp(0.0, 255.0) as u8; let s: f32 = 1.0 / w.iter().sum::<f32>().max(1e-3); for x in &mut w { *x *= s } let u = |x: f32| (x * 128.0).clamp(40.0, 230.0) as u8; ([q(w[0]), q(w[1]), q(w[2]), q(w[3])], [q(w[4]), q(w[5]), q(w[6]), q(w[7])], [u(t.x), u(t.y), u(t.z), q(gr)])
 }

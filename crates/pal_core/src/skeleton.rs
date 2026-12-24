@@ -22,5 +22,7 @@ joints! {
     HairA 5, 0.0, 1.72, 0.12;
     // weapon grip socket: child of right hand; weapon meshes attach here pointing -Z
     Weapon 16, 0.655, 1.045, -0.02;
+    // the trigger finger on its own; for anything but a gun it turns with FingersR and Fingers2R (the animator does that)
+    IndexR 16, 0.672, 1.034, -0.005; Index2R 33, 0.70, 1.01, -0.005;
 }
 pub const JN: usize = JOINTS.len();

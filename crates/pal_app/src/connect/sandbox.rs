@@ -2,7 +2,7 @@
 use crate::{autorun::Args, cheats, play::Match, scene::View};
 use pal_ai::AiDirector;
 use pal_core::{sandbox::*, scene::*, *};
-use pal_fx::{Emitter, Fx};
+use pal_fx::Fx;
 use pal_sandbox::{bots::Assist, models, Sandbox, Sites, TankKind};
 use pal_sim::Sim;
 
@@ -27,15 +27,19 @@ impl Link {
     pub fn draw(&mut self, cam: &Camera, v: &View, fx: &mut Fx, out: &mut FrameScene) {
         let meshes = &self.meshes; self.sb.draw(cam.pos, RANGE, |k, p, q, s| if let Some((mesh, r)) = meshes.get(k).copied().flatten() { if v.sees(p, r * s) { out.instances.push((mesh, Instance::new(Mat4::from_scale_rotation_translation(Vec3::splat(s), q, p)))) } });
         self.amb.clear(); let amb = &mut self.amb; self.sb.ambience(cam.pos, HEARD, |a| amb.push(a));
-        // Burning fuel borrows the campfire until VFX has a fire of its own: one in the middle and a ring that fills the burning ground.
-        for a in &self.amb { if a.kind != AmbienceKind::Fire || a.k < 0.3 || !v.sees(a.pos, a.size + 1.0) { continue } let n = ((a.size * 2.0) as u32).clamp(1, 4);
-            for i in 0..n { let o = if i == 0 { Vec3::ZERO } else { let w = i as f32 * std::f32::consts::TAU / (n - 1) as f32 + a.key as f32; vec3(w.cos(), 0.0, w.sin()) * a.size * 0.6 }; fx.emitter(64 << 32 | (a.key as u64 & 0xFFF_FFFF) << 3 | i as u64, Emitter::Campfire, a.pos + o) } }
+        fx.sandbox(&self.amb);
     }
+    /// Somebody on a cargo line: the view widens with the speed and leans with the swing. Before `CameraRig::update`.
+    pub fn camera(&self, id: ActorId, rig: &mut pal_move::CameraRig) { let r = self.sb.ride(id); rig.ride = r.map_or(0.0, |r| (r.speed / pal_sandbox::line::TOP).clamp(0.0, 1.0)); rig.bank = r.map_or(0.0, |r| r.sway) }
     pub fn hud(&self, sim: &Sim, id: ActorId, h: &mut HudState) { h.sandbox = self.sb.hud(sim, id); if let Some((name, t)) = h.sandbox.progress { h.progress = Some((name.into(), t)) } }
 }
-/// `food apple|saltberry|tincap|cabbage [DIST]`, `pump [DIST]`, `brine`: stand before the nearest one and look at it.
+/// `food apple|saltberry|tincap|cabbage [DIST]`, `pump [DIST]`, `brine`: stand before the nearest one and look at it. `line [N]`: at the start of a cargo line, looking along it.
 pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> {
     let me = m.me().mv.pos; let l = m.extra.sandbox.as_ref().ok_or("no sandbox in this match")?; let near = |i: &mut dyn Iterator<Item = Vec3>| i.min_by(|x, y| x.distance_squared(me).total_cmp(&y.distance_squared(me)));
+    if a.s(0) == "line" { let n = a.opt(1, 0.0)?.max(0.0) as usize; let (s, e) = l.sb.lines.lines.get(n).map(|l| (l.a, l.b)).ok_or("no such line on this island")?; let to = ((e - s) * vec3(1.0, 0.0, 1.0)).normalize_or(Vec3::NEG_Z);
+        // some posts stand at the edge of a platform: of the places around it, the one with the highest floor, the way of the cable first
+        let floor = |p: Vec3| m.sim.phys.raycast(p + Vec3::Y * 1.0, Vec3::NEG_Y, 6.0, |_| false).map_or(m.sim.phys.ground(p.x, p.z), |h| h.pos.y);
+        let p = [0.0f32, 0.9, -0.9, 1.6, -1.6, 2.4, -2.4, 3.1].map(|a| s + Quat::from_rotation_y(a) * to * 1.4).map(|p| vec3(p.x, floor(p), p.z)).into_iter().reduce(|a, b| if b.y > a.y + 0.4 { b } else { a }).unwrap_or(s); cheats::put(m, 0, p); m.yaw = math::dir_to_yaw_pitch(to).0; m.pitch = -0.05; return Ok(()) }
     let (p, d, up) = match a.s(0) {
         "food" => { let f = Food::ALL.into_iter().find(|f| format!("{f:?}").eq_ignore_ascii_case(a.s(1))).ok_or("unknown food")?; (near(&mut l.sb.food.items.iter().filter(|i| i.food == f && !i.gone).map(|i| i.pos)), a.opt(2, 1.6)?, 0.1) }
         "pump" => (near(&mut l.sb.fuel.tanks.iter().filter(|t| t.kind == TankKind::Pump && !t.dead).map(|t| t.pos)), a.opt(1, 9.0)?, 1.0),

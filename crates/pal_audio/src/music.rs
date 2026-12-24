@@ -102,7 +102,7 @@ fn mixdown(s: Score, rt: f32) -> Mixed {
 }
 pub fn mix(t: Track) -> Mixed { match t { Track::Menu => mixdown(menu(), 2.2), Track::Drop => mixdown(drop_cue(), 1.9), Track::Tension1 => mixdown(tension(1), 2.4), Track::Tension2 => mixdown(tension(2), 1.6), Track::Tension3 => mixdown(tension(3), 1.8), Track::Final => mixdown(tension(4), 2.2), Track::Landing => mixdown(landing(), 2.4), Track::Victory => mixdown(victory(), 2.4), Track::Defeat => mixdown(defeat(), 2.8) } }
 /// integrated loudness target per stem, dB
-fn target(t: Track) -> f32 { match t { Track::Menu => -17.5, Track::Drop => -17.0, Track::Tension1 => -26.0, Track::Tension2 => -24.0, Track::Tension3 => -21.5, Track::Victory => -12.5, Track::Defeat => -17.0, Track::Landing => -18.5, Track::Final => -21.5 } }
+fn target(t: Track) -> f32 { match t { Track::Menu => -17.5, Track::Drop => -17.0, Track::Tension1 => -26.0, Track::Tension2 => -24.0, Track::Tension3 => -21.5, Track::Victory => -13.5, Track::Defeat => -17.0, Track::Landing => -18.5, Track::Final => -21.5 } }
 pub fn stereo_loudness(l: &[f32], r: &[f32]) -> f32 { let p = |v: &[f32]| 10f32.powf(loudness(v, 0.0) / 10.0); 10.0 * (p(l) + p(r)).max(1e-12).log10() }
 pub fn render(t: Track) -> Stem { let m = mix(t); let g = db(target(t) - stereo_loudness(&m.l, &m.r)); make_stem(&m.l, &m.r, g, m.looped) }
 
@@ -210,7 +210,7 @@ fn tension(layer: u8) -> Score {
         let t = i as f32 * 4.0; let (r, c) = (two[i / 2].0, two[i / 2].1); let sec = i / 8; let end = i % 8 == 7 || i == 51;
         match layer {
             1 => {
-                if i % 2 == 0 { s.add(I::Pad, t, r + 12.0, 7.8, 0.34, -0.4); s.add(I::Pad, t, c[[3, 2, 3, 1, 2, 3, 0][sec]] + if sec % 3 == 1 { 12.0 } else { 0.0 }, 7.8, 0.50, 0.4); s.add(I::Bass, t, r, 7.0, 0.26, 0.0);
+                if i % 2 == 0 { s.add(I::Pad, t, r + 12.0, 7.8, 0.26, -0.4); s.add(I::Pad, t, c[[3, 2, 3, 1, 2, 3, 0][sec]] + if sec % 3 == 1 { 12.0 } else { 0.0 }, 7.8, 0.50, 0.4); s.add(I::Bass, t, r, 7.0, 0.18, 0.0);
                     // somebody else is out there: one long string note, never at the same place twice in a row
                     let u = i / 2; s.hit(I::Str, t + [1.0, 2.5, 0.5, 3.0, 2.0][u % 5], c[(u * 3 + sec) % 4] + 12.0, [5.0, 3.5, 6.0][u % 3], 0.62, if u % 2 == 0 { -0.35 } else { 0.35 }); if u % 3 == 1 { s.hit(I::Str, t + 6.5, c[(u + 2) % 4] + 12.0, 1.4, 0.5, 0.1) } if sec % 2 == 1 { s.add(I::Voice, t, c[1], 7.4, 0.35, 0.3) } }
                 s.hit(I::Taiko, t, 41.0, 1.0, 0.40, 0.0); s.hit(I::Taiko, t + [0.75, 0.75, 1.0, 0.5, 0.75, 1.5, 0.75][sec], 41.0, 1.0, 0.25, 0.0); if sec == 3 || sec == 5 { s.hit(I::Taiko, t + 2.75, 41.0, 1.0, 0.21, 0.0) }

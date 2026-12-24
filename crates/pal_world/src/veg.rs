@@ -4,10 +4,10 @@
 //! steep faces). Every layer then proposes `Cand`idates in parallel from jittered cells, each cell with its own hashed RNG, so nothing depends on the
 //! thread count. Candidates are ordered by (layer, random key) and thrown one after another into a spatial grid (dart throwing), cliffs first, flowers
 //! last. Accepted ones are seated on the terrain in parallel and emitted in order.
-use crate::biome::{biome, Biome};
+use crate::{biome::{biome_with, Biome}, plan::Snowline};
 use crate::occ::*;
 use crate::out::Out;
-use crate::plan::{Cover, Plan};
+use crate::plan::Plan;
 use crate::terrain::{road_line, seg_dist, Ground};
 use pal_core::math::*;
 use pal_core::*;
@@ -21,11 +21,22 @@ pub enum Class { Tree, Bush, Plant, Rock, Cliff, Wood }
 /// Class of a `nature/` mesh (with or without the prefix); None for everything else.
 pub fn class(name: &str) -> Option<Class> {
     let n = name.strip_prefix("nature/").unwrap_or(name); let p = |s: &[&str]| s.iter().any(|q| n.starts_with(q));
-    Some(if p(&["oak", "maple", "birch", "pine", "palm", "dead_tree"]) { Class::Tree } else if p(&["bush"]) { Class::Bush } else if p(&["fern", "flowers", "reeds", "grass_tuft", "mushroom"]) { Class::Plant }
-        else if p(&["cliff", "arch", "sea_stack"]) { Class::Cliff } else if p(&["rock"]) { Class::Rock } else if p(&["log", "stump"]) { Class::Wood } else { return None })
+    Some(if p(&["oak", "maple", "birch", "pine", "palm", "poplar", "dead_tree"]) { Class::Tree } else if p(&["bush"]) { Class::Bush } else if p(&["fern", "flowers", "reeds", "grass_tuft", "mushroom"]) { Class::Plant }
+        else if p(&["cliff", "arch", "sea_stack"]) { Class::Cliff } else if p(&["rock", "rubble"]) { Class::Rock } else if p(&["log", "stump"]) { Class::Wood } else { return None })
 }
 /// Upper limits per class; forests and undergrowth are thinned evenly when a terrain change pushes past them.
 const CAP: [(Class, usize); 4] = [(Class::Tree, 9000), (Class::Bush, 5200), (Class::Plant, 7900), (Class::Rock, 2350)];
+
+// ---------------------------------------------------------------- groves
+
+/// One kind of tree per grove (mixtures and spacing from the Nature department).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stand { Oak, Gold, Crimson, Green, Birch, Poplar, Spire, Fir, Upland, Snow, Palm, Bog }
+impl Stand { /// grown trees with weights, sapling, spacing in metres
+    fn trees(self) -> (&'static [(&'static str, f32)], &'static str, f32) { match self {
+        Stand::Oak => (&[("oak_a", 2.5), ("oak_b", 2.3), ("oak_c", 2.2), ("oak_old", 0.7)], "oak_young", 8.0), Stand::Gold => (&[("maple_b", 1.0)], "maple_young", 7.0), Stand::Crimson => (&[("maple_c", 7.0), ("maple_old", 2.0)], "maple_c", 7.0), Stand::Green => (&[("maple_a", 1.0)], "maple_a", 7.0),
+        Stand::Birch => (&[("birch_a", 3.5), ("birch_b", 3.5), ("birch_old", 1.0)], "birch_young", 5.0), Stand::Poplar => (&[("poplar_a", 6.0), ("poplar_old", 2.0)], "poplar_young", 4.6), Stand::Spire => (&[("pine_a", 5.0), ("pine_old", 1.6)], "pine_young", 5.0), Stand::Fir => (&[("pine_b", 6.0), ("pine_old", 1.0)], "pine_young", 5.0),
+        Stand::Upland => (&[("pine_c", 5.0), ("pine_c_old", 1.6)], "pine_c_young", 6.0), Stand::Snow => (&[("pine_snow_a", 4.0), ("pine_snow_b", 3.0)], "pine_snow_young", 5.0), Stand::Palm => (&[("palm_a", 4.0), ("palm_b", 3.0)], "palm_young", 5.0), Stand::Bog => (&[("dead_tree", 3.0), ("dead_tree_b", 2.0)], "birch_young", 6.0) } } }
 
 // ---------------------------------------------------------------- ground knowledge
 
@@ -52,12 +63,12 @@ fn grad(g: &Ground, p: Vec2) -> Vec2 { let e = 3.0; vec2(g.h(p + vec2(e, 0.)) - 
 const STEEP: f32 = 1.11;
 
 impl Fields {
-    fn new(sd: u32, g: &Ground, occ: &Occ) -> Self {
+    fn new(sd: u32, g: &Ground, occ: &Occ, lines: &[Snowline]) -> Self {
         let at = |i: usize, j: usize| vec2(i as f32 * 2.0 + 1.0 - WORLD_HALF, j as f32 * 2.0 + 1.0 - WORLD_HALF);
         let any = |i: usize, j: usize, f: u8| { let k = j * 2 * 2048 + i * 2; (occ.m[k] | occ.m[k + 1] | occ.m[k + 2048] | occ.m[k + 2049]) & f != 0 };
         let ((road, solid), ((water, steep), yard)) = rayon::join(|| rayon::join(|| distance(|i, j| any(i, j, ROAD)), || distance(|i, j| any(i, j, SOLID))),
             || rayon::join(|| rayon::join(|| distance(|i, j| g.water_at(at(i, j)).is_some()), || distance(|i, j| { let p = at(i, j); g.h(p) > -2.0 && grad(g, p).length() > STEEP })), || distance(|i, j| any(i, j, YARD))));
-        let cell = (0..FN * FN).into_par_iter().map(|k| { let p = vec2((k % FN) as f32 * 4.0 + 2.0 - WORLD_HALF, (k / FN) as f32 * 4.0 + 2.0 - WORLD_HALF); let h = g.h(p); if h < -1.0 { return Cell::default() } let mut b = biome(p, h); let d = di(p); b.palm *= 1.0 - smoothstep(45.0, 80.0, g.coast[Ground::idx(p)]);
+        let cell = (0..FN * FN).into_par_iter().map(|k| { let p = vec2((k % FN) as f32 * 4.0 + 2.0 - WORLD_HALF, (k / FN) as f32 * 4.0 + 2.0 - WORLD_HALF); let h = g.h(p); if h < -1.0 { return Cell::default() } let mut b = biome_with(lines, p, h); let d = di(p); b.palm *= 1.0 - smoothstep(45.0, 80.0, g.coast[Ground::idx(p)]);
             Cell { b, f: forest(sd, p, h, &b) * smoothstep(3.0, 9.0, road[d]) * smoothstep(4.0, 14.0, yard[d]) * smoothstep(1.0, 6.0, water[d]) } }).collect();
         Fields { cell, road, solid, yard, water, steep }
     }
@@ -105,7 +116,7 @@ fn polar(a: f32, d: f32) -> Vec2 { vec2(a.cos(), a.sin()) * d }
 
 struct Cx<'a> { seed: u64, sd: u32, g: &'a Ground, plan: &'a Plan, occ: &'a Occ, f: Fields, dims: HashMap<&'static str, Dim>, /// in front of building doors: keep view and path free
     doors: Vec<(Vec2, Vec2)> }
-const ALL: &[&str] = &["oak_a", "oak_b", "oak_c", "maple_a", "maple_b", "birch_a", "birch_b", "pine_a", "pine_b", "pine_c", "pine_snow_a", "pine_snow_b", "oak_snow_a", "palm_a", "palm_b", "dead_tree", "bush_a", "bush_b", "bush_c", "bush_snow", "fern_a", "flowers_a", "flowers_b", "reeds_a", "grass_tuft_a", "mushroom_a",
+const ALL: &[&str] = &["oak_a", "oak_b", "oak_c", "maple_a", "maple_b", "birch_a", "birch_b", "pine_a", "pine_b", "pine_c", "pine_snow_a", "pine_snow_b", "oak_snow_a", "palm_a", "palm_b", "dead_tree", "oak_young", "oak_old", "maple_c", "maple_young", "maple_old", "birch_young", "birch_old", "poplar_a", "poplar_young", "poplar_old", "pine_young", "pine_old", "pine_c_young", "pine_c_old", "pine_snow_young", "palm_young", "dead_tree_b", "bush_a", "bush_b", "bush_c", "bush_snow", "fern_a", "flowers_a", "flowers_b", "reeds_a", "grass_tuft_a", "mushroom_a",
     "rock_s_a", "rock_s_b", "rock_m_a", "rock_m_b", "rock_l_a", "rock_l_b", "rock_snow_a", "cliff_a", "cliff_b", "cliff_c", "arch_a", "sea_stack_a", "log_a", "stump_a"];
 const PETALS: [[u8; 3]; 5] = [[244, 116, 92], [250, 246, 236], [168, 132, 226], [252, 212, 84], [246, 156, 176]];
 
@@ -122,15 +133,15 @@ impl Cx<'_> {
     fn at_door(&self, p: Vec2) -> bool { self.doors.iter().any(|d| p.cmpge(d.0).all() && p.cmple(d.1).all()) }
 
     /// The models are combed by the west wind (they lean to +X), so yaw stays within a fan around zero; a third of the palms go their own way.
-    fn comb(&self, r: &mut Rng, palm: bool) -> f32 { if palm && r.chance(0.35) { r.range(0., TAU) } else { r.range(-1.05, 1.05) } }
+    fn comb(&self, r: &mut Rng, palm: bool) -> f32 { if palm && r.chance(0.35) { r.range(0., TAU) } else { r.range(-0.9, 0.9) } }
     /// Tree if the spot allows one. Leans up to 4 degrees, mostly downwind (+X).
     fn tree(&self, r: &mut Rng, layer: u8, name: &'static str, p: Vec2, scale: (f32, f32), sep: f32) -> Option<Cand> {
         let scale = r.range(scale.0, scale.1); let d = self.dim(name); let crown = d.r() * scale; let h = self.g.h(p); let palm = name.starts_with("palm"); let pine = name.starts_with("pine");
         if h < if palm { 1.0 } else { 0.7 } || !self.no_water(p, 1.0) || self.slope(p) > if pine { 1.0 } else { 0.8 } || self.g.n(p).y < 0.68 { return None }
         if self.occ.disc(p, 1.8) & ROAD != 0 || self.occ.disc(p, (crown * 0.75).max(2.2)) & SOLID != 0 || self.plan.clear.iter().any(|c| c.0.distance(p) < c.1 + crown * 0.5) { return None }
         let lean = vec2(r.range(-0.6, 1.4), r.range(-0.8, 0.8)) * 0.045; let rot = Quat::from_rotation_z(-lean.x) * Quat::from_rotation_x(lean.y) * Quat::from_rotation_y(self.comb(r, palm));
-        let tint = if name.starts_with("maple") { self.autumn(r, p) } else if name.contains("snow") || name == "dead_tree" { let v = r.range(228., 255.); tint(vec3(v, v, 250.)) } else { self.leaf(r, p) };
-        Some(Cand { layer, key: r.u32(), name, class: Class::Tree, p, r: 0.45 * scale, sep: sep.max(2.2), scale, rot, tint, seat: Seat::Trunk, thin: false })
+        let tint = if name == "maple_b" || name == "maple_young" { self.autumn(r, p) } else if name.contains("snow") || name.starts_with("dead_tree") || name == "maple_c" || name == "maple_old" { let v = r.range(228., 255.); tint(vec3(v, v, 250.)) } else { self.leaf(r, p) };
+        Some(Cand { layer, key: r.u32(), name, class: Class::Tree, p, r: if name.ends_with("_old") { 0.8 } else { 0.45 } * scale, sep: sep.max(2.2), scale, rot, tint, seat: Seat::Trunk, thin: false })
     }
     fn rock(&self, r: &mut Rng, layer: u8, name: &'static str, p: Vec2, scale: f32) -> Option<Cand> {
         let d = self.dim(name); let rad = d.r() * scale; let h = self.g.h(p); if let Some(w) = self.g.water_at(p) { let dep = w - h; if dep > 1.8 || h + d.hi.y * scale * 0.8 < w + 0.3 { return None } }
@@ -143,7 +154,7 @@ impl Cx<'_> {
     }
     fn plant(&self, r: &mut Rng, name: &'static str, p: Vec2, scale: (f32, f32), tint_: Option<[u8; 3]>) -> Option<Cand> {
         let scale = r.range(scale.0, scale.1);
-        let h = self.g.h(p); let reed = name == "reeds_a"; let k = Ground::idx(p);
+        let h = self.g.h(p); let reed = name == "reeds_a"; let k = Ground::idx(p); if (name.starts_with("fern") || name.starts_with("flower")) && self.cell(p).b.snow > 0.10 { return None }
         if reed { if self.g.water_at(p).is_some_and(|w| w - h > 0.38) || h < -0.38 { return None } } else if h < 1.4 || !self.no_water(p, 0.4) { return None }
         // lawns count as paved in the raster; soft plants may stand on them, never on a driving surface or crop
         if self.g.road[k] > 12 && { let (a, b) = (self.g.t.splat_a[k], self.g.t.splat_b[k]); (a[0] as u32 + a[1] as u32) < 190 || b[2] > 10 || b[3] > 10 } { return None }
@@ -153,16 +164,18 @@ impl Cx<'_> {
     }
 
     // ---- species choice
-    fn forest_tree(&self, r: &mut Rng, p: Vec2) -> &'static str {
-        let b = self.cell(p).b; if b.snow > r.range(0.3, 0.62) { return if r.chance(0.14) && b.snow < 0.85 { "oak_snow_a" } else if r.chance(0.6) { "pine_snow_a" } else { "pine_snow_b" } }
-        let stand = fbm2(p / 46.0, 2, self.sd + 401); if b.wet > r.range(0.35, 0.7) { return if r.chance(0.45) { "dead_tree" } else { *r.pick(&["birch_a", "birch_b"]) } }
-        let w = [b.pine.powi(2) + 0.0015, b.broad.powi(2) + 0.06, b.autumn.powi(2) * 2.0]; match r.weighted(&w) {
-            0 => if stand > 0.12 { *r.pick(&["pine_c", "pine_c", "pine_a", "pine_b"]) } else { *r.pick(&["pine_a", "pine_a", "pine_b", "pine_b", "pine_c"]) },
-            1 => if stand > 0.22 { *r.pick(&["birch_a", "birch_b", "birch_a", "oak_c"]) } else if stand < -0.42 { *r.pick(&["maple_b", "oak_a", "oak_c", "maple_a"]) } else { *r.pick(&["oak_a", "oak_b", "oak_c", "oak_a", "oak_c", "birch_a"]) },
-            _ => if stand > 0.3 { *r.pick(&["birch_a", "maple_b", "birch_b"]) } else { if stand < -0.12 { *r.pick(&["maple_a", "maple_a", "maple_a", "maple_b"]) } else { *r.pick(&["maple_b", "maple_b", "maple_b", "maple_b", "maple_a", "oak_b"]) } } }
-    }
-    fn open_tree(&self, r: &mut Rng, p: Vec2) -> &'static str { let b = self.cell(p).b; if b.palm > 0.45 { return *r.pick(&["palm_a", "palm_b"]) } if b.snow > 0.3 || b.wet > 0.35 || b.pine > 0.3 || b.autumn > 0.25 { return self.forest_tree(r, p) } *r.pick(&["oak_a", "oak_b", "oak_c", "oak_b", "birch_a", "birch_b"]) }
-    fn bush_name(&self, r: &mut Rng, p: Vec2) -> &'static str { let b = self.cell(p).b; if b.snow > r.range(0.25, 0.6) { "bush_snow" } else if b.pine > 0.5 || b.wet > 0.5 { *r.pick(&["bush_c", "bush_b", "bush_c"]) } else { *r.pick(&["bush_a", "bush_b", "bush_a", "bush_c"]) } }
+    /// The grove a point belongs to: ragged patches about 30 m across, one kind each, chosen by the biome.
+    fn stand(&self, p: Vec2) -> Stand { let b = self.cell(p).b; let q = p + vec2(noise2(p / 19.0, self.sd + 411), noise2(p / 19.0, self.sd + 412)) * 7.0; let id = worley2(q / 30.0, self.sd + 413).2; let mut r = Rng::new(hash(self.seed, 31, (id * 1e6) as i32, 0));
+        let (cold, bog) = (r.range(0.3, 0.62), r.range(0.35, 0.7)); if b.snow > cold { return Stand::Snow } if b.wet > bog { return if r.chance(0.5) { Stand::Bog } else { Stand::Birch } }
+        let w = [b.pine.powi(2) + 0.0015, b.broad.powi(2) + 0.06, b.autumn.powi(2) * 2.0]; let k = r.f(); match r.weighted(&w) {
+            0 => if k < 0.42 { Stand::Spire } else if k < 0.76 { Stand::Fir } else { Stand::Upland },
+            1 => if k < 0.56 { Stand::Oak } else if k < 0.82 { Stand::Birch } else if k < 0.96 { Stand::Green } else { Stand::Gold },
+            _ => if k < 0.42 { Stand::Gold } else if k < 0.78 { Stand::Crimson } else if k < 0.90 { Stand::Birch } else { Stand::Oak } } }
+    /// A tree of a grove. `young`: chance of a sapling. Names a registry does not have fall back to the grove's main tree.
+    fn of(&self, r: &mut Rng, s: Stand, young: f32) -> (&'static str, bool) { let (grown, sapling, _) = s.trees(); if r.chance(young) && self.dims.contains_key(sapling) { return (sapling, true) } let w: Vec<f32> = grown.iter().map(|g| if self.dims.contains_key(g.0) { g.1 } else { 0.0 }).collect(); (grown[if w.iter().sum::<f32>() > 0.0 { r.weighted(&w) } else { 0 }].0, false) }
+    /// A tree standing alone or in twos and threes. Crimson belongs to whole groves only.
+    fn open_tree(&self, r: &mut Rng, p: Vec2) -> &'static str { let b = self.cell(p).b; let s = if b.palm > 0.45 { Stand::Palm } else { match self.stand(p) { Stand::Crimson => Stand::Gold, s => s } }; self.of(r, s, 0.12).0 }
+    fn bush_name(&self, r: &mut Rng, p: Vec2) -> &'static str { let b = self.cell(p).b; if b.snow > r.range(0.06, 0.16) { "bush_snow" } else if b.pine > 0.5 || b.wet > 0.5 { *r.pick(&["bush_c", "bush_b", "bush_c"]) } else { *r.pick(&["bush_a", "bush_b", "bush_a", "bush_c"]) } }
     /// One colour per ~40 m patch, so meadows show drifts rather than confetti.
     fn petal(&self, p: Vec2) -> [u8; 3] { let q = p + vec2(noise2(p / 17.0, self.sd + 501), noise2(p / 17.0, self.sd + 502)) * 9.0; let id = worley2(q / 44.0, self.sd + 503).2; PETALS[((id * 5.0) as usize).min(4)] }
 
@@ -225,16 +238,16 @@ impl Cx<'_> {
     /// Big solitary trees in meadows, each with its own ring of flowers.
     fn landmarks(&self) -> Vec<Cand> {
         cells(self.seed, 5, 96.0, |r, p, v| { let c = self.cell(p); let near = (0..8).all(|i| self.cell(p + polar(i as f32 * TAU / 8.0, 18.0)).f < 0.15); if !near || c.f > 0.1 || c.b.palm > 0.3 || c.b.snow > 0.2 || c.b.wet > 0.4 || self.f.yard[di(p)] < 12.0 || !r.chance(0.45 + 0.5 * c.b.meadow) { return }
-            let n = if c.b.autumn > 0.3 { "maple_b" } else if c.b.pine > 0.4 { "pine_c" } else { *r.pick(&["oak_c", "oak_c", "oak_a", "oak_b", "oak_a", "maple_a"]) }; let Some(t) = self.tree(r, L_LANDMARK, n, p, (1.24, 1.34), 15.0) else { return }; v.push(t); let a = r.range(0., TAU);
+            let (n, k) = if c.b.autumn > 0.3 { ("maple_old", 1.0) } else if c.b.pine > 0.4 { ("pine_c_old", 1.0) } else { *r.pick(&[("oak_old", 1.08), ("oak_old", 1.0), ("birch_old", 1.05), ("oak_c", 1.3)]) }; let (n, k) = if self.dims.contains_key(n) { (n, k) } else { ("oak_c", 1.28) }; let Some(t) = self.tree(r, L_LANDMARK, n, p, (k * 0.96, k * 1.04), 15.0) else { return }; v.push(t); let a = r.range(0., TAU);
             if r.chance(0.6) { let q = p + polar(a, r.range(3.6, 5.5)); self.rocks(r, L_OPEN, q, 1, v) } self.bushes(r, L_BUSH, p + polar(a + 2.4, 3.8), 2, v); for i in 0..3 { let k = *r.pick(&["flowers_b", "flowers_b", "flowers_a", "grass_tuft_a"]); let q = p + polar(a + 1.0 + i as f32 * 1.9, r.range(3.0, 6.5)); self.patch(r, k, q, 9, 2.2, v) } })
     }
     /// Avenue trees along some stretches of country road and what grows on the verges. Field edges stay clear: a designer plants them or nobody does.
     fn lines(&self) -> Vec<Cand> {
         let roads = self.plan.roads.par_iter().enumerate().filter(|(_, r)| !r.street).map(|(ri, road)| { let mut v = vec![]; let pts = road_line(road); let mut s = 0.0; let mut next = [0.0f32; 2]; let mut verge = [3.0f32; 2]; let mut r = Rng::new(hash(self.seed, 6, ri as i32, 0));
             for w in pts.windows(2) { let seg = w[1] - w[0]; let l = seg.length(); if l < 1e-3 { continue } let u = seg / l; s += l; let stretch = (s / 64.0) as i32; let mut q = Rng::new(hash(self.seed, 7, ri as i32, stretch)); let kind = q.f(); let c = self.cell(w[0]); let line = kind < if c.b.farm > 0.3 || c.b.meadow > 0.3 { 0.5 } else { 0.3 } && c.f < 0.3; let both = q.chance(0.45); let lead = q.below(2); let b = &c.b;
-                let name = if b.palm > 0.4 { "palm_a" } else if b.autumn > 0.25 { "maple_b" } else if b.snow > 0.4 { "pine_snow_a" } else if b.pine > 0.4 { *q.pick(&["birch_a", "pine_b"]) } else { *q.pick(&["birch_a", "oak_c", "oak_a", "birch_b", "maple_b"]) }; let step = q.range(9.0, 12.5);
+                let rows = if b.palm > 0.4 { Stand::Palm } else if b.autumn > 0.25 { Stand::Gold } else if b.snow > 0.4 { Stand::Snow } else if b.pine > 0.4 { *q.pick(&[Stand::Birch, Stand::Fir]) } else if (b.farm > 0.2 && q.chance(0.8)) || q.chance(0.3) { Stand::Poplar } else { *q.pick(&[Stand::Birch, Stand::Oak, Stand::Green]) }; let step = if rows == Stand::Poplar { q.range(5.6, 7.2) } else { q.range(9.0, 12.5) };
                 for k in 0..2 { let side = u.perp() * if k == 0 { 1.0 } else { -1.0 };
-                    if s >= next[k] { next[k] = s + step + r.range(-1.2, 1.2); if line && (both || k == lead) && !r.chance(0.12) { let p = w[0] + side * (road.half + 3.6 + r.range(-0.5, 0.7)); if let Some(t) = self.tree(&mut r, L_LINE, name, p, (0.92, 1.12), 6.5) { v.push(t) } } }
+                    if s >= next[k] { next[k] = s + step + r.range(-1.2, 1.2); if line && (both || k == lead) && !r.chance(0.12) { let p = w[0] + side * (road.half + 3.6 + r.range(-0.5, 0.7)); let name = self.of(&mut r, rows, 0.08).0; if let Some(t) = self.tree(&mut r, L_LINE, name, p, (0.92, 1.12), if rows == Stand::Poplar { 4.4 } else { 6.5 }) { v.push(t) } } }
                     if s >= verge[k] { let lush = smoothstep(-0.3, 0.4, noise2(w[0] / 38.0 + k as f32 * 9.0, self.sd + 631)); verge[k] = s + lerp(26.0, 8.5, lush) * r.range(0.7, 1.3); let p = w[0] + side * (road.half + 1.7 + r.range(0.0, 1.6)); let t = r.f(); if b.snow > 0.4 { if t < 0.4 { self.bushes(&mut r, L_BUSH, p + side, 1, &mut v) } } else if t < 0.42 { let k = if b.palm > 0.4 { "grass_tuft_a" } else { "flowers_b" }; self.patch(&mut r, k, p, 10, 1.9, &mut v) } else if t < 0.55 { self.patch(&mut r, "flowers_a", p, 9, 1.7, &mut v) } else if t < 0.8 { self.patch(&mut r, "grass_tuft_a", p, 5, 1.8, &mut v) } else { let n = 1 + r.below(3); self.bushes(&mut r, L_BUSH, p + side * 1.2, n, &mut v) } } } }
             v }).collect::<Vec<_>>().concat();
         roads
@@ -261,22 +274,22 @@ impl Cx<'_> {
     /// Palms in small leaning clumps on the warm beaches.
     fn palms(&self) -> Vec<Cand> {
         cells(self.seed, 10, 25.0, |r, p, v| { let b = self.cell(p).b; let h = self.g.h(p); if b.palm < 0.35 || !(1.1..6.5).contains(&h) || self.f.yard[di(p)] < 5.0 || !r.chance(0.72 * smoothstep(-0.4, 0.15, noise2(p / 80.0, self.sd + 651))) { return }
-            let n = 2 + r.below(5); let a = r.range(0., TAU); for i in 0..n { let q = p + polar(a + i as f32 * 2.4, if i == 0 { 0.0 } else { 2.0 + 0.95 * i as f32 * r.range(0.8, 1.2) }); let m = if r.chance(0.6) { "palm_a" } else { "palm_b" }; if let Some(t) = self.tree(r, L_SHORE, m, q, (0.8, 1.22), 2.9) { v.push(t) } }
+            let n = 2 + r.below(5); let a = r.range(0., TAU); for i in 0..n { let q = p + polar(a + i as f32 * 2.4, if i == 0 { 0.0 } else { 2.0 + 0.95 * i as f32 * r.range(0.8, 1.2) }); let m = self.of(r, Stand::Palm, if i > 1 { 0.4 } else { 0.0 }).0; if let Some(t) = self.tree(r, L_SHORE, m, q, (0.8, 1.22), 2.9) { v.push(t) } }
             if r.chance(0.7) { self.bushes(r, L_BUSH, p + polar(a + 0.7, 3.4), 2, v) } self.patch(r, "grass_tuft_a", p + polar(a + 3.0, 2.2), 6, 2.4, v) })
     }
     /// Birches and alders on fresh water banks; reeds in the shallows.
     fn banks(&self) -> Vec<Cand> {
         let fresh = |p: Vec2| self.plan.lakes.iter().any(|l| ((p - l.c) / (l.r + 14.0)).length() < 1.15) || self.plan.river.windows(2).any(|w| w[1].1 < 40.0 && { let (d, t) = seg_dist(p, w[0].0, w[1].0); d < lerp(w[0].1, w[1].1, t) + 22.0 });
         let mut v = cells(self.seed, 11, 8.5, |r, p, v| { let k = di(p); if !(1.5..13.0).contains(&self.f.water[k]) || !fresh(p) || self.f.yard[k] < 5.0 { return } let b = self.cell(p).b; if !r.chance(0.42 * smoothstep(-0.25, 0.25, noise2(p / 42.0, self.sd + 661))) { return }
-            let n = if b.snow > 0.4 { "pine_snow_b" } else if b.wet > 0.4 && r.chance(0.35) { "dead_tree" } else if b.pine > 0.6 && r.chance(0.5) { "pine_b" } else if b.autumn > 0.4 && r.chance(0.5) { "maple_b" } else { *r.pick(&["birch_a", "birch_b", "birch_a"]) }; if let Some(t) = self.tree(r, L_SHORE, n, p, (0.8, 1.15), 4.4) { v.push(t) } if r.chance(0.3) { let q = p + polar(r.range(0., TAU), 2.6); self.bushes(r, L_BUSH, q, 2, v) } });
+            let n = if b.snow > 0.4 { "pine_snow_b" } else if b.wet > 0.4 && r.chance(0.35) { "dead_tree" } else if b.pine > 0.6 && r.chance(0.5) { "pine_b" } else if b.autumn > 0.4 && r.chance(0.5) { "maple_b" } else { self.of(r, Stand::Birch, 0.3).0 }; if let Some(t) = self.tree(r, L_SHORE, n, p, (0.8, 1.15), 4.4) { v.push(t) } if r.chance(0.3) { let q = p + polar(r.range(0., TAU), 2.6); self.bushes(r, L_BUSH, q, 2, v) } });
         v.extend(cells(self.seed, 12, 1.9, |r, p, v| { let k = di(p); let wet = self.cell(p).b.wet; let h = self.g.h(p); let bog = wet > 0.5 && h < 2.6 && noise2(p / 19.0, self.sd + 663) > 0.24; if !bog && self.f.water[k] > if wet > 0.4 { 5.0 } else { 2.5 } { return } let w = self.g.water_at(p).unwrap_or_else(|| self.g.water.iter().find(|w| (p - w.center).abs().cmple(w.half + 3.0).all()).map_or(0.0, |w| w.level)); if h < w - 0.38 || !bog && (h > w + 0.55 + wet * 0.5 || !fresh(p)) || self.cell(p).b.snow > 0.3 { return }
             if !bog && noise2(p / 13.0, self.sd + 662) + 0.4 * wet < 0.10 || !r.chance(0.8) { return } if let Some(c) = self.plant(r, "reeds_a", p, (0.8, 1.25), None) { v.push(c) } }));
         v
     }
     /// The woods themselves: tight cores, loosening towards the edge.
     fn woods(&self) -> Vec<Cand> {
-        cells(self.seed, 13, 3.1, |r, p, v| { let f = self.cell(p).f; if f < 0.08 || !r.chance(0.25 + 0.75 * f) { return } let core = smoothstep(0.35, 0.95, f); let name = self.forest_tree(r, p); let young = r.chance(lerp(0.55, 0.12, core)); let s = if young { r.range(0.6, 0.8) } else { r.range(0.88, 1.08) + 0.2 * core * r.f() };
-            let slim = if name.starts_with("birch") || name.starts_with("pine") { 0.90 } else { 1.14 }; let sep = lerp(9.5, 4.75, core) * slim * if young { 0.72 } else { 1.0 }; if let Some(mut t) = self.tree(r, if core > 0.3 { L_WOOD } else { L_EDGE }, name, p, (s, s), sep) { t.thin = true; v.push(t) } })
+        cells(self.seed, 13, 3.1, |r, p, v| { let f = self.cell(p).f; if f < 0.08 || !r.chance(0.25 + 0.75 * f) { return } let core = smoothstep(0.35, 0.95, f); let kind = self.stand(p); let (name, young) = self.of(r, kind, lerp(0.45, 0.10, core)); let s = r.range(0.88, 1.12);
+            let slim = (kind.trees().2 / 5.9).sqrt(); let sep = lerp(9.5, 4.75, core) * slim * if young { 0.62 } else { 1.0 }; if let Some(mut t) = self.tree(r, if core > 0.3 { L_WOOD } else { L_EDGE }, name, p, (s, s), sep) { t.thin = true; v.push(t) } })
     }
     /// Occasional shade tree and foundation planting inside villages.
     fn yards(&self) -> Vec<Cand> {
@@ -324,11 +337,11 @@ fn seat(g: &Ground, p: Vec2, rot: Quat, d: &Dim, s: f32, inset: f32) -> f32 { le
 pub fn scatter(seed: u64, g: &Ground, plan: &Plan, occ: &mut Occ, out: &mut Out) {
     let sd = (seed as u32).wrapping_mul(31).wrapping_add(0x7ee5); let t0 = std::time::Instant::now(); let dims = ALL.iter().filter_map(|n| out.bounds(&format!("nature/{n}")).map(|(lo, hi)| (*n, Dim { lo, hi }))).collect();
     let doors = plan.blds.iter().map(|b| { let m = b.w as f32 * 2.5; let (a, c) = (b.to_world(m - 2.5, 0., -5.0), b.to_world(m + 2.5, 0., 0.)); (vec2(a.x.min(c.x), a.z.min(c.z)), vec2(a.x.max(c.x), a.z.max(c.z))) }).collect();
-    let cx = Cx { seed: seed ^ 0x5EED_1EAF, sd, g, plan, occ, f: Fields::new(sd, g, occ), dims, doors }; let t1 = std::time::Instant::now();
+    let cx = Cx { seed: seed ^ 0x5EED_1EAF, sd, g, plan, occ, f: Fields::new(sd, g, occ, &plan.snowlines), dims, doors }; let t1 = std::time::Instant::now();
     type Layer<'a> = fn(&Cx<'a>) -> Vec<Cand>; let layers: [Layer; 13] = [Cx::cliffs, Cx::sea, Cx::scree, Cx::shore_rocks, Cx::landmarks, Cx::lines, Cx::open, Cx::palms, Cx::banks, Cx::woods, Cx::yards, Cx::shrubs, Cx::floor];
     let mut cand: Vec<Cand> = layers.par_iter().map(|l| l(&cx)).collect::<Vec<_>>().concat(); cand.par_sort_by_key(|c| (c.layer, c.key)); let t2 = std::time::Instant::now();
     let mut grid = Grid::new(); let mut keep: Vec<Cand> = Vec::with_capacity(40_000);
-    for c in cand.iter() { let margin = match c.class { Class::Tree => 5.0, Class::Bush => 3.5, _ => 1.0 }; if (c.class != Class::Cliff && plan.no_wild(c.p, margin)) || !grid.free(c) { continue } match c.class {
+    for c in cand.iter() { let margin = match c.class { Class::Tree => 5.0, Class::Bush => 3.5, _ => 1.0 }; if (c.class != Class::Cliff && plan.no_wild(c.p, margin)) || (c.class == Class::Cliff && plan.tame(c.p)) || (matches!(c.class, Class::Tree | Class::Bush) && g.water_at(c.p).is_some()) || !grid.free(c) { continue } match c.class {
         Class::Cliff => { let d = cx.dim(c.name); let ax = c.rot * Vec3::X; let ax = vec2(ax.x, ax.z); let half = d.hx() * c.scale; let r = (d.hz() * c.scale).min(MAX_R); grid.put(c.p, half, Class::Cliff); let n = (half / 3.0).ceil() as i32; for i in -n..=n { let a = i as f32 / n as f32 * (half - r * 0.6).max(0.0); grid.put(c.p + ax * a, r, Class::Rock) } }
         _ => grid.put(c.p, c.r.min(MAX_R), c.class) } keep.push(*c) }
     // even thinning if a class outgrew its budget; a patch shares one key, so whole drifts go and the rest stay dense

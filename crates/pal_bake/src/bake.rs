@@ -39,14 +39,29 @@ pub fn bary(m: &MeshData, t: u32, q: Vec2) -> Vec3 { let c = tri_of(m, t).map(|i
 pub fn frame(m: &MeshData, t: u32, b: Vec3) -> Frame { let c = tri_of(m, t); let mut f = Frame { p: Vec3::ZERO, n: Vec3::ZERO, t: Vec3::ZERO }; for k in 0..3 { let v = &m.verts[c[k] as usize]; let (n, t) = hero::decode(v.nrm); f.p += v.p() * b[k]; f.n += n * b[k]; f.t += t * b[k] } f }
 
 /// Smooth normals inside charts and across soft chart borders, then UV tangents. `soft[part]` = cosine above which a border stays smooth.
-pub fn shade_frames(u: &mut Unwrapped, soft: &[f32]) {
+pub fn shade_frames(u: &mut Unwrapped, soft: &[f32]) { shade_frames_flat(u, soft, &[]) }
+/// The same, but parts marked in `flat` weight every face by the area lying in its plane at that corner: a narrow chamfer then takes the whole
+/// turn and the big wall beside it stays flat. For modelled hard surfaces; sculpted shapes keep plain corner angles.
+pub fn shade_frames_flat(u: &mut Unwrapped, soft: &[f32], flat: &[bool]) {
     let m = &mut u.mesh; let nt = m.idx.len() / 3; let fnn: Vec<Vec3> = (0..nt).map(|t| { let p = tri_of(m, t as u32).map(|i| m.verts[i as usize].p()); (p[1] - p[0]).cross(p[2] - p[0]) }).collect();
     let mut g: HashMap<(u32, [i32; 3]), Vec<(u32, f32)>> = HashMap::new(); let key = |p: [f32; 3]| p.map(|x| (x * 20000.0).round() as i32);
     for t in 0..nt { let c = tri_of(m, t as u32); let p = c.map(|i| m.verts[i as usize].p()); for k in 0..3 { let a = (p[(k + 1) % 3] - p[k]).normalize_or_zero().dot((p[(k + 2) % 3] - p[k]).normalize_or_zero()).clamp(-1.0, 1.0).acos(); g.entry((u.charts[u.tri_chart[t] as usize].part, key(p[k].into()))).or_default().push((t as u32, a)) } }
     let mut nn = vec![Vec3::ZERO; m.verts.len()]; let mut tt = nn.clone();
+    // Sculpted parts: vertices on both sides of a chart border belong together when the faces meet at less than 80 degrees (or `soft`), so the border cannot show
+    // as an edge of light. Joined along edges, not by comparing averages: those differ from side to side.
+    if flat.iter().any(|f| !f) {
+        fn root(up: &mut [u32], mut i: u32) -> u32 { while up[i as usize] != i { up[i as usize] = up[up[i as usize] as usize]; i = up[i as usize] } i }
+        let mut up: Vec<u32> = (0..m.verts.len() as u32).collect(); let mut e: HashMap<(u32, [i32; 3], [i32; 3]), Vec<(u32, u32, u32)>> = HashMap::new(); let part = |t: usize| u.charts[u.tri_chart[t] as usize].part;
+        for t in 0..nt { let c = tri_of(m, t as u32); for k in 0..3 { let (a, b) = (c[k], c[(k + 1) % 3]); let (ka, kb) = (key(m.verts[a as usize].pos), key(m.verts[b as usize].pos)); if ka < kb { e.entry((part(t), ka, kb)).or_default().push((t as u32, a, b)) } else { e.entry((part(t), kb, ka)).or_default().push((t as u32, b, a)) } } }
+        for ((pt, _, _), v) in &e { let [(t, a, b), (q, c, d)] = v[..] else { continue }; let lim = soft[*pt as usize].min(80f32.to_radians().cos()); if fnn[t as usize].normalize_or_zero().dot(fnn[q as usize].normalize_or_zero()) <= lim { continue } for (x, y) in [(a, c), (b, d)] { let (x, y) = (root(&mut up, x), root(&mut up, y)); up[x.max(y) as usize] = x.min(y) } }
+        let mut sum = vec![Vec3::ZERO; m.verts.len()]; for t in 0..nt { let c = tri_of(m, t as u32); let p = c.map(|i| m.verts[i as usize].p()); for k in 0..3 { let a = (p[(k + 1) % 3] - p[k]).normalize_or_zero().dot((p[(k + 2) % 3] - p[k]).normalize_or_zero()).clamp(-1.0, 1.0).acos(); sum[root(&mut up, c[k]) as usize] += fnn[t].normalize_or_zero() * a } }
+        for t in 0..nt { if !flat.get(part(t) as usize).copied().unwrap_or(true) { for i in tri_of(m, t as u32) { nn[i as usize] = sum[root(&mut up, i) as usize].normalize_or_zero() } } }
+    }
     let mut own = vec![Vec3::ZERO; m.verts.len()]; for t in 0..nt { for i in tri_of(m, t as u32) { own[i as usize] += fnn[t].normalize_or_zero() } }
     for t in 0..nt { let ch = u.tri_chart[t]; let part = u.charts[ch as usize].part; let c = tri_of(m, t as u32); for i in c { let i = i as usize; if nn[i] != Vec3::ZERO { continue } let me = own[i].normalize_or_zero(); let mut n = Vec3::ZERO;
-        for &(q, a) in &g[&(part, key(m.verts[i].pos))] { let f = fnn[q as usize].normalize_or_zero(); if u.tri_chart[q as usize] == ch || f.dot(me) > soft[part as usize] { n += f * a } } nn[i] = n.normalize_or(me) } }
+        let list = &g[&(part, key(m.verts[i].pos))]; let hard = flat.get(part as usize).copied().unwrap_or(false);
+        let area = |f: Vec3| if hard { list.iter().map(|&(r, _)| { let x = fnn[r as usize]; if x.normalize_or_zero().dot(f) > 0.9995 { x.length() } else { 0.0 } }).sum::<f32>() } else { 1.0 };
+        for &(q, a) in list { let f = fnn[q as usize].normalize_or_zero(); if u.tri_chart[q as usize] == ch || f.dot(me) > soft[part as usize] { n += f * a * area(f) } } nn[i] = n.normalize_or(me) } }
     for t in 0..nt { let c = tri_of(m, t as u32); let p = c.map(|i| m.verts[i as usize].p()); let q = c.map(|i| uv(m, i)); let (d1, d2) = (q[1] - q[0], q[2] - q[0]); let k = d1.perp_dot(d2); if k.abs() < 1e-16 { continue } let v = ((p[1] - p[0]) * d2.y - (p[2] - p[0]) * d1.y) / k; let a = fnn[t].length(); for i in c { tt[i as usize] += v.normalize_or_zero() * a } }
     for (v, (n, t)) in m.verts.iter_mut().zip(nn.into_iter().zip(tt)) { v.set_n(n); let n = v.n(); hero::set_tangent(&mut v.nrm, (t - n * n.dot(t)).normalize_or(hero::basis(n.normalize_or(Vec3::Y)).0)) }
 }

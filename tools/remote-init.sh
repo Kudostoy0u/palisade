@@ -14,6 +14,7 @@ chmod +x /usr/local/bin/pal-idle
 printf '[Unit]\nDescription=idle check\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pal-idle\n' > /etc/systemd/system/pal-idle.service
 printf '[Timer]\nOnBootSec=20min\nOnUnitActiveSec=1min\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/pal-idle.timer
 systemctl daemon-reload; systemctl enable --now pal-idle.timer
-export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -yq build-essential pkg-config libasound2-dev rsync python3
+export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -yq build-essential pkg-config libasound2-dev rsync python3 python3-numpy python3-pil
 sudo -u ubuntu bash -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97.1 -c clippy'
+printf '%s\n' '[ -z "${PWD##/work/lanes/*}" ] && [ -f /work/bin/rank.sh ] && . /work/bin/rank.sh; true' >> /home/ubuntu/.profile      # tools/box_rank.sh, for jobs of older tools
 touch /work/.ready

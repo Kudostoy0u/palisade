@@ -1,5 +1,5 @@
 //! Build pieces with the real material textures (normal maps included), sun, shadow and sky: the closest offline view to what players see.
-//! Args: any of wood, brick, metal, worn, edits, fort, near, board (default all but near and board). Writes shots/pal_build/tex_*.png.
+//! Args: any of wood, brick, metal, worn, edits, fort, near, board, scars, count (default all but the last four). Writes shots/pal_build/tex_*.png.
 use pal_build::*;
 use pal_core::{material::*, *};
 use rayon::prelude::*;
@@ -48,14 +48,16 @@ fn render(ms: &[MeshData], v: &View, tx: &[Option<Tex>]) -> Image {
 
 fn piece(k: PieceKind, r: Resource, mask: u16, stage: u8, c: [i32; 3], rot: u8) -> MeshData { let key = if k == Wall { SlotKey::wall(c.into(), rot) } else { SlotKey::flat(k, c.into()) }; (if k == Wall && r == Resource::Wood { let e = if c[0].rem_euclid(2) == 0 { 2 } else { 1 }; wall_with_ends(mask, stage, e) } else { piece_mesh_worn(k, r, mask, 0, stage) }).transform(BuildWorld::placement_xform(&Placement { key, rot, valid: true })) }
 /// Nine finished walls three cells ahead of cell `c0`, outsides facing back: wood, brick, metal from the ground up; whole, worn, nearly gone from left to right.
-fn wear_board(b: &mut BuildWorld, phys: &mut phys::PhysWorld, c0: IVec3, dir: u8) {
-    let right = dir_step((dir + 3) & 3); for (j, r) in RES.into_iter().enumerate() { for (i, hp) in [1.0f32, 0.5, 0.2].into_iter().enumerate() {
-        let key = SlotKey::wall(c0 + dir_step(dir) * 3 + right * (i as i32 - 1) + IVec3::Y * j as i32, dir);
-        if let Some(id) = b.place(&Placement { key, rot: (dir + 2) & 3, valid: true }, r, 0, phys) { if let Some(p) = b.pieces.get_mut(&id) { p.built = 1.0; p.hp = p.max_hp * hp } } } }
+/// Middle column first, and a row of whole wood walls below wherever the ground falls away, so a slope cannot leave a column without support.
+fn wear_board(b: &mut BuildWorld, phys: &mut phys::PhysWorld, c0: IVec3, dir: u8) -> usize {
+    let right = dir_step((dir + 3) & 3); let mut n = 0; for (j, r) in [(-1, Resource::Wood), (0, Resource::Wood), (1, Resource::Brick), (2, Resource::Metal)] { for (i, hp) in [(0, 0.5f32), (-1, 1.0), (1, 0.2)] {
+        let key = SlotKey::wall(c0 + dir_step(dir) * 3 + right * i + IVec3::Y * j, dir);
+        if let Some(id) = b.place(&Placement { key, rot: (dir + 2) & 3, valid: true }, r, 0, phys) { if let Some(p) = b.pieces.get_mut(&id) { p.built = 1.0; p.hp = p.max_hp * if j < 0 { 1.0 } else { hp }; n += (j >= 0) as usize } } } }
+    n
 }
 fn save(i: Image, n: &str) { let f = format!("{DIR}/{n}.png"); if let Err(e) = i.save_png(&f) { eprintln!("{f}: {e}") } }
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect(); let on = |s: &str| a.is_empty() && s != "near" && s != "board" || a.iter().any(|x| x == s); let tx = load(); let sun = vec3(-0.45, 0.72, -0.55).normalize(); let back = vec3(-0.4, 0.75, 0.5).normalize();
+    let a: Vec<String> = std::env::args().skip(1).collect(); let on = |s: &str| a.is_empty() && !["near", "board", "scars", "count"].contains(&s) || a.iter().any(|x| x == s); let tx = load(); let sun = vec3(-0.45, 0.72, -0.55).normalize(); let back = vec3(-0.4, 0.75, 0.5).normalize();
     let shot = |v: &[MeshData], eye: Vec3, look: Vec3, fov: f32, size: (usize, usize), sun: Vec3| render(v, &View { eye, look, fov, size, sun }, &tx);
     for r in RES { let n = format!("{r:?}"); if on(&n.to_lowercase()) { let s = (800usize, 640usize); let (w, h) = (s.0 as u32, s.1 as u32); let mut o = Image::new(w * 2, h * 2);
         let walls: Vec<MeshData> = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|(x, y)| piece(Wall, r, 0, 0, [*x, *y, 0], 0)).collect();
@@ -69,11 +71,21 @@ fn main() {
         for x in 0..2 { for z in 0..2 { put(Floor, [Wood, Metal][(x + z) as usize % 2], 0, [x, 1, z], 0) } } put(Wall, Brick, 0b10010, [0, 0, 0], 0); put(Wall, Brick, 1 << 4, [1, 0, 0], 0); put(Wall, Brick, 0, [0, 0, 0], 1); put(Wall, Wood, 0, [0, 0, 1], 1); put(Wall, Metal, 0, [1, 0, 0], 3); put(Wall, Metal, 1 << 3 | 1 << 5, [1, 0, 1], 3); put(Wall, Wood, 0, [0, 0, 1], 2); put(Wall, Metal, 0, [1, 0, 1], 2);
         put(Wall, Wood, 1 << 3 | 1 << 6 | 1 << 7, [0, 1, 0], 0); put(Wall, Wood, 0b111 << 6, [1, 1, 0], 0); put(Wall, Metal, 0b111111 << 3, [0, 1, 0], 1); put(Wall, Wood, 0, [0, 1, 1], 1); put(Pyramid, Wood, 0, [0, 2, 1], 0); put(Pyramid, Brick, 0, [1, 2, 1], 0); put(Ramp, Wood, 0, [-1, 0, 0], 3); put(Ramp, Metal, 0, [2, 0, 1], 1);
         save(shot(&v, vec3(-7.0, 5.5, -11.0), vec3(5.0, 4.0, 4.0), 50.0, (1500, 1000), sun), "tex_fort") }
+    // battered walls close up, and the two damaged stages beside a whole one at 30 m with the level the game draws there
+    if on("scars") { for r in RES { let mut o = Image::new(1800, 1500); let w = |t: u8| vec![piece(Wall, r, 0, t, [0, 0, 0], 0)]; let sz = (900usize, 700usize);
+        o.blit(&shot(&w(2), vec3(1.4, 1.7, -4.4), vec3(2.5, 2.0, 0.0), 58.0, sz, sun), 0, 0); o.blit(&shot(&w(2), vec3(3.6, 1.7, 4.4), vec3(2.5, 2.0, 0.0), 58.0, sz, back), 900, 0);
+        let far: Vec<MeshData> = (0..3u8).map(|t| { let mut m = piece_mesh_worn(Wall, r, 0, 1, t); m = m.transform(BuildWorld::placement_xform(&Placement { key: SlotKey::wall(ivec3(t as i32, 0, 0), 0), rot: 0, valid: true })); m }).collect(); let near: Vec<MeshData> = (0..3u8).map(|t| piece(Wall, r, 0, t, [t as i32, 0, 0], 0)).collect();
+        o.blit(&shot(&near, vec3(7.5, 1.7, -30.0), vec3(7.5, 2.0, 0.0), 30.0, (900, 400), sun), 0, 700); o.blit(&shot(&far, vec3(7.5, 1.7, -30.0), vec3(7.5, 2.0, 0.0), 30.0, (900, 400), sun), 900, 700);
+        o.blit(&shot(&far, vec3(7.5, 1.7, -60.0), vec3(7.5, 2.0, 0.0), 30.0, (900, 400), sun), 0, 1100); save(o, &format!("tex_scars_{r:?}")) } }
+    if on("count") { for k in [Wall, Floor, Ramp, Pyramid] { for r in RES { let t = |l: u8, w: u8| legal_masks(k).iter().map(|m| (piece_mesh_worn(k, r, *m, l, w).tris(), *m)).max().unwrap_or((0, 0)); println!("tris {k:?} {r:?}: whole {:?}, worn {:?}, battered {:?}; level 1 {:?} {:?} {:?}; uncut {} {} {}", t(0, 0), t(0, 1), t(0, 2), t(1, 0), t(1, 1), t(1, 2), piece_mesh_worn(k, r, 0, 0, 0).tris(), piece_mesh_worn(k, r, 0, 0, 1).tris(), piece_mesh_worn(k, r, 0, 0, 2).tris()) } } }
     if on("near") { for r in RES { let v: Vec<MeshData> = (0..2).map(|x| piece(Wall, r, 0, 0, [x, 0, 0], 0)).collect(); save(shot(&v, vec3(3.4, 1.65, -2.4), vec3(4.4, 1.75, 0.0), 60.0, (1400, 900), sun), &format!("tex_near_{r:?}")) } }
     // the capture scenarios build_wear and build_wear_back, drawn here from the same cameras: every wall must stand and be in its stage
-    if on("board") { let mut reg = MeshRegistry::new(); register(&mut reg); let mut o = Image::new(1600, 2000); for dir in 0..4u8 { let mut b = BuildWorld::new(&reg); let mut ph = phys::PhysWorld::new(phys::HeightField::flat(513, 4.0, 0.0)); wear_board(&mut b, &mut ph, IVec3::ZERO, dir); for _ in 0..180 { assert!(b.tick(1.0 / 60.0, &mut ph).is_empty(), "a wall fell") }
-        let mut ids: Vec<u32> = b.pieces.keys().copied().collect(); ids.sort(); let st: Vec<(Resource, u8)> = ids.iter().map(|i| (b.pieces[i].res, BuildWorld::wear_stage(&b.pieces[i]))).collect(); let want: Vec<(Resource, u8)> = RES.into_iter().flat_map(|r| (0..3).map(move |s| (r, s))).collect(); assert_eq!(st, want, "facing {dir}");
+    if on("board") { let mut reg = MeshRegistry::new(); register(&mut reg); let mut o = Image::new(1600, 2000); for dir in 0..4u8 { for slope in [0.0f32, 0.35, -0.35] { let mut b = BuildWorld::new(&reg); let mut hf = phys::HeightField::flat(513, 4.0, 0.0); let (n, org, sp, side) = (hf.n, hf.origin, hf.spacing, dir_step((dir + 3) & 3).as_vec3());
+        for (i, h) in hf.h.iter_mut().enumerate() { let q = org + vec2((i % n) as f32, (i / n) as f32) * sp; *h = (vec2(q.x - 2.5, q.y - 2.5).dot(vec2(side.x, side.z)) * slope).clamp(-20.0, 20.0) } // falls away to one side
+        let mut ph = phys::PhysWorld::new(hf); assert_eq!(wear_board(&mut b, &mut ph, IVec3::ZERO, dir), 9, "facing {dir}, slope {slope}"); for _ in 0..180 { assert!(b.tick(1.0 / 60.0, &mut ph).is_empty(), "a wall fell") }
+        let mut ids: Vec<u32> = b.pieces.keys().copied().filter(|i| b.pieces[i].key.cell.y >= 0).collect(); ids.sort(); let mut st: Vec<(u8, u8)> = ids.iter().map(|i| (b.pieces[i].res as u8, BuildWorld::wear_stage(&b.pieces[i]))).collect(); st.sort(); let want: Vec<(u8, u8)> = (0..3).flat_map(|r| (0..3).map(move |s| (r, s))).collect(); assert_eq!(st, want, "facing {dir}, slope {slope}");
+        println!("facing {dir}, slope {slope}: nine walls, {} below ground level", b.pieces.len() - 9); if slope != 0.0 { continue }
         if dir == 0 { let v: Vec<MeshData> = ids.iter().map(|i| reg.asset(b.mesh_of(&b.pieces[i])).lods[0].clone().transform(b.xform(*i))).collect(); let c = vec3(2.5, 6.0, 2.5 - 17.5);
-            for (n, deg) in [14.0f32, 164.0].into_iter().enumerate() { let d = math::look_dir(deg.to_radians(), -4f32.to_radians()); o.blit(&shot(&v, c - d * 17.0, c, 54.4, (1600, 1000), vec3(-0.4, 0.75, 0.5).normalize()), 0, n as u32 * 1000) } } }
-        println!("board: nine walls in their stages, all four directions"); save(o, "tex_board") }
+            for (n, deg) in [14.0f32, 164.0].into_iter().enumerate() { let d = math::look_dir(deg.to_radians(), -4f32.to_radians()); o.blit(&shot(&v, c - d * 17.0, c, 54.4, (1600, 1000), vec3(-0.4, 0.75, 0.5).normalize()), 0, n as u32 * 1000) } } } }
+        println!("board: nine walls in their stages, all four directions, flat and on slopes"); save(o, "tex_board") }
 }

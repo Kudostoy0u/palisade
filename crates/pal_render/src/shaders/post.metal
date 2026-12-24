@@ -60,13 +60,70 @@ static float ui_box(float2 p, float2 h, float r, float cut) {
     return cut > 0 ? max(d, (p.x - p.y - (h.x + h.y - cut)) * 0.70710678) : d;
 }
 static float ui_cover(float d, float soft) { float t = saturate(0.5 - d / max(soft, 1.0)); return soft > 1.5 ? t * t * (3 - 2 * t) : t; }
+// value noise on whole-number hashes, so the processor reference gives the same picture
+static float ui_h(int2 p) { uint n = uint(p.x) * 374761393u + uint(p.y) * 668265263u; n = (n ^ (n >> 13)) * 1274126177u; return float((n ^ (n >> 16)) & 0xffffu) / 65535.0; }
+static float ui_n(float2 p) { float2 i = floor(p), f = p - i; f = f * f * (3 - 2 * f); int2 k = int2(i); return mix(mix(ui_h(k), ui_h(k + int2(1, 0)), f.x), mix(ui_h(k + int2(0, 1)), ui_h(k + int2(1, 1)), f.x), f.y); }
+// the same with straight sides: chips of enamel have corners
+static float ui_c(float2 p) { float2 i = floor(p), f = p - i; int2 k = int2(i); return mix(mix(ui_h(k), ui_h(k + int2(1, 0)), f.x), mix(ui_h(k + int2(0, 1)), ui_h(k + int2(1, 1)), f.x), f.y); }
+// mode 3, the moment face (display.rs): rect = place in cap heights, pixels per field range, paint front; extra = ink line, streak of light, wear (-1 side, -2 shadow), seed
+static float4 ui_type(UO in, texture2d<float> tex, float v) {
+    float4 c = in.col; float2 p = in.rect.xy; float d = v - 0.5, lean = p.x + p.y * 0.22, front = in.rect.w >= 1.5 ? 1 : smoothstep(0.0, 0.07, in.rect.w - ui_n(float2(3, p.y * 5)) * 0.35 - ui_n(float2(lean * 0.7, p.y * 34)) * 0.62);
+    if (in.extra.z < -1.5) return float4(c.rgb, c.a * smoothstep(-0.48, 0.10, d) * front);
+    if (in.extra.z < 0) return float4(c.rgb, c.a * saturate((d + in.extra.x) * in.rect.z + 0.5) * front);
+    float2 o = 3.0 / float2(tex.get_width(), tex.get_height()); float2 g = float2(tex.sample(s_lin, in.uv + float2(o.x, 0)).r - tex.sample(s_lin, in.uv - float2(o.x, 0)).r, tex.sample(s_lin, in.uv + float2(0, o.y)).r - tex.sample(s_lin, in.uv - float2(0, o.y)).r);
+    float lit = dot(g / max(length(g), 0.02), float2(0.447, 0.894)), rim = 1 - smoothstep(0.150, 0.185, d), big = smoothstep(8.0, 26.0, in.rect.z);
+    float3 k = c.rgb * (1 + big * ((ui_n(float2(lean * 58, p.y * 9 + lean * 4)) - 0.5) * 0.055 + (ui_n(p * 2.3) - 0.5) * 0.09));
+    k = lit > 0 ? mix(k, float3(1), rim * lit * 0.80) : mix(k, c.rgb * float3(0.56, 0.47, 0.50), -rim * lit * 0.85);
+    float2 cp = float2(lean * 15, p.y * 11); float chip = ui_c(cp) * 0.62 + ui_c(float2(cp.x * 2.3 + cp.y, cp.y * 2.9 - cp.x)) * 0.38, at = 1.0 - in.extra.z * (0.02 + 0.52 * (1 - smoothstep(0.0, 0.24, d))); float under = smoothstep(at - 0.045, at - 0.03, chip) * big * step(0.01, in.extra.z); chip = smoothstep(at, at + 0.02, chip) * big * step(0.01, in.extra.z); k = mix(k, k + (1 - k) * 0.55, under * (1 - chip));
+    k = mix(k, c.rgb * float3(0.34, 0.30, 0.36), chip * 0.85); float s = (lean - in.extra.y) / 0.17; k += (1 - k) * exp(-s * s) * 0.65;
+    return float4(saturate(k), c.a * saturate(d * in.rect.z + 0.5) * front);
+}
+// mode 5, a stroke of marking paint: rect = along (in half widths), across -1..1, how far the brush is past this point, seed; extra = length, dryness of the end, opacity of the body
+static float4 ui_brush(UO in) {
+    float2 p = in.rect.xy; float z = in.rect.w, side = p.y < 0 ? 3.0 : 11.0, k = p.x / in.extra.x, hair = ui_n(float2(p.x * 0.16 + z, p.y * 9)) * 0.62 + ui_n(float2(p.x * 0.45, p.y * 23 + z)) * 0.38;
+    float edge = 0.97 - 0.20 * ui_n(float2(p.x * 0.55 + z, side)) - 0.09 * ui_n(float2(p.x * 2.6, side + z)), body = 1 - smoothstep(edge - 0.05, edge, abs(p.y));
+    float dry = max(smoothstep(0.45, 1.0, k) * in.extra.y, (1 - smoothstep(0.0, 1.1, p.x)) * 0.75), a = body * smoothstep(dry * 0.95 - 0.10, dry * 0.95 + 0.04, hair) * smoothstep(0.0, 0.30, in.rect.z - hair * 1.6) * smoothstep(0.0, 0.25, p.x + (hair - 0.5)) * (1 - smoothstep(0.985, 1.0, k));
+    float3 c = in.col.rgb * (0.84 + 0.34 * hair); c = mix(c, float3(1), 0.22 * smoothstep(edge - 0.30, edge - 0.10, -p.y)); c *= 1 - 0.30 * smoothstep(edge - 0.34, edge, p.y); return float4(saturate(c), in.col.a * a * mix(in.extra.z, 1.0, smoothstep(0.55, 0.8, hair)));
+}
+// mode 4, a blow from one side (moments.rs): rect = place on the ring (+y = where it came from, 1 = the ring), strength, age 0..1; extra = half angle, thickness, seed, kind
+static float4 ui_over(float4 d, float3 c, float a) { a = saturate(a); float o = a + d.a * (1 - a); return float4((c * a + d.rgb * d.a * (1 - a)) / max(o, 1e-4), o); }
+// broken glass: x = how near the crack between two pieces, y = what this piece is like
+static float2 ui_glass(float2 p) {
+    float2 i = floor(p); float a = 9, b = 9, id = 0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { int2 k = int2(i) + int2(x, y); float2 q = i + float2(x, y) + 0.12 + 0.76 * float2(ui_h(k), ui_h(k + int2(57, 113))) - p; float d = abs(q.x) * 0.55 + length(q); if (d < a) { b = a; a = d; id = ui_h(k + int2(211, 37)); } else b = min(b, d); }
+    return float2(b - a, id);
+}
+static float4 ui_blow(UO in) {
+    float2 q = in.rect.xy; float r = length(q), ang = atan2(q.x, q.y), s = abs(ang) / in.extra.x, st = in.rect.z, age = in.rect.w, z = in.extra.z; if (s > 1.0) return float4(0);
+    float x = (r - 1) / in.extra.y, wide = 1 - s * s, away = max(x, 0.0); bool gust = in.extra.w > 2.5 && in.extra.w < 3.5; if (gust) { float2 d = q / max(r, 0.001); wide = smoothstep(0.42, 0.74, ui_n(d * 2.6 + z + age * float2(1.3, -0.9)) * 0.7 + ui_n(d.yx * 5.7 + z) * 0.3) * smoothstep(0.02, 0.35, 3.14159 - abs(ang)); s = sqrt(max(1 - wide, 0.0)); } float3 c = in.col.rgb, deep = c * float3(0.46, 0.24, 0.34), hot = mix(c, float3(1, 0.96, 0.86), 0.90); float grain = ui_n(float2(ang * 26 + z, r * 21));
+    // heat in the air, wide and without an edge
+    float4 o = ui_over(float4(0), mix(deep, c, wide * 0.7), 0.62 * st * wide * wide * (x < 0 ? exp(-x * x * 16) : exp(-x * 0.85)) * (1 - age) * (0.80 + 0.4 * grain));
+    if (in.extra.w > 0.5 && in.extra.w < 2.5) {
+        bool gone = in.extra.w > 1.5; float2 g = ui_glass(float2(ang * (gone ? 9.5 : 13.0) + z, x * (gone ? 1.55 : 2.1) - age * (gone ? 1.5 : 0.35))); float gap = 0.05 + age * (gone ? 0.45 : 0.22), on = step(away * (gone ? 0.26 : 0.42) + s * s * 0.55 + age * 0.62, 0.25 + g.y * 0.85) * smoothstep(gap, gap + 0.05, g.x) * smoothstep(-0.20, -0.06, x);
+        o = ui_over(o, c * float3(0.06, 0.20, 0.34), 0.58 * wide * wide * st * smoothstep(-0.10, 0.10, x) * exp(-away * (gone ? 0.9 : 1.1)) * (1 - age)); o = ui_over(o, mix(c * float3(0.40, 0.66, 0.84), hot, 0.10 + 0.55 * g.y * wide), on * (0.66 + 0.30 * g.y) * wide); o = ui_over(o, hot, on * (1 - smoothstep(gap + 0.05, gap + 0.15, g.x)) * wide * (1 - age * 0.6));
+    } else {
+        // a broad soft body, whole in the middle; towards the ends it frays into strands that run along the blow
+        float torn = smoothstep(0.22, 0.92, s + age * 0.35), n = ui_n(float2(ang * 7.0 + z, age * 1.6)), reach = (0.75 + 1.5 * n) * (0.35 + 0.65 * wide) * (0.70 + 0.40 * st), far = away / max(reach, 0.02);
+        float strand = ui_n(float2(x * 7.5 + z, ang * 3.2 + z)) * 0.55 + ui_n(float2(x * 19 + z * 2, ang * 6.5)) * 0.45, hold = smoothstep(torn * 0.82 - 0.10, torn * 0.82 + 0.10, strand + 0.02);
+        float a = exp(-far * far * 1.7) * smoothstep(-0.34, 0.06, x + (grain - 0.5) * 0.10) * hold * smoothstep(0.0, 0.34, wide) * (0.86 + 0.28 * (grain - 0.5)) * (1 - age * 0.55); float3 lit = mix(c, hot, 0.55 * (1 - smoothstep(0.0, 0.45, far)) * wide * (1 - age));
+        o = ui_over(o, mix(lit, deep, smoothstep(0.35, 1.5, far + 0.35 * s)), a * 0.95);
+        // sparks of it leave outwards, few and quick
+        float lean = ang * 34 + z * 3, tip = ui_n(float2(lean, 7)); tip = smoothstep(0.66, 0.92, tip); float fly = away - reach * (0.55 + 1.5 * age); o = ui_over(o, mix(c, hot, 0.35), tip * smoothstep(-0.55, -0.10, fly) * (1 - smoothstep(0.0, 0.16, fly)) * wide * wide * st * (1 - age) * 0.75);
+    }
+    // the edge itself: a hair at the ends, white hot only along its middle line
+    float w = (0.05 + 0.24 * wide * wide * st) * (0.80 + 0.4 * ui_n(float2(ang * 5 + z * 5, 3))), y = x - w * 0.45, b = abs(y) / w, e = (1 - smoothstep(0.15, 1.0, b)) * smoothstep(0.10, 0.62, wide) * (in.extra.w > 3.5 ? 0.12 : gust ? 0.38 : 1.0);
+    o = ui_over(o, mix(c, hot, saturate(1.25 - b * 1.5) * saturate(wide * 1.35 - age * 1.7 - 0.12 + st * 0.2)), e * (1 - age * 0.9));
+    o.a *= in.col.a; return o;
+}
 fragment float4 ui_fs(UO in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
     float4 c = in.col;
     if (in.mode == 0) {
         float d = ui_box(in.rect.xy, in.rect.zw, in.extra.x, in.extra.w); if (in.extra.y > 0) d = abs(d + in.extra.y * 0.5) - in.extra.y * 0.5;
         c.a *= ui_cover(d, in.extra.z); return c;
     }
+    if (in.mode == 4) return ui_blow(in);
+    if (in.mode == 5) return ui_brush(in);
     float4 t = tex.sample(s_lin, in.uv);
+    if (in.mode == 3) return ui_type(in, tex, t.r);
     if (in.mode == 1) {
         float range = max(in.rect.z, 1e-3), fill = saturate((t.r - 0.5) * range + 0.5) * c.a, o = 0;
         if (in.extra.w > 0) o = smoothstep(0.5 - in.rect.x - max(in.rect.w, 1 / range), 0.5 - in.rect.x + 0.5 / range, t.r) * in.extra.w;

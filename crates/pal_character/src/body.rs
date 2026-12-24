@@ -25,6 +25,9 @@ pub fn build(i: usize) -> rig::Kit { match i { 1 => set_b::tidewright(), 2 => se
 /// Registers skinned meshes "outfit/0".."outfit/{OUTFITS-1}" bound to pal_core::skeleton.
 pub fn register(reg: &mut MeshRegistry) {
     use rayon::prelude::*;
-    let l: Vec<Vec<MeshData>> = (0..OUTFITS).into_par_iter().map(|i| build(i).finish(&LOD_TRIS)).collect();
-    for (i, l) in l.into_iter().enumerate() { reg.add_lods(&format!("outfit/{i}"), l.into_iter().zip(LOD_DIST).collect(), vec![]); }
+    let mut k: Vec<(String, rig::Kit)> = (0..OUTFITS_READY).into_par_iter().map(|i| (format!("outfit/{i}"), build(i))).collect();
+    let more = k.first().map(|(_, d)| [("outfit/0/seated".to_string(), hero::Datum::seated(d)), ("outfit/0/bare".to_string(), hero::Datum::bare(d))]); k.extend(more.into_iter().flatten()); // Datum in a vehicle, and under pal_cloth's moving cape
+    let done: Vec<(String, Vec<MeshData>)> = k.into_par_iter().map(|(n, k)| (n, k.finish(&LOD_TRIS))).collect();
+    if let Some((_, d)) = done.first() { for i in OUTFITS_READY..OUTFITS { reg.add_lods(&format!("outfit/{i}"), d.iter().cloned().zip(LOD_DIST).collect(), vec![]); } } // the empty slots repeat Datum
+    for (n, l) in done { reg.add_lods(&n, l.into_iter().zip(LOD_DIST).collect(), vec![]); }
 }

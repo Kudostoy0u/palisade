@@ -6,7 +6,7 @@ use pal_sim::*;
 use std::{sync::Arc, time::Instant};
 fn main() {
     let a: Vec<f32> = std::env::args().skip(1).filter_map(|s| s.parse().ok()).collect(); let mins = a.first().copied().unwrap_or(0.0); let seed = a.get(1).copied().unwrap_or(1.0) as u64;
-    let mut reg = MeshRegistry::new(); pal_props::register(&mut reg); let t = std::time::Instant::now(); pal_living::models::register(&mut reg); println!("models registered in {:.0} ms", t.elapsed().as_secs_f32() * 1e3); pal_build::register(&mut reg); pal_world::proxy::fill(&mut reg);
+    let mut reg = MeshRegistry::new(); pal_props::register(&mut reg); let t = std::time::Instant::now(); pal_living::models::register(&mut reg); pal_living::shards::register(&mut reg); pal_living::trees::register(&mut reg); println!("models registered in {:.0} ms", t.elapsed().as_secs_f32() * 1e3); pal_build::register(&mut reg); pal_world::proxy::fill(&mut reg);
     let mut w = pal_world::generate(1, &reg); let t = Instant::now(); let r = furnish(&mut w, &reg, 1);
     println!("furnish {:.0} ms: {} doorways, {} doors, {} start open, {} one-way, {} cramped, {} without a mesh; {} objects", t.elapsed().as_secs_f32() * 1e3, r.doorways, r.hung, r.open, r.one_way, r.cramped.len(), r.no_mesh, w.objects.len());
     println!("small things: {:?}", r.stock);

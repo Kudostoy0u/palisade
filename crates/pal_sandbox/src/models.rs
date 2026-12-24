@@ -4,9 +4,42 @@ use pal_core::{math::*, *};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Drawn by index (`Sandbox::draw`).
-pub const NAMES: [&str; 20] = ["sandbox/apple", "sandbox/saltberry", "sandbox/tincap", "sandbox/cabbage", "sandbox/saltberry_bare", "clutter/gas_pump", "sandbox/pump_wreck", "sandbox/fuel_drum", "sandbox/drum_wreck",
+/// What `Sandbox::draw` may name in this build. The last ones belong to items that pal_gear has not made yet; they count once `kinds::HELD` is set.
+pub const NAMES: &[&str] = if crate::kinds::HELD { &ALL } else { ALL.split_at(ALL.len() - 2).0 };
+const ALL: [&str; 57] = ["sandbox/apple", "sandbox/saltberry", "sandbox/tincap", "sandbox/cabbage", "sandbox/saltberry_bare", "clutter/gas_pump", "sandbox/pump_wreck", "sandbox/fuel_drum", "sandbox/drum_wreck",
     "sandbox/pan_a", "sandbox/pan_b", "sandbox/pan_c", "sandbox/brine_deck", "sandbox/salt_heap", "sandbox/cell", "sandbox/cell_broken",
-    "sandbox/line_post", "sandbox/line_post_broken", "sandbox/line_cable", "sandbox/line_trolley"];
+    "sandbox/line_post", "sandbox/line_post_broken", "sandbox/line_cable", "sandbox/line_trolley",
+    "gear/tide_rod", "gear/fish_sprat", "gear/fish_dab", "gear/fish_bream", "gear/fish_brass", "gear/fish_wireling", "gear/fish_char", "gear/fish_perch",
+    "sandbox/rod_rack", "sandbox/lure", "sandbox/fish_line", "sandbox/foam", "sandbox/bead", "sandbox/cast_ring", "sandbox/cast_ring_no",
+    "gear/pistol", "gear/smg", "gear/tac", "gear/ar", "gear/shield_small",
+    "sandbox/cache_soil", "sandbox/cache_soil_1", "sandbox/cache_soil_2", "sandbox/cache_open", "sandbox/stake", "sandbox/stake_rag",
+    // the broken roof of a fuel stop comes from pal_props, origins as `clutter/gas_canopy`
+    "clutter/gas_canopy_roof", "clutter/gas_canopy_frame", "sandbox/grapple_cord", "sandbox/trampoline", "sandbox/trampoline_down", "sandbox/blowhole", "sandbox/fire", "sandbox/fire_burning", "sandbox/fire_burnt", "gear/grapple_hook", "gear/launch_pad"];
+/// Made in pal_gear, like the seven fish that follow it in the order of `fish::SPECIES`.
+pub const ROD: usize = 20;
+pub const RACK_MESH: usize = 28;
+/// float on the water; 1 m of line along +Z; one broken ring of radius 1; the marks only the angler sees while casting
+pub const LURE: usize = 29;
+pub const STRING: usize = 30;
+/// The hook comes from pal_gear (origin at the eye, points along -Z); half a metre of line is ours.
+pub const HOOK: usize = 55;
+pub const CORD: usize = 48;
+/// from pal_gear, origin bottom centre; ours: at rest and pushed down
+pub const PAD: usize = 56;
+pub const TRAMPOLINE: usize = 49;
+pub const BLOWHOLE: usize = 51;
+/// ready, burning, burnt down
+pub const CAMP: usize = 52;
+pub const FOAM: usize = 31;
+pub const BEAD: usize = 32;
+pub const RING: usize = 33;
+pub const RING_NO: usize = 34;
+/// mound, after one and two blows, open with the tin
+pub const SOIL: usize = 40;
+pub const STAKE: usize = 44;
+pub const RAG: usize = 45;
+pub const ROOF: usize = 46;
+pub const FRAME: usize = 47;
 pub const BARE: usize = 4;
 pub const PUMP: usize = 5; // made by Props
 pub const PUMP_WRECK: usize = 6;
@@ -27,6 +60,7 @@ pub const TROLLEY: usize = 19;
 pub fn food_mesh(f: Food) -> usize { f as usize }
 
 pub fn register(reg: &mut MeshRegistry) {
+    crate::catch::register(reg); crate::cairn::register(reg); crate::bounce::register(reg); crate::fire::register(reg);
     for (n, m, far) in [(NAMES[0], apple(), 60.0), (NAMES[1], saltberry(true), 85.0), (NAMES[2], tincap(), 60.0), (NAMES[3], cabbage(), 80.0), (NAMES[4], saltberry(false), 85.0)] {
         let m = m.bake_ao(48, if n.ends_with("cabbage") { 0.1 } else { 0.35 }, true); let (a, b) = (m.simplified(0.45, 0.03), m.simplified(0.16, 0.08)); reg.add_lods(n, vec![(m, far * 0.16), (a, far * 0.4), (b, far)], vec![]);
     }
@@ -56,10 +90,12 @@ fn leaf((nu, nv, round): (usize, usize, bool), len: f32, w: f32, lift: f32, droo
     let f = m.idx.clone(); for t in f.chunks(3) { m.idx.extend([t[0] + n, t[2] + n, t[1] + n]) } m.smooth_normals(70.0)
 }
 /// Set the material, keep the colours the vertices have.
-fn mat(m: MeshData, k: Mat) -> MeshData { let c: Vec<[u8; 4]> = m.verts.iter().map(|v| v.col).collect(); let mut m = m.paint(k, [255; 3]); for (v, c) in m.verts.iter_mut().zip(c) { v.col = c } m }
+pub(crate) fn mat(m: MeshData, k: Mat) -> MeshData { let c: Vec<[u8; 4]> = m.verts.iter().map(|v| v.col).collect(); let mut m = m.paint(k, [255; 3]); for (v, c) in m.verts.iter_mut().zip(c) { v.col = c } m }
 /// Recolour by position and normal.
-fn tone(mut m: MeshData, f: impl Fn(Vec3, Vec3) -> [u8; 3]) -> MeshData { for v in &mut m.verts { let c = f(Vec3::from(v.pos), v.n()); v.col = [c[0], c[1], c[2], v.col[3]] } m }
-fn rad(p: Vec3) -> f32 { (p.x * p.x + p.z * p.z).sqrt() }
+pub(crate) fn tone(mut m: MeshData, f: impl Fn(Vec3, Vec3) -> [u8; 3]) -> MeshData { for v in &mut m.verts { let c = f(Vec3::from(v.pos), v.n()); v.col = [c[0], c[1], c[2], v.col[3]] } m }
+/// Turns the texture of a plain `bbox` so that wood grain runs along its longest side.
+pub(crate) fn grain(mut m: MeshData) -> MeshData { let (a, b) = m.bounds(); let s = b - a; let x = s.x > s.y && s.x > s.z; let z = !x && s.z > s.y; let n = (m.verts.len() / 6).max(1); for (i, v) in m.verts.iter_mut().enumerate() { let ax = i / n / 2; if x && ax != 0 || z && ax == 0 { v.uv = [v.uv[1], v.uv[0]] } } m }
+pub(crate) fn rad(p: Vec3) -> f32 { (p.x * p.x + p.z * p.z).sqrt() }
 
 fn apple() -> MeshData {
     let r = 0.066; // a big orchard apple, leaning on its side
@@ -67,7 +103,7 @@ fn apple() -> MeshData {
         // hollows at the stem and at the flower end
         let y = th.sin() * 0.88 - 0.30 * (-x * x * 9.0).exp() * (a > 0.5) as u8 as f32 + 0.12 * (-x * x * 12.0).exp() * (a < 0.5) as u8 as f32; vec2(x * r, y * r) }).collect();
     let mut body = lathe(&p, 26); for v in &mut body.verts { let a = v.pos[2].atan2(v.pos[0]); let k = 1.0 + 0.028 * (a * 5.0).cos() * (0.5 - v.pos[1] / r).clamp(0.0, 1.0); v.pos[0] *= k; v.pos[2] *= k }
-    let body = tone(body.paint(Mat::Plastic, [255; 3]), |p, _| { let a = p.z.atan2(p.x); let sun = smoothstep(-1.25, 0.1, (a - 0.6).cos() + 0.4 * noise3(p * 40.0, 3)); let streak = 0.5 + 0.5 * noise2(vec2((a * 4.0).sin() * 4.0, p.y * 18.0), 8); let c = mix_rgb([214, 186, 74], mix_rgb([196, 44, 34], [226, 92, 52], streak), sun);
+    let body = tone(body.paint(Mat::Plastic, [255; 3]), |p, _| { let a = p.z.atan2(p.x); let sun = smoothstep(-1.25, 0.1, (a - 0.6).cos() + 0.4 * noise3(p * 40.0, 3)); let streak = 0.5 + 0.5 * noise2(vec2((a * 4.0).sin() * 4.0, p.y * 18.0), 8); let c = mix_rgb([246, 204, 66], mix_rgb([222, 34, 26], [246, 96, 44], streak), sun);
         mix_rgb(c, [132, 122, 52], smoothstep(0.3, 0.6, p.y / r) * (1.0 - smoothstep(0.1, 0.5, rad(p) / r))) });
     let stem = tube(&[vec3(0.0, r * 0.45, 0.0), vec3(0.004, r * 0.9, 0.002), vec3(0.016, r * 1.3, 0.006)], &[0.0042, 0.0034, 0.0052], 7).paint(Mat::Bark, [122, 86, 52]);
     let lf = mat(leaf((4, 5, false), 0.075, 0.021, 0.018, 0.03, 0.5, [92, 138, 48], [128, 162, 62]), Mat::Fabric).ry(0.9).at(vec3(0.008, r * 1.02, 0.004));
@@ -167,7 +203,7 @@ fn pan(w: f32, d: f32, seed: u64) -> MeshData {
     let q = [vec2(-x, -z), vec2(x - c, -z), vec2(x, -z + c), vec2(x, z), vec2(-x, z)];
     for i in 0..5 { let (a, b) = (q[i], q[(i + 1) % 5]); let dir = (b - a).normalize(); let inn = vec2(-dir.y, dir.x); let len = a.distance(b); let yaw = -dir.y.atan2(dir.x); let n = (len / 1.9).round().max(1.0) as i32;
         // two skins of planks with rammed salt between them
-        for k in 0..n { let l = len / n as f32; let mid = a + dir * (k as f32 + 0.5) * l; for (off, ht) in [(0.06f32, h), (0.44, h - 0.02)] { for r in 0..2 { let p = mid + inn * off; let y = ht * (0.25 + 0.5 * r as f32); let sh = g.range(0.86, 1.06); m.append(&bbox(vec3(l - 0.014, ht * 0.5 - 0.012, 0.11), 0.012, 1).paint(Mat::WoodRough, mul_rgb(mix_rgb(PLANK, [226, 220, 208], 0.2 + 0.45 * (1 - r) as f32), sh * if g.chance(0.18) { 0.72 } else { 1.0 })).rz(g.range(-0.004, 0.004)).ry(yaw).at(vec3(p.x, y, p.y))); } } }
+        for k in 0..n { let l = len / n as f32; let mid = a + dir * (k as f32 + 0.5) * l; for (off, ht) in [(0.06f32, h), (0.44, h - 0.02)] { for r in 0..2 { let p = mid + inn * off; let y = ht * (0.25 + 0.5 * r as f32); let sh = g.range(0.86, 1.06); m.append(&grain(bbox(vec3(l - 0.014, ht * 0.5 - 0.012, 0.11), 0.012, 1)).paint(Mat::WoodRough, mul_rgb(mix_rgb(PLANK, [226, 220, 208], 0.2 + 0.45 * (1 - r) as f32), sh * if g.chance(0.18) { 0.72 } else { 1.0 })).rz(g.range(-0.004, 0.004)).ry(yaw).at(vec3(p.x, y, p.y))); } } }
         let mid = a + dir * len * 0.5 + inn * 0.25; m.append(&tone(bbox(vec3(len - 0.1, 0.1, 0.3), 0.03, 2).paint(Mat::Plaster, SALT), |p, _| mix_rgb(SALT, [214, 206, 190], saturate(0.5 + noise3(p * 5.0, 3)))).ry(yaw).at(vec3(mid.x, h - 0.065, mid.y)));
         for k in 0..=n { let p = a + dir * (k as f32 / n as f32 * len).clamp(0.12, len - 0.12) - inn * 0.03; m.append(&bbox(vec3(0.13, h + 0.16, 0.13), 0.02, 1).paint(Mat::WoodRough, mul_rgb(PLANK, g.range(0.7, 0.85))).ry(yaw + g.range(-0.06, 0.06)).at(vec3(p.x, (h + 0.16) * 0.5 - 0.06, p.y))); }
         let mut t = 0.3; while t < len - 0.3 { let p = a + dir * t + inn * (0.5 + g.range(0.0, 0.05)); let y = level + g.range(-0.01, 0.03); let r = g.range(0.05, 0.1); m.append(&salt(&mut g, vec3(p.x, y, p.y), r)); if g.chance(0.4) { let p = a + dir * t + inn * g.range(-0.12, 0.3); let y = if g.chance(0.6) { h - 0.01 } else { 0.0 }; let r = g.range(0.05, 0.13); m.append(&salt(&mut g, vec3(p.x, y, p.y), r)); } t += g.range(0.3, 0.6) } }
@@ -195,18 +231,18 @@ fn column(seed: u32) -> MeshData {
 /// Timber deck with the open vat, three brine columns behind it, and the two channels that feed the pans.
 fn deck() -> MeshData {
     use crate::pool::{DECK as H, LEVEL, RIM, VAT_SIZE}; let mut g = Rng::new(61); let mut m = MeshData::new(); let wood = |m: MeshData, k: f32| m.paint(Mat::WoodRough, mul_rgb(PLANK, k));
-    for i in 0..22 { let x = -3.82 + i as f32 * 0.364; m.append(&wood(bbox(vec3(0.35, 0.07, 6.0 + g.range(-0.06, 0.06)), 0.01, 1), g.range(0.86, 1.08)).at(vec3(x, H - 0.035, g.range(-0.02, 0.02)))); }
-    for z in [-2.6f32, 0.0, 2.6] { m.append(&wood(bbox(vec3(8.0, 0.2, 0.16), 0.015, 1), 0.72).at(vec3(0.0, H - 0.17, z))); }
-    for x in [-3.6f32, 0.0, 3.6] { for z in [-2.6f32, 2.6] { m.append(&wood(bbox(vec3(0.28, H, 0.28), 0.025, 2), 0.78).at(vec3(x, H * 0.5 - 0.1, z))); m.append(&bbox(vec3(0.44, 0.24, 0.44), 0.03, 2).paint(Mat::Concrete, [0xC4, 0xBF, 0xB4]).at(vec3(x, 0.04, z))); for s in [-1.0f32, 1.0] { if (x + s * 0.9).abs() < 4.0 { m.append(&wood(tube(&[vec3(x, H - 1.05, z), vec3(x + s * 0.85, H - 0.2, z)], &[0.055], 5), 0.7)); } } } }
+    for i in 0..22 { let x = -3.82 + i as f32 * 0.364; m.append(&wood(grain(bbox(vec3(0.35, 0.07, 6.0 + g.range(-0.06, 0.06)), 0.01, 1)), g.range(0.86, 1.08)).at(vec3(x, H - 0.035, g.range(-0.02, 0.02)))); }
+    for z in [-2.6f32, 0.0, 2.6] { m.append(&wood(grain(bbox(vec3(8.0, 0.2, 0.16), 0.015, 1)), 0.72).at(vec3(0.0, H - 0.17, z))); }
+    for x in [-3.6f32, 0.0, 3.6] { for z in [-2.6f32, 2.6] { m.append(&wood(grain(bbox(vec3(0.28, H, 0.28), 0.025, 2)), 0.78).at(vec3(x, H * 0.5 - 0.1, z))); m.append(&bbox(vec3(0.44, 0.24, 0.44), 0.03, 2).paint(Mat::Concrete, [0xC4, 0xBF, 0xB4]).at(vec3(x, 0.04, z))); for s in [-1.0f32, 1.0] { if (x + s * 0.9).abs() < 4.0 { m.append(&wood(tube(&[vec3(x, H - 1.05, z), vec3(x + s * 0.85, H - 0.2, z)], &[0.055], 5), 0.7)); } } } }
     // vat: planks bound with two steel bands
-    let (w, d) = VAT_SIZE; m.append(&brine(w - 0.5, d - 0.5, H + LEVEL, 0.0, 77)); for (c, s) in [(vec3(0.0, 0.0, d * 0.5 - 0.15), vec3(w, RIM, 0.3)), (vec3(0.0, 0.0, -d * 0.5 + 0.15), vec3(w, RIM, 0.3)), (vec3(w * 0.5 - 0.15, 0.0, 0.0), vec3(0.3, RIM, d - 0.6)), (vec3(-w * 0.5 + 0.15, 0.0, 0.0), vec3(0.3, RIM, d - 0.6))] { let c = c + Vec3::Y * (H + RIM * 0.5); m.append(&wood(bbox(s, 0.025, 2), 1.0).at(c)); for y in [-0.12f32, 0.12] { m.append(&bbox(vec3(s.x + 0.03, 0.05, s.z + 0.03), 0.004, 1).paint(Mat::MetalPainted, INK).at(c + Vec3::Y * y)); } }
+    let (w, d) = VAT_SIZE; m.append(&brine(w - 0.5, d - 0.5, H + LEVEL, 0.0, 77)); for (c, s) in [(vec3(0.0, 0.0, d * 0.5 - 0.15), vec3(w, RIM, 0.3)), (vec3(0.0, 0.0, -d * 0.5 + 0.15), vec3(w, RIM, 0.3)), (vec3(w * 0.5 - 0.15, 0.0, 0.0), vec3(0.3, RIM, d - 0.6)), (vec3(-w * 0.5 + 0.15, 0.0, 0.0), vec3(0.3, RIM, d - 0.6))] { let c = c + Vec3::Y * (H + RIM * 0.5); m.append(&wood(grain(bbox(s, 0.025, 2)), 1.0).at(c)); for y in [-0.12f32, 0.12] { m.append(&bbox(vec3(s.x + 0.03, 0.05, s.z + 0.03), 0.004, 1).paint(Mat::MetalPainted, INK).at(c + Vec3::Y * y)); } }
     let mut t = -w * 0.5 + 0.4; while t < w * 0.5 - 0.3 { for s in [-1.0f32, 1.0] { m.append(&salt(&mut g, vec3(t, H + LEVEL + 0.01, s * (d * 0.5 - 0.31)), 0.07)); } t += g.range(0.25, 0.5) }
     // stairs, stringers, handrail
-    for i in 0..5 { let h = H - 0.5 * (i + 1) as f32 + 0.02; m.append(&wood(bbox(vec3(0.72, 0.08, 1.8), 0.012, 1), g.range(0.9, 1.05)).at(vec3(4.35 + i as f32 * 0.7, h - 0.04, 0.9))); } for z in [0.05f32, 1.75] { m.append(&wood(tube(&[vec3(3.95, H - 0.2, z), vec3(7.5, -0.1, z)], &[0.09], 4), 0.7)); }
+    for i in 0..5 { let h = H - 0.5 * (i + 1) as f32 + 0.02; m.append(&wood(grain(bbox(vec3(0.72, 0.08, 1.8), 0.012, 1)), g.range(0.9, 1.05)).at(vec3(4.35 + i as f32 * 0.7, h - 0.04, 0.9))); } for z in [0.05f32, 1.75] { m.append(&wood(tube(&[vec3(3.95, H - 0.2, z), vec3(7.5, -0.1, z)], &[0.09], 4), 0.7)); }
     for (x, z) in [(-3.9f32, -2.9f32), (-3.9, 0.0), (-3.9, 2.9), (3.9, 2.9), (3.9, -0.3), (3.9, -2.9)] { m.append(&bbox(vec3(0.09, 1.0, 0.09), 0.012, 1).paint(Mat::MetalPainted, INK).at(vec3(x, H + 0.5, z))); } for (a, b) in [((-3.9f32, -2.9f32), (-3.9f32, 2.9f32)), ((3.9, -2.9), (3.9, -0.3)), ((-3.9, 2.9), (3.9, 2.9))] { for y in [0.55f32, 0.97] { m.append(&tube(&[vec3(a.0, H + y, a.1), vec3(b.0, H + y, b.1)], &[if y > 0.6 { 0.035 } else { 0.022 }], 6).paint(Mat::MetalPainted, if y > 0.6 { CORAL } else { INK })); } }
     for (k, x) in [-2.9f32, 0.0, 2.9].into_iter().enumerate() { m.append(&column(k as u32 * 3 + 1).at(vec3(x, 0.0, 4.3))); m.append(&tube(&[vec3(x, 4.2, 3.5), vec3(x, 4.2, 2.6), vec3(x, 3.7, 2.1), vec3(x, H + 0.55, 1.9)], &[0.1], 10).paint(Mat::MetalPainted, CREAM)); m.append(&lathe(&[vec2(0.1, -0.05), vec2(0.14, -0.05), vec2(0.14, 0.05), vec2(0.1, 0.05)], 10).paint(Mat::MetalPainted, CORAL).at(vec3(x, H + 0.6, 1.9))); }
     // channels on trestles: bright brine runs in them and falls into the pans
-    for s in [-1.0f32, 1.0] { let (a, e) = (vec3(s * 3.0, 2.35, -3.0), vec3(s * 5.6, 0.95, -6.6)); let l = e - a; let q = crate::pool::along(l); let n = l.length(); let mid = (a + e) * 0.5; m.append(&wood(bbox(vec3(0.5, 0.05, n), 0.008, 1), 0.85).rot(q).at(mid - Vec3::Y * 0.1)); for k in [-1.0f32, 1.0] { m.append(&wood(bbox(vec3(0.05, 0.26, n), 0.008, 1), 0.95).at(vec3(k * 0.24, 0.0, 0.0)).rot(q).at(mid)); }
+    for s in [-1.0f32, 1.0] { let (a, e) = (vec3(s * 3.0, 2.35, -3.0), vec3(s * 5.6, 0.95, -6.6)); let l = e - a; let q = crate::pool::along(l); let n = l.length(); let mid = (a + e) * 0.5; m.append(&wood(grain(bbox(vec3(0.5, 0.05, n), 0.008, 1)), 0.85).rot(q).at(mid - Vec3::Y * 0.1)); for k in [-1.0f32, 1.0] { m.append(&wood(grain(bbox(vec3(0.05, 0.26, n), 0.008, 1)), 0.95).at(vec3(k * 0.24, 0.0, 0.0)).rot(q).at(mid)); }
         let mut run = brine(0.42, n - 0.05, 0.02, 0.0, 9).rot(q).at(mid); for v in &mut run.verts { let c = mix_rgb([v.col[0], v.col[1], v.col[2]], CYAN, 0.6); v.col = [c[0], c[1], c[2], 255]; v.emis = 80 } m.append(&run);
         let fall = [e, e + vec3(s * 0.16, -0.16, -0.22), e + vec3(s * 0.24, -0.62, -0.3)]; let mut f = loft(&fall, |i, t| vec2(t.cos() * (0.18 - 0.03 * i as f32), t.sin() * 0.03), 8).paint(Mat::Plastic, [190, 244, 246]); for v in &mut f.verts { v.emis = 80 } m.append(&f);
         let p = a.lerp(e, 0.62); for k in [-0.3f32, 0.3] { m.append(&wood(tube(&[vec3(p.x + k * 0.6, p.y - 0.12, p.z), vec3(p.x + k * 1.6, -0.1, p.z)], &[0.055], 5), 0.7)); } }

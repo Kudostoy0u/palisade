@@ -115,7 +115,9 @@ pub struct FootT { /// ankle position
     pub toe: f32 }
 /// Model-space targets for the whole body. Generators write this; one solver turns it into joint rotations.
 #[derive(Clone, Copy, Debug)]
-pub struct Rig {
+pub struct Rig { /// 0..1: hold the drawn hands to `hand` exactly, past all smoothing (a blow that lands)
+    pub pin: f32, /// the point a blow lies on, the maul face as seen from the palm, and how the tool lies at the hit
+    pub hit: Vec3, pub face: Vec3, pub tool: Quat,
     pub hp: Vec3, pub hq: Quat, pub sq: Quat, pub cq: Quat, pub nq: Quat, pub hdq: Quat,
     pub hand: [HandT; 2], pub foot: [FootT; 2],
     /// extra clavicle motion (raise, protract)
@@ -125,7 +127,7 @@ pub struct Rig {
     /// weapon held by something other than the right hand (bolt cycling): model-space pose and weight
     pub wfree: Option<(Vec3, Quat, f32)>,
 }
-impl Default for Rig { fn default() -> Self { let i = Quat::IDENTITY; Rig { hp: bp(J::Hips), hq: i, sq: i, cq: i, nq: i, hdq: i, hand: [HandT::default(); 2], foot: [FootT::default(); 2], shrug: [Vec2::ZERO; 2], wq: i, wt: bp(J::Weapon) - bp(J::HandR), wfree: None } } }
+impl Default for Rig { fn default() -> Self { let i = Quat::IDENTITY; Rig { pin: 0.0, hit: Vec3::ZERO, face: Vec3::ZERO, tool: Quat::IDENTITY, hp: bp(J::Hips), hq: i, sq: i, cq: i, nq: i, hdq: i, hand: [HandT::default(); 2], foot: [FootT::default(); 2], shrug: [Vec2::ZERO; 2], wq: i, wt: bp(J::Weapon) - bp(J::HandR), wfree: None } } }
 /// Positions of the torso joints for a rig whose hips/spine/chest/neck/head rotations are already set.
 #[derive(Clone, Copy, Debug)]
 pub struct Torso { pub chest: Vec3, pub sh: [Vec3; 2], pub eye: Vec3 }

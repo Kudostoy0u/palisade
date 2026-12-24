@@ -16,19 +16,23 @@ pub struct Contact {
     pub since: f32, /// last time seen / last time anything was known
     pub seen: f32, pub known: f32, /// position error radius
     pub err: f32, pub head: bool, pub body: bool, /// player build between us
-    pub behind: Option<u32>, /// time of their last hit on me
+    pub behind: Option<u32>, /// went out of sight behind something solid of any kind (not a crop)
+    pub solid: bool, /// time of their last hit on me
     pub hurt_me: f32, /// damage I dealt to them recently
     pub dealt: f32, /// last heard firing
     pub shot: f32,
 }
 impl Contact {
-    fn new(id: ActorId, pos: Vec3, now: f32) -> Self { Contact { id, pos, vel: Vec3::ZERO, crouch: false, air: false, aware: 0.0, visible: false, since: now, seen: -99.0, known: now, err: 0.0, head: false, body: false, behind: None, hurt_me: -99.0, dealt: 0.0, shot: -99.0 } }
+    fn new(id: ActorId, pos: Vec3, now: f32) -> Self { Contact { id, pos, vel: Vec3::ZERO, crouch: false, air: false, aware: 0.0, visible: false, since: now, seen: -99.0, known: now, err: 0.0, head: false, body: false, behind: None, solid: false, hurt_me: -99.0, dealt: 0.0, shot: -99.0 } }
     /// Believed feet position now: short extrapolation only.
     pub fn at(&self, now: f32) -> Vec3 { let t = (now - self.seen).clamp(0.0, if self.visible { 0.35 } else { 0.7 }); self.pos + vec3(self.vel.x, if self.air { 0.0 } else { self.vel.y }, self.vel.z) * t }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Eyes { /// sight range in the open and how quickly things are noticed (1 = average)
     pub range: f32, pub notice: f32 }
+
+/// This many metres of standing crop on the line hide somebody: a little under 3, so that 3 m do it reliably (the line is sampled every metre).
+pub const VEIL: f32 = 2.5;
 
 pub struct Senses { pub contacts: Vec<Contact>, last: f32, n: u32 }
 impl Senses {
@@ -41,7 +45,9 @@ impl Senses {
         &mut self.contacts[k]
     }
     /// Look around. `rays` counts line-of-sight tests for the budget.
-    pub fn look(&mut self, sim: &Sim, me: &Actor, e: &Eyes, rays: &mut u32) {
+    pub fn look(&mut self, sim: &Sim, me: &Actor, e: &Eyes, rays: &mut u32) { self.look_in(sim, me, e, None, &mut Rng::new(1), rays) }
+    /// `look` with standing crops: `VEIL` metres of them hide a head or a body like a wall does, but moving through them shakes the tops, which gives a rough place away.
+    pub fn look_in(&mut self, sim: &Sim, me: &Actor, e: &Eyes, crops: Option<&CropMap>, rng: &mut Rng, rays: &mut u32) {
         let now = sim.time; let dt = (now - self.last).clamp(0.0, 0.6); self.last = now; self.n += 1;
         let eye = me.mv.eye(); let (yaw, pitch) = me.view(); let f = look_dir(yaw, pitch); let range = e.range * if me.ads > 0.5 && me.gun().is_some_and(|g| g.scoped) { 1.6 } else { 1.0 };
         for o in &sim.actors {
@@ -54,15 +60,19 @@ impl Senses {
             if !known && d > 70.0 && (self.n + o.id) % 2 == 0 { continue }
             let clear = |p: Vec3, rays: &mut u32| { *rays += 1; let w = p - eye; let l = w.length(); sim.phys.raycast(eye, w / l.max(1e-3), l, |_| false).map(|h| h.owner) };
             let hs = hit_shapes(o); let h = clear(hs.head, rays); let b = if h.is_some() || known { clear(c, rays) } else { None };
-            let (head, body) = (h.is_none(), b.is_none());
-            if !head && !body { self.unseen(o.id); if known || self.get(o.id).is_some() { let p = match b.or(h) { Some(Owner::Piece(i)) => Some(i), _ => None }; if let Some(k) = self.contacts.iter_mut().find(|k| k.id == o.id) { k.behind = p } } continue }
+            // A crop of 1.4 m has to hide somebody who crouches in it (Director's rule). The drawn head, and so the one that can be hit, stays at 1.33 m; for crops
+            // alone, not for walls, he counts as ducked to 1.12 m.
+            let ducked = hs.head - Vec3::Y * 0.21 * o.crouch_t;
+            let veil = |p: Vec3| crops.map_or(0.0, |m| m.depth(eye, p, |q| sim.phys.ground(q.x, q.y))); let (vh, vb) = (if h.is_none() { veil(ducked) } else { 0.0 }, if b.is_none() { veil(c) } else { 0.0 });
+            let (head, body) = (h.is_none() && vh < VEIL, b.is_none() && vb < VEIL); let part = if head { vh } else { vb }; let thin = (1.0 - part / VEIL * 0.7) * if part > 0.6 && o.mv.pos.distance(me.mv.pos) > 2.5 && o.mv.crouch && o.mv.vel.length() < 0.5 { 0.2 } else { 1.0 }; // easily walked past while he keeps still
+            if !head && !body { self.unseen(o.id); self.shaking(sim, me, o, crops, d, dt, rng, rays); if known || self.get(o.id).is_some() { let p = match b.or(h) { Some(Owner::Piece(i)) => Some(i), _ => None }; if let Some(k) = self.contacts.iter_mut().find(|k| k.id == o.id) { k.behind = p; k.solid = h.is_some() && b.is_some() } } continue }
             let sp = o.mv.vel.length(); let firing = o.fire_cd > 0.0 && o.gun().is_some();
-            let rate = 5.5 * e.notice / (1.0 + (d / 42.0).powi(2)) * if sp > 1.0 { 1.4 } else { 0.7 } * if o.mv.crouch { 0.7 } else { 1.0 } * if cos > 0.62 { 1.0 } else { 0.35 } * if head && body { 1.0 } else { 0.6 } * if firing { 3.0 } else { 1.0 };
+            let rate = 5.5 * e.notice / (1.0 + (d / 42.0).powi(2)) * if sp > 1.0 { 1.4 } else { 0.7 } * if o.mv.crouch { 0.7 } else { 1.0 } * if cos > 0.62 { 1.0 } else { 0.35 } * if head && body { 1.0 } else { 0.6 } * if firing { 3.0 } else { 1.0 } * thin;
             let k = self.entry(o.id, c - Vec3::Y, now);
             k.aware = (k.aware + rate * dt.max(DT)).min(if known { 1.0 } else { 1.2 });
             if k.aware < 1.0 { continue }
             if !k.visible { k.visible = true; k.since = now; }
-            k.pos = o.mv.pos; k.vel = o.mv.vel; k.crouch = o.mv.crouch; k.air = !o.mv.grounded; k.seen = now; k.known = now; k.err = 0.0; k.head = head; k.body = body; k.behind = None;
+            k.pos = o.mv.pos; k.vel = o.mv.vel; k.crouch = o.mv.crouch; k.air = !o.mv.grounded; k.seen = now; k.known = now; k.err = 0.0; k.head = head; k.body = body; k.behind = None; k.solid = false;
         }
         let alive = |id: ActorId| sim.actors.get(id as usize).is_some_and(|a| a.alive);
         self.contacts.retain_mut(|k| {
@@ -71,6 +81,13 @@ impl Senses {
             // knows somebody is gone if it watched, or finds out a little later
             now - k.known < 18.0 && (alive(k.id) || now - k.known < 0.8)
         });
+    }
+    /// Somebody hidden in a crop who moves: about one glimpse of shaking tops every 4 m, roughly where, never a clear target.
+    fn shaking(&mut self, sim: &Sim, me: &Actor, o: &Actor, crops: Option<&CropMap>, d: f32, dt: f32, rng: &mut Rng, rays: &mut u32) {
+        let Some(m) = crops else { return }; let q = vec2(o.mv.pos.x, o.mv.pos.z); let tall = m.height(q); let sp = o.mv.vel.length(); if tall < 0.8 || sp < 0.6 || d > 60.0 || rng.f() > sp * dt * 0.25 { return }
+        let (eye, tops) = (me.mv.eye(), vec3(q.x, sim.phys.ground(q.x, q.y) + tall + 0.15, q.y)); *rays += 1; if m.depth(eye, tops, |q| sim.phys.ground(q.x, q.y)) >= VEIL || !sim.phys.line_clear(eye, tops, |_| false) { return }
+        let now = sim.time; let e = 2.0 + d * 0.08; let k = self.entry(o.id, o.mv.pos, now); k.aware = (k.aware + 0.3).min(1.0); if now - k.seen < 0.8 { return }
+        if e <= k.err + 1.5 || now - k.known > 3.0 { let off = rng.in_disc() * e; k.pos = o.mv.pos + vec3(off.x, 0.0, off.y); k.err = e; k.vel = Vec3::ZERO; k.behind = None; k.known = now }
     }
     fn unseen(&mut self, id: ActorId) { if let Some(k) = self.contacts.iter_mut().find(|k| k.id == id) { if k.visible { k.visible = false; k.head = false; k.body = false; } } }
     /// A sound: tells roughly where, better when close.

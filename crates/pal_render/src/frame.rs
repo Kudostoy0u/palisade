@@ -13,7 +13,7 @@ pub struct FrameU {
     pub cam: Vec4, pub cam_r: Vec4, pub cam_u: Vec4, pub cam_f: Vec4, pub prev_cam: Vec4,
     pub size: Vec4, pub alloc: Vec4, pub jit: Vec4, pub sun: Vec4, pub sun_col: Vec4, pub amb_sky: Vec4, pub amb_hor: Vec4, pub amb_gnd: Vec4,
     pub fog: Vec4, pub storm: Vec4, pub terr: Vec4, pub wind: Vec4, pub misc: Vec4, pub grass: Vec4, pub out_size: Vec4,
-    pub csm: [Mat4; 5], pub csm_p: [Vec4; 5],
+    pub csm: [Mat4; 5], pub csm_p: [Vec4; 5], pub near: Vec4,
 }
 pub fn sun_dir() -> Vec3 { vec3(0.52, 0.58, 0.40).normalize() }
 pub fn halton(mut i: u32, b: u32) -> f32 { let (mut f, mut r) = (1.0, 0.0); while i > 0 { f /= b as f32; r += f * (i % b) as f32; i /= b } r }
@@ -21,7 +21,7 @@ pub fn halton(mut i: u32, b: u32) -> f32 { let (mut f, mut r) = (1.0, 0.0); whil
 // ---------- shadow cascades ----------
 pub const SHADOW_RES: u32 = 2048;
 pub const TOP_RES: u32 = 1024;
-const RADII: [f32; 4] = [8.5, 27.0, 88.0, 300.0];
+pub const RADII: [f32; 4] = [8.5, 27.0, 88.0, 300.0];
 #[derive(Clone, Default)]
 pub struct Cascade { pub valid: bool, /// world -> clip for rendering
     pub vp: Mat4, /// world -> uv, depth

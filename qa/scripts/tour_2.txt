@@ -1,0 +1,22 @@
+# QA picture tour, part 2 of 2 (one eye-level picture per named place, wheat, drowned street). 1280x832, small window, class `look`, under 5 minutes. Same cameras as shots/qa/tour_p3 for side by side.
+play ground; freeze on; storm off; god on; hud off
+poi Carillon; face 0 0; wait 1.0; shot 71_carillon
+poi Barrowmead; face 0 0; wait 1.0; shot 72_barrowmead
+poi Copperleaf; face 0 0; wait 1.0; shot 73_copperleaf
+poi Emberside; face 0 0; wait 1.0; shot 74_emberside
+poi Gritstone Cut; face 0 0; wait 1.0; shot 75_gritstone_cut
+poi Kerfwood; face 0 0; wait 1.0; shot 76_kerfwood
+poi Lanternmouth; face 0 0; wait 1.0; shot 77_lanternmouth
+poi Meridian Array; face 0 0; wait 1.0; shot 78_meridian_array
+poi Port Ballast; face 0 0; wait 1.0; shot 79_port_ballast
+poi Quillhaven; face 0 0; wait 1.0; shot 80_quillhaven
+poi Sluicegate; face 0 0; wait 1.0; shot 81_sluicegate
+poi Stiltmere; face 0 0; wait 1.0; shot 82_stiltmere
+poi The Slipway; face 0 0; wait 1.0; shot 83_the_slipway
+poi Windsock Field; face 0 0; wait 1.0; shot 84_windsock_field
+poi Zenith Station; face 0 0; wait 1.0; shot 85_zenith_station
+poi Glasswort Co-op; face 0 0; wait 1.0; shot 87_glasswort
+# ISL-002 and grass near the lens: standing wheat, crouched still, crouched walking, turned, sprinting
+tp -255 405; press Pickaxe; face 215 -3; wait 0.8; shot 90_wheat_stand; press Crouch; wait 1.2; shot 91_wheat_crouch; hold Forward 1.6; wait 0.8; shot 92_wheat_crouch_walk; wait 1.2; look 90 0; wait 0.1; shot 93_wheat_crouch_turn; wait 0.5; press Crouch; wait 0.5; hold Forward 1.6; hold Sprint 1.6; wait 1.0; shot 94_wheat_sprint; wait 1.0
+# the drowned street from the keeper's way
+tp -96 -387.5; face 90 -5; wait 1.0; shot 95_underquill_street; face 0 -5; wait 0.6; shot 96_underquill_north

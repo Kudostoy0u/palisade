@@ -55,7 +55,8 @@ impl Swimmer {
         let old = self.head; let mut h = wrap_angle(self.head - dyaw); let want = if go > 0.05 { (-v.x).atan2(-v.y) } else { 0.0 }; h = damp_angle(h, want, lerp(lerp(2.4, 9.0, armed), 5.5, go), dt); self.head = h;
         let rate = wrap_angle(h - old + dyaw) / dt; let bank = self.bank.update((rate * 0.16).clamp(-0.55, 0.55) * go, 1.6, 0.85, dt);
         // --- the body lies down once it is moving, and comes up again where the bottom is close
-        let lie = go * smoothstep(0.02, 0.45, w.under) * (1.0 - self.plunge * (1.0 - smoothstep(0.35, 0.9, t))); self.prone = damp(self.prone, lie, if lie > self.prone { 4.2 } else { 3.6 }, dt); self.fast = damp(self.fast, smoothstep(0.55, 0.95, w.effort), 3.4, dt);
+        // effort is eased by the movement already, and the hit shapes lie down by it as well (pal_core::carried)
+        let lie = (w.effort * 2.0).min(1.0) * (1.0 - armed) * smoothstep(0.02, 0.45, w.under) * (1.0 - self.plunge * (1.0 - smoothstep(0.35, 0.9, t))); self.prone = damp(self.prone, lie, lerp(22.0, 4.0, armed), dt); self.fast = damp(self.fast, smoothstep(0.55, 0.95, w.effort), 3.4, dt);
         self.dip.update(0.0, 0.62, 0.72, dt); let dip = self.dip.x.clamp(-1.3, 0.12); let calm = 1.0 - 0.6 * self.prone; let s = w.depth + dip + (0.022 * (time * 1.9).sin() + 0.012 * (time * 3.1 + 1.0).sin()) * calm;
         let hd = ry(h); let p = w.phase; let mut a = tread(hd, s, p, time, seed, i, self.still);
         if self.prone > 0.001 { let mut b = breast(hd, s, p, bank, i); if self.fast > 0.001 { b = mix(&b, &crawl(hd, s, p, bank), ease(self.fast)) } a = mix(&a, &b, ease(self.prone)) }

@@ -2,6 +2,8 @@
 //! everything is generated in parallel and registered in a fixed order.
 #[path = "nature_conifer.rs"]
 mod conifer;
+#[path = "nature_crop.rs"]
+mod crop;
 #[path = "nature_ground.rs"]
 mod ground;
 #[path = "nature_rock.rs"]
@@ -22,10 +24,14 @@ pub const NAMES: &[&str] = &["oak_a", "oak_b", "oak_c", "maple_a", "maple_b", "b
     // polish round: ages, poplars
     "oak_young", "oak_old", "maple_young", "maple_old", "birch_young", "birch_old", "poplar_young", "poplar_a", "poplar_old", "maple_c",
     // polish round: conifer ages, cliff pieces, rubble, grass lips, ground layer
-    "cliff_end_a", "cliff_low_a", "cliff_tall_a", "cliff_wall_a", "cliff_wall_b", "dead_tree_b", "fern_b", "flower_drift_a", "flower_drift_b", "flower_drift_c", "grass_dry_a", "grass_lip_a", "grass_lip_b", "grass_mix_a", "grass_tall_a", "grass_tall_b", "litter_leaves_a", "litter_leaves_b", "litter_needles_a", "palm_young", "pine_c_old", "pine_c_young", "pine_old", "pine_snow_young", "pine_young", "reeds_b", "root_moss_a", "rubble_a", "rubble_b", "rubble_c"];
+    "cliff_end_a", "cliff_low_a", "cliff_tall_a", "cliff_wall_a", "cliff_wall_b", "dead_tree_b", "fern_b", "flower_drift_a", "flower_drift_b", "flower_drift_c", "grass_dry_a", "grass_lip_a", "grass_lip_b", "grass_mix_a", "grass_tall_a", "grass_tall_b", "litter_leaves_a", "litter_leaves_b", "litter_needles_a", "palm_young", "pine_c_old", "pine_c_young", "pine_old", "pine_snow_young", "pine_young", "reeds_b", "root_moss_a", "rubble_a", "rubble_b", "rubble_c",
+    // standing crops, patches of 4 m and 2 m
+    "crop_wheat_a", "crop_wheat_s", "crop_maize_a", "crop_maize_s", "crop_sunflower_a", "crop_sunflower_s", "crop_barley_a", "crop_barley_s", "crop_reed_a", "crop_reed_s", "crop_lavender_a", "crop_lavender_s", "crop_poppy_a", "crop_poppy_s", "crop_stubble_a", "crop_stubble_s",
+    // stones without turf for steep faces
+    "rock_m_a_bare", "rock_l_a_bare", "rock_l_b_bare", "cliff_a_bare"];
 
 pub fn register(reg: &mut MeshRegistry) {
-    let all: Vec<Entry> = [tree::entries(), conifer::entries(), rock::entries(), ground::entries()].concat();
+    let all: Vec<Entry> = [tree::entries(), conifer::entries(), rock::entries(), ground::entries(), crop::entries()].concat();
     let built: Vec<(&str, Built, f32)> = all.par_iter().map(|(n, f)| { let t = std::time::Instant::now(); let b = f(); (*n, b, t.elapsed().as_secs_f32()) }).collect();
     if std::env::var_os("NATURE_TIMES").is_some() { let mut v: Vec<_> = built.iter().map(|b| (b.2, b.0)).collect(); v.sort_by(|a, b| b.0.total_cmp(&a.0)); println!("slowest nature builders (s, thread time): {:?}", &v[..v.len().min(12)]); }
     for (n, b, _) in built { if !b.lods.is_empty() { reg.add_lods(&format!("nature/{n}"), b.lods, b.shapes); } }

@@ -1,17 +1,17 @@
 # PALISADE — design & engineering contract
 
 An ORIGINAL third-person build-and-shoot battle royale for macOS (Rust + Metal). The genre rules are familiar (drop, loot, harvest,
-build, edit, fight, outrun the storm, last one standing). The name, characters, island, weapon designs, interface, sounds and music are ours.
+build, edit, fight, outrun the storm, last one standing). The name, characters, island, interface, sounds and music are ours. Guns are real gun types, modelled by us (docs/ART_BIBLE.md 7).
 
 ## Originality rules (hard)
-* Never copy or imitate a recognisable character, outfit, weapon model, vehicle, mascot, logo, place name, map layout, HUD layout, icon, sound
+* Never copy or imitate a recognisable character, outfit, another game's weapon model, vehicle, mascot, logo, place name, map layout, HUD layout, icon, sound
   or tune from any existing game or franchise. Do not look up assets to trace. No flying bus/balloon bus, no pinata llamas, no slurp branding.
 * Setting: "the Shoals", a sunny abandoned survey-and-salvage archipelago. Competitors are salvagers/surveyors/rangers in practical, colourful
   workwear. Tone: optimistic adventure, not gimmicky. No fantasy creatures, no odd core mechanics.
 * Transport = the "Courier", a chunky twin-rotor cargo tiltrotor. Glider = folding ribbed fabric wing. Chest = "salvage locker" (teal steel
   case, amber light seam). Supply drop = crate under a striped parachute. Shield items = "charge cells" (cyan canisters). Storm = "the Squall":
   a slate-and-coral electrical weather wall.
-* HUD identity: warm off-white text, ink-navy translucent panels with one clipped corner, coral accent (#FF6B4A), amber secondary; health and shield at the far bottom left, item slots at the far bottom right, middle clear (owner's decision, docs/OWNER.md).
+* HUD identity: warm off-white text, ink-navy translucent panels with one clipped corner, coral accent (#FF6B4A), amber secondary; health and shield at the far bottom left, item slots at the far bottom right, middle clear.
 
 ## Quality bar
 Modern stylised AAA look: saturated painted materials, big readable shapes with bevels and secondary detail, layered leafy canopies with visible
@@ -22,7 +22,7 @@ Colour script: grass #6FA83A..#8FC24A, meadow #C2B25A, rock warm grey-violet #8E
 sky #3E8FE0 zenith -> #BFE0F2 horizon, sun #FFF0D0. Characters: 3-4 colours each, clear silhouette, value contrast against grass.
 
 ## Hardware & budgets (MacBook Air M4: 4P+6E CPU, 10-core GPU, 16 GB, fanless, 2560x1664@60)
-* Whole frame <= 16.6 ms sustained; GPU p95 <= 11 ms measured back to back, not at 60 Hz (see Budgets in CLAUDE.md), CPU main thread <= 6 ms. Render internally ~0.6-0.75 scale, MetalFX temporal upscale.
+* Whole frame <= 16.6 ms sustained; GPU p95 <= 11 ms measured back to back, not at 60 Hz, CPU main thread <= 6 ms. Render internally ~0.6-0.75 scale, MetalFX temporal upscale.
 * Visible tris <= ~3.5 M incl. shadows. Hero outfit 15-25k tris LOD0 / 5k / 1.2k. Weapon 4-10k. Tree 2-6k LOD0 / 1.5k / ~100-tri far card LOD.
   House kit panels 100-900 tris. Rocks 0.5-3k. Clutter 0.3-3k.
 * The offline `metal` compiler is NOT installed: compile MSL at runtime from source strings. Do not install or download toolchains.
@@ -73,3 +73,15 @@ Build: piece appears same tick as click (cost 10, turbo-build repeat 0.05 s whil
 Editing: edit key -> drag tiles -> confirm (or release), can shoot immediately after.
 Guns: AR 30 dmg 5.5/s mag 30; tac shotgun fast pellet cone; pump one big hit (100 body (Common), +3.5 % per rarity; headshot stays under 200, 1.75x head cap); SMG 17 dmg 11/s mag 30; pistol 24 6/s; sniper 100+, projectile with drop; launcher 100 splash destroys builds.
 First shot accurate when still. Loot: rarity-weighted. Squall phases: 8 circles, first wait 60 s in a ~17 min match, dps 1->10.
+
+## Words the player reads
+Names in code, ids and save keys stay as they are; this is only about visible text.
+- **Eliminated**, never "knocked out". "Eliminated by Ode, Assault Rifle, 34 m away".
+- **Rank 2**: the number only, no rank titles.
+- **The Squall** for the storm, always; never "storm" beside it. A closed circle is a "circle of the Squall".
+- **Salvage locker** for the chest on the island. **Locker** alone is the menu page with the outfits.
+- **Points**, never "marks". **Task**, never "commission". **Match**, never "outing".
+- Statistics: Circles survived, Pieces built, Edits made, Materials gathered, Longest elimination.
+- Places are **visited**, never "charted". You **build**, never "raise".
+- Files: **your progress**, never "survey log".
+- Guns and tools by their plain name: Assault Rifle. The sheet in the hands while building is the **Building Plan**.

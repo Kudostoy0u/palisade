@@ -1,5 +1,5 @@
 //! Garments of the house. The survey cape and coat tails of outfit 0, and helpers to hang cloth on any body.
-use crate::{body::*, fabric::Fabric, look::*, pattern::*};
+use crate::{body::*, rig::Rig, fabric::Fabric, look::*, pattern::*};
 use glam::*;
 use pal_core::{math::*, mesh::*, skeleton::J, Mat};
 use std::{f32::consts::TAU, sync::Arc};
@@ -14,13 +14,27 @@ pub fn ring(body: &[Capsule], y: f32, a: f32, b: f32, n: usize, gap: f32) -> Vec
 pub fn along(line: &[Vec3], u: f32) -> (Vec3, Vec3, f32) { if line.len() < 2 { return (line.first().copied().unwrap_or(Vec3::ZERO), Vec3::X, 0.1) } let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum(); let mut s = u.clamp(0.0, 1.0) * total; for w in line.windows(2) { let l = w[0].distance(w[1]); if s <= l + 1e-5 { return (w[0].lerp(w[1], s / l.max(1e-6)), (w[1] - w[0]).normalize_or(Vec3::X), total) } s -= l } let k = line.len(); (line[k - 1], (line[k - 1] - line[k - 2]).normalize_or(Vec3::X), total) }
 
 /// Outfit 0's folded survey tripod.
-pub const TRIPOD: Over = Over { joint: J::Chest as u8, a: vec2(0.24, 0.955), b: vec2(-0.265, 1.77), half: 0.075, za: 0.268, zb: 0.240 };
+pub const TRIPOD: Over = Over { joint: J::Chest as u8, a: vec2(0.196, 1.030), b: vec2(-0.265, 1.770), half: 0.060, za: 0.180, zb: 0.223 };
 
 /// Outfit 0's field book on the left hip: add to the fitted body so the cape rides over it.
 pub const FIELD_BOOK: [Capsule; 2] = [Capsule::gear(J::Hips, vec3(-0.212, 0.958, 0.028), vec3(-0.212, 1.022, 0.028), 0.050), Capsule::gear(J::Hips, vec3(-0.212, 0.958, 0.084), vec3(-0.212, 1.022, 0.084), 0.050)];
 
+/// Outfit 0's gauge, strapped to the outside of the left forearm.
+pub const GAUGE: Capsule = Capsule::gear(J::ForeArmL, vec3(-0.485, 1.262, -0.015), vec3(-0.530, 1.232, -0.015), 0.062);
+/// The two straps below the elbow that hold it: they stand off the sleeve.
+pub const ELBOW_STRAPS: Capsule = Capsule::gear(J::ForeArmL, vec3(-0.415, 1.249, 0.012), vec3(-0.475, 1.199, 0.010), 0.106);
+/// The small of the back, where the coat bulges over belt and sling, 15 to 30 mm outside the fitted trunk.
+pub const COAT_BACK: [Capsule; 2] = [Capsule::gear(J::Spine, vec3(-0.095, 1.112, 0.046), vec3(0.095, 1.112, 0.046), 0.100), Capsule::gear(J::Hips, vec3(-0.100, 1.005, 0.040), vec3(0.100, 1.005, 0.040), 0.096)];
+/// Everything outfit 0 wears that moves, ready to simulate and draw: coat hem and survey cape. Build once while loading, before mesh data is dropped.
+/// `mesh`: the outfit's nearest skinned mesh. `shoulder`, `waist`: `Datum::cape_pins` and `Datum::tail_pins`. `stand`: palette of a relaxed standing pose.
+/// The outfit itself must be built without its stand-ins, `Datum::kit(false, false)`.
+pub fn datum(mesh: &MeshData, shoulder: &[Vec3], waist: &[Vec3], stand: &[Mat4]) -> Rig {
+    let mut body = fit(mesh, |p| p.z > 0.24 || p.x < -0.165 && (0.80..1.08).contains(&p.y) && p.x > -0.27); body.extend(FIELD_BOOK); body.extend([GAUGE, ELBOW_STRAPS]); body.extend(COAT_BACK);
+    Rig::new(vec![coat_hem(waist, &body), survey_cape(shoulder, &body, Some(TRIPOD))], body, stand)
+}
+
 /// Waxed survey canvas: heavier than a coat, stiffer than wool, so it hangs in few broad folds.
-pub const WAXED: Fabric = Fabric { mass: 0.80, air: 0.22, bend: 24.0, pleat: 40.0, shear: 120.0, damp: 1.3, calm: 30.0, friction: 0.38, gap: 0.013, flutter: 0.16, hem: 1.3 };
+pub const WAXED: Fabric = Fabric { mass: 0.80, air: 0.18, bend: 24.0, pleat: 40.0, shear: 120.0, damp: 10.0, calm: 60.0, friction: 0.38, gap: 0.017, flutter: 0.16, hem: 1.3 };
 pub const IVORY: [u8; 3] = [0xE9, 0xDC, 0xC2]; pub const DEEP: [u8; 3] = [0x26, 0x34, 0x5A]; pub const INK: [u8; 3] = [0x34, 0x46, 0x6F]; pub const CORAL: [u8; 3] = [0xEE, 0x63, 0x45]; pub const BRASS: [u8; 3] = [0xD9, 0x99, 0x3A];
 /// Uneven folds: phase in turns at `u`, five of them, no two the same width.
 fn folds(u: f32) -> f32 { 0.10 + u * 5.0 + 0.16 * (u * 9.0 + 0.6).sin() + 0.09 * (u * 17.0).sin() }
@@ -33,9 +47,9 @@ pub fn survey_cape(pins: &[Vec3], body: &[Capsule], over: Option<Over>) -> (Clot
     let pn = Panel::new(25, 9, cut, |u, v| {
         let (t, _, _) = along(&pins, u); let l = len(u) * v; let open = smoothstep(0.0, 0.55, v); let own = 0.75 + 0.45 * (folds(u).floor() * 2.3 + 0.8).sin().abs(); let wave = (folds(u) * TAU).sin() * own;
         let round = (1.0 - u / 0.30).max(0.0); let out = vec3(-1.5 * round, 0.0, 1.0).normalize(); // 1 at the front edge on the left side, 0 on the back
-        let x = lerp(t.x, lerp(-0.350, 0.165, u.powf(0.92)), v.powf(0.8)); let back = t.z.max(0.165) + 0.035 + 0.045 * v - 0.215 * round * round; let p = vec3(x, t.y - l * 0.985, lerp(t.z, back, smoothstep(0.0, 0.4, v))) + out * (0.030 * wave * open); let p = clear(body, p, 0.014, ARMS);
-        let front = over.map_or(f32::MAX, |o| (o.limit(p) - 0.010 - p.z).max(0.004));
-        let follow = if v == 0.0 { Follow::mix(J::Chest as usize, J::ClavL as usize, smoothstep(0.45, 0.0, u) * 0.25) } else { Follow::one(J::Chest as usize) };
+        let x = lerp(t.x, lerp(-0.350, 0.165, u.powf(0.92)), v.powf(0.8)); let back = t.z.max(0.165) + 0.035 + 0.045 * v - 0.215 * round * round; let p = vec3(x, t.y - l * 0.985, lerp(t.z, back, smoothstep(0.0, 0.4, v))) + out * (0.030 * wave * open); let p = over.map_or(p, |o| p.with_z(p.z.min((o.limit(p) - 0.012).max(0.12)))); let p = clear(body, p, 0.014, ARMS);
+        let front = over.map_or(f32::MAX, |o| (o.limit(p) - 0.006 - p.z).max(0.004));
+        let follow = if v == 0.0 { Follow::mix(J::Chest as usize, J::ClavL as usize, smoothstep(0.45, 0.0, u) * 0.25) } else { Follow::mix(J::Chest as usize, STEADY, smoothstep(0.0, 0.6, v)) };
         Node { pose: p, out, follow, pin: v == 0.0, back: 0.03 + 0.37 * v, front, side: (0.03 + 0.15 * v) * lerp(1.0, 0.35, u), open: lerp(0.35, 1.0, v) }
     });
     let mut look = Look { thick: 0.0105, hem: 0.028, ..Look::plain(Mat::Fabric, IVORY, DEEP) }; look.quads = [4, 2];
@@ -50,8 +64,8 @@ pub fn survey_cape(pins: &[Vec3], body: &[Capsule], over: Option<Over>) -> (Clot
 /// `waist`: closed line starting and ending at the front centre, going round the character's right first.
 pub fn coat_hem(waist: &[Vec3], body: &[Capsule]) -> (Cloth, Look) {
     const HEM_Y: f32 = 0.865; let n = waist.len().max(3) - 1; let line: Arc<Vec<Vec3>> = Arc::new((0..=n).map(|i| waist[(n / 2 + i) % n]).collect()); let top = along(&line, 0.0).2; let y = line[0].y; let len = y - HEM_Y + 0.006;
-    let cut = sector(top, top * 1.50, len, vec3(0.0, 1.03, 0.0), move |_| len); let front = vec3(0.0, 0.0, -1.0);
-    let pn = Panel::new(41, 5, cut, |u, v| { let (t, _, _) = along(&line, u); let out = vec3(t.x, 0.0, t.z).normalize_or(Vec3::Z); let wave = (u * 7.0 * TAU + 0.8 * (u * 13.0).sin()).sin(); let p = t - Vec3::Y * (len * v * 0.985) + out * (0.030 * v + 0.010 * wave * v); let pin = v < 0.10; let p = if pin { p } else { clear(body, p, 0.011, ARMS | GEAR) }; let leg = if p.x < 0.0 { J::ThighL } else { J::ThighR } as usize; let ahead = out.dot(front).max(0.0); Node { pose: p, out, follow: if pin { Follow::one(J::Hips as usize) } else { Follow::mix(J::Hips as usize, leg, smoothstep(0.03, 0.10, p.x.abs()) * 0.35 * v) }, pin, back: 0.012 + 0.07 * v * (1.0 - 0.5 * ahead), front: f32::MAX, side: 0.02 + 0.08 * v, open: lerp(0.3, 0.8, v) } });
+    let cut = sector(top, top * 1.75, len, vec3(0.0, 1.03, 0.0), move |_| len); let front = vec3(0.0, 0.0, -1.0);
+    let pn = Panel::new(41, 5, cut, |u, v| { let (t, _, _) = along(&line, u); let out = vec3(t.x, 0.0, t.z).normalize_or(Vec3::Z); let wave = (u * 7.0 * TAU + 0.8 * (u * 13.0).sin()).sin(); let p = t - Vec3::Y * (len * v * 0.985) + out * (0.030 * v + 0.010 * wave * v); let pin = v < 0.10; let p = if pin { p } else { clear(body, p, 0.011, ARMS | GEAR) }; let leg = if p.x < 0.0 { J::ThighL } else { J::ThighR } as usize; let ahead = out.dot(front).max(0.0); Node { pose: p, out, follow: if pin { Follow::one(J::Hips as usize) } else { Follow::mix(J::Hips as usize, leg, smoothstep(0.00, 0.13, p.x.abs()) * (0.25 + 0.65 * ahead) * v.sqrt()) }, pin, back: 0.012 + 0.07 * v * (1.0 - 0.5 * ahead), front: f32::MAX, side: 0.05 + 0.10 * v, open: lerp(0.3, 0.8, v) } });
     let mut look = Look { thick: 0.0085, hem: 0.024, ..Look::plain(Mat::Fabric, INK, CORAL) }; look.quads = [3, 2];
     look.trims.push(Trim::Strip { panel: 0, path: (1..=159).map(|i| vec2(i as f32 / 160.0, 0.905)).collect(), width: 0.0026, lift: 0.0010, mat: Mat::Fabric, col: [0x7C, 0x8C, 0xB4] });
     (Cloth { name: "cloth/coat_hem".into(), fabric: Fabric { gap: 0.010, friction: 0.10, ..Fabric::CANVAS }, panels: vec![pn], layer: 1, touch: TRUNK | LEGS, lift: 0.0, web: true }, look)

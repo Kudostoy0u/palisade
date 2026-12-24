@@ -8,11 +8,11 @@ use std::f32::consts::{PI, TAU};
 
 /// Cover everything above a ragged line at depth `at` (fraction of the card), `amp` units of wander.
 fn cover(cv: &mut Canvas, at: f32, amp: f32, seed: u32) {
-    let n = N * scale(); let nf = n as f32;
-    cv.a.par_chunks_mut(n).enumerate().for_each(|(y, row)| for (x, a) in row.iter_mut().enumerate() { let (u, v) = ((x as f32 + 0.5) / nf, (y as f32 + 0.5) / nf); *a = aa((at - v) * NF + (fb(u * 3.0, 0.5, 3, 0, 3, seed) * 1.1 + tn(u, v, 9, 4, seed + 1) * 1.5 + tn(u, v, 60, 2, seed + 2) * 0.25) * amp) });
+    let k = scale(); let n = N * k; let nf = n as f32; // workers have their own scale: hand ours over, `aa` depends on it
+    cv.a.par_chunks_mut(n).enumerate().for_each(|(y, row)| with_scale(k, || for (x, a) in row.iter_mut().enumerate() { let (u, v) = ((x as f32 + 0.5) / nf, (y as f32 + 0.5) / nf); *a = aa((at - v) * NF + (fb(u * 3.0, 0.5, 3, 0, 3, seed) * 1.1 + tn(u, v, 9, 4, seed + 1) * 1.5 + tn(u, v, 60, 2, seed + 2) * 0.25) * amp) }));
 }
 /// Angular or rounded stone that brings its own coverage: flat lit top, shaded lower face, contact shadow on whatever is already there.
-fn stone(cv: &mut Canvas, r: &mut Rng, c: Vec2, rad: f32, col: Vec3, soft: f32, z: f32) {
+pub fn stone(cv: &mut Canvas, r: &mut Rng, c: Vec2, rad: f32, col: Vec3, soft: f32, z: f32) {
     cv.stamp(c + vec2(rad * 0.10, rad * 0.22), rad * 1.3, |q, p| { let k = smoothstep(rad * 1.25, rad * 0.75, q.length()); p.c *= Vec3::ONE - Vec3::new(0.42, 0.42, 0.33) * k; });
     let m = r.range(5.0, 7.99) as usize; let a0 = r.f() * TAU; let mut pl = [(Vec2::ZERO, 0.0f32); 8]; for (i, p) in pl.iter_mut().enumerate().take(m) { *p = (Vec2::from_angle(a0 + (i as f32 + r.range(-0.3, 0.3)) * TAU / m as f32), rad * r.range(0.72, 0.98)) }
     let inside = |q: Vec2| { let mut d = f32::MAX; let mut e0 = Vec2::Y; for e in &pl[..m] { let v = e.1 - q.dot(e.0); if v < d { d = v; e0 = e.0 } } let cut = (rad - q.length()) * soft + d * (1.0 - soft); (d.min(cut + rad * 0.15), e0) };

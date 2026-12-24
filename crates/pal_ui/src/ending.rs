@@ -6,14 +6,16 @@ use crate::{draw::*, hud::{pips, pips_w}, icons::Icon, motion::*, *};
 const LINE: f32 = 0.18;
 /// Before the first line lands.
 const LEAD: f32 = 0.30;
-/// The rank-up moment; later ones in the same count are shorter.
-const RANK_UP: f32 = 1.2;
-const RANK_UP_MORE: f32 = 0.75;
+/// The rank-up moment: the full pole, a beat of stillness, the plate, light across the picture, the new thing turning. Later ones in one count are shorter.
+const RANK_UP: f32 = 2.6;
+const RANK_UP_MORE: f32 = 1.3;
+/// The stillness before the pole locks.
+const STILL: f32 = 0.25;
 /// The buttons stay deaf this long, so a key still being hammered does not start a match.
 const DEAF: f32 = 0.35;
-const ID_AGAIN: u32 = 700; const ID_WATCH: u32 = 701; const ID_MENU: u32 = 702; const ID_TAB: u32 = 710;
+const ID_AGAIN: u32 = 700; const ID_WATCH: u32 = 701; const ID_MENU: u32 = 702; const ID_WEAR: u32 = 703; const ID_TAB: u32 = 710;
 /// Names of players and items get smaller, then end in three dots; they never leave their box.
-fn fit(p: &Painter, mut t: T, s: &str, w: f32) -> (T, String) {
+pub(crate) fn fit(p: &Painter, mut t: T, s: &str, w: f32) -> (T, String) {
     let full = p.tw(t, s); if full <= w { return (t, s.into()) } let k = (w / full).max(0.72); t.size *= k; if p.tw(t, s) <= w { return (t, s.into()) }
     let mut o: String = s.into(); while o.pop().is_some() { let c = format!("{}...", o.trim_end()); if p.tw(t, &c) <= w { return (t, c) } } (t, String::new())
 }
@@ -42,9 +44,22 @@ pub(crate) fn count(l: &LogView, t: f32) -> Count {
     c.done = t >= clock; c
 }
 
+/// What the app does for this page: sounds, the thing that turns in 3D, and a wish to wear it. Each beat is reported once.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Beats { pub place: bool, pub tag: bool, /// this line has just landed (0 = first)
+    pub line: Option<u32>, /// a pole has just locked (0 = the first in this count)
+    pub rank_up: Option<u32>, pub done: bool, pub show: Option<Show>, /// index into `LogView::finishes`
+    pub wear: Option<usize> }
+/// Draw the finish `LogView::finishes[item]` here, turning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Show { pub item: usize, /// centre, 0..1 from the top left
+    pub at: Vec2, /// height as part of the picture's height
+    pub size: f32, /// seconds since it appeared
+    pub age: f32 }
 #[derive(Default)]
-pub(crate) struct State { /// seconds added to jump to the end of the count
-    skip: bool, tab: u8 }
+pub(crate) struct State { /// jump to the end of the count
+    skip: bool, tab: u8, tab_t: f32, last: f32, seen: Count, ups: u32, placed: bool, tagged: bool, beats: Beats, /// the last thing that was unlocked, and when
+    won: Option<(usize, f32)> }
 
 /// The item on its one flat rarity colour (docs/POLISH.md, "Slot row", 4): nothing round it, nothing over it.
 fn tile(cx: &mut Cx, q: R, item: Option<ItemKind>, rarity: Option<Rarity>, on: bool) {
@@ -56,73 +71,137 @@ fn tile(cx: &mut Cx, q: R, item: Option<ItemKind>, rarity: Option<Rarity>, on: b
 impl Ui {
     /// Over the live match, from the deciding hit until the recap.
     pub(crate) fn ending_live(&mut self, cx: &mut Cx) {
-        let Some(e) = &cx.h.ending else { return }; self.en = State::default(); self.place(cx, e.age - 1.0, 0.15); self.culprit(cx, e.age - 1.4); self.watching(cx); self.go_on(cx, e);
+        let Some(e) = &cx.h.ending else { return }; let had = (self.en.placed, self.en.tagged); let now = (e.age >= 1.0, e.age >= 1.4); let mut b = self.en.beats; b.show = None; b.place |= now.0 && !had.0; b.tag |= now.1 && !had.1;
+        self.en = State { placed: now.0, tagged: now.1, beats: b, ..Default::default() }; self.place(cx, e.age - 1.0, 0.15); self.culprit(cx, e.age - 1.4); self.watching(cx); self.go_on(cx, e);
+    }
+    /// What the match came to, in one breath: used under the title and at the head of the recap.
+    fn sum(h: &HudState) -> String { let s = h.survived.max(0.0) as u32; let out = match h.kills { 0 => "nobody eliminated".to_string(), n => format!("{n} eliminated") }; if s == 0 { out } else if s < 60 { format!("{out}, {s} s survived") } else { format!("{out}, {} min {:02} s survived", s / 60, s % 60) } }
+    /// The win over the live picture: the winner stands in the middle, so the words keep to the top quarter. (The lettering is the Presentation lead's: `win_line` takes this place.)
+    pub(crate) fn ending_won(&mut self, cx: &mut Cx) {
+        let Some(e) = &cx.h.ending else { return }; let t = e.age - 1.3; let had = self.en.placed; let mut b = self.en.beats; b.show = None; b.place |= t >= 0.0 && !had; self.en = State { placed: t >= 0.0, beats: b, ..Default::default() }; /* one headline at a time: the last elimination leaves before the title comes */ if self.moments && t < 0.0 { let sv = cx.p.alpha; cx.p.alpha = sv * (-t / 0.16).min(1.0); self.elim_line(cx); cx.p.alpha = sv } if t <= 0.0 { return } if self.moments { self.win_line(cx, t, cx.h.kills, cx.h.survived); return self.go_on(cx, e) }
+        let k = if self.still { 1.0 } else { ease(t / 0.22) }; let sv = cx.p.alpha; let c = cx.w * 0.5; let y = cx.hh * 0.135 + cx.s[1]; let mut tt = T::sign(84.0).shade(0.95); let s = "LAST ONE STANDING"; let fit = (cx.w - 160.0) / cx.p.tw(tt, s).max(1.0); if fit < 1.0 { tt.size *= fit } tt.size *= 1.0 + 0.5 * (1.0 - k);
+        let w = cx.p.tw(tt, s); cx.p.alpha = sv * k; cx.p.text(tt, c - w * 0.5, y, s); let l = w * 0.5 * if self.still { 1.0 } else { ease((t - 0.18) / 0.22) }; cx.p.rect(r(c - l, y + 14.0, l * 2.0, 3.0), 0.0, pal::AMBER);
+        let line = format!("1st of {}, {}", e.players.max(1), Self::sum(cx.h)); cx.p.alpha = sv * ease((t - 0.35) / SLOW); cx.p.textc(T::label(27.0).mid().world(), c, y + 40.0, &line); cx.p.alpha = sv; self.go_on(cx, e);
     }
     /// The mark with one stake down, and the place on a datum line.
     fn place(&mut self, cx: &mut Cx, t: f32, at: f32) {
+        if self.moments { return self.place_line(cx, t, at) }
         if t <= 0.0 { return } let h = cx.h; let Some(e) = &h.ending else { return }; let sv = cx.p.alpha; let k = ease(t / SLOW); let mv = if self.still { 0.0 } else { 1.0 }; let c = cx.w * 0.5; let y = cx.hh * at + cx.s[1];
-        let s = ordinal(h.place.max(1)).to_uppercase(); let tt = T::sign(46.0).shade(0.95); let (mh, tw) = (52.0, cx.p.tw(tt, &s)); let mw = Painter::mark_w(mh); let full = mw + 20.0 + tw; let x = c - full * 0.5; cx.p.alpha = sv * k;
+        let s = ordinal(h.place.max(1)).to_uppercase(); let tt = T::sign(46.0).shade(0.95); let (mh, tw) = (52.0, cx.p.tw(tt, &s)); let mw = Painter::mark_w(mh); let full = mw + 20.0 + tw; let x = c - full * 0.5; cx.p.alpha = sv * k; let pw = full.max(230.0) + 52.0; cx.p.panel(r(c - pw * 0.5, y - mh - 16.0, pw, mh + 70.0), 18.0, Cut::Tr, 1.0);
         let rise = std::array::from_fn(|i| if self.still { 1.0 } else { ease((t - 0.05 * i as f32) / 0.18) }); let rail = if self.still { 1.0 } else { ease((t - 0.22) / 0.16) };
         cx.p.mark(x + 1.5, y + 2.0, mh, rise, rail, Some(2), fade(pal::DEEP, 0.55)); cx.p.mark(x, y, mh, rise, rail, Some(2), pal::CORAL); cx.p.text(tt, x + mw + 20.0 + 10.0 * (1.0 - k) * mv, y, &s);
-        let l = (full * 0.5 + 16.0) * if self.still { 1.0 } else { ease((t - 0.12) / SLOW) }; cx.p.rect(r(c - l, y + 11.4, l * 2.0, 3.2), 0.0, fade(pal::DEEP, 0.5)); cx.p.rect(r(c - l, y + 12.0, l * 2.0, 2.0), 0.0, pal::TEXT);
-        let left = match h.alive { 1 => "One salvager still standing".to_string(), n => format!("{n} of {} still standing", e.players.max(n)) }; cx.p.alpha = sv * ease((t - 0.2) / SLOW); cx.p.textc(T::label(19.0).mid().world(), c, y + 33.0, &left); cx.p.alpha = sv;
+        let l = (pw * 0.5 - 18.0) * if self.still { 1.0 } else { ease((t - 0.12) / SLOW) }; cx.p.rect(r(c - l, y + 12.0, l * 2.0, 2.0), 0.0, pal::TEXT);
+        let left = match h.alive { 1 => "1 player left".to_string(), n => format!("{n} of {} players left", e.players.max(n)) }; cx.p.alpha = sv * ease((t - 0.2) / SLOW); cx.p.textc(T::label(19.0).mid(), c, y + 33.0, &left); cx.p.alpha = sv;
     }
     /// Who or what did it: a tag on the left edge, clear of the person it is about.
     fn culprit(&mut self, cx: &mut Cx, t: f32) {
         if t <= 0.0 { return } let h = cx.h; let Some(e) = &h.ending else { return };
         // it leaves when you look at somebody else, or have had time to read it
-        let gone = h.spectating.as_ref().is_some_and(|n| !e.by.is_empty() && *n != e.by); let mut k = self.en_tag; step(&mut k, !gone && t < 9.0, SLOW, cx.dt); self.en_tag = k; let k = ease(k); if k < 0.01 { return }
-        let mv = if self.still { 0.0 } else { 1.0 }; let sv = cx.p.alpha; cx.p.alpha = sv * k; let rival = e.cause == EndCause::Rival; let (w, hh) = (372.0, if rival { 154.0 } else { 116.0 }); let q = r(30.0 + cx.s[0] - 26.0 * (1.0 - k) * mv, cx.hh * 0.40 - hh * 0.5, w, hh);
+        let gone = h.spectating.as_ref().is_some_and(|n| !e.by.is_empty() && *n != e.by); let mut k = self.en_tag; step(&mut k, !gone && t < if self.moments { 3.6 } else { 5.0 }, SLOW, cx.dt); self.en_tag = k; let k = ease(k); if self.moments { return self.culprit_strip(cx, t, if t < 1.0 && !gone { 0.0 } else { 1.0 - k }) } if k < 0.01 { return }
+        let mv = if self.still { 0.0 } else { 1.0 }; let sv = cx.p.alpha; cx.p.alpha = sv * k; let rival = e.cause == EndCause::Rival; let (w, hh) = (372.0, if rival { 126.0 } else { 116.0 }); let q = r(30.0 + cx.s[0] - 26.0 * (1.0 - k) * mv, cx.hh * 0.40 - hh * 0.5, w, hh);
         cx.p.panel(q, 18.0, Cut::Tr, 0.92); cx.p.band(r(q.x, q.y, 5.0, q.h), true, if self.still { 1.0 } else { ease((t - 0.05) / 0.16) });
         let sq = r(q.x + 18.0, q.y + 14.0, 88.0, 88.0); let sign = match e.cause { EndCause::Squall => Some(Icon::Squall), EndCause::Fall => Some(Icon::Drop), _ => None };
         // no picture is better than a stand-in for one
         let pic = e.item.is_some() || sign.is_some(); if let Some(i) = sign { cx.p.icon(i, sq.c(), 56.0, pal::CORAL) } else if pic { tile(cx, sq, e.item, e.rarity, false) } let item = e.item.map_or(String::new(), |i| Self::name(h, i));
         let x = if pic { sq.r() + 16.0 } else { q.x + 20.0 }; let room = q.r() - 18.0 - x; let (cap, head, sub) = match e.cause {
-            EndCause::Rival => ("Knocked out by", e.by.clone(), item), EndCause::Squall => ("Caught by", "The Squall".into(), "Stay inside the white circle".into()), EndCause::Fall => ("Knocked out by", "A long way down".into(), "Land in water, or on a ramp".into()), EndCause::Own => ("Knocked out by", "Your own blast".into(), item) };
+            EndCause::Rival => ("Eliminated by", e.by.clone(), item), EndCause::Squall => ("Caught by", "The Squall".into(), "Stay inside the white circle".into()), EndCause::Fall => ("Eliminated by", "A long way down".into(), "Land in water, or on a ramp".into()), EndCause::Own => ("Eliminated by", "Your own blast".into(), item) };
         cx.p.textc(T::ui(CAP).col(pal::DIM), x, q.y + 25.0, cap); let (t1, s1) = fit(&cx.p, T::disp(30.0), &head, room); cx.p.textc(t1, x, q.y + 50.0, &s1);
         let (t2, s2) = fit(&cx.p, T::ui(14.0), &sub, room - pips_w(e.rarity) - 8.0); let iw = cx.p.textc(t2, x, q.y + 78.0, &s2); if e.item.is_some() { pips(&mut cx.p, x + iw + 8.0, q.y + 83.0, e.rarity); }
+        // health in words: the bar in the corner is already theirs
         if rival {
-            cx.p.textc(T::label(17.0).col(pal::DIM), x, q.y + 100.0, &format!("{} m", e.distance.round().max(0.0) as i32)); let n = format!("{}", e.by_kills); cx.p.icon(Icon::Elim, vec2(x + 76.0, q.y + 99.0), 16.0, pal::CORAL); cx.p.textc(T::label(17.0), x + 90.0, q.y + 100.0, &n);
-            // what they had left: how close it was
-            let y = q.y + 126.0; let half = (w - 18.0 * 2.0 - 12.0) * 0.5; for (i, (v, c, i2)) in [(e.health, pal::HEALTH, Icon::Health), (e.shield, pal::SHIELD, Icon::Shield)].into_iter().enumerate() { let b = r(q.x + 18.0 + i as f32 * (half + 12.0), y - 4.0, half, 8.0); let s = format!("{}", v.ceil().max(0.0) as i32); cx.p.icon(i2, vec2(b.x + 8.0, y), 16.0, c); let bw = half - 22.0 - 34.0; let b = r(b.x + 22.0, b.y, bw, 8.0); cx.p.rect(b, 0.0, fade(pal::TEXT, 0.16)); cx.p.rect(r(b.x, b.y, bw * (v / 100.0).clamp(0.0, 1.0) * if self.still { 1.0 } else { ease((t - 0.15) / SLOW) }, b.h), 0.0, c); cx.p.textc(T::label(17.0).right(), b.r() + 32.0, y, &s); }
+            let left = match (e.health.ceil() as i32, e.shield.ceil() as i32) { (h, s) if s > 0 => format!("{h} health and {s} shield left"), (h, _) => format!("{} health left", h.max(1)) };
+            let (t3, s3) = fit(&cx.p, T::ui(14.0).col(pal::DIM), &format!("{} m away, {left}", e.distance.round().max(0.0) as i32), room); cx.p.textc(t3, x, q.y + 102.0, &s3);
         }
         cx.p.alpha = sv;
     }
+    /// How much of the foot of the picture is free: whoever did it stands there first, then the health and the bar of the one being watched.
+    pub(crate) fn foot(&self, h: &HudState) -> f32 { match &h.ending { Some(e) if !e.won => if e.age < 2.0 { 1.0 - ease(self.an.end_k) } else { 1.0 - ease(self.en_tag) }, _ => 1.0 } }
     /// Whom you are watching: their things, their name, and the keys to move on. Their health is in the usual corner.
     fn watching(&mut self, cx: &mut Cx) {
-        let k = ease(self.an.spec_k); if k < 0.01 { return } let h = cx.h; let name = self.an.spec.clone(); let fire = self.keys.fire.clone(); let mv = if self.still { 0.0 } else { 1.0 }; let sv = cx.p.alpha; cx.p.alpha = sv * k; let c = cx.w * 0.5; let base = cx.hh - 24.0 - cx.s[3] + 14.0 * (1.0 - k) * mv; let tk = ease(self.an.spec_t / BASE);
-        let (t, name) = fit(&cx.p, T::disp(30.0), &name, 300.0); let w = cx.p.tw(t, &name).max(170.0) + 150.0; let q = r(c - w * 0.5, base - 62.0, w, 62.0); cx.p.panel(q, 14.0, Cut::Tr, 1.0);
-        let kf = key_w(&cx.p, 22.0, &fire); cx.p.key(vec2(q.x + 26.0, q.cy()), 22.0, "RMB", 0.0); cx.p.icon(Icon::ChevL, vec2(q.x + 48.0, q.cy()), 13.0, pal::DIM); cx.p.key(vec2(q.r() - 14.0 - kf * 0.5, q.cy()), 22.0, &fire, 0.0); cx.p.icon(Icon::ChevR, vec2(q.r() - 25.0 - kf, q.cy()), 13.0, pal::DIM);
+        let k = ease(self.an.spec_k) * self.foot(cx.h); if k < 0.01 { return } let h = cx.h; let name = self.an.spec.clone(); let (fire, aim) = (self.keys.fire.clone(), self.keys.aim.clone()); let mv = if self.still { 0.0 } else { 1.0 }; let sv = cx.p.alpha; cx.p.alpha = sv * k; let c = cx.w * 0.5; let base = cx.hh - 24.0 - cx.s[3] + 14.0 * (1.0 - k) * mv; let tk = ease(self.an.spec_t / BASE);
+        let (t, name) = fit(&cx.p, T::disp(30.0), &name, 300.0); let (ka, kf) = (key_w(&cx.p, 22.0, &aim), key_w(&cx.p, 22.0, &fire)); let w = cx.p.tw(t, &name).max(170.0) + 94.0 + 2.0 * ka.max(kf); let q = r(c - w * 0.5, base - 62.0, w, 62.0); cx.p.panel(q, 14.0, Cut::Tr, 1.0);
+        cx.p.key(vec2(q.x + 14.0 + ka * 0.5, q.cy()), 22.0, &aim, 0.0); cx.p.icon(Icon::ChevL, vec2(q.x + 25.0 + ka, q.cy()), 13.0, pal::DIM); cx.p.key(vec2(q.r() - 14.0 - kf * 0.5, q.cy()), 22.0, &fire, 0.0); cx.p.icon(Icon::ChevR, vec2(q.r() - 25.0 - kf, q.cy()), 13.0, pal::DIM);
         let kills = h.ending.as_ref().map_or(0, |e| e.watch_kills); let sub = match kills { 0 => "Watching".to_string(), 1 => "Watching, 1 elimination".into(), n => format!("Watching, {n} eliminations") }; cx.p.textc(T::ui(CAP).mid().col(pal::DIM), c, q.y + 15.0, &sub); cx.p.textc(t.mid().a(tk), c + 12.0 * (1.0 - tk) * mv, q.y + 39.0, &name);
-        let (s, g) = (46.0, 5.0); let mut x = c - (5.0 * s + 4.0 * g) * 0.5; for (i, v) in h.slots.iter().enumerate() { let on = h.selected as usize == i + 1; let b = r(x, q.y - 8.0 - s - if on { 5.0 } else { 0.0 }, s, s); tile(cx, b, v.item, v.rarity, on); x += s + g } cx.p.alpha = sv;
+        cx.p.alpha = sv * k; let (s, g) = (46.0, 5.0); let mut x = c - (5.0 * s + 4.0 * g) * 0.5; for (i, v) in h.slots.iter().enumerate() { let on = h.selected as usize == i + 1; let b = r(x, q.y - 8.0 - s - if on { 5.0 } else { 0.0 }, s, s); tile(cx, b, v.item, v.rarity, on); x += s + g } cx.p.alpha = sv;
     }
     /// "One key continues", from the moment it does.
     fn go_on(&mut self, cx: &mut Cx, e: &Ending) {
         if !e.can_continue { return } let k = ease((e.age - 1.2) / SLOW); let key = self.keys.jump.clone(); let t = T::label(22.0); let kw = key_w(&cx.p, 26.0, &key); let w = kw + 12.0 + cx.p.tw(t, "Continue") + 32.0; let q = r(cx.w - 28.0 - cx.s[2] - w, cx.hh - 24.0 - cx.s[3] - 46.0, w, 46.0); let sv = cx.p.alpha; cx.p.alpha = sv * k; cx.p.panel(q, 12.0, Cut::Tr, 1.0); cx.p.key(vec2(q.x + 16.0 + kw * 0.5, q.cy()), 26.0, &key, 0.0); cx.p.textc(t, q.x + 16.0 + kw + 12.0, q.cy(), "Continue"); cx.p.alpha = sv;
     }
 
+    /// What the app has to do for this frame's page. Ask once per frame, after `draw`.
+    pub fn take_ending(&mut self) -> Beats { let b = self.en.beats; self.en.beats = Beats::default(); b }
     /// The page after "Continue" or after a win: the match goes on behind it.
     pub(crate) fn recap(&mut self, cx: &mut Cx, won: bool) {
-        let h = cx.h; let t = self.screen_t; let o = ease(t / SLOW); let c = count(&h.log, if self.en.skip { 1e6 } else { t });
-        // a light tint, ink on the reading side and a breath of coral under it; the world stays visible on the right
-        let (ink, z) = (fade(pal::INK, 0.80 * o), fade(pal::INK, 0.10 * o)); cx.p.quad4([vec2(0., 0.), vec2(cx.w * 0.72, 0.), vec2(cx.w * 0.72, cx.hh), vec2(0., cx.hh)], [ink, z, z, ink]); cx.p.quad4([vec2(cx.w * 0.72, 0.), vec2(cx.w, 0.), vec2(cx.w, cx.hh), vec2(cx.w * 0.72, cx.hh)], [z; 4]); cx.p.vgrad(r(0., cx.hh * 0.80, cx.w, cx.hh * 0.20), fade(pal::CORAL_D, 0.0), fade(pal::CORAL_D, 0.20 * o));
-        let sv = cx.p.alpha; cx.p.alpha = sv * o; let x = 64.0 + cx.s[0]; let top = 60.0 + cx.s[1]; self.recap_head(cx, x, top, won); let body = r(x, top + 84.0, 430.0f32.min(cx.w * 0.36), cx.hh - top - 84.0 - 136.0);
-        match self.en.tab { 1 => self.numbers_page(cx, body), 2 => self.orders_page(cx, body), _ => self.marks(cx, body, &c) } self.rank_pole(cx, r(body.r() + 78.0, top + 40.0, 30.0, cx.hh - top - 40.0 - 172.0), &c); self.recap_keys(cx, x, won, &c); cx.p.alpha = sv;
+        let h = cx.h; let t = self.screen_t; if t < self.en.last { self.en = State::default() } self.en.last = t; let o = ease(t / SLOW); let c = count(&h.log, if self.en.skip { 1e6 } else { t });
+        // beats: one report per event, none for what a press jumped over except the full stop
+        let was = self.en.seen; if !self.en.skip && c.lines > was.lines { self.en.beats.line = Some(c.lines as u32 - 1) } let locked = |c: &Count| c.up.is_some_and(|t| t >= STILL);
+        if locked(&c) && (!locked(&was) || c.step != was.step) { self.en.beats.rank_up = Some(self.en.ups); self.en.ups += 1 } if c.done && !was.done && !h.log.lines.is_empty() { self.en.beats.done = true } self.en.seen = c;
+        // the last thing this count has unlocked so far
+        let upto = c.step + locked(&c) as usize; if let Some(f) = h.log.steps.iter().take(upto).rev().filter(|s| !s.unlock.is_empty()).find_map(|s| h.log.finishes.iter().position(|f| f.rank == s.rank + 1)) { if self.en.won.map(|w| w.0) != Some(f) { self.en.won = Some((f, t)) } }
+        // everything that is read stands on ink that hides what is behind it, up to a leaning edge; right of that the world is untouched
+        let (a, b) = (cx.w * 0.555, cx.w * 0.515); let go = if self.still { 0.0 } else { -cx.w * 0.06 * (1.0 - o) }; let (ink, z) = (fade(pal::INK, 0.92 * o), fade(pal::INK, 0.80 * o));
+        cx.p.quad4([vec2(0., 0.), vec2(a + go, 0.), vec2(b + go, cx.hh), vec2(0., cx.hh)], [ink, z, z, ink]); let lip = fade(pal::DEEP, 0.40 * o); let none = fade(pal::DEEP, 0.0); cx.p.quad4([vec2(a + go, 0.), vec2(a + go + 46.0, 0.), vec2(b + go + 46.0, cx.hh), vec2(b + go, cx.hh)], [lip, none, none, lip]);
+        cx.p.quad4([vec2(a + go - 3.0, 0.), vec2(a + go, 0.), vec2(b + go, cx.hh), vec2(b + go - 3.0, cx.hh)], [fade(pal::CORAL, o); 4]);
+        let sv = cx.p.alpha; cx.p.alpha = sv * o; let x = 64.0 + cx.s[0]; let top = 60.0 + cx.s[1]; let gun = (cx.h.selected as usize).checked_sub(1).and_then(|i| cx.h.slots.get(i)).and_then(|s| s.item).filter(|i| i.is_gun()); let feats = won && self.moments; let down = if feats { 48.0 } else { 0.0 }; self.recap_head(cx, x, top, down, won); if feats { self.feats(cx, x, top + 68.0, cx.w * 0.27, gun, self.screen_t) } let body = r(x, top + 136.0 + down, 352.0f32.min(cx.w * 0.28), (cx.hh - top - 272.0 - down).max(60.0));
+        match self.en.tab { 1 => self.route_page(cx, body), 2 => self.numbers_page(cx, body), 3 => self.orders_page(cx, body), _ => self.marks(cx, body, &c) } let pole = r(body.r() + 46.0, top + 104.0 + down, 30.0, cx.hh - top - 276.0 - down); self.rank_pole(cx, pole, &c); self.reward(cx, &c); let acted = self.recap_keys(cx, x, won, &c);
+        // a press anywhere else finishes the count at once
+        if h.mouse_clicked && !acted && t > DEAF && self.hovered == 0 { self.en.skip = true } cx.p.alpha = sv;
     }
-    fn recap_head(&mut self, cx: &mut Cx, x: f32, y: f32, won: bool) {
-        let h = cx.h; let (mh, s) = (44.0, if won { "LAST ONE STANDING".to_string() } else { ordinal(h.place.max(1)).to_uppercase() }); let t = self.screen_t; let rise = [1.0; 4]; cx.p.mark(x + 2.0, y + 40.0, mh, rise, 1.0, (!won).then_some(2), if won { pal::AMBER } else { pal::CORAL }); let tx = x + Painter::mark_w(mh) + 20.0;
-        let w = cx.p.text(T::sign(40.0), tx, y + 40.0, &s); if !won { if let Some(e) = &h.ending { cx.p.text(T::label(19.0).col(pal::DIM), tx + w + 14.0, y + 40.0, &format!("of {}", e.players.max(h.place))); } }
-        let mut tx = x; for (i, n) in ["Recap", "Numbers", "Commissions"].into_iter().enumerate() { let tt = T::label(19.0); let w = cx.p.tw(tt, n); let q = r(tx - 6.0, y + 52.0, w + 12.0, 30.0); let (hv, ck) = self.hit(cx, ID_TAB + i as u32, q); if ck { self.en.tab = i as u8 } let on = self.en.tab == i as u8; cx.p.textc(tt.col(mix(if on { pal::TEXT } else { pal::DIM }, pal::CHALK, hv)), tx, q.cy(), n); if on { cx.p.rect(r(tx, q.b() - 1.0, w, 2.0), 0.0, pal::CORAL) } tx += w + 26.0 }
+    /// The moment itself on the free side of the picture, then what was won, kept small beside the pole.
+    fn reward(&mut self, cx: &mut Cx, c: &Count) {
+        let h = cx.h; let a = cx.p.alpha; let up = c.up.filter(|t| *t >= STILL).map(|t| t - STILL); let long = if self.en.ups <= 1 { RANK_UP } else { RANK_UP_MORE } - STILL; let mv = !self.still;
+        let sx = cx.w * 0.865; /* right of the person, who stands at about 0.64 */ let step = h.log.steps.get(c.step); let new_here = step.is_some_and(|s| !s.unlock.is_empty());
+        // how far the thing has gone from the stage to its place beside the pole
+        let rest = up.map_or(1.0, |t| if mv { ease((t - (long - 0.35)) / 0.35) } else { 0.0 }); let (stage, small) = (vec2(sx, cx.hh * 0.37), vec2(sx, cx.hh * 0.30));
+        if let Some((item, born)) = self.en.won {
+            if up.is_none() || new_here { let k = if up.is_some() { rest } else { 1.0 }; let at = stage.lerp(small, k); self.en.beats.show = Some(Show { item, at: vec2(at.x / cx.w, at.y / cx.hh), size: pal_core::math::lerp(0.30, 0.26, k), age: self.screen_t - born }) }
+            if let (None, Some(f)) = (up, h.log.finishes.get(item)) {
+                let y = small.y + cx.hh * 0.16 + 8.0; let tt = T::label(25.0).mid(); let s = format!("New glider: {}", f.name); let w = cx.p.tw(tt, &s).max(150.0) + 44.0; let q = r(sx - w * 0.5, y, w, 92.0); cx.p.panel(q, 12.0, Cut::Tr, 1.0); cx.p.textc(tt, q.cx(), q.y + 22.0, &s); if self.big_button(cx, ID_WEAR, r(q.cx() - 75.0, q.y + 42.0, 150.0, 38.0), if f.worn { "Wearing it" } else { "Wear it" }, false) && !f.worn && self.screen_t > DEAF { self.en.beats.wear = Some(item) }
+            }
+        }
+        let Some(t) = up else { return }; let next = step.map_or(0, |s| s.rank + 1); let out = 1.0 - ease((t - (long - 0.30)) / 0.30);
+        // light runs over the whole picture once, in the rod's own colours
+        let sw = (t - 0.05) / 0.60; if mv && (0.0..1.0).contains(&sw) { let sl = cx.hh * 0.45; let f = (sw * std::f32::consts::PI).sin(); let mut x0 = pal_core::math::lerp(-0.45, 1.15, sw) * cx.w; for (w, col, al) in [(0.18, pal::CORAL, 0.34), (0.06, pal::TEXT, 0.42), (0.03, pal::AMBER, 0.34)] { let w = w * cx.w; let c = fade(col, al * f); cx.p.quad4([vec2(x0 + sl, 0.), vec2(x0 + w + sl, 0.), vec2(x0 + w, cx.hh), vec2(x0, cx.hh)], [c; 4]); x0 += w } }
+        if self.moments { let steps = &h.log.steps; let title = steps.get(c.step + 1).map_or(String::new(), |n| n.title.clone()); let un = self.en.won.filter(|_| new_here).and_then(|w| h.log.finishes.get(w.0)).map_or(String::new(), |f| format!("{} glider", f.name)); return self.rank_up(cx, t + STILL, long + STILL, next, &title, &un, vec2(cx.w * 0.865, cx.hh * 0.66), cx.w * 0.24) }
+        // the plate comes down
+        let k = ease(t / 0.12); let z = if mv { 1.0 + 0.6 * (1.0 - k) } else { 1.0 }; let y = if new_here { cx.hh * 0.70 } else { cx.hh * 0.46 }; cx.p.alpha = a * k * out; cx.p.plate(sx, y, 84.0 * z, 0.5, &format!("RANK {next}"));
+        if let Some(f) = self.en.won.filter(|_| new_here).and_then(|w| h.log.finishes.get(w.0)) { cx.p.alpha = a * ease((t - 0.30) / SLOW) * out; let s = format!("New glider: {}", f.name); let tt = T::label(27.0).mid(); let w = cx.p.tw(tt, &s) + 44.0; let q = r(sx - w * 0.5, y + 56.0, w, 46.0); cx.p.panel(q, 12.0, Cut::Tr, 1.0); cx.p.textc(tt, q.cx(), q.cy(), &s); } cx.p.alpha = a;
+    }
+    fn recap_head(&mut self, cx: &mut Cx, x: f32, y: f32, down: f32, won: bool) {
+        if self.moments { self.place_head(cx, x, y, won) } else {
+        let h = cx.h; let (mh, s) = (62.0, if won { "LAST ONE STANDING".to_string() } else { ordinal(h.place.max(1)).to_uppercase() }); let rise = [1.0; 4]; cx.p.mark(x + 2.0, y + 56.0, mh, rise, 1.0, (!won).then_some(2), if won { pal::AMBER } else { pal::CORAL }); let tx = x + Painter::mark_w(mh) + 20.0;
+        let mut tt = T::sign(if won { 44.0 } else { 58.0 }); if won { tt.size *= ((352.0f32.min(cx.w * 0.28) + 90.0 - (tx - x)) / cx.p.tw(tt, &s).max(1.0)).min(1.0) } let w = cx.p.text(tt, tx, y + 56.0, &s); if !won { if let Some(e) = &h.ending { cx.p.text(T::label(21.0).col(pal::DIM), tx + w + 14.0, y + 56.0, &format!("of {}", e.players.max(h.place)));
+            let who = match e.cause { EndCause::Rival if e.by.is_empty() => String::new(), EndCause::Rival => { let m = e.distance.round().max(1.0) as i32; match e.item { Some(i) => format!("Eliminated by {}, {}, {m} m away", e.by, Self::name(h, i)), None => format!("Eliminated by {}, {m} m away", e.by) } } EndCause::Squall => "Caught by the Squall".into(), EndCause::Fall => "Fell from too high up".into(), EndCause::Own => "Caught in your own blast".into() };
+            let (t2, s2) = fit(&cx.p, T::label(21.0), &who, 520.0f32.min(cx.w * 0.42)); cx.p.textc(t2, x, y + 82.0, &s2); } }
+        else { let (t2, s2) = fit(&cx.p, T::label(21.0), &Self::sum(h), 520.0f32.min(cx.w * 0.42)); cx.p.textc(t2, x, y + 82.0, &s2); }
+        }
+        let mut tx = x; for (i, n) in ["Recap", "Route", "Numbers", "Tasks"].into_iter().enumerate() { let tt = T::label(19.0); let w = cx.p.tw(tt, n); let q = r(tx - 6.0, y + 102.0 + down, w + 12.0, 30.0); let (hv, ck) = self.hit(cx, ID_TAB + i as u32, q); if ck && self.en.tab != i as u8 { self.en.tab = i as u8; self.en.tab_t = self.screen_t } let on = self.en.tab == i as u8; cx.p.textc(tt.col(mix(if on { pal::TEXT } else { pal::DIM }, pal::CHALK, hv)), tx, q.cy(), n); if on { cx.p.rect(r(tx, q.b() - 1.0, w, 2.0), 0.0, pal::CORAL) } tx += w + 24.0 }
     }
     /// What the match paid, line by line.
     fn marks(&mut self, cx: &mut Cx, q: R, c: &Count) {
-        let h = cx.h; let n = h.log.lines.len(); if n == 0 { cx.p.wrap(T::ui(15.0).col(pal::DIM), q.x, q.y + 30.0, q.w, 22.0, "Nothing to enter this time. The log opens when you leave the Courier."); return }
+        let h = cx.h; let n = h.log.lines.len(); if n == 0 { cx.p.wrap(T::ui(15.0).col(pal::DIM), q.x, q.y + 30.0, q.w, 22.0, "No points this time. You start earning them once you jump."); return }
         // the sum stands above its lines, so it never moves
-        let mv = if self.still { 0.0 } else { 1.0 }; let total = c.marks.saturating_sub(if c.lines > 0 && c.since < LINE && !self.still { ((1.0 - c.since / LINE) * h.log.lines[c.lines - 1].marks as f32) as u32 } else { 0 }); let w = cx.p.text(T::disp(54.0).col(pal::AMBER), q.x, q.y + 54.0, &total.to_string()); cx.p.text(T::label(19.0).col(pal::DIM), q.x + w + 10.0, q.y + 54.0, "marks");
+        let mv = if self.still { 0.0 } else { 1.0 }; let total = c.marks.saturating_sub(if c.lines > 0 && c.since < LINE && !self.still { ((1.0 - c.since / LINE) * h.log.lines[c.lines - 1].marks as f32) as u32 } else { 0 }); let w = cx.p.text(T::disp(54.0).col(pal::AMBER), q.x, q.y + 54.0, &total.to_string()); cx.p.text(T::label(19.0).col(pal::DIM), q.x + w + 10.0, q.y + 54.0, "points earned");
         let y0 = q.y + 74.0; let lh = ((q.b() - y0) / n as f32).min(33.0);
         for (i, l) in h.log.lines.iter().enumerate().take(c.lines) { let k = if i + 1 == c.lines && !self.still { ease(c.since / BASE) } else { 1.0 }; let y = y0 + lh * (i as f32 + 0.5); let a = cx.p.alpha; cx.p.alpha = a * k; cx.p.rect(r(q.x, y + lh * 0.5 - 0.5, q.w * k, 1.0), 0.0, fade(pal::TEXT, 0.16)); let (tt, s) = fit(&cx.p, T::label((lh * 0.58).min(19.0)), &l.text, q.w - 76.0); cx.p.textc(tt, q.x + 14.0 * (1.0 - k) * mv, y, &s); cx.p.textc(T::label((lh * 0.62).min(20.0)).right().col(pal::AMBER), q.r(), y, &format!("+{}", l.marks)); cx.p.alpha = a }
     }
     fn rows<'s>(cx: &mut Cx, q: R, rows: impl Iterator<Item = (&'s str, String)>) { let mut y = q.y + 34.0; for (a, b) in rows { if y > q.b() { break } let (t, s) = fit(&cx.p, T::ui(15.0).col(pal::DIM), a, q.w * 0.6); cx.p.textc(t, q.x, y, &s); cx.p.textc(T::label(20.0).right(), q.r(), y, &b); cx.p.rect(r(q.x, y + 15.5, q.w, 1.0), 0.0, fade(pal::TEXT, 0.16)); y += 33.0 } }
+    /// The island with this match's way across it: the view closes in on the ground covered while the line draws itself, and every stop lands as the line gets there.
+    fn route_page(&mut self, cx: &mut Cx, q: R) {
+        let h = cx.h; let (path, stops) = (&h.route.path, &h.route.stops); let t = self.screen_t - self.en.tab_t; let mv = !self.still; let side = q.w.min(q.h - 40.0).max(60.0); let m = r(q.x, q.y + 16.0, side, side); let cut = 22.0;
+        let (lo, hi) = path.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p))); let (c1, r1) = if path.is_empty() { (Vec2::ZERO, WORLD_HALF) } else { ((lo + hi) * 0.5, ((hi - lo).max_element() * 0.68).clamp(170.0, WORLD_HALF)) };
+        let z = if mv { pal_core::math::smoothstep(0.0, 1.0, t / 0.9) } else { 1.0 }; let rng = (WORLD_HALF.ln() * (1.0 - z) + r1.ln() * z).exp(); let lim = WORLD_HALF - rng; let c = (c1 * z).clamp(Vec2::splat(-lim.max(0.0)), Vec2::splat(lim.max(0.0))); let to = |w: Vec2| m.c() + (w - c) * (side * 0.5 / rng);
+        cx.p.shadow_cut(m, 14.0, 0.36, cut, Cut::Tr); cx.p.shape(m.grow(2.4), Bx { rad: 2.0, cut: cut + 1.4, top: pal::DEEP, bot: pal::DEEP, ..Bx::S }); cx.p.shape(m, Bx { rad: 1.0, cut, top: pal::SEA, bot: pal::SEA, ..Bx::S }); cx.p.image_rot(UiTex::Map, m, c / (2.0 * WORLD_HALF) + 0.5, Vec2::splat(rng / (2.0 * WORLD_HALF)), 0.0, pal::WHITE, 1.0, cut, Cut::Tr);
+        if path.is_empty() { cx.p.textc(T::ui(15.0).col(pal::TEXT), q.x, m.b() + 22.0, "You never touched the ground this time."); return }
+        // the line moves at an even pace over the ground, however unevenly its points were taken
+        cx.p.set_clip(Some((m, 1.0, cut, Cut::Tr))); let len: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum(); let k = if mv { pal_core::math::smoothstep(0.0, 1.0, (t - 0.55) / (1.0 + len / 700.0).min(2.6)) } else { 1.0 }; let goal = len * k; let mut tip = path[0]; let mut done = 0;
+        for (w, col) in [(6.5, fade(pal::DEEP, 0.55)), (3.2, pal::AMBER)] { let mut s = 0.0; tip = path[0]; done = 0; for (i, p) in path.windows(2).enumerate() { let l = p[0].distance(p[1]); if s >= goal && l > 0.0 { break } let f = if l > 0.0 { ((goal - s) / l).min(1.0) } else { 1.0 }; tip = p[0].lerp(p[1], f); let (a, b) = (to(p[0]), to(tip)); if a.distance(b) > 0.05 { cx.p.line(a, b, w, col); cx.p.circle(b, w * 0.5, col) } s += l; if f >= 1.0 { done = i + 1 } } }
+        for (what, p, i) in stops { if *i as usize > done { continue } let at = to(*p); let (ic, bg) = match what { RouteStop::Landed => (Icon::Drop, pal::INK), RouteStop::Fought => (Icon::Elim, pal::CORAL_D), RouteStop::Charted => (Icon::Pin, pal::INK), RouteStop::Fell => (Icon::Close, pal::CORAL), RouteStop::Won => (Icon::Safe, pal::AMBER) }; let big = matches!(what, RouteStop::Fell | RouteStop::Won); let s = if big { 13.0 } else { 9.5 }; cx.p.circle(at, s + 2.0, fade(pal::CHALK, 0.95)); cx.p.circle(at, s, bg); cx.p.icon(ic, at, s * 1.5, pal::CHALK) }
+        if k < 1.0 { cx.p.circle(to(tip), 5.5, pal::CHALK) } cx.p.set_clip(None); cx.p.clip_edge(m, cut, Cut::Tr, pal::CHALK, 2.0);
+        let count = |f: fn(&RouteStop) -> bool| stops.iter().filter(|s| f(&s.0)).count(); let (places, fights) = (count(|s| matches!(s, RouteStop::Charted)), count(|s| matches!(s, RouteStop::Fought)));
+        let mut say = if len < 1000.0 { format!("{} m on the move", (len / 10.0).round() as i32 * 10) } else { format!("{:.1} km on the move", len / 1000.0) }; if places > 0 { say += &format!(", {places} {} visited", if places == 1 { "place" } else { "places" }) } if fights > 0 { say += &format!(", {fights} {}", if fights == 1 { "fight" } else { "fights" }) } let (tt, s) = fit(&cx.p, T::label(18.0), &say, q.w); cx.p.textc(tt, q.x, m.b() + 24.0, &s);
+    }
     fn numbers_page(&mut self, cx: &mut Cx, q: R) {
         let h = cx.h; let me = [("Eliminations", h.kills.to_string()), ("Damage dealt", format!("{}", h.damage_dealt.round().max(0.0) as i64)), ("Shots that hit", format!("{}%", (h.accuracy.clamp(0.0, 1.0) * 100.0).round() as i32)), ("Time on the island", crate::hud::clock(h.survived))]; Self::rows(cx, q, me.into_iter().chain(h.log.stats.iter().map(|(a, b)| (a.as_str(), b.clone()))))
     }
@@ -131,24 +210,20 @@ impl Ui {
     }
     /// The rank as a ranging pole. It fills from the ground; a full pole locks, its plate is stamped and light runs up it.
     fn rank_pole(&mut self, cx: &mut Cx, q: R, c: &Count) {
-        let h = cx.h; let steps = &h.log.steps; let s = steps.get(c.step); let need = s.map_or(h.log.need, |s| s.need).max(1) as f32; let f = (c.at / need).clamp(0.0, 1.0); let a = cx.p.alpha; const BANDS: usize = 15; let q = r(q.x, q.y, q.w, q.h.max(60.0)); let bh = q.h / BANDS as f32;
+        let h = cx.h; let steps = &h.log.steps; let s = steps.get(c.step); let need = s.map_or(h.log.need, |s| s.need).max(1) as f32; let f = (c.at / need).clamp(0.0, 1.0); const BANDS: usize = 15; let q = r(q.x, q.y, q.w, q.h.max(60.0)); let bh = q.h / BANDS as f32;
         cx.p.shadow(q, 14.0, 0.4); cx.p.rect(q.grow(2.5), 0.0, fade(pal::DEEP, 0.92)); let level = q.b() - q.h * f;
         for i in 0..BANDS { let (y1, y0) = (q.b() - i as f32 * bh, q.b() - (i + 1) as f32 * bh); let col = match i % 5 { 0..=2 => pal::CORAL, 3 => pal::TEXT, _ => hex(0x33466B) }; cx.p.rect(r(q.x, y0, q.w, bh), 0.0, fade(col, 0.16)); let y = y0.max(level); if y < y1 { cx.p.rect(r(q.x, y, q.w, y1 - y), 0.0, col); cx.p.rect(r(q.x, y, q.w * 0.22, y1 - y), 0.0, fade(pal::CHALK, 0.18)); cx.p.rect(r(q.r() - q.w * 0.26, y, q.w * 0.26, y1 - y), 0.0, fade(pal::DEEP, 0.22)) } }
         // the staff man's target slides with the level
-        let x = q.r() + 9.0; cx.p.rect(r(q.x - 6.0, level - 1.5, q.w + 12.0, 3.0), 0.0, pal::CHALK); cx.p.poly(&[vec2(x, level), vec2(x + 11.0, level - 7.0), vec2(x + 11.0, level + 7.0)], pal::CHALK); let w = cx.p.textc(T::disp(28.0).world(), x + 20.0, level.min(q.b() - 14.0).max(q.y + 44.0), &format!("{}", c.at.round() as i32)); cx.p.textc(T::ui(14.0).col(pal::DIM).world(), x + 27.0 + w, level.min(q.b() - 14.0).max(q.y + 44.0) + 3.0, &format!("of {}", need as i32));
-        let rank = s.map_or_else(|| h.log.rank.clone(), |s| format!("Rank {}, {}", s.rank, s.title)); let up = c.up;
-        cx.p.textc(T::label(22.0).world(), q.x - 4.0, q.b() + 26.0, &rank);
-        if let Some(t) = up {
-            // stamp: the plate comes down on the head of the pole and stays
-            let k = ease(t / 0.12); let z = if self.still { 1.0 } else { 1.0 + 0.5 * (1.0 - k) }; let next = s.map_or(0, |s| s.rank + 1); let hp = 44.0 * z; cx.p.alpha = a * k; let pw = cx.p.plate(q.cx(), q.y - 30.0, hp, 0.5, &format!("RANK {next}")); cx.p.alpha = a;
-            let sweep = ((t - 0.12) / 0.5).clamp(0.0, 1.0); if !self.still && sweep > 0.0 && sweep < 1.0 { let y = q.b() - (q.h + 90.0) * sweep; let g = fade(pal::CHALK, 0.75); let z = fade(pal::CHALK, 0.0); let (a0, b0) = (y.max(q.y).min(q.b()), (y + 90.0).max(q.y).min(q.b())); if b0 > a0 { cx.p.vgrad(r(q.x, a0, q.w, b0 - a0), g, z) } } let _ = pw;
-            if let Some(u) = s.filter(|s| !s.unlock.is_empty()).map(|s| s.unlock.clone()) { cx.p.alpha = a * ease((t - 0.25) / SLOW); cx.p.textc(T::ui(14.0).col(pal::DIM).world(), q.cx() + 92.0, q.y - 41.0, "Unlocked"); cx.p.textc(T::label(24.0).world(), q.cx() + 92.0, q.y - 19.0, &u); cx.p.alpha = a }
-        } else if !h.log.next_rank.is_empty() { let to = (need - c.at).round().max(0.0) as i32; let (n, tx) = (c.step == 0, q.r() + 24.0); let next = if n { h.log.next_rank.clone() } else { h.log.finishes.iter().find(|f| s.is_some_and(|s| f.rank == s.rank + 1)).map_or(String::new(), |f| f.name.clone()) }; if !next.is_empty() { cx.p.textc(T::label(20.0).world(), tx, q.y - 6.0, &next); cx.p.textc(T::ui(14.0).col(pal::DIM).world(), tx, q.y + 15.0, &format!("in {to} marks")); } }
+        let x = q.r() + 9.0; cx.p.rect(r(q.x - 6.0, level - 1.5, q.w + 12.0, 3.0), 0.0, pal::CHALK); cx.p.poly(&[vec2(x, level), vec2(x + 11.0, level - 7.0), vec2(x + 11.0, level + 7.0)], pal::CHALK); let w = cx.p.textc(T::disp(28.0).world(), x + 20.0, level.min(q.b() - 14.0).max(q.y + 16.0), &format!("{}", c.at.round() as i32)); cx.p.textc(T::ui(14.0).col(pal::DIM).world(), x + 27.0 + w, level.min(q.b() - 14.0).max(q.y + 16.0) + 3.0, &format!("of {}", need as i32));
+        if let Some(n) = s.map(|s| s.rank + c.up.is_some_and(|t| self.still || t + STILL >= 0.37) as u32) { /* the number turns with the blow of the plate beside it */ let tt = T::label(24.0).world(); let name = format!("Rank {n}"); cx.p.textc(tt, q.x - 4.0, q.b() + 25.0, &name); if c.up.is_none() { cx.p.textc(T::ui(15.0).world(), q.x - 4.0, q.b() + 48.0, &format!("{} points to rank {}", (need - c.at).round().max(0.0) as i32, n + 1)); } }
+        if let Some(t) = c.up.filter(|t| *t >= STILL && !self.still) { let sweep = (t - STILL) / 0.5; if sweep < 1.0 { let y = q.b() - (q.h + 90.0) * sweep; let g = fade(pal::CHALK, 0.8); let z = fade(pal::CHALK, 0.0); let (a0, b0) = (y.max(q.y).min(q.b()), (y + 90.0).max(q.y).min(q.b())); if b0 > a0 { cx.p.vgrad(r(q.x, a0, q.w, b0 - a0), g, z) } } }
     }
-    fn recap_keys(&mut self, cx: &mut Cx, x: f32, won: bool, c: &Count) {
+    fn recap_keys(&mut self, cx: &mut Cx, x: f32, won: bool, c: &Count) -> bool {
+        let (n0, skip0) = (cx.act.len(), self.en.skip);
         let y = cx.hh - 40.0 - 64.0 - cx.s[3]; let q = r(x, y, 280.0, 64.0); self.primary = ID_AGAIN; if self.focus == 0 { self.focus = ID_AGAIN } let deaf = self.screen_t < DEAF;
         if self.big_button(cx, ID_AGAIN, q, "DROP AGAIN", true) && !deaf { if won && !c.done && !self.en.skip { self.en.skip = true } else { cx.act.push(UiAction::Play) } }
         let mut bx = q.r() + 14.0; if !won { if self.big_button(cx, ID_WATCH, r(bx, y + 8.0, 196.0, 48.0), "Keep watching", false) && !deaf { cx.act.push(UiAction::Back) } bx += 210.0 } if self.big_button(cx, ID_MENU, r(bx, y + 8.0, 150.0, 48.0), "Main menu", false) && !deaf { cx.act.push(UiAction::QuitToMenu) }
+        cx.act.len() > n0 || self.en.skip != skip0
     }
     fn big_button(&mut self, cx: &mut Cx, id: u32, q: R, label: &str, primary: bool) -> bool {
         let (hv, ck) = self.hit(cx, id, q); let q = q.mv(0.0, 1.5 * self.pressed(id)); let cut = q.h * 0.26;

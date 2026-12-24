@@ -5,15 +5,20 @@ use glam::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 #[repr(u8)]
 pub enum ItemKind { Pickaxe, AssaultRifle, PumpShotgun, TacShotgun, Smg, Pistol, Sniper, Launcher, Grenade, Bandage, Medkit, ShieldSmall, ShieldBig,
-    AmmoLight, AmmoMedium, AmmoHeavy, AmmoShells, AmmoRockets, Wood, Brick, Metal, BuildPlan }
-pub const ITEM_KINDS: usize = 22;
+    AmmoLight, AmmoMedium, AmmoHeavy, AmmoShells, AmmoRockets, Wood, Brick, Metal, BuildPlan,
+    /// fishing: only pal_sandbox hands these out, no loot table does. The rod is a tool: pal_sandbox reads `fire` while it is in hand
+    TideRod, FishSprat, FishDab, FishBream, FishBrass, FishWireling, FishChar, FishPerch,
+    /// real gun types and gadgets of docs/ART_BIBLE.md 7 (see items.rs)
+    BattleRifle, Minigun, HeavyShotgun, BullpupRifle, CompactSmg, CombatShotgun, ShockwaveGrenade, Grappler, LaunchPad }
+pub const ITEM_KINDS: usize = 39;
 impl ItemKind {
-    pub const ALL: [ItemKind; ITEM_KINDS] = { use ItemKind::*; [Pickaxe, AssaultRifle, PumpShotgun, TacShotgun, Smg, Pistol, Sniper, Launcher, Grenade, Bandage, Medkit, ShieldSmall, ShieldBig, AmmoLight, AmmoMedium, AmmoHeavy, AmmoShells, AmmoRockets, Wood, Brick, Metal, BuildPlan] };
+    pub const ALL: [ItemKind; ITEM_KINDS] = { use ItemKind::*; [Pickaxe, AssaultRifle, PumpShotgun, TacShotgun, Smg, Pistol, Sniper, Launcher, Grenade, Bandage, Medkit, ShieldSmall, ShieldBig, AmmoLight, AmmoMedium, AmmoHeavy, AmmoShells, AmmoRockets, Wood, Brick, Metal, BuildPlan, TideRod, FishSprat, FishDab, FishBream, FishBrass, FishWireling, FishChar, FishPerch, BattleRifle, Minigun, HeavyShotgun, BullpupRifle, CompactSmg, CombatShotgun, ShockwaveGrenade, Grappler, LaunchPad] };
     /// Mesh name registered by pal_gear (grip/hold origin at the right-hand palm, pointing -Z).
-    pub fn mesh_name(self) -> &'static str { use ItemKind::*; match self { Pickaxe => "gear/pickaxe", AssaultRifle => "gear/ar", PumpShotgun => "gear/pump", TacShotgun => "gear/tac", Smg => "gear/smg", Pistol => "gear/pistol", Sniper => "gear/sniper", Launcher => "gear/launcher", Grenade => "gear/grenade", Bandage => "gear/bandage", Medkit => "gear/medkit", ShieldSmall => "gear/shield_small", ShieldBig => "gear/shield_big", AmmoLight => "gear/ammo_light", AmmoMedium => "gear/ammo_medium", AmmoHeavy => "gear/ammo_heavy", AmmoShells => "gear/ammo_shells", AmmoRockets => "gear/ammo_rockets", Wood => "gear/res_wood", Brick => "gear/res_brick", Metal => "gear/res_metal", BuildPlan => "gear/build_plan" } }
-    pub fn is_gun(self) -> bool { (self as u8) >= 1 && (self as u8) <= 7 }
-    pub fn is_consumable(self) -> bool { matches!(self, ItemKind::Bandage | ItemKind::Medkit | ItemKind::ShieldSmall | ItemKind::ShieldBig) }
-    pub fn is_ammo_or_res(self) -> bool { (self as u8) >= 13 && (self as u8) <= 20 }
+    pub fn mesh_name(self) -> &'static str { self.def().mesh }
+    pub fn is_gun(self) -> bool { self.class() == crate::ItemClass::Gun }
+    pub fn is_consumable(self) -> bool { matches!(self.class(), crate::ItemClass::Heal | crate::ItemClass::Fish) }
+    pub fn is_fish(self) -> bool { self.class() == crate::ItemClass::Fish }
+    pub fn is_ammo_or_res(self) -> bool { matches!(self.class(), crate::ItemClass::Ammo | crate::ItemClass::Material) }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 #[repr(u8)]
@@ -48,7 +53,8 @@ pub struct InputFrame {
 pub enum MoveMode { #[default] Ground, Transport, Skydive, Glide, Dead, /// seated in a vehicle: pal_vehicle moves the body, not pal_move
     Vehicle }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Hold { #[default] Empty, Pickaxe, Rifle, Shotgun, Smg, Pistol, Sniper, Launcher, Throwable, Consumable, BuildPlan }
+pub enum Hold { #[default] Empty, Pickaxe, Rifle, Shotgun, Smg, Pistol, Sniper, Launcher, Throwable, Consumable, BuildPlan, /// both hands low at the right hip, never at the eye: minigun
+    Hip }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ActionKind { #[default] None, Fire, PumpCycle, BoltCycle, Reload, ReloadShell, Swap, Swing, Throw, Consume, PlacePiece, EditPiece, Open, Celebrate }
 /// Everything the animation system may look at.
@@ -123,6 +129,13 @@ pub enum GameEvent {
     /// Who opened what, right after the `ChestOpened` of the same container (which stays the cue for sound and effects).
     /// `best` = highest rarity among what fell out; an ammo case is always Common. `pos` = the container
     Opened { actor: ActorId, what: Container, best: Rarity, pos: Vec3 },
+    /// A dropped item touched the ground, once per contact: usually two, the fall and the little bounce after it. `id` = `Pickup::id`,
+    /// `pos` = contact point, `nrm` = normal there, `speed` = into the surface, m/s
+    ItemLanded { id: u32, item: ItemKind, pos: Vec3, nrm: Vec3, speed: f32, surface: Surface },
+    /// The barrels of a minigun start turning (`up`) or are let go, once each. How fast they turn now is `Actor::spin`, 0..1
+    Spin { actor: ActorId, item: ItemKind, pos: Vec3, up: bool },
+    /// A shockwave grenade went off: throws everybody within `radius`, hurts nobody
+    Shockwave { pos: Vec3, radius: f32 },
 }
 
 /// Why a build placement was refused, for the HUD.
@@ -143,7 +156,17 @@ pub struct PieceStrength { pub piece: u32, pub kind: PieceKind, pub res: Resourc
 #[derive(Clone, Debug, Default)]
 pub struct SlotView { pub item: Option<ItemKind>, pub rarity: Option<Rarity>, pub count: u32, pub is_gun: bool }
 #[derive(Clone, Debug)]
-pub struct KillFeed { pub killer: String, pub victim: String, pub item: Option<ItemKind>, pub age: f32, pub mine: bool }
+pub struct KillFeed { pub killer: String, pub victim: String, pub item: Option<ItemKind>, /// of the gun that did it, for its colour; None: fall, storm, bare hands
+    pub rarity: Option<Rarity>, pub age: f32, pub mine: bool }
+/// One hit on the player being watched, for the arc on the screen. Hits from one side within a moment are merged by whoever fills this.
+#[derive(Clone, Copy, Debug)]
+pub struct Blow { /// towards the attacker, relative to the view, positive = left; None = from everywhere (the Squall, a fall)
+    pub yaw: Option<f32>, pub age: f32, pub amount: f32, pub kind: BlowKind, /// stays the same while this blow lives: the pattern of its torn edge
+    pub seed: f32 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum BlowKind { #[default] Health, Shield, ShieldBroken, Squall, /// passed close by, no damage
+    NearMiss }
 #[derive(Clone, Copy, Debug)]
 pub struct DamageNumber { pub pos: Vec3, pub amount: f32, pub head: bool, pub shield: bool, pub age: f32 }
 #[derive(Clone, Debug)]
@@ -155,18 +178,30 @@ pub enum Screen { #[default] Menu, Settings, Loading, Playing, Paused, Map, Inve
 pub struct EditView { pub kind: PieceKind, /// cols*rows cells; true = selected (to be removed)
     pub cols: u8, pub rows: u8, pub selected: Vec<bool>, pub hover: Option<u8>, /// world corners of each cell quad for projected drawing
     pub cells: Vec<[Vec3; 4]> }
-#[derive(Clone, Debug, Default)]
-pub struct HudState {
+/// Frame rate over a stretch of play: pictures a second, the same for the slowest 1 % of frames, and frame times in ms.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats { pub average: f32, pub low1: f32, pub p95: f32, pub p99: f32 }
+#[derive(Clone, Debug)]
+pub struct HudState { /// settings pages; `pages` empty = none
+    pub options: crate::options::OptionsView, /// where sounds come from, strongest first
+    pub sounds: Vec<crate::options::SoundMark>, /// what was heard, in words, with its age in seconds; oldest first
+    pub captions: Vec<(String, f32)>,
     pub screen: Screen, pub size: Vec2, /// points->pixels scale
-    pub scale: f32, pub time: f32, pub dt: f32, pub fps: f32, pub gpu_ms: f32, pub show_perf: bool,
+    pub scale: f32, pub time: f32, pub dt: f32, pub fps: f32, pub gpu_ms: f32, pub show_perf: bool, /// the last ten seconds, for the detailed counter
+    pub frames: FrameStats,
     pub cam: crate::scene::Camera,
     pub health: f32, pub shield: f32, pub slots: [SlotView; 5], /// 0 pickaxe, 1..=5
     pub selected: u8, pub mag: u32, pub reserve: u32, pub item_name: String, pub item_rarity: Option<Rarity>,
     pub res: [u32; 3], pub build_mode: bool, pub build_piece: Option<PieceKind>, pub build_mat: Option<Resource>, pub edit: Option<EditView>,
     /// crosshair: spread half-angle in pixels, visible, shotgun ring, scoped
+    /// your own cover stops the next shot: where it would really land; None = the line is free
+    pub shot_block: Option<Vec3>,
     pub spread_px: f32, pub crosshair: bool, pub shotgun: bool, pub scope: f32, pub ads: f32, /// time since last hit marker, <0 none
     pub hit_age: f32, pub hit_head: bool, pub hit_kill: bool,
-    pub damage_dirs: Vec<(f32, f32)>, /// (relative yaw to attacker, age)
+    /// (relative yaw to attacker, age)
+    pub damage_dirs: Vec<(f32, f32)>,
+    /// hits taken, with size and kind; when empty the UI falls back to `damage_dirs`
+    pub blows: Vec<Blow>,
     pub numbers: Vec<DamageNumber>, pub feed: Vec<KillFeed>, pub prompt: Option<WorldPrompt>,
     /// centre progress (reload, heal): label, 0..1
     pub progress: Option<(String, f32)>,
@@ -190,19 +225,40 @@ pub struct HudState {
     pub log: LogView,
     pub route: RouteView,
     /// from the world systems: what is about to blow up nearby, and whether a pool is charging the shield
-    pub sandbox: crate::sandbox::SandboxHud,
+    pub sandbox: crate::sandbox::SandboxHud, /// seated in a vehicle; None on foot
+    pub vehicle: Option<crate::vehicle::VehicleHud>, /// what the previewed piece costs: at once, and more if the key stays down (the upper wall, else 0). None: no preview
+    pub build_cost: Option<(u32, u32)>,
+    /// the build key is held down: the price shown is then that of the whole press, with the piece above
+    pub build_hold: bool,
 }
-#[derive(Clone, Copy, Debug)]
-pub struct Settings { pub sens: f32, pub ads_sens: f32, pub fov: f32, pub volume: f32, pub music: f32, pub render_scale: f32, pub dynamic_res: bool, pub invert_y: bool, pub turbo_build: bool, pub show_fps: bool, /// no sliding, shaking or pulsing in the interface; fades stay
+// by hand: arrays longer than 32 have no Default
+impl Default for HudState { fn default() -> Self { HudState { build_hold: Default::default(), options: Default::default(), sounds: Default::default(), captions: Default::default(), screen: Default::default(), size: Default::default(), scale: Default::default(), time: Default::default(), dt: Default::default(), fps: Default::default(), gpu_ms: Default::default(), show_perf: Default::default(), frames: Default::default(), cam: Default::default(), health: Default::default(), shield: Default::default(), slots: Default::default(), selected: Default::default(), mag: Default::default(), reserve: Default::default(), item_name: Default::default(), item_rarity: Default::default(), res: Default::default(), build_mode: Default::default(), build_piece: Default::default(), build_mat: Default::default(), edit: Default::default(), shot_block: Default::default(), spread_px: Default::default(), crosshair: Default::default(), shotgun: Default::default(), scope: Default::default(), ads: Default::default(), hit_age: Default::default(), hit_head: Default::default(), hit_kill: Default::default(), damage_dirs: Default::default(), blows: Default::default(), numbers: Default::default(), feed: Default::default(), prompt: Default::default(), progress: Default::default(), alive: Default::default(), kills: Default::default(), storm_label: Default::default(), storm_secs: Default::default(), player_pos: Default::default(), yaw: Default::default(), zone: Default::default(), next_zone: Default::default(), transport: Default::default(), marker: Default::default(), in_storm: Default::default(), altitude: Default::default(), banner: Default::default(), elim_banner: Default::default(), location: Default::default(), place: Default::default(), damage_dealt: Default::default(), accuracy: Default::default(), survived: Default::default(), spectating: Default::default(), mouse: Default::default(), mouse_down: Default::default(), mouse_clicked: Default::default(), settings: Default::default(), loading: Default::default(), item_names: [""; ITEM_KINDS], build_denied: Default::default(), build_refusal: Default::default(), strengths: Default::default(), ending: Default::default(), earned: Default::default(), log: Default::default(), route: Default::default(), sandbox: Default::default(), vehicle: Default::default(), build_cost: Default::default() } } }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Settings { pub sens: f32, pub ads_sens: f32, pub fov: f32, pub volume: f32, pub music: f32, pub render_scale: f32, pub dynamic_res: bool, pub invert_y: bool, pub turbo_build: bool, pub show_fps: bool, /// with `show_fps`: average, lows and frame times too
+    pub fps_detail: bool, /// no sliding, shaking or pulsing in the interface; fades stay
     pub reduced_motion: bool, /// look speed through a scope, relative to `sens` like `ads_sens`
     pub scope_sens: f32, /// look speed while building or editing, relative to `sens`
     pub build_sens: f32, /// 0..1, scales every cosmetic camera response (docs/FEEL.md rule 7); recoil is not cosmetic
     pub shake: f32, /// 0.8..1.3, size of the whole interface
-    pub ui_scale: f32, /// colours of enemy marks, rarities and the Squall: `pal_input::palette(vision)`
+    pub ui_scale: f32, /// the small map turns so that ahead is up
+    pub minimap_turns: bool, /// metres from the centre of the small map to its edge. Taste, not an advantage: a hint at other
+    /// players on that map (shots, steps, opened lockers) must use one fixed range for everybody, never this one
+    pub minimap_range: f32, /// colours of enemy marks, rarities and the Squall: `pal_input::palette(vision)`
     pub vision: Vision, /// text for important sounds
     pub captions: bool, /// marks around the crosshair showing where shots, steps and lockers are
-    pub sound_ring: bool }
-impl Default for Settings { fn default() -> Self { Settings { sens: 1.0, ads_sens: 0.7, fov: 80.0, volume: 0.8, music: 0.5, render_scale: 0.67, dynamic_res: true, invert_y: false, turbo_build: true, show_fps: false, reduced_motion: false, scope_sens: 0.7, build_sens: 1.0, shake: 1.0, ui_scale: 1.0, vision: Vision::Normal, captions: false, sound_ring: false } } }
+    pub sound_ring: bool, /// graphics options, see [`crate::quality`]
+    pub quality: crate::quality::Quality, /// wait for the display before showing a picture
+    pub vsync: bool, /// pictures a second at most; 0 = as many as the display or the machine gives
+    pub frame_limit: u16, /// fills the display instead of a window
+    pub fullscreen: bool, /// 0 = the one the game was opened on, else the n-th
+    pub display: u8, /// 0..1 over everything
+    pub master: f32, /// buttons and menus
+    pub interface_volume: f32, /// wind, sea, birds, rain
+    pub ambience: f32, /// share of `master` left while another program is in front
+    pub unfocused: f32, /// people in a match against the computer, the player among them
+    pub players: u8, /// how well the opponents play, 0..1
+    pub skill: f32 }
+impl Default for Settings { fn default() -> Self { Settings { sens: 1.0, ads_sens: 0.7, fov: 80.0, volume: 0.8, music: 0.5, render_scale: 0.67, dynamic_res: true, invert_y: false, turbo_build: true, show_fps: false, fps_detail: false, reduced_motion: false, scope_sens: 0.7, build_sens: 1.0, shake: 1.0, ui_scale: 1.0, minimap_turns: false, minimap_range: 150.0, vision: Vision::Normal, captions: false, sound_ring: false, quality: Default::default(), vsync: true, frame_limit: 0, fullscreen: true, display: 0, master: 1.0, interface_volume: 1.0, ambience: 1.0, unfocused: 0.2, players: 50, skill: 0.5 } } }
 /// Colour-vision setting: which colours the player cannot tell apart well.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 #[repr(u8)]
@@ -219,7 +275,8 @@ pub struct Ending { pub won: bool, /// seconds since the deciding hit
     pub rarity: Option<Rarity>, pub by_kills: u32, /// one key press from now on opens the recap
     pub can_continue: bool, /// how many took part
     pub players: u32, /// eliminations of the player now being watched
-    pub watch_kills: u32 }
+    pub watch_kills: u32, /// one record or run worth a line under the place, with its number; known from 0.8 s on
+    pub record: Option<(String, u32)> }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum EndCause { #[default] Rival, Squall, Fall, /// their own rocket or charge
     Own }
@@ -257,5 +314,23 @@ pub struct LogView { /// this match, summed by kind
     pub stake: Option<[u8; 3]> }
 /// Returned by the UI each frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum UiAction { Play, OpenSettings, Back, Resume, QuitToMenu, Quit, SetSettings(Settings), SetMarker(Vec2), SwapSlots(u8, u8), DropSlot(u8), NextOutfit(i8), Click, Hover }
-impl PartialEq for Settings { fn eq(&self, o: &Self) -> bool { format!("{self:?}") == format!("{o:?}") } }
+pub enum UiAction { Play, OpenSettings, Back, Resume, QuitToMenu, Quit, SetSettings(Settings), SetMarker(Vec2), SwapSlots(u8, u8), DropSlot(u8), NextOutfit(i8), Click, Hover, /// settings pages, see [`crate::options`]
+    Opt(crate::options::OptAction), /// survey log: another commission instead of this one
+    SwapCommission(u8), /// put a finish on or take it off
+    ToggleFinish(u8), /// the new finishes were looked at
+    FinishesSeen }
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    trait Other { fn other(self) -> Self; }
+    impl Other for f32 { fn other(self) -> f32 { self + 0.125 } }
+    impl Other for bool { fn other(self) -> bool { !self } }
+    impl Other for u8 { fn other(self) -> u8 { self ^ 1 } }
+    impl Other for u16 { fn other(self) -> u16 { self ^ 1 } }
+    impl Other for Vision { fn other(self) -> Vision { if self == Vision::Red { Vision::Blue } else { Vision::Red } } }
+    impl Other for crate::quality::Quality { fn other(self) -> Self { crate::quality::Quality { grass: self.grass ^ 1, ..self } } }
+    /// A new field that is missing here does not compile (no `..` in the pattern); one that the comparison forgets fails.
+    macro_rules! every { ($($f:ident)*) => { #[test] fn comparing_sees_every_field() { let d = Settings::default(); let Settings { $($f: _),* } = d; assert!(d == d.clone()); $( let mut a = d; a.$f = a.$f.other(); assert!(a != d, "{} is not compared", stringify!($f)); )* } } }
+    every!(sens ads_sens fov volume music render_scale dynamic_res invert_y turbo_build show_fps fps_detail reduced_motion scope_sens build_sens shake ui_scale minimap_turns minimap_range vision captions sound_ring quality vsync frame_limit fullscreen display master interface_volume ambience unfocused players skill);
+}

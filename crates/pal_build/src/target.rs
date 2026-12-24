@@ -15,6 +15,10 @@ const OWN_RAMP: f32 = 0.3;
 /// Edges this far above the feet can be walked onto (a little inside what the controller allows).
 const STEP: f32 = 0.45;
 const JUMP_G: f32 = 24.0;
+/// A wall that ends less than this above the feet does not hide a standing player.
+pub const COVER: f32 = 2.1;
+/// Where the crosshair line starts, seen from the eye: to the right and up (the standing frame in pal_move::camera).
+const SHOULDER: (f32, f32) = (0.72, 0.14);
 /// Will someone in the air reach an edge `rise` above the feet and `dist` ahead? Without a velocity they are taken to be at the top of the arc: a jump
 /// that is still rising is then offered the higher edge a few ticks late, but one that is coming down is never sent against it.
 fn jumpable(vel: Option<Vec3>, rise: f32, dist: f32) -> bool {
@@ -33,7 +37,22 @@ impl BuildWorld {
     pub fn target(&self, eye: Vec3, yaw: f32, pitch: f32, feet: Vec3, kind: PieceKind, rot: u8, phys: &PhysWorld) -> Placement {
         self.aim(eye, yaw, pitch, feet, None, kind, rot, phys)
     }
-    fn aim(&self, eye: Vec3, yaw: f32, pitch: f32, feet: Vec3, vel: Option<Vec3>, kind: PieceKind, rot: u8, phys: &PhysWorld) -> Placement { let _ = eye; let mut v = self.view(yaw, pitch, feet, phys); v.vel = vel; self.solve(&v, kind, rot, phys) }
+    fn aim(&self, eye: Vec3, yaw: f32, pitch: f32, feet: Vec3, vel: Option<Vec3>, kind: PieceKind, rot: u8, phys: &PhysWorld) -> Placement { let mut v = self.view(yaw, pitch, feet, phys); v.vel = vel; if kind == Wall { if let Some(p) = self.under(&v, eye, yaw, pitch, phys) { return p } } self.solve(&v, kind, rot, phys) }
+    /// A wall is a flat panel on a fixed level, so where the ground falls away its foot can hang in the air. Whoever puts the crosshair on that foot, or
+    /// under it, wants the gap closed: the wall below, on whichever side of the cell they point at. Everywhere else a level view keeps its usual meaning.
+    fn under(&self, v: &View, eye: Vec3, yaw: f32, pitch: f32, phys: &PhysWorld) -> Option<Placement> {
+        if v.ramp.is_some() || pitch > -0.15 { return None }
+        let eye = eye + math::yaw_right(yaw) * SHOULDER.0 + Vec3::Y * SHOULDER.1; let look = math::look_dir(yaw, pitch); let bias = if v.raised { 0.8 } else { 0.3 }; let mut own = v.cell; own.y = ((v.feet.y + bias) / GRID_H).floor() as i32; let mid = (own.as_vec3() + vec3(0.5, 0.0, 0.5)) * GRID;
+        for (d, near) in [(v.dir, false), ((v.dir + 1) & 3, false), ((v.dir + 3) & 3, false), (v.dir, true)] { let l = dir_step(d).as_vec3(); let c = if GRID * 0.5 - (v.feet - mid).dot(l) < 0.3 { own + dir_step(d) } else { own }; // standing on an edge, the next one counts
+            let mid = (c.as_vec3() + vec3(0.5, 0.0, 0.5)) * GRID + l * (GRID * 0.5); let k = look.dot(l); if k < 0.05 { continue }
+            let s = (mid - eye).dot(l) / k; if s < 0.0 { continue } let q = eye + look * s; let across = (q - mid) - l * (q - mid).dot(l); if !near && vec2(across.x, across.z).length() > GRID * 0.5 + 0.25 { continue }
+            for y in [c.y, c.y - 1] { let top = SlotKey::wall(ivec3(c.x, y, c.z), d); if !self.slots.contains_key(&top) { break } let base = y as f32 * GRID_H;
+                // straight at the gap, or (straight ahead only) at the lowest part of the wall that hangs over it, or steeply down
+                let aimed = if near { q.y < base + 0.75 || pitch < -0.8 } else { q.y < base + 0.15 && q.y > phys.ground(q.x, q.z) - 0.3 }; if !aimed { continue }
+                let side = dir_step((d + 1) & 3).as_vec3(); let gap = [-2.4f32, -1.2, 0.0, 1.2, 2.4].iter().any(|x| { let p = mid + side * *x; base - phys.ground(p.x, p.z) > 0.35 }); if !gap { continue }
+                let key = SlotKey::wall(ivec3(c.x, y - 1, c.z), d); if matches!(self.check(&key, d, phys), Slot::Free(_)) { return Some(Placement { key, rot: d, valid: true }) } } }
+        None
+    }
     /// `target` with stickiness: pass the previous tick's placement and it is kept while it is still buildable and only just out of favour,
     /// so hovering on a boundary does not make the preview jump back and forth.
     pub fn target_sticky(&self, prev: Option<&Placement>, eye: Vec3, yaw: f32, pitch: f32, feet: Vec3, kind: PieceKind, rot: u8, phys: &PhysWorld) -> Placement { self.sticky(prev, eye, yaw, pitch, feet, None, kind, rot, phys) }
@@ -47,6 +66,13 @@ impl BuildWorld {
         for (dy, dp, df) in near { let q = self.aim(eye, yaw + dy, pitch + dp, feet + f * df, vel, kind, rot, phys); if q.key == p.key && q.rot == p.rot { return *p } } now
     }
 
+    /// For the preview of a wall that is too low to hide behind: the wall that a held key, or the next click, puts on top of it. `feet` is where the player
+    /// stands and `pieces` how many they can pay for. None if the first one covers them, cannot be built, or nothing goes on top.
+    pub fn cover_above(&self, p: &Placement, feet: Vec3, pieces: u32) -> Option<Placement> {
+        if p.key.kind != Wall || !p.valid || pieces < 2 || ((p.key.cell.y + 1) as f32) * GRID_H >= feet.y + COVER { return None }
+        let key = SlotKey { cell: p.key.cell + IVec3::Y, ..p.key }; if key.cell.y > MAX_LAYER || self.slots.contains_key(&key) { return None }
+        Some(Placement { key, ..*p })
+    }
     fn view(&self, yaw: f32, pitch: f32, feet: Vec3, phys: &PhysWorld) -> View {
         let dir = (yaw / std::f32::consts::FRAC_PI_2).round().rem_euclid(4.0) as u8 & 3; let step = dir_step(dir); let cell = cell_of(feet + Vec3::Y * 0.35);
         let f = step.as_vec3(); let c = (vec3(cell.x as f32, 0.0, cell.z as f32) + vec3(0.5, 0.0, 0.5)) * GRID; let t = ((feet - c).dot(f) / GRID + 0.5).clamp(0.0, 1.0);
@@ -80,7 +106,8 @@ impl BuildWorld {
         // the far end of where that ramp goes (buildable once it stands). Whoever stands or walks still gets the near edge
         if let Some((c, _)) = v.ramp.filter(|r| (r.1 ^ v.dir) & 1 == 1 && v.pitch < UP) { let rise = ((c.y + 1) as f32) * GRID_H + TOP - v.feet.y; let n = c + v.step;
             let next = |k: IVec3| self.slots.contains_key(&SlotKey::flat(Ramp, k)) || self.slots.contains_key(&SlotKey::flat(Floor, k + up));
-            if rise > 0.0 && rise < 1.5 && !self.slots.contains_key(&SlotKey::flat(Floor, c + up)) && v.vel.is_some_and(|s| vec2(s.x, s.z).length() > 5.0) && !next(n) && !next(n + up) && !self.blocked(c, v.dir) { return go(w(n)).ok() } }
+            if rise > 0.0 && !self.slots.contains_key(&SlotKey::flat(Floor, c + up)) && v.vel.is_some_and(|s| vec2(s.x, s.z).length() > 5.0) && !next(n) && !next(n + up) && !self.blocked(c, v.dir) { // low on that ramp the near wall is a real one, and whoever runs straight at it gets it; not while still in the air or drifting on from a turn
+                let arriving = v.over > 0.05 || v.vel.is_some_and(|s| s.dot(v.step.as_vec3()) < 0.8 * vec2(s.x, s.z).length()); if rise < 1.5 || arriving { return go(w(n)).ok() } } }
         // which edge: the one in front, unless we are already standing on it
         let e = (1.0 - v.t) * GRID; let mut c = v.cell; let bias = if v.raised { 0.8 } else { 0.3 }; c.y = ((v.feet.y + bias) / GRID_H).floor() as i32; if e < 0.3 { c += v.step }
         // a ramp of ours starts right there: put the wall behind it instead of across its foot
@@ -93,7 +120,7 @@ impl BuildWorld {
         match go(base) { Ok(p) => Some(p),
             // sunk into rising ground, or too low to hide behind: continue upward
             Err(Slot::Buried) => go(w(c + up)).ok(), // (but never across the top of a ramp leading there)
-            Err(Slot::Taken) if self.at(&SlotKey::flat(Ramp, c)).is_some_and(|r| r.rot == v.dir) => None, Err(Slot::Taken) if ((c.y + 1) as f32) * GRID_H < v.feet.y + 2.1 => go(w(c + up)).ok(),
+            Err(Slot::Taken) if self.at(&SlotKey::flat(Ramp, c)).is_some_and(|r| r.rot == v.dir) => None, Err(Slot::Taken) if ((c.y + 1) as f32) * GRID_H < v.feet.y + COVER => go(w(c + up)).ok(),
             // hanging over falling ground: start from below
             Err(Slot::Unsupported) => go(w(c - up)).ok(), _ => None }
     }

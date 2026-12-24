@@ -123,7 +123,7 @@ impl MeshData {
     }
     /// Bake ray-traced AO into col.a (multiplying). `ground` adds an occluding plane at y=0 for props that stand on terrain.
     pub fn bake_ao(mut self, rays: usize, dist: f32, ground: bool) -> Self {
-        let bvh = TriBvh::new(&self);
+        let bvh = AoTree::new(&self);
         let mut rng = Rng::new(7); let dirs: Vec<Vec3> = (0..rays).map(|_| rng.on_sphere()).collect();
         self.verts.par_iter_mut().for_each(|v| {
             let n = v.n(); let o = v.p() + n * (dist * 0.01).max(0.003); let mut occ = 0.0;
@@ -247,6 +247,35 @@ pub fn sdf_mesh(min: Vec3, max: Vec3, cell: f32, f: impl Fn(Vec3) -> f32 + Sync,
     m
 }
 
+/// Search tree for `bake_ao` only: same triangle test and same answer as `TriBvh::hit`, but split where it saves most work and walked nearest child first.
+struct AoTree { nodes: Vec<AoNode>, tris: Vec<[Vec3; 3]> }
+#[derive(Clone, Copy)] struct AoNode { lo: Vec3A, hi: Vec3A, a: u32, n: u32 }
+struct AoTri { t: [Vec3; 3], lo: Vec3A, hi: Vec3A, c: Vec3A }
+impl AoTree {
+    fn new(m: &MeshData) -> Self {
+        let mut t: Vec<AoTri> = m.idx.chunks_exact(3).map(|c| { let q = [0, 1, 2].map(|k| m.verts[c[k] as usize].p()); let (lo, hi) = (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2])); AoTri { t: [q[0], q[1] - q[0], q[2] - q[0]], lo: lo.into(), hi: hi.into(), c: ((lo + hi) * 0.5).into() } }).collect();
+        let mut nodes = Vec::with_capacity(t.len()); if !t.is_empty() { Self::build(&mut t, 0, &mut nodes) } AoTree { nodes, tris: t.into_iter().map(|x| x.t).collect() }
+    }
+    fn build(t: &mut [AoTri], at: usize, nodes: &mut Vec<AoNode>) {
+        const B: usize = 12; let e = (Vec3A::splat(f32::MAX), Vec3A::splat(f32::MIN)); let grow = |b: &mut (Vec3A, Vec3A), lo: Vec3A, hi: Vec3A| { b.0 = b.0.min(lo); b.1 = b.1.max(hi) }; let area = |b: &(Vec3A, Vec3A)| { let d = (b.1 - b.0).max(Vec3A::ZERO); d.x * d.y + d.y * d.z + d.z * d.x };
+        let (mut bb, mut cb) = (e, e); for x in t.iter() { grow(&mut bb, x.lo, x.hi); grow(&mut cb, x.c, x.c) } let id = nodes.len(); let pad = bb.0.abs().max(bb.1.abs()) * 1e-6 + 1e-5; /* flat boxes: a grazing ray must not be lost to rounding */ nodes.push(AoNode { lo: bb.0 - pad, hi: bb.1 + pad, a: at as u32, n: t.len() as u32 }); if t.len() <= 2 { return }
+        let d = cb.1 - cb.0; let (mut best, mut cut) = (area(&bb) * t.len() as f32, None);
+        for ax in 0..3 { if d[ax] < 1e-6 { continue } let k = B as f32 * 0.9999 / d[ax]; let mut bins = [(e, 0u32); B]; for x in t.iter() { let b = &mut bins[(((x.c[ax] - cb.0[ax]) * k) as usize).min(B - 1)]; grow(&mut b.0, x.lo, x.hi); b.1 += 1 }
+            let mut right = [0.0f32; B]; let (mut r, mut n) = (e, 0); for i in (1..B).rev() { if bins[i].1 > 0 { grow(&mut r, bins[i].0.0, bins[i].0.1); n += bins[i].1 } right[i] = if n > 0 { area(&r) * n as f32 } else { f32::MAX } }
+            let (mut l, mut n) = (e, 0); for i in 0..B - 1 { if bins[i].1 > 0 { grow(&mut l, bins[i].0.0, bins[i].0.1); n += bins[i].1 } if n == 0 || right[i + 1] == f32::MAX { continue } let c = area(&l) * n as f32 + right[i + 1]; if c < best { best = c; cut = Some((ax, i, k)) } } }
+        let mid = match cut { Some((ax, i, k)) => { let mut m = 0; for j in 0..t.len() { if (((t[j].c[ax] - cb.0[ax]) * k) as usize).min(B - 1) <= i { t.swap(j, m); m += 1 } } m } None if t.len() <= 4 => return, None => t.len() / 2 }; if mid == 0 || mid == t.len() { return }
+        let (l, r) = t.split_at_mut(mid); Self::build(l, at, nodes); nodes[id].a = nodes.len() as u32; nodes[id].n = 0; Self::build(r, at + mid, nodes)
+    }
+    fn hit(&self, o: Vec3, d: Vec3, max: f32) -> Option<f32> {
+        if self.nodes.is_empty() { return None } let (oa, inv) = (Vec3A::from(o), Vec3A::from(d.recip())); let (mut best, mut any) = (max, false); let enter = |n: &AoNode| { let (a, b) = ((n.lo - oa) * inv, (n.hi - oa) * inv); (a.min(b).max_element().max(0.0), a.max(b).min_element()) };
+        let mut deep = Vec::<(u32, f32)>::new(); let mut stack = [(0u32, 0.0f32); 64]; let mut sp = 0; let r = enter(&self.nodes[0]); if r.0 <= r.1.min(best) { stack[0] = (0, r.0); sp = 1 }
+        loop { let (i, near) = if let Some(x) = deep.pop() { x } else if sp > 0 { sp -= 1; stack[sp] } else { break }; if near > best { continue } let n = self.nodes[i as usize];
+            if n.n == 0 { let (p, q) = (i + 1, n.a); let (a, b) = (enter(&self.nodes[p as usize]), enter(&self.nodes[q as usize])); let (ha, hb) = (a.0 <= a.1.min(best), b.0 <= b.1.min(best)); let mut push = |x: (u32, f32)| if sp < 64 { stack[sp] = x; sp += 1 } else { deep.push(x) };
+                if ha && hb { if a.0 <= b.0 { push((q, b.0)); push((p, a.0)) } else { push((p, a.0)); push((q, b.0)) } } else if ha { push((p, a.0)) } else if hb { push((q, b.0)) } continue }
+            for [p, e1, e2] in &self.tris[n.a as usize..(n.a + n.n) as usize] { let (e1, e2) = (*e1, *e2); let h = d.cross(e2); let det = e1.dot(h); if det.abs() < 1e-12 { continue } let s = (o - *p) / det; let u = s.dot(h); if !(0.0..=1.0).contains(&u) { continue } let c = s.cross(e1); let v = d.dot(c); if v < 0.0 || u + v > 1.0 { continue } let t = e2.dot(c); if t > 1e-5 && t < best { best = t; any = true } } }
+        any.then_some(best)
+    }
+}
 /// Triangle BVH for bakes and offline ray queries.
 pub struct TriBvh { nodes: Vec<(Vec3, Vec3, u32, u32)>, tris: Vec<[Vec3; 3]>, pub tri_ids: Vec<u32> }
 impl TriBvh {
@@ -272,3 +301,20 @@ impl TriBvh {
 }
 /// Paint a card mesh (uv already 0..1): sets material + colour + wind without rescaling UVs.
 impl MeshData { pub fn card_paint(mut self, m: Mat, c: [u8; 3], wind: u8) -> Self { for v in &mut self.verts { v.mat = m as u8; v.col = [c[0], c[1], c[2], v.col[3]]; v.wind = wind } self } }
+#[cfg(test)]
+mod ao_tree_tests { use super::*;
+    /// The bake's tree must answer exactly like `TriBvh`, grazing rays along flat boxes included.
+    #[test] fn ao_tree_equals_tri_bvh() { let mut m = MeshData::new(); let mut r = Rng::new(3); let mut f = |a: f32, b: f32| r.range(a, b);
+        for i in 0..400 { let o = m.verts.len() as u32; let c = vec3(f(-3.0, 3.0), if i % 4 == 0 { 0.5 } else { f(-1.0, 2.0) }, f(-3.0, 3.0)); let big = if i % 40 == 0 { 4.0 } else { 0.3 }; for _ in 0..3 { let q = c + vec3(f(-big, big), if i % 4 == 0 { 0.0 } else { f(-big, big) }, f(-big, big)); m.verts.push(Vertex::new(q, Vec3::Y, Vec2::ZERO)) } m.idx.extend([o, o + 1, o + 2]) }
+        let (a, b) = (TriBvh::new(&m), AoTree::new(&m)); let mut hits = 0; for _ in 0..20000 { let o = vec3(f(-3.0, 3.0), f(-1.0, 2.0), f(-3.0, 3.0)); let d = vec3(f(-1.0, 1.0), f(-1.0, 1.0), f(-1.0, 1.0)).normalize_or(Vec3::Y); let (x, y) = (a.hit(o, d, 2.0), b.hit(o, d, 2.0)); hits += x.is_some() as u32; /* faces in one plane: either may answer, the seventh digit differs */ assert!(x.is_some() == y.is_some() && (x.unwrap_or(0.0) - y.unwrap_or(0.0)).abs() < 2e-6, "{x:?} {y:?} {o} {d}") } assert!(hits > 1000);
+        assert!(AoTree::new(&MeshData::new()).hit(Vec3::ZERO, Vec3::Y, 1.0).is_none()) }
+    /// Every triangle, no tree at all.
+    fn all(m: &MeshData, o: Vec3, d: Vec3, max: f32) -> Option<f32> { let (mut best, mut any) = (max, false); for c in m.idx.chunks_exact(3) { let q = [0, 1, 2].map(|k| m.verts[c[k] as usize].p()); let (p, e1, e2) = (q[0], q[1] - q[0], q[2] - q[0]);
+        let h = d.cross(e2); let det = e1.dot(h); if det.abs() < 1e-12 { continue } let s = (o - p) / det; let u = s.dot(h); if !(0.0..=1.0).contains(&u) { continue } let c = s.cross(e1); let v = d.dot(c); if v < 0.0 || u + v > 1.0 { continue } let t = e2.dot(c); if t > 1e-5 && t < best { best = t; any = true } } any.then_some(best) }
+    fn soup(seed: u64, n: usize) -> MeshData { let mut m = MeshData::new(); let mut r = Rng::new(seed); for i in 0..n { let o = m.verts.len() as u32; let c = vec3(r.range(-1.5, 1.5), r.range(-1.0, 1.0), r.range(-1.5, 1.5)); let flat = i % 3; for _ in 0..3 { let mut q = c + vec3(r.range(-0.4, 0.4), r.range(-0.4, 0.4), r.range(-0.4, 0.4)); if flat < 2 { q[flat] = c[flat] } m.verts.push(Vertex::new(q, Vec3::Y, Vec2::ZERO)) } m.idx.extend([o, o + 1, o + 2]) } m }
+    #[test] fn ao_tree_equals_every_triangle() { let mut hits = 0; for seed in 0..4 { let m = soup(seed, 300); let t = AoTree::new(&m); let mut r = Rng::new(seed + 90); for _ in 0..500 { let o = vec3(r.range(-1.5, 1.5), r.range(-1.0, 1.0), r.range(-1.5, 1.5)); let d = r.on_sphere(); let (x, y) = (t.hit(o, d, 2.0), all(&m, o, d, 2.0)); hits += y.is_some() as u32; assert_eq!(x, y, "{o} {d}") } } assert!(hits > 400, "{hits}") }
+    /// The one vertex in which the bakes differed (a vehicle, 23 December): the ray grazes the edge of a triangle that lies in one plane. `TriBvh` lost it there, so that vertex got 7 of 255 too bright; the test against every triangle finds it.
+    #[test] fn ao_tree_keeps_the_grazing_hit() { let mut m = soup(5, 200); let p = vec3(-0.102000006, 0.16793565, -1.6300004); let n = m.verts.len() as u32; for q in [p, p + vec3(0.0, 0.025999993, 0.0), p + vec3(0.20400001, 0.025999993, 0.0)] { m.verts.push(Vertex::new(q, Vec3::Z, Vec2::ZERO)) }
+        let mut one = MeshData::new(); one.verts = m.verts[n as usize..].to_vec(); one.idx = vec![0, 1, 2]; m.idx.extend([n, n + 1, n + 2]); let (o, d) = (vec3(0.25712726, 0.39024964, -0.6748358), vec3(-0.19253562, -0.19755411, -0.96119833));
+        assert!(all(&one, o, d, 1.17).is_some_and(|t| (t - 0.9937226).abs() < 1e-5)); assert_eq!(AoTree::new(&one).hit(o, d, 1.17), all(&one, o, d, 1.17)); assert_eq!(AoTree::new(&m).hit(o, d, 1.17), all(&m, o, d, 1.17)) }
+}

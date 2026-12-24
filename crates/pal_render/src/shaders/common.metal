@@ -19,6 +19,7 @@ struct Frame {
     float4 out_size;  // output w,h,1/w,1/h
     float4x4 csm[5];  // world -> shadow uv/depth; [4] is the top-down sky-visibility map
     float4 csm_p[5];  // texel size m, depth range m, valid, filter radius texels
+    float4 near;      // metres to the watched actor (0 off), radius of the cone kept free of solid things, -, -
 };
 struct Vtx { packed_float3 pos; uint nrm; float2 uv; uchar4 col; uchar4 m; };   // m = mat, wind, emissive, flags
 struct Skin { uchar4 j; uchar4 w; };
@@ -51,6 +52,25 @@ inline float hash01(thread uint& s) { s = s * 747796405u + 2891336453u; uint w =
 
 // World position from a pixel centre and view depth (distance along forward).
 inline float3 px_ray(constant Frame& F, float2 px) { float2 ndc = float2(px.x * F.size.z * 2 - 1, 1 - px.y * F.size.w * 2) - F.jit.xy; return F.cam_f.xyz + F.cam_r.xyz * ndc.x + F.cam_u.xyz * ndc.y; }
+// How much of a leaf stays visible at `rel` (camera to pixel): none between the camera and the watched actor (F.near.x metres ahead) around the line of
+// sight, and little right in front of any lens (scopes too). What stands behind the actor, or beside the view, is untouched. `in`: the actor stands inside this very
+// plant; aiming then clears the way out of it too. A hedge he only stands behind stays closed.
+constant float LEAF_NEAR = 1.5, LEAF_OUT = 2.9;
+inline float leaf_view(constant Frame& F, float3 rel, float in) {
+    float z = dot(rel, F.cam_f.xyz), c = F.near.x, lens = smoothstep(0.8, LEAF_NEAR, z); if (c <= 0.0) return lens; if (in > 0.998) return smoothstep(0.3, 0.7, z); // 1 = a low crop: it ducks below the lens (see below)
+    float k = saturate(z / c), aim = saturate((2.6 - c) / 0.8) * in, past = saturate((z - c) / 0.8), w = mix(0.28, 1.05, k) - 0.2 * past; float3 q = rel - F.cam_f.xyz * z + F.cam_r.xyz * (0.40 * k * (1 - past)); // a cone from the lens to the actor, who stands left of the view line
+    float r = length(q), e = c + 0.3 * saturate((2.6 - c) / 0.8) + (LEAF_OUT - 0.3) * aim; return min(lens, max(smoothstep(w, w * 1.5, r), smoothstep(e - 0.9, e - 0.2, z)));
+}
+// Low crops do not vanish in front of the watched actor, they duck: `top` metres tall at height `root`, the plant at `wp` keeps this share of its height. The field gets a
+// dip whose tips stay in the light and whose ground stays covered. Free are the figure from the hip up and the line of sight; at the lens every stalk stays below the eye.
+inline float duck(constant Frame& F, float3 wp, float root, float top) {
+    float c = F.near.x, fl = length(F.cam_f.xz); float2 e = wp.xz - F.cam.xz; if (c <= 0.0 || fl < 0.2 || dot(e, e) > (c + 4) * (c + 4)) return 1;
+    float2 f = F.cam_f.xz / fl; float z = dot(e, f), x = dot(e, float2(-f.y, f.x)), C = c * fl, k = saturate(z / C), line = F.cam.y + F.cam_f.y / fl * z - root, far = C + LEAF_OUT * saturate((2.6 - c) / 0.8);
+    float body = (1 - smoothstep(C + 0.10, C + 1.30, z)) * (1 - smoothstep(0.40, 1.60, abs(x + 0.72 * k))) * smoothstep(-0.3, 0.3, z), view = (1 - smoothstep(far + 0.15, far + 0.9, z)) * (1 - smoothstep(0.25, 1.30, abs(x))) * smoothstep(-0.3, 0.3, z), lens = 1 - smoothstep(0.9, 1.9, length(e));
+    float h = min(top, min(mix(top, line - 0.35 - 0.20 * k, body), min(mix(top, line - 0.25, view), mix(top, F.cam.y - root - 0.45, lens)))); return clamp(h / top, 0.40, 1.0);
+}
+// 0..1: how close a stalk stands to the dip. Its lower half, usually hidden and baked dark, is in view there and gets the light of an open edge.
+inline float dip(constant Frame& F, float3 wp) { float2 f = F.cam_f.xz * F.near.x, e = wp.xz - F.cam.xz; return 1 - smoothstep(0.9, 3.0, length(e - f * saturate(dot(e, f) / max(dot(f, f), 1e-3)))); }
 inline half2 motion(constant Frame& F, float2 px, float3 prev) { float2 cur = px * F.size.zw - float2(F.jit.x, -F.jit.y) * 0.5; float2 p = prev.xy / prev.z; return half2(float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5) - cur); }
 
 // ---- wind: main sway travels as gust fronts, flutter is per-leaf ----
@@ -133,7 +153,7 @@ inline Lit shade(constant Frame& F, Surf s, float3 wp, float3 v, float sh, float
         Lit o; o.c = s.alb * w * sun + ambc + F.sun_col.xyz * sh * ggx(s.n, v, F.sun.xyz, s.rough, ndl, ndv) * saturate(ndl) * 0.035; o.amb = luma(ambc) / max(luma(o.c), 1e-4); return o; }
     d = saturate(ndl); float3 r = reflect(-v, s.n); float up = s.n.y * 0.5 + 0.5;
     float3 amb = mix(F.amb_gnd.xyz, F.amb_sky.xyz, smoothstep(0.0, 1.0, up)); amb += F.sun_col.xyz * 0.055 * saturate(dot(s.n, float3(-F.sun.x, 0.25, -F.sun.z)));  // light bounced back from sunlit surroundings
-    amb *= mix(float3(1), float3(1.50, 1.52, 2.00), (1 - sh) * smoothstep(0.25, 0.75, sv)); /* open shade is a colour: brighter fill, leaning blue-violet */ amb = mix(float3(luma(amb)) * float3(1.12, 0.98, 0.80) * 0.98, amb, smoothstep(0.05, 0.55, sv)); /* under a roof the light has bounced off boards and plaster */ float av = s.ao * mix(0.66, 1.0, sv); float3 ambc = dif * amb * av;
+    amb *= mix(float3(1), float3(1.50, 1.52, 2.00), (1 - sh * smoothstep(0.0, 0.40, ndl)) * smoothstep(0.25, 0.75, sv)); /* open shade is a colour: brighter fill, leaning blue-violet */ amb = mix(float3(luma(amb)) * float3(1.12, 0.98, 0.80) * 0.98, amb, smoothstep(0.05, 0.55, sv)); /* under a roof the light has bounced off boards and plaster */ float av = s.ao * mix(0.66, 1.0, sv); float3 ambc = dif * amb * av;
     float2 eb = env_brdf(s.rough, ndv); float3 env = sky_grad(F, normalize(mix(r, s.n, s.rough * s.rough))); env = mix(env, F.amb_gnd.xyz * 0.9, smoothstep(0.1, -0.35, r.y)); float so = saturate(pow(ndv + av, exp2(-16 * s.rough - 1)) - 1 + av);
     float3 spec_a = env * (f0 * eb.x + eb.y * saturate(s.spec)) * so; float3 F0 = f0 + (1 - f0) * pow(1 - saturate(dot(v, normalize(v + F.sun.xyz))), 5.0) * saturate(s.spec);
     float3 spec_d = sun * d * min(ggx(s.n, v, F.sun.xyz, s.rough, d, ndv), 24.0) * F0;

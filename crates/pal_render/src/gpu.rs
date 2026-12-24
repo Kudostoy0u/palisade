@@ -169,22 +169,29 @@ impl Ring {
 #[derive(Default)]
 pub struct Sync { state: Mutex<SyncState>, cv: Condvar }
 #[derive(Default)]
-struct SyncState { inflight: usize, gpu: [f64; 2], end: f64, errors: Option<String> }
+struct SyncState { inflight: usize, gpu: [f64; 2], end: f64, /// GPU start and end (s) of the scene and of the final command buffer, latest frames
+    spans: std::collections::VecDeque<[f64; 4]>, open: [f64; 2], finished: u64, errors: Option<String> }
 impl Sync {
     pub fn acquire(&self) { let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); while s.inflight >= FRAMES { s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner()) } s.inflight += 1 }
+    /// Waits like `acquire`, but takes nothing.
+    pub fn wait_free(&self) { let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); while s.inflight >= FRAMES { s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner()) } }
     pub fn abort(&self) { let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); s.inflight = s.inflight.saturating_sub(1); self.cv.notify_all() }
     pub fn drain(&self) { let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); while s.inflight > 0 { s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner()) } }
     pub fn gpu_ms(&self) -> f32 { let s = self.state.lock().unwrap_or_else(|e| e.into_inner()); ((s.gpu[0] + s.gpu[1]) * 1000.0) as f32 }
     /// GPU timestamp (seconds) at which the newest finished frame ended.
     pub fn last_end(&self) -> f64 { self.state.lock().unwrap_or_else(|e| e.into_inner()).end }
+    /// End times of the latest frames: back to back, their distances are what a frame really costs (frames overlap, so start-to-end counts work twice).
+    pub fn ends(&self) -> Vec<f64> { self.state.lock().unwrap_or_else(|e| e.into_inner()).spans.iter().map(|s| s[3]).collect() }
+    /// GPU start and end of both command buffers of frame number `seq` (counted from 0 in the order of submission), once it has finished.
+    pub fn span(&self, seq: u64) -> Option<[f64; 4]> { let s = self.state.lock().unwrap_or_else(|e| e.into_inner()); let first = s.finished - s.spans.len() as u64; seq.checked_sub(first).and_then(|i| s.spans.get(i as usize).copied()) }
     pub fn take_error(&self) -> Option<String> { self.state.lock().unwrap_or_else(|e| e.into_inner()).errors.take() }
-    fn done(&self, slot: usize, t: f64, end: f64, last: bool, err: Option<String>) { let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); if t > 0.0 && t < 5.0 { s.gpu[slot] = t } if last && end > s.end { s.end = end } if err.is_some() { s.errors = err } if last { s.inflight = s.inflight.saturating_sub(1); self.cv.notify_all() } }
+    fn done(&self, slot: usize, start: f64, end: f64, last: bool, err: Option<String>) { let t = end - start; let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); if !last { s.open = [start, end] } else { if s.spans.len() >= 256 { s.spans.pop_front(); } let o = s.open; s.spans.push_back([o[0], o[1], start, end]); s.finished += 1 } if t > 0.0 && t < 5.0 { s.gpu[slot] = t } if last && end > s.end { s.end = end } if err.is_some() { s.errors = err } if last { s.inflight = s.inflight.saturating_sub(1); self.cv.notify_all() } }
 }
 /// Record the command buffer's GPU duration into `slot`; `last` releases the frame.
 pub fn on_done(cb: &Cmd, sync: &Arc<Sync>, slot: usize, last: bool) {
     let s = sync.clone();
     let b = block2::RcBlock::new(move |c: NonNull<Cmd>| { // SAFETY: Metal passes a valid command buffer.
-        let c = unsafe { c.as_ref() }; let err = c.error().map(|e| e.localizedDescription().to_string()); s.done(slot, c.GPUEndTime() - c.GPUStartTime(), c.GPUEndTime(), last, err) });
+        let c = unsafe { c.as_ref() }; let err = c.error().map(|e| e.localizedDescription().to_string()); s.done(slot, c.GPUStartTime(), c.GPUEndTime(), last, err) });
     // SAFETY: the block is copied by Metal; captured state is Send + Sync.
     unsafe { cb.addCompletedHandler(block2::RcBlock::as_ptr(&b)) }
 }

@@ -12,12 +12,11 @@ fn cpu_ms() -> f64 { clock(16) }
 /// CPU time of all threads
 #[cfg(target_os = "macos")]
 fn all_cpu_ms() -> f64 { clock(12) }
-#[cfg(target_os = "macos")]
 fn clock(id: i32) -> f64 { #[repr(C)] struct Ts { s: i64, n: i64 } extern "C" { fn clock_gettime(id: i32, t: *mut Ts) -> i32; } let mut t = Ts { s: 0, n: 0 }; unsafe { clock_gettime(id, &mut t); } t.s as f64 * 1e3 + t.n as f64 / 1e6 }
 #[cfg(not(target_os = "macos"))]
-fn cpu_ms() -> f64 { use std::sync::OnceLock; static T: OnceLock<Instant> = OnceLock::new(); T.get_or_init(Instant::now).elapsed().as_secs_f64() * 1e3 }
+fn cpu_ms() -> f64 { clock(3) }
 #[cfg(not(target_os = "macos"))]
-fn all_cpu_ms() -> f64 { cpu_ms() }
+fn all_cpu_ms() -> f64 { clock(2) }
 
 fn world(n: usize, spacing: f32, f: impl Fn(f32, f32) -> f32) -> PhysWorld { let mut hf = HeightField::flat(n, spacing, 0.0); for j in 0..n { for i in 0..n { hf.h[j * n + i] = f(hf.origin.x + i as f32 * spacing, hf.origin.y + j as f32 * spacing) } } PhysWorld::new(hf) }
 fn flat_world() -> PhysWorld { world(513, 4.0, |_, _| 5.0) }
@@ -160,4 +159,40 @@ fn end(r: &PathResult) -> Vec3 { r.pts.last().expect("points").p }
     let shut = NavGrid::build(&w, &[]); assert!(!solve(&shut, &w, a, b).1.complete, "an unknown leaf must be a wall, or this test proves nothing");
     let mut nav = NavGrid::build_with_doors(&w, &[], vec![false, true]); let r = solve(&nav, &w, a, b).1; assert!(r.complete, "{r:?}"); assert!(r.pts.iter().any(|p| p.p.x.abs() < 1.2 && (p.p.z + 5.0).abs() < 2.5), "through the door, not around: {:?}", r.pts);
     nav.mark_dirty(vec3(-2.0, 4.0, -7.0), vec3(2.0, 9.0, -3.0)); while nav.dirty() > 0 { nav.update(&w, 64); } assert!(solve(&nav, &w, a, b).1.complete, "sealed again after a re-raster");
+}
+
+fn bx(x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32) -> Shape { Shape::boxy(vec3(x0 + x1, y0 + y1, z0 + z1) * 0.5, vec3(x1 - x0, y1 - y0, z1 - z0)) }
+/// Flights along Z, one storey each, alternating direction and bay (x 0..2 up, 2..4 back), so there is headroom.
+fn stairs(floors: usize, storey: f32, y0: f32) -> Vec<Shape> {
+    let mut v = vec![]; let run = 6.0f32; let a = (storey / run).atan(); for f in 0..floors { let up = f % 2 == 0; let y = y0 + f as f32 * storey; let r = Quat::from_rotation_x(if up { -a } else { a });
+        v.push(Shape::Box { c: vec3(if up { 1.0 } else { 3.0 }, y + storey * 0.5, 0.0) - r * Vec3::Y * 0.1, h: vec3(0.95, 0.1, (run * run + storey * storey).sqrt() * 0.5), rot: r }) } v
+}
+fn floor(y: f32) -> Vec<Shape> { vec![bx(-9., 0., y - 0.2, y, -8., 8.), bx(0., 4.1, y - 0.2, y, 3., 8.), bx(0., 4.1, y - 0.2, y, -8., -3.), bx(4.1, 9., y - 0.2, y, -8., 8.)] }
+/// Seven decks of 2.8 m over a hull floor, a roof, and tables with shelves in one column on every deck: more surfaces than the grid keeps.
+#[test] fn seven_decks_with_furniture() {
+    let mut w = flat_world(); let mut v = vec![]; for d in 0..8 { let y = 0.4 + d as f32 * 2.8; if d == 0 { v.push(bx(-9., 9., 0.0, y, -8., 8.)) } else { v.extend(floor(y)) } if d < 7 { for (x, z) in [(-6., -4.), (-6., 2.), (6., 4.)] { v.push(bx(x, x + 1.6, y + 0.7, y + 0.8, z, z + 1.6)); v.push(bx(x, x + 1.6, y + 1.2, y + 1.3, z, z + 1.6)) } } }
+    v.extend(stairs(7, 2.8, 0.4)); put(&mut w, &v, vec3(0., 5., 0.), 0.0); let nav = NavGrid::build(&w, &[]); let mut lost = vec![]; let mut cut = vec![];
+    for d in 0..8 { for (x, z) in [(-7.5, -6.), (-5.0, 6.5), (7.5, 0.0)] { let p = vec3(x, 5.4 + d as f32 * 2.8, z); if !nav.walkable(&w, p) { lost.push(p) } } let (_, r) = solve(&nav, &w, vec3(-7.5, 5.4, 6.), vec3(-7.5, 5.4 + d as f32 * 2.8, 5.)); if !r.complete { cut.push(d) } }
+    println!("ship: spots missing {lost:?}, decks without a path {cut:?}"); assert!(lost.is_empty() && cut.is_empty());
+}
+/// A tower with its roof 44 m up and a floor every 4 m: 11 floors and the street are more levels than the grid keeps. Prints where it ends.
+#[test] fn roof_at_44_metres() {
+    let mut w = flat_world(); let mut v = vec![]; for d in 1..12 { v.extend(floor(d as f32 * 4.0)) } v.extend(stairs(11, 4.0, 0.0)); put(&mut w, &v, vec3(0., 5., 0.), 0.0);
+    // the same block again across the street, so that a wrong tower can be climbed too
+    put(&mut w, &v, vec3(30., 5., 0.), 0.0); let nav = NavGrid::build(&w, &[]); let top = |d: usize, x: f32| vec3(x - 6., 5. + d as f32 * 4.0, 0.);
+    let lost: Vec<usize> = (1..12).filter(|d| !nav.walkable(&w, top(*d, 0.0))).collect(); let mut up = vec![]; let mut down = vec![];
+    for d in 1..12 { let t = Instant::now(); if solve(&nav, &w, vec3(-20., 5., 10.), top(d, 0.0)).1.complete { up.push(d) } if d == 11 { println!("tower: the longest climb took {:.1} ms in all", t.elapsed().as_secs_f64() * 1e3) } if solve(&nav, &w, top(d, 0.0), vec3(-20., 5., 10.)).1.complete { down.push(d) } }
+    let over = solve(&nav, &w, vec3(-20., 5., 10.), top(11, 30.0)).1.complete; println!("tower: floors missing from the grid {lost:?}, reached from the street {up:?}, street reached from {down:?}, roof of the second tower {over}"); assert!(lost.is_empty() && up.len() == 11 && down.len() == 11 && over);
+}
+/// The river: 1.6 m deep between steep banks, with a winding path 3 m wide and 0.24 m under the surface.
+#[test] fn path_under_water() {
+    let mid = |z: f32| 6. * (z / 25.).sin(); let w = world(1025, 0.5, |x, z| if x.abs() > 16. || z.abs() > 118. { 6.0 } else if (x - mid(z)).abs() < 1.5 { 4.76 } else { 3.4 }); let nav = NavGrid::build(&w, &[WaterBody { center: Vec2::ZERO, half: vec2(18., 122.), level: 5.0 }]); assert!(nav.deep_water(&w, 12., 0.) && !nav.deep_water(&w, 0., 0.));
+    let (a, b) = (vec3(mid(-100.), 4.76, -100.), vec3(mid(100.), 4.76, 100.)); let (_, r) = solve(&nav, &w, a, b); println!("ford: complete {}, {} points", r.complete, r.pts.len()); assert!(r.complete);
+}
+/// Bunker in a cutting: one door is a trap, two doors are not, open ground is not.
+#[test] fn ways_out_of_a_bunker() {
+    let cut = |x: f32, z: f32| if x.abs() < 7. && z.abs() < 5. { 2.0 } else if z.abs() < 1.5 && x.abs() < 14. { 2.0 + (x.abs() - 7.) * 0.43 } else { 5.0 }; let mut w = world(1025, 0.5, cut);
+    let shell = |two: bool| { let mut v = vec![bx(-7., 7., 4.8, 5.0, -5., 5.), bx(-7., 7., 2., 5., -5.2, -4.8), bx(-7., 7., 2., 5., 4.8, 5.2), bx(6.8, 7.2, 2., 5., -5., -0.7), bx(6.8, 7.2, 2., 5., 0.7, 5.), bx(-7.2, -6.8, 2., 5., -5., -0.7), bx(-7.2, -6.8, 2., 5., 0.7, 5.)]; if !two { v.push(bx(-7.2, -6.8, 2., 5., -0.8, 0.8)) } v };
+    let ids = w.add_all(&shell(false), Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(0)); let p = vec3(3., 2., 3.); let nav = NavGrid::build(&w, &[]); assert!(nav.sunken(&w, p) && !nav.sunken(&w, vec3(40., 5., 0.))); assert_eq!(nav.ways_out(&w, p), 1);
+    for i in ids { w.remove(i) } w.add_all(&shell(true), Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(0)); let nav = NavGrid::build(&w, &[]); let t = Instant::now(); assert_eq!(nav.ways_out(&w, p), 2); println!("ways_out: {:.1} ms", t.elapsed().as_secs_f64() * 1e3); assert_eq!(nav.ways_out(&w, vec3(40., 5., 0.)), 2);
 }

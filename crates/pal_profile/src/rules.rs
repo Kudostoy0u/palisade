@@ -78,17 +78,17 @@ impl fmt::Display for Line {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         use LineKind::*; let n = self.n; let name = self.name.as_deref().unwrap_or("");
         match self.kind {
-            FirstEntry => f.write_str("First entry in the log"), Crossing => f.write_str("Made the crossing"),
+            FirstEntry => f.write_str("Your first match"), Crossing => f.write_str("Jumped from the Courier"),
             Placement if n == 0 => f.write_str("Match cut short"), Placement if n == 1 => f.write_str("Last one standing"),
             Placement => write!(f, "Finished {} of {}", Ordinal(n), self.of),
-            Elimination if n == 1 => f.write_str("Knocked out a salvager"), Elimination => write!(f, "Knocked out {n} salvagers"),
-            Place if n == 1 && !name.is_empty() => write!(f, "Charted {name}"), Place => write!(f, "Charted {n} place{}", s(n)),
-            NewPlace if n == 1 && !name.is_empty() => write!(f, "New on your chart: {name}"), NewPlace => write!(f, "{n} places new on your chart"),
+            Elimination if n == 1 => f.write_str("Eliminated 1 player"), Elimination => write!(f, "Eliminated {n} players"),
+            Place if n == 1 && !name.is_empty() => write!(f, "Visited {name}"), Place => write!(f, "Visited {n} place{}", s(n)),
+            NewPlace if n == 1 && !name.is_empty() => write!(f, "First visit to {name}"), NewPlace => write!(f, "{n} places you had never visited"),
             Locker if n == 1 => f.write_str("Opened a salvage locker"), Locker => write!(f, "Opened {n} salvage lockers"),
             Crate if n == 1 => f.write_str("Opened a supply crate"), Crate => write!(f, "Opened {n} supply crates"),
-            Circle => write!(f, "Outlasted {n} circle{} of the Squall", s(n)), CircleClosed => write!(f, "Outlasted the {} circle", ORD.get(n.wrapping_sub(1) as usize).unwrap_or(&"last")),
-            Building => write!(f, "Raised {n} pieces"), Salvage => write!(f, "Salvaged {n} materials"),
-            FieldTime => write!(f, "{n} minute{} in the field", s(n)), Commission => write!(f, "Commission: {name}"),
+            Circle => write!(f, "Survived {n} circle{} of the Squall", s(n)), CircleClosed => write!(f, "Survived the {} circle of the Squall", ORD.get(n.wrapping_sub(1) as usize).unwrap_or(&"last")),
+            Building => write!(f, "Built {n} pieces"), Salvage => write!(f, "Gathered {n} materials"),
+            FieldTime => write!(f, "Played for {n} minute{}", s(n)), Commission => write!(f, "Task done: {name}"),
         }
     }
 }

@@ -78,8 +78,8 @@ pub fn concrete() -> Baked {
 
 pub fn plaster() -> Baked {
     let mut cv = Canvas::new(grey(0.83), 0.85);
-    cv.each(|_, _, u, v, p| { let n = tn(u, v, 2, 3, 301); p.c = warm(grey(0.835 + n * 0.05), n * 0.025); p.h = n * 3.0 + tn(u, v, 50, 2, 302) * 0.4; });
-    cv.brush(&Brush { count: 620, len: 260.0, wid: 88.0, op: 0.75, val: 0.022, hue: 0.006, relief: 1.0, seed: 303 }, |u, v| tn(u, v, 2, 2, 304) * 4.0);
-    cv.brush(&Brush { count: 700, len: 130.0, wid: 36.0, op: 0.4, val: 0.016, hue: 0.005, relief: 0.6, seed: 305 }, |u, v| tn(u, v, 3, 2, 306) * 4.0 + 1.0);
-    finish(cv, Fin { edge: 0.04, cav: 0.06, light: 0.06, scale: 3.0, er: 4, ..Default::default() })
+    // broad trowel sweeps, felt more than seen: tint and what hangs on the wall carry the room. No bristles: they read as scratches
+    cv.each(|_, _, u, v, p| { let n = tn(u, v, 2, 3, 301); let (wx, wy) = (tn(u, v, 2, 2, 304) * 0.9, tn(u, v, 2, 2, 306) * 0.9); let a = fb(u * 3.0 + wx, v * 8.0 + wy * 2.0, 3, 8, 2, 303); let b = fb(u * 7.0 + wy, v * 3.0 + wx * 2.0, 7, 3, 2, 305); let sweep = lerp(a, b, smoothstep(-0.15, 0.15, tn(u, v, 3, 2, 307)));
+        p.c = warm(grey(0.835 + n * 0.026 + sweep * 0.013), n * 0.022); p.h = n * 3.0 + sweep * 0.7 + tn(u, v, 48, 2, 302) * 0.32; p.r = 0.85 + sweep * 0.06; });
+    finish(cv, Fin { edge: 0.03, cav: 0.05, light: 0.05, scale: 3.0, er: 4, ..Default::default() })
 }

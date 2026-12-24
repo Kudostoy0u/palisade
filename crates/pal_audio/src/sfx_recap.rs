@@ -16,3 +16,7 @@ pub fn rank(r: &mut Rng, step: usize) -> S {
     let notes: &[(f32, f32, f32)] = match step { 0 => &[(0.16, A5, 0.10), (0.46, A5, 0.05), (0.61, D6, 0.05), (0.76, FS6, 0.15)], 1 => &[(0.12, D6, 0.05), (0.27, A6, 0.12)], _ => &[(0.12, FS6, 0.05), (0.27, D7, 0.12)] };
     for &(t, m, d) in notes { let k = knock(r, m, d); s = s.mix(k, if d > 0.08 { 0.75 } else { 0.55 }, t) } if first { s = s.mix(bell(NOTE(D5), 0.14, 0.6), 0.4, 0.76) } s.finish(0.35)
 }
+/// the words of the win land: a big stake, an open fifth ringing under the music, dust of brightness
+pub fn win_line(r: &mut Rng) -> S { let hum = brass(NOTE(D4 - 12.0), 1.3).mix(brass(NOTE(A4 - 12.0), 1.3), 0.7, 0.0).mix(brass(NOTE(D4), 1.2), 0.5, 0.0); let air = S::noise(1.0, r).vbp(1.0, |t| 5200.0 - 2600.0 * t).swell(0.06, 0.03, 0.26); S::zero(1.48).mix(thud(62.0, 0.09, 0.5), 1.0, 0.0).mix(wood(r, NOTE(D4 - 12.0), 0.35, 1.3), 0.9, 0.0).mix(hum, 0.55, 0.01).mix(bell(NOTE(D5), 0.20, 0.6), 0.4, 0.01).mix(bell(NOTE(A5), 0.18, 0.5), 0.3, 0.02).mix(air, 0.22, 0.0).finish(0.45) }
+/// a named place: two notes on wood and glass, as if someone read the sign aloud
+pub fn arrive(r: &mut Rng) -> S { S::zero(1.1).mix(wood(r, NOTE(A4), 0.2, 1.0), 0.7, 0.0).mix(bell(NOTE(A5), 0.12, 0.4), 0.45, 0.002).mix(wood(r, NOTE(D5), 0.2, 1.0), 0.7, 0.19).mix(bell(NOTE(D6), 0.18, 0.4), 0.45, 0.192).finish(0.35) }

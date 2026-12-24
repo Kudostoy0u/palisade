@@ -5,7 +5,7 @@ on-screen albedo in neutral light (vertex tint x texture mean), +-6 per channel.
 
 ## 1. The idea in one line
 **A sunny archipelago that was measured, numbered, painted and then left to the tide.** Everything man-made was once surveyed, so everything carries a
-mark. Things are repaired, not ruined. Mood: first fine morning after a storm. Never grim, never zany, never military.
+mark. Things are repaired, not ruined. Mood: first fine morning after a storm. Never grim, never zany, never military (one exception: the planned air base at Windsock Field; no nation, flag or insignia).
 
 ### Five signatures (every screenshot must show at least three)
 1. **One clipped corner.** Man-made rectangles lose exactly ONE corner at 45 deg (18-25 % of the short side): HUD panels, signs, patches, lids, receivers.
@@ -76,7 +76,7 @@ Water #1FA3A8 shallow -> #0E5F86 deep; foam #F2F7EE; 1.5 m of pale turquoise #6F
 | Farm (barn) | oxblood #A8443A | straw #E3BE63 | cream trim #F4EBD3 | zinc #9AA8AD | windpump with clipped vanes |
 | Survey HQ (modern) | warm white #F1ECE0 | timber #B58657 | amber #F0A93C | flat, planted | the surveyor statue, radio mast |
 | Cannery & works (industrial) | sea-teal #4C9C9B | concrete #B9B2A6 | coral pipes #EE6345 | corrugated cream | 3 unequal chimneys with ranging bands |
-| Container port | mixed: teal, mustard #D8A038, plum #7C4A6B, cream | asphalt #55565E | crane coral #E8593C | - | crane; containers numbered in 1 m stencils |
+| Container port | copper red (L* about 45), green (about 33), white (about 85), sorted by goods; a few strays teal, mustard #D8A038, plum #7C4A6B | asphalt #55565E | crane coral #E8593C | - | crane; containers numbered in 1 m stencils |
 | Forest cabins (cabin) | honey log #B07A45 | moss stone #7E8472 | mustard cloth #E0A83A | shingle #6D5A52 | orange canvas trail flags |
 | Snow station | off-white #E8EEF0 | navy #2F4168 | coral #EE6345 | zinc under snow | coral marker poles every 25 m |
 | Lighthouse point | cream #F4EBD3 | ink #26345A | amber lamp #FFC861 | ink | ranging bands 3:1:1, never a red spiral |
@@ -104,12 +104,15 @@ range of ages, builds, skin and hair; asymmetrical brows, defined noses. No iden
 **The back is the hero view.** At 3.4 m the player sees it 95 % of the time. Each outfit must have: one large back shape breaking the shoulder line, one accent
 block between the shoulder blades, one moving element (Back1-3), a value break at the belt, and no green as a main colour.
 Also: 3-4 colours at 60/25/12/3; the Palisade mark once, <= 7 cm; no fur collars, capes to the floor, face-hiding hoods with scarf masks, or helmets with visors.
+**Space for the launcher:** its tube lies on the right shoulder. Tall back pieces stand on the left; on the right nothing rises above about 1.46 to 1.50 m (estimate, to be measured against the real tube). Test every outfit in the launcher stance.
+**Hard practical figures**: most new outfits are soldiers and scouts, armoured or hooded, elegant, fast. Attitude and fit before props, one object on the back at most, real equipment sizes, main cloth L* 28 or more. A hood leaves eyes and nose visible and is never worn with metal plate. No real army's uniform, badge or flag.
+**Figures that are not human**: at most four of 24, each made of something that stands on our island. The head sits where the hit shape is and shows from behind. No animal, food or monster. No robot, except a machine that is recognisably one of ours from the island; Davit is the only one, and crane and winch must read before "robot". Humans keep their faces open.
 **Capes and layers:** allowed when asymmetric or short (hem at mid-thigh or higher) and in trade materials: waxed canvas, tarpaulin, net, leather. Never two of these together: raised hood, full cape below the knee, metal plate on
-shoulder or arm, skirted tunic with border trim, green or steel as main colour, mask. That combination is a famous villain's. Folds 5-8 broad ones, edge 10-15 mm; figures in docs/ART_REVIEW.md.
+shoulder or arm, skirted tunic with border trim, green or steel as main colour, mask. That combination is a famous villain's. Folds 5-8 broad ones, edge 10-15 mm.
 
 | # | Name and trade | Silhouette | Colours | Back view |
 |---|---|---|---|---|
-| 0 | **Datum** - survey chief | Short boxy field coat under an asymmetric survey cape (left shoulder, hem at mid-thigh, one 45° corner), breeches, tall gaiters; bare head, cropped grey hair, 50s, clean-shaven | cape and gaiters ivory #EFE3CC, coat lifted ink #34466F, breeches driftwood #8A7458, coral #EE6345, brass #D9993A small | Folded tripod slung diagonally, feet above left shoulder with ranging bands, its strap pinning the cape; coral shoulder panel; cape hem and coat vent move |
+| 0 | **Datum** - survey chief | Short boxy field coat under an asymmetric survey cape (left shoulder, hem at mid-thigh, one 45° corner), breeches, tall gaiters; bare head, cropped grey hair, 50s, clean-shaven | cape ivory #EFE3CC, gaiters ivory #E9DCC2, coat lifted ink #475477 (17:30, was #34466F: nearly black in shade), breeches dark driftwood #6E5A44, coral #EE6345, brass #D9993A small | Folded tripod slung diagonally, feet above left shoulder with ranging bands, its strap pinning the cape; coral shoulder panel; cape hem and coat vent move |
 | 1 | **Tidewright** - dock rigger | Broad; sleeveless oilskin with square sailor-width back flap, bare forearms, wide cropped trousers, rubber boots | teal #2B9A98, cream #F1E6CE, rust #B65434, tan leather | 45 cm coil of cream rope hung on a wooden peg-board; flap edge moves |
 | 2 | **Kilnhand** - brick and foundry | Heavy upper body, knotted head-wrap, long split leather back-apron, rolled sleeves | plum #7A3F5E, ochre #D9993A, clay #C97D5B, charcoal #3A3B48 | Crossed wide ochre straps form an X; two long tongs in a holster; split tails swing |
 | 3 | **Weatherglass** - forecaster | Tall and narrow; stand collar, short stiff shoulder cape to the elbow, knee breeches, long socks | cobalt #2F5FB3, lemon #F3D65B, off-white #EFEAE0, tan | Slim vertical barometer case, lemon dial at the shoulder blades, thin three-cup wind gauge above right shoulder (spins) |
@@ -122,24 +125,52 @@ Avoid list for costumes: yellow raincoat or yellow hard-hat + goggles, brown avi
 suit, fedora + satchel, red coat + wide hat, porter towers of stacked cases, hooded assassins, fur-hood ice scientist, animal or food suits.
 Backpacks a/b/c: roll-top tide bag (teal), framed map-case (cream, coral plate), ribbed tin creel (amber). Glider: ribbed fabric leaf wing, cream with one coral panel.
 
-## 7. Weapons: four invented makers
-Names have had only a light web check for obvious clashes; get trademark clearance before any release. Makers are told apart by silhouette first, colour second.
-| Maker | Story | Form language | Finish | Items |
-|---|---|---|---|---|
-| **Skerrow Instrument Co.** | Theodolite makers | Slim cast frame, round knurled dials, exposed sight rail held on two posts, clipped-corner stock | ivory enamel + ink polymer + brass dials | AR, pistol, sniper |
-| **Brack & Daughters** | Boatyard smiths | Fat tube over a deep boat-hull timber fore-end, big rivets, curved keel stock | varnished #A8673A timber + teal steel | pump, tac |
-| **Lumbry Electric** | Lamps and switches | Stubby, side coil fins, bakelite curves, ribbed cable, amber window | plum bakelite #6E3B55 + zinc | SMG, charge cells |
-| **Hagstane Works** | Quarry plant | Cast lumps, hex nuts, hoop handles, hose clamps | mustard #D8A038 cast + charcoal | launcher, grenade, pickaxe |
-
-* Proportions: receiver 20 % taller than real, barrel 25 % thicker, length 85-90 % of real, grips oversized. Three value groups, clearly separated at 3.4 m.
-* No real-world silhouette (AR-15, AK, SCAR, MP5, P90, Desert Eagle, RPG-7, Barrett, SPAS) and no real calibre or maker marks.
-  Break it with: AR magazine **raked forward 20 deg and side-windowed**, carrying dial behind the sight; pump loading gate on top; SMG magazine lies along the left side;
-  sniper is a long theodolite with side eyepiece and a half-hoop bolt; launcher is a short mortar-like drum with 3 hoops, not a tube on a shoulder.
+## 7. Weapons: real gun types
+A player must name the gun type from its silhouette at 15 m and from its slot picture.
+* **Model the real gun:** its real layout, magazine, stock, sights, rails, controls and moving parts, from published dimensions and photos of the real thing. Never from another game's model, icon or paint job.
+* **What follows the real gun**: size, layout, silhouette and working parts. Surface features (slots, ribs, cut-outs, vents) normally follow it too, as far as photos of the real gun show them.
+  If a modeller keeps a surface pattern their own, it is marked as our own in the source file and in the report, and the gun must still be named at first guess in Arsenal's blind test. Accepted so: the SPAS-12 type's slots, ribs, stock cut-outs and hook.
+  Ours alone: colours, wear, rarity marks, small lettering. Off: maker's names, logos, proof marks; nothing from another game's model or from a film prop. Where no good photo exists, the modeller says so and draws the plainest likely form.
+* **Finish:** black polymer, parkerised and blued steel, tan and olive furniture, walnut. Worn edges, oil, dust, scratches where hands and holsters touch. No cream enamel, plum bakelite, brass dials, coral bands or rope.
+* **Finish values, one set for all guns**. Inputs for `pal_bake`: sRGB hex, roughness, metalness. They are STARTING values, not yet tried in the engine;
+  the L* column is what counts, measured on the sunlit side in a stamped capture. If the picture misses it, change the hex, not the L*. The SCAR type settles them, then they are fixed.
+  | Finish | For | Hex | Rough | Metal | L* in the sun |
+  |---|---|---|---|---|---|
+  | 1 Dark steel | barrels, sights, rails, triggers, guards, magazine tubes, stock tubes, steel receivers | #42464B | 0.55 parkerised, 0.36 blued | 0.6 | 25-35 |
+  | 2 Grey steel | large housings only: minigun body, clamps and motor; heat shield | #54585C | 0.50 | 0.6 | 33-42 |
+  | 3 Bare steel | only what slides: bolt, slide rails, action bars | #7C7F82 | 0.38 | 1.0 | 48-60 |
+  | 4 Black polymer | grips, stocks, fore-ends, shells | #303235 | 0.68 | 0 | 20-28 |
+  | 5 Tan | receiver metal / polymer of the same hue | #A8906A | 0.50 / 0.72 | 0.3 / 0 | 58-66 |
+  | 6 Olive | ammunition boxes, launcher tubes | #5A5F3C | 0.60 | 0 | 36-44 |
+  | 6b Stock olive | polymer stock of the AUG and Arctic Warfare types only | #454B34 | 0.68 | 0 | 28-36 |
+  | 7 Walnut | stocks, fore-ends | #70452B | 0.45 | 0 | 32-42 |
+  | 8 Rubber | butt pads | #282A2C | 0.85 | 0 | 16-24 |
+  | 9 Brass | cartridges only (bullet tips copper #9A5E3C) | #B08A4A | 0.35 | 1.0 | 55-68 |
+  | 10 Shell hull | shotgun shells on every shotgun; elsewhere only where the real gun carries red (safety ring of the tactical shotgun) | #9A2A24 | 0.50 | 0 | 32-42 |
+  Wear is a layer, never a part: edges #9A9C9E, rough 0.32, metal 1.0, at most about 3 % of the surface, where hands, bolt, magazine or holster touch. No whole part in light metal, no silver or chrome gun
+  (Desert Eagle type and revolver: finish 1 blued).
+* **Proportions:** lengths, heights and positions as measured on the real gun, within 3 %. Thin parts (barrels, tubes, levers) 5 to 10 % thicker than real so that they hold at 3.4 m; never thicker only for the slot picture. Nothing round and inflated.
+* **Steel in slot pictures:** neutral (a and b within 1), thin bright edge. Bare and grey steel L* 37 to 45, dark coatings and polymer L* 23 to 34. Never lift all grey parts alike: it looks like unpainted plastic. Neighbouring parts at least one step apart.
+* **Marks:** no maker's logo, no real brand or model name on the gun or in the game. Item names are plain types: "Assault Rifle", "Minigun", "Heavy Sniper Rifle". Our own serial numbers and safety marks.
+* **Rarity:** the better version may be a different real gun (the assault rifle is an M4 type up to Rare and a SCAR type from Epic). Colour stays on the tile and ground light, not on the gun.
+* **Moving parts move:** bolts, slides, pumps, belts, barrels, magazines and cases, in the firing and reload animations.
+* **When a gun is finished**. Only with yes in every column may it be set `ready` and be found by a player or carried by a bot, with a picture in the hand and a film of the reload:
+  model with its baked surface, both accepted; hold (hands on this gun's own grip and fore-end, stock at the shoulder); reload in which the gun's own parts move; values in the item table, measured over 50 bot matches; own slot picture;
+  own sound (fire, reload, draw, empty); own muzzle flash, light, cases and tracer; QA's tests with it green and bots use it sensibly; engine pictures in the hand at 1, 3.4 and 15 m. "Not looked at" counts as no.
+| Class | Real type to build | Rarity |
+|---|---|---|
+| Assault | M4 type; SCAR type; FAMAS type burst; AUG type burst or scoped; suppressed rifle; scoped marksman rifle (M14 type) | Common-Rare; Epic-Legendary; Common-Rare; Epic-Legendary; Epic-Legendary; Rare-Legendary |
+| Shotgun | Remington 870 type pump; SPAS-12 type; semi-automatic tactical; sawn-off double barrel; magazine-fed combat shotgun | Common-Rare; Epic-Legendary; Common-Rare; Epic-Legendary; Rare-Legendary |
+| SMG | Uzi or MAC-10 type; MP5 type with suppressor; P90 type | Common-Rare; Common-Rare; Epic-Legendary |
+| Pistol | service pistol; suppressed pistol; Desert Eagle type; heavy revolver | Common-Rare; Epic-Legendary; Epic-Legendary; Uncommon-Epic |
+| Sniper | bolt-action; semi-automatic (Dragunov type); .50 heavy (Barrett type); lever or bolt hunting rifle without a scope | Rare-Legendary; Uncommon-Rare; Epic-Legendary; Uncommon-Rare |
+| Heavy | minigun (M134 type); belt-fed machine gun (M249 type); RPG-7 type launcher; six-shot grenade launcher (MGL type) | Epic-Legendary; Rare-Epic; Rare-Legendary; Rare-Legendary |
+| Thrown and carried | frag, shockwave grenade, smoke, sticky charge, remote C4 type charge, fire bottle; grappler, launch pad, bounce pad, instant fort | each its own |
 * Pickaxe: a **salvage maul-pick** - flat pry blade one side, blunt clipped hammer the other, ranging-band haft. No plain mining-pick crescent.
 * Build item: a cream survey sheet on a board, ink plan lines, coral corner stake. Not blue paper, no pencil.
 * Healing: bandage = cream roll in coral tin; medkit = cream enamel tin with a coral **knot** symbol (never a red cross: protected emblem; no green cross either).
 * Charge cells: hexagon canisters lying in a zinc cradle, cyan #58D6E8 window with rising bars. Not bottles, jugs, flasks or liquid.
-* Rarity: grey/green/blue/purple/gold are genre-common, so **shape carries it too**: 1-5 ink stakes in the tile's upper left corner, beside the item's name and over ground loot (docs/POLISH.md, "Slot row"). Weapons are not repainted by rarity;
+* Rarity: grey/green/blue/purple/gold are genre-common, so **shape carries it too**: 1-5 ink stakes in the tile's upper left corner, beside the item's name and over ground loot. Weapons are not repainted by rarity;
   only a 2 cm enamel tag and the ground light change.
 
 ### Build pieces (seen constantly; must be ours)
@@ -163,20 +194,20 @@ Lettering: wide, sturdy grotesque capitals with clipped corners; numbers in the 
 | Gannet & Oats | grocer, breakfast tins | mustard/ink | bowl shape with a wave rim |
 | Halfpenny Tide | cafe chain | teal/cream | half-circle over a line |
 | Oddfellow Paint | paint and hardware | plum/peach | brush stroke with one clipped end |
-| Lantern Bay Motors | garage, pumps | amber/ink | lamp in a clipped plate |
+| Lantern Motors | garage, pumps | amber/ink | lamp in a clipped plate |
 | Pilchard Post | mail, parcels | coral/navy | folded envelope with a fin |
 | Dunnock Seed Co. | farm supplies | oxblood/straw | seed row of 4 ovals |
-Shape + one word, readable at 25 m, max 2 colours. No mascots, no pun on a real chain, no real script lettering, no llama/banana/burger/fish-head characters.
+Shape + one word, readable at 25 m, max 2 colours. A brand never carries a place name from docs/REGIONS.md, so a sign cannot tell a player the wrong place. No mascots, no pun on a real chain, no real script lettering, no llama/banana/burger/fish-head characters.
 
 ## 9. HUD
 * Text #F7F0E1; secondary 70 % alpha; panel ink #131C33 at 62-70 %; no panel behind vitals or slots; one clipped corner (top-right, 14 px at 1080p); accent coral #FF6B4A; secondary amber #FFB547.
 * Health = warm cream-to-leaf #9BD36A, low = coral pulse. Shield = cyan #58D6E8. They are **one plank split into 4 stakes of 25** above/below, not two plain full-width bars.
 * Type: one condensed sturdy grotesque, 3 sizes only: 34 numerals, 20 labels, 15 captions (px at 1080p). Tabular figures. Sentence case for messages, caps <= 2 words.
   Text contrast >= 4.5:1.
-  **Changed by the owner, 23 Dec 17:02 (replaces "never italic slanted capitals"):** moments (placement, eliminations, rank-up, place names, win) are set in our own heavy ITALIC
+  Moments (placement, eliminations, rank-up, place names, win) are set in our own heavy ITALIC
   display capitals with weight, layered shading, texture and motion. Quiet numbers and labels stay in the plain face. The face is drawn by us: no letterform is traced from another game.
-* Layout (owner's decision, 23 Dec): vitals at the far bottom left; item slots at the far bottom right; materials and build pieces stacked above the slots; the middle stays clear.
-  Slots are one bright, flat rarity field with a large rendered portrait; full rules in docs/POLISH.md, "Slot row". Map stays top-left with the bearing tape along its lower edge; survivors / knockouts /
+* Layout: vitals at the far bottom left; item slots at the far bottom right; materials and build pieces stacked above the slots; the middle stays clear.
+  Slots are one bright, flat rarity field with a large rendered portrait. Map stays top-left with the bearing tape along its lower edge; survivors / knockouts /
   Squall clock in one strip under it; feed top-right. Arrangement may follow genre convention, so the drawing must be ours: clipped corners, datum ticks, stake and cell marks; plain face for quiet numbers and labels, our italic display face for moments.
 * Crosshair: 4 short ticks + 1 px dot, cream with ink edge. Hit = 4 outer clips in cream, head = amber, shield = cyan, knockout = coral stake.
 * Damage numbers: small, tabular, ink edge, rise 0.4 m, 0.6 s. Icons: solid 2-tone, 45 deg cuts, 3 px stroke at 48 px. Map: painted chart, cream land edge, sounding numbers in the sea.
@@ -198,7 +229,7 @@ big soft lobes with a crisp top edge, never brown. Lifetimes: impact 0.35 s, dus
 * Palette: wood knocks, taut rope, tin, bell buoys, wind over wire, accordion-like reed, plucked bass, brushed drums, muted low brass. No orchestral trailer hits or EDM drops.
 * Signature motif: **four rising knocks in the rhythm long-short-short-long** (four stakes). Used in: menu theme, locker opening, victory. Must stay original.
 * Menu: 92 BPM, major with a flat seventh, relaxed. Drop: 118 BPM, reeds over tom pulse. Tension: bass ostinato + bell buoy, thin. Victory: motif on brass + claps, <= 8 s.
-* Weapons by maker: Skerrow = dry snap + ratchet click; Brack = deep wooden thump + brass clack; Lumbry = buzzing rattle + coil whine; Hagstane = cast-iron cough.
+* Weapons sound like the real gun type: a hard supersonic crack, the action cycling, brass on the ground, a tail from the place around it. No rattles, coils or toy clicks. Each gun has its own voice.
 * Locker hum: soft two-note tin-whistle drone, audible 18 m. Squall: low surf, wire howl, dry crackle. Footsteps by surface must read over music at 20 m.
 
 ## 12. Review gate

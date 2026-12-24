@@ -49,9 +49,15 @@ def main():
     if not a.compare_only:
         for n in names:
             if os.path.exists(new[n]): os.remove(new[n])
-            with P.gpu_slot(): code, log, secs, to = P.run(P.app_args("shot", scenario=n, seed=sc[n][0], size=a.size, out=new[n]), timeout=240, env=P.app_env())
-            if to or code or D.load(new[n]) is None:
-                crashed.add(n); P.fail(f"{n}: " + ("timed out" if to else f"exit code {code}" if code else "no image")); [P.info(l) for l in log.splitlines()[-4:]]
+        told = False
+        for seed in sorted({sc[n][0] for n in names}):          # one start of the game, one place in the GPU queue, for all scenarios of a seed
+            todo = [n for n in names if sc[n][0] == seed]
+            while todo:
+                with P.gpu_slot(): code, log, secs, to = P.run(["/usr/bin/nice", "-n", "15", *P.app_args("shot", scenario=",".join(todo), seed=seed, size=a.size, out=OUT if len(todo) > 1 else new[todo[0]])], timeout=60 + 30 * len(todo), env={"RAYON_NUM_THREADS": os.environ.get("RAYON_NUM_THREADS", "3"), **P.app_env()})      # gentle, like tools/gpu.sh
+                told = told or P.unbaked(log); left = [n for n in todo if D.load(new[n]) is None]
+                if not left: break
+                # they run in order, so the first one without a picture is the culprit; the ones after it get another start
+                n = left[0]; crashed.add(n); P.fail(f"{n}: " + ("timed out" if to else f"exit code {code}" if code else "no image")); [P.info(l) for l in log.splitlines()[-4:]]; todo = left[1:]
     cells, all_new, changed, fresh = [], [], [], []
     for n in names:
         im = D.load(new[n]) if n not in crashed and os.path.exists(new[n]) else None

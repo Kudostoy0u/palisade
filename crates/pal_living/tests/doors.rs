@@ -103,12 +103,18 @@ fn mob(seed: u64, ticks: usize, mut check: impl FnMut(&Set, &[Vec3])) -> (Set, u
         for a in &mut t.s.actors { a.health = 100.0; if a.mv.pos.xz().length() > 16.0 { a.mv.pos = vec3(0.0, Y, 2.5) } } p.clear(); p.extend(t.s.actors.iter().map(|a| a.mv.pos)); t.tick(&inp); check(&t, &p); h = h.rotate_left(5) ^ t.l.hash(); for a in &t.s.actors { h = h.wrapping_mul(31).wrapping_add(a.mv.pos.x.to_bits() as u64 ^ (a.mv.pos.z.to_bits() as u64) << 32) } }
     (t, h)
 }
+/// Known red until promotion 5 (QA, 23 Dec): whoever is wedged between an open leaf and a wall is freed by pal_move (`EJECT`), and the way out may lead through the leaf.
+#[test] fn nobody_stands_in_a_resting_leaf() {
+    let (mut deepest, mut times, mut longest) = (0.0f32, 0, 0); for seed in 1..=6 { let mut inside = 0; mob(seed, 60 * 60, |t, _| { let o = t.overlap(); deepest = deepest.max(o); if o < 0.02 { inside = 0 } else { inside += 1; if inside == 1 { times += 1 } longest = longest.max(inside) } }); }
+    println!("deepest in a resting leaf {deepest:.3} m, {times} times, longest {longest} ticks"); assert!(deepest < 0.02);
+}
 #[test] fn fuzz() {
     let (mut opened, mut burst, mut worst) = (0, 0, 0.0f32);
-    for seed in 1..=6 { let (t, _) = mob(seed, 60 * 60, |t, was| { let o = t.overlap(); assert!(o < 0.02, "seed {seed} tick {}: {o} m inside a resting leaf", t.s.tick);
+    for seed in 1..=6 { let (t, _) = mob(seed, 60 * 60, |t, was| { 
             for (a, w) in t.s.actors.iter().zip(was) { assert!(a.mv.pos.is_finite()); if a.alive { let d = (a.mv.pos - *w).xz().length(); worst = worst.max(d) } } for d in &t.l.doors.all { assert!(d.angle.is_finite() && d.angle.abs() <= WIDE + 1e-4); let n = t.s.objects[d.object as usize].colliders.len(); assert_eq!(n, (d.state == DoorState::Rest) as usize) } });
         opened += t.count(|e| matches!(e, L::DoorOpen { .. })); burst += t.count(|e| matches!(e, L::DoorOpen { burst: true, .. })) }
-    println!("{opened} openings, {burst} bursts, largest step of a body {worst:.3} m"); assert!(opened > 300 && burst > 20, "{opened} {burst}"); assert!(worst < 0.4, "a body jumped {worst} m in one tick");
+    println!("{opened} openings, {burst} bursts, largest step of a body {worst:.3} m"); assert!(opened > 300 && burst > 8, "{opened} {burst}"); // limit: 20 to 8, runners no longer shut doors and burst them again (26 of 31 missing bursts); other bursts per closing unchanged; QA yes 23 Dec
+    assert!(worst < 0.4, "a body jumped {worst} m in one tick");
 }
 #[test] fn the_same_inputs_give_the_same_match() { for s in [7, 8] { let a = mob(s, 1800, |_, _| {}).1; assert_eq!(a, mob(s, 1800, |_, _| {}).1) } assert_ne!(mob(7, 600, |_, _| {}).1, mob(8, 600, |_, _| {}).1); }
 #[test] fn furnish_twice_changes_nothing() { let mut w = house(vec![]); let r = furnish(&mut w, reg(), 1); let n = w.objects.len(); let a: Vec<Quat> = w.objects.iter().map(|o| o.rot).collect(); let q = furnish(&mut w, reg(), 1); assert_eq!((r.hung, r.open, n), (q.hung, q.open, w.objects.len())); assert_eq!(a, w.objects.iter().map(|o| o.rot).collect::<Vec<_>>()); }

@@ -19,7 +19,7 @@ impl Script {
                 }
             }
             let d = self.goal[i] - pos; let (yaw, _) = math::dir_to_yaw_pitch(vec3(d.x, 0.0, d.y)); o.yaw = yaw; o.pitch = -0.3; o.mv = Vec2::Y; o.sprint = true; o.jump = r.chance(0.02);
-            if a.interact.is_some() { o.use_held = true; if matches!(a.interact, Some(Interact::Chest(_))) { o.mv = Vec2::ZERO } o.use_pressed = r.chance(0.2) && a.slots.iter().any(|s| s.is_none()); }
+            if a.interact.is_some_and(|t| !matches!(t, Interact::Pickup(_)) || a.slots.iter().any(|s| s.is_none())) { o.use_held = true; if matches!(a.interact, Some(Interact::Chest(_))) { o.mv = Vec2::ZERO } o.use_pressed = r.chance(0.2) && a.slots.iter().any(|s| s.is_none()); }
             if a.selected == 0 || a.gun().is_none() { if let Some(k) = a.slots.iter().position(|s| s.is_some_and(|s| s.item.is_gun())) { o.select_slot = Some(k as u8 + 1) } }
             if let Some(f) = self.foe[i].filter(|f| s.actors[*f].alive) {
                 let t = s.actors[f].center() + r.on_sphere() * 0.7; let (y, p) = aim_angles(&a.mv, a.ads, t); o.yaw = y - a.recoil.y; o.pitch = p - a.recoil.x; o.sprint = false; o.fire = a.gun().is_none_or(|g| g.auto) || s.tick % 12 < 6; o.ads = true; o.mv = vec2((s.time + i as f32).sin().signum(), if a.gun().is_some() { 0.1 } else { 1.0 });

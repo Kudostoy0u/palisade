@@ -68,7 +68,8 @@ struct Seen { shots: u32, seq: u32, step: f32 }
 pub struct AiDirector {
     bots: Vec<Option<Bot>>, nav: NavGrid, paths: PathService, shared: Shared, seen: Vec<Seen>, near: Vec<f32>, noises: Vec<Noise>, outside: Vec<Noise>,
     /// known player builds: id -> (mask, bounds)
-    pieces: BTreeMap<u32, (u16, Vec3, Vec3)>, scan: usize, gone: Vec<bool>, supplies: usize, planned: usize, claimed: Vec<Vec2>, cfg: AiConfig, seed: u64, pub tune: Tune, /// usable things bots may plan with; keep only what is available now. Sorted order must not depend on a HashMap
+    pieces: BTreeMap<u32, (u16, Vec3, Vec3)>, scan: usize, gone: Vec<bool>, supplies: usize, planned: usize, claimed: Vec<Vec2>, cfg: AiConfig, seed: u64, crops: Option<CropMap>, /// lockers in a hole or cellar with only one way out
+    traps: Vec<bool>, pub tune: Tune, /// usable things bots may plan with; keep only what is available now. Sorted order must not depend on a HashMap
     pub uses: Vec<UseSpot>, pub stats: AiStats,
     /// Optional clock (milliseconds) for profiling; never influences a decision.
     pub clock: Option<fn() -> f64>, /// last tick in ms: world changes, hearing, bots, paths
@@ -80,8 +81,9 @@ impl AiDirector {
         let nav = NavGrid::build(&sim.phys, &sim.world.water); let mut paths = PathService::new();
         // touch the search memory now rather than in the middle of a match
         let q = sim.world.lobby; paths.request(0, q, q + vec3(20.0, 0.0, 9.0)); paths.request(1, q, vec3(-q.x * 0.3 + 200.0, 10.0, -q.z * 0.3 + 200.0)); for _ in 0..40 { paths.run(&nav, &sim.phys, 4000) } paths.cancel(0); paths.cancel(1);
-        AiDirector { bots, nav, paths, shared: Shared::new(sim), seen: vec![Seen::default(); n], near: vec![0.0; n], noises: vec![], outside: vec![], pieces: BTreeMap::new(), scan: 0, gone: vec![false; sim.objects.len()],
-            supplies: 0, planned: 0, claimed: vec![], cfg, seed, tune: Tune::default(), uses: vec![], stats: AiStats::default(), clock: None, prof: [0.0; 4] }
+        let mut ai = AiDirector { bots, nav, paths, shared: Shared::new(sim), seen: vec![Seen::default(); n], near: vec![0.0; n], noises: vec![], outside: vec![], pieces: BTreeMap::new(), scan: 0, gone: vec![false; sim.objects.len()],
+            supplies: 0, planned: 0, claimed: vec![], cfg, seed, crops: None, traps: vec![], tune: Tune::default(), uses: vec![], stats: AiStats::default(), clock: None, prof: [0.0; 4] };
+        ai.find_traps(sim); ai
     }
     /// Let the AI play an actor that is not a bot (`--autoplay`, soak tests), or stop doing so.
     pub fn drive(&mut self, sim: &Sim, id: ActorId, on: bool) { self.drive_skill(sim, id, on, self.cfg.skill) }
@@ -97,8 +99,13 @@ impl AiDirector {
     /// Call once after `new`; takes about as long as building the grid.
     pub fn set_doors(&mut self, sim: &Sim, ids: &[u32]) {
         let mut d = vec![false; sim.objects.len()]; for &i in ids { if let Some(d) = d.get_mut(i as usize) { *d = true } }
-        self.nav = NavGrid::build_with_doors(&sim.phys, &sim.world.water, d);
+        self.nav = NavGrid::build_with_doors(&sim.phys, &sim.world.water, d); self.find_traps(sim);
     }
+    /// Standing crops (`CropMap::new(&world, &registry)`): bots lose people in them, search them and hide in them. Without this call they see straight through.
+    pub fn set_crops(&mut self, map: CropMap) { self.crops = Some(map) }
+    /// Below the ground around it and with a single way out: bots stay away from lockers in such places.
+    pub fn is_trap(&self, chest: u32) -> bool { self.traps.get(chest as usize).copied().unwrap_or(false) }
+    fn find_traps(&mut self, sim: &Sim) { let nav = &self.nav; self.traps = sim.chests.iter().map(|c| nav.sunken(&sim.phys, c.pos) && nav.ways_out(&sim.phys, c.pos) == 1).collect() }
     /// A sound made by something outside the sim (door, splash, explosion). Heard on the next tick by everyone within `radius`.
     pub fn noise(&mut self, who: ActorId, pos: Vec3, radius: f32) { if pos.is_finite() && self.outside.len() < 64 { self.outside.push(Noise { who, pos, kind: NoiseKind::Work, radius }) } }
     /// Colliders inside this box changed (destroyed pump, parked vehicle): re-check where one can walk.
@@ -117,7 +124,7 @@ impl AiDirector {
             let due = sim.tick >= b.next_think && a.mv.mode == MoveMode::Ground && slots > 0; let mut rays = 0;
             if due { slots -= 1; self.stats.thinks += 1;
                 let gap = if matches!(b.act, Act::Fight(_) | Act::Flee(_)) { 4 } else if self.near[i] < 70.0 { 6 } else if self.near[i] < 220.0 { 10 } else { 22 }; b.next_think = sim.tick + gap; }
-            let w = World { sim, nav: &self.nav, sh: &self.shared, tune: &self.tune, uses: &self.uses };
+            let w = World { sim, nav: &self.nav, sh: &self.shared, tune: &self.tune, uses: &self.uses, crops: self.crops.as_ref(), traps: &self.traps };
             let f = b.tick(&w, &mut self.paths, due, &mut rays); self.stats.rays += rays as u64; self.stats.act[b.act.index()] += DT;
             if let Some(o) = inputs.get_mut(i) { *o = f }
         }
@@ -141,9 +148,10 @@ impl AiDirector {
         self.noises.clear(); if !matches!(sim.phase, Phase::Transport | Phase::Playing) { for (s, a) in self.seen.iter_mut().zip(&sim.actors) { *s = Seen { shots: a.shots, seq: a.action.seq, step: 0.0 } } return }
         for (s, a) in self.seen.iter_mut().zip(&sim.actors) {
             if !a.alive || a.mv.mode == MoveMode::Transport { continue } let mut put = |kind, radius| self.noises.push(Noise { who: a.id, pos: a.mv.pos, kind, radius });
-            if a.shots != s.shots { s.shots = a.shots; use ItemKind::*; put(NoiseKind::Shot, match a.held() { Some(Sniper) => 260.0, Some(AssaultRifle | Launcher) => 180.0, Some(PumpShotgun | TacShotgun) => 150.0, _ => 130.0 }) }
+            if a.shots != s.shots { s.shots = a.shots; use ItemKind::*; put(NoiseKind::Shot, match a.held().map(|k| k.borrows().unwrap_or(k)) { Some(Sniper) => 260.0, Some(AssaultRifle | Launcher) => 180.0, Some(PumpShotgun | TacShotgun) => 150.0, _ => 130.0 }) }
             if a.action.seq != s.seq { s.seq = a.action.seq; match a.action.kind { ActionKind::PlacePiece => put(NoiseKind::Build, 45.0), ActionKind::Swing => put(NoiseKind::Work, 38.0), ActionKind::Open => put(NoiseKind::Work, 22.0), ActionKind::Consume | ActionKind::Reload => put(NoiseKind::Work, 13.0), _ => {} } }
-            let sp = bot::xz(a.mv.vel).length(); if a.mv.grounded && !a.mv.crouch && sp > 2.5 { s.step += sp * DT; if s.step > 5.0 { s.step = 0.0; put(NoiseKind::Step, if a.mv.sprinting { 27.0 } else { 18.0 }) } }
+            let sp = bot::xz(a.mv.vel).length(); if sp > 0.6 && (!a.mv.grounded || a.mv.crouch || sp <= 2.5) && self.crops.as_ref().is_some_and(|m| m.height(bot::xz(a.mv.pos)) > 0.7) { s.step += sp * DT; if s.step > 3.0 { s.step = 0.0; put(NoiseKind::Step, 9.0) } } // stalks rustle even for somebody sneaking
+            if a.mv.grounded && !a.mv.crouch && sp > 2.5 { s.step += sp * DT; if s.step > 5.0 { s.step = 0.0; put(NoiseKind::Step, if a.mv.sprinting { 27.0 } else { 18.0 }) } }
         }
         self.noises.append(&mut self.outside);
         for n in &self.noises { for (b, a) in self.bots.iter_mut().zip(&sim.actors) { if let Some(b) = b { if a.alive && a.id != n.who && a.mv.mode == MoveMode::Ground && a.mv.pos.distance_squared(n.pos) < n.radius * n.radius { b.senses.hear(n, a, sim.time, &mut b.rng) } } } }

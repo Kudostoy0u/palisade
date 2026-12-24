@@ -36,7 +36,7 @@ pub fn tb(g: &mut G, side: f32, r: Rect, off: f32, depth: f32, bev: f32, square:
     let depth = if g.lod > 1 { depth * 0.5 } else { depth }; let back = if side < 0.0 { PZ } else { NZ }; let all = NX | PX | NY | PY; g.board(vec3(r.x0, r.y0, side * off), vec3(r.x1, r.y1, side * (off + depth)), bev, back | if g.lod > 1 { all } else { 0 }, square, p)
 }
 /// Joint between upper wall and frieze, hidden behind the picture rail.
-const FRIEZE: f32 = super::lining::RAIL + 0.03;
+pub(super) const FRIEZE: f32 = super::lining::RAIL + 0.03;
 /// How far the interior frame of an opening reaches past it.
 pub fn casing_gap(st: St) -> f32 { match st { St::Modern => 0.05, St::Industrial => 0.08, St::Cabin | St::Barn => 0.13, _ => 0.115 } }
 /// Horizontal band across the panel, interrupted by openings (grown by `gap`), square at the panel seams.
@@ -103,7 +103,8 @@ fn casing_ext(g: &mut G, o: &Op, p: &Pal) {
     }
     if o.k == K::Door { // lot plate: coral, one clipped corner, to the visitor's right
         if lod < 2 { let (x, y) = (r.x0 - w - if p.st == St::Brick { 0.42 } else { 0.36 }, 1.62); let c = 0.07; g.plate(&[vec2(x - 0.21, y - 0.14), vec2(x + 0.21, y - 0.14), vec2(x + 0.21, y + 0.14), vec2(x - 0.21 + c, y + 0.14), vec2(x - 0.21, y + 0.14 - c)], s, T + 0.02, 0.026, 0.006, CORAL);
-            if lod == 0 { for (a, b, h) in [(-0.14, -0.05, 0.07), (0.0, 0.035, 0.07), (0.06, 0.095, 0.07), (0.12, 0.155, 0.07)] { tb(g, s, rect(x - b, x - a, y - h, y + h), T + 0.046, 0.004, 0.0, 0, CREAM) } } }
+            if lod == 0 { g.plate(&[vec2(x - 0.075, y - 0.085), vec2(x + 0.075, y - 0.085), vec2(x + 0.075, y + 0.01), vec2(x, y + 0.095), vec2(x - 0.075, y + 0.01)], s, T + 0.046, 0.004, 0.0, CREAM); tb(g, s, rect(x - 0.018, x + 0.022, y - 0.085, y - 0.015), T + 0.05, 0.002, 0.0, 0, CORAL) } } // a house, not numerals: every door shares this plate
+
         if matches!(p.st, St::Suburb | St::Brick | St::Cabin) { lantern(g, vec3(r.x1 + w + 0.34, 2.05, -T)) }
     }
 }
@@ -139,7 +140,7 @@ pub fn cladding(p: &Pal, lod: u8, x0: f32, x1: f32) -> (bool, Vec<Seg>) {
         _ => (true, flat(0.0, H, p.far)),
     }
 }
-fn room_occluders() -> MeshData { occluder(-7.0, 7.0, 0.0, 4.0, 0.0).with(occluder(-7.0, 7.0, 0.0, 4.0, 3.75)) }
+pub(super) fn room_occluders() -> MeshData { occluder(-7.0, 7.0, 0.0, 4.0, 0.0).with(occluder(-7.0, 7.0, 0.0, 4.0, 3.75)) }
 
 /// Exterior wall panel, x0..x1. `rise`: Some(+-1) builds the triangular gable rising toward that X sign.
 pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) -> MeshData {
@@ -148,7 +149,7 @@ pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) ->
     let clip = rise.map(|s| (vec2(-0.5 * s, 1.0), 1.25 + 0.06));
     let (ay, segs) = cladding(&p, lod, x0, x1); let (c0, c1) = if ay { (x0, x1) } else { (0.0, H) };
     g.sheet(&Sheet { side: -1.0, off: T, along_y: ay, segs: &segs, c0, c1, holes: &holes, cw, clip, fit });
-    let inn = if rise.is_none() && matches!(st, St::Suburb | St::Brick | St::Industrial) { let y = if st == St::Brick { 1.1 } else { 0.95 }; vec![seg(0.0, 0.0, y, 0.0, p.low_in), seg(y, 0.0, FRIEZE, 0.0, p.wall_in), seg(FRIEZE, 0.0, H, 0.0, if st == St::Industrial { p.wall_in } else { p.ceil })] } else { flat(0.0, H, p.wall_in) };
+    let inn = if rise.is_none() && matches!(st, St::Suburb | St::Brick | St::Industrial) { let y = if st == St::Brick { 1.1 } else { 0.95 }; vec![seg(0.0, 0.0, y, 0.0, p.low_in), seg(y, 0.0, FRIEZE, 0.0, p.wall_in), seg(FRIEZE, 0.0, H, 0.0, if st == St::Industrial { p.wall_in } else { p.ceil.mat(Mat::Plaster) })] } else { flat(0.0, H, p.wall_in) };
     g.sheet(&Sheet { side: 1.0, off: T, along_y: true, segs: &inn, c0: x0, c1: x1, holes: &holes, cw: 0.12, clip, fit });
     // caps (slightly inside the storey line: never coplanar with a neighbour's visible faces)
     let hy = |x: f32| rise.map_or(H - 0.01, |s| 1.25 + 0.5 * s * x + 0.05); let e = 0.004;
@@ -166,7 +167,7 @@ pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) ->
         St::Barn => { band(g, -1.0, x0, x1, 0.0, 0.16, T, 0.036, 0.012, ops, gap(0.0), p.base); band(g, -1.0, x0, x1, 3.82, H, T, 0.036, 0.012, ops, 0.0, p.trim) }
         St::Modern => { band(g, -1.0, x0, x1, 0.0, 0.12, T, 0.016, 0.006, ops, gap(0.0), p.base); band(g, -1.0, x0, x1, 3.7, H, T, 0.04, 0.012, ops, 0.0, p.trim); if ops.is_empty() { let (a, b) = if x1 - x0 > 3.0 { (0.55, 2.12) } else { (x0 + 0.3, x1 - 0.3) }; tb(g, -1.0, rect(a, b, 0.12, 3.7), T, 0.026, 0.008, 0, p.accent) } }
         St::Industrial => { band(g, -1.0, x0, x1, 0.0, 0.9, T, 0.04, 0.02, ops, gap(0.0), p.base); if lod < 2 { band(g, -1.0, x0, x1, 0.9, 0.96, T, 0.048, 0.008, ops, gap(0.0), p.trim) } band(g, -1.0, x0, x1, 3.82, H, T, 0.044, 0.01, ops, 0.0, p.trim)
-            ; if ops.is_empty() && lod < 2 && x1 - x0 > 3.0 { let mut m = mesh::cylinder(0.055, 0.055, H, 8, 0.0).paint(CORAL.mat, CORAL.col).flag(2).at(vec3(-1.72, 0.0, -T - 0.11)); m = m.compact(); g.m.append(&m); for y in [0.5, 1.9, 3.3] { g.board(vec3(-1.8, y, -T), vec3(-1.64, y + 0.06, -T - 0.18), 0.0, PZ, 0, DARK) } } }
+            ; if ops.is_empty() && lod < 2 && x1 - x0 > 3.0 { let z = -T - 0.11; let path = [vec3(-1.72, 0.42, -T + 0.02), vec3(-1.72, 0.42, z + 0.06), vec3(-1.72, 0.48, z), vec3(-1.72, 3.38, z), vec3(-1.72, 3.44, z + 0.06), vec3(-1.72, 3.44, -T + 0.02)]; let m = mesh::tube(&path, &[0.055], if lod == 0 { 8 } else { 5 }).paint(CORAL.mat, CORAL.col).flag(2).compact(); g.m.append(&m); for y in [0.42f32, 3.44] { tb(g, -1.0, rect(-1.82, -1.62, y - 0.1, y + 0.1), T + 0.03, 0.022, 0.006, 0, DARK) } for y in [1.1, 1.95, 2.8] { g.board(vec3(-1.8, y, -T), vec3(-1.64, y + 0.06, -T - 0.18), 0.0, PZ, 0, DARK) } } }
         St::Cabin => {}
     };
     if rise.is_none() { bands(&mut g) }
@@ -180,10 +181,10 @@ pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) ->
     if ops.len() == 2 { for v in &mut m.verts { if v.pos[2] < -T + 0.06 && v.flags & 1 != 0 && ops.iter().any(|o| v.pos[1] > o.r.y0 - 0.4 && v.pos[1] < o.r.y1 + 0.4 && ((v.pos[0] - o.r.x0).abs() < 2e-3 || (v.pos[0] - o.r.x1).abs() < 2e-3)) { v.col[3] = v.col[3].max(222) } } }
     // long ribs and boards only have vertices at their buried ends: keep those open so the whole strip does not go dark
     for v in &mut m.verts { if v.pos[2] < -T + 0.04 && v.nrm[1].unsigned_abs() < 60 && (v.pos[1] < 0.005 || v.pos[1] > H - 0.005) && v.flags & 1 != 0 { v.col[3] = v.col[3].max(228) } }
-    if rise.is_none() { weather(&mut m, &sills, if st == St::Industrial { 0.9 } else { 0.1 }, H, 0.13) }
+    if rise.is_none() { weather(&mut m, &sills, if st == St::Industrial { 0.9 } else { 0.1 }, H, 0.21) }
     m
 }
-fn band_gaps(x0: f32, x1: f32, ops: &[Op], out: &mut Vec<(f32, f32)>) { let mut at = x0; let mut d: Vec<Rect> = ops.iter().map(|o| o.r).filter(|r| r.y0 <= 0.0).collect(); d.sort_by(|a, b| a.x0.total_cmp(&b.x0)); for r in d { out.push((at, r.x0)); at = r.x1 } out.push((at, x1)) }
+pub(super) fn band_gaps(x0: f32, x1: f32, ops: &[Op], out: &mut Vec<(f32, f32)>) { let mut at = x0; let mut d: Vec<Rect> = ops.iter().map(|o| o.r).filter(|r| r.y0 <= 0.0).collect(); d.sort_by(|a, b| a.x0.total_cmp(&b.x0)); for r in d { out.push((at, r.x0)); at = r.x1 } out.push((at, x1)) }
 /// Framed panelling between skirting and chair rail: stiles on a 1.25 m rhythm that meets the next wall, one fielded panel per bay, shorter under windows.
 #[allow(clippy::too_many_arguments)]
 fn wainscot(g: &mut G, p: &Pal, x0: f32, x1: f32, ops: &[Op], side: f32, t: f32, y0: f32, y1: f32, gap: f32) {
@@ -195,22 +196,24 @@ fn wainscot(g: &mut G, p: &Pal, x0: f32, x1: f32, ops: &[Op], side: f32, t: f32,
         for i in 0..4 { let j = (i + 1) % 4; let e = -(o[j] - o[i]).normalize().perp(); g.quad([o[i].extend(side * t), o[j].extend(side * t), f(j), f(i)], (e * k * 0.6 + Vec2::ZERO).extend(side * h * 1.2).normalize(), q.k(0.94)) } }
 }
 #[allow(clippy::too_many_arguments)]
-fn interior_trim(g: &mut G, st: St, p: &Pal, x0: f32, x1: f32, ops: &[Op], side: f32, t: f32, ext: bool) {
+/// Moulding under the ceiling: the trim colour a little deeper and warmer, because skylight collects there and turns white paint lilac.
+fn cove(q: Paint) -> Paint { let c = q.col; Paint { col: [(c[0] as f32 * 0.9) as u8, (c[1] as f32 * 0.87) as u8, (c[2] as f32 * 0.78) as u8], ..q } }
+pub(super) fn interior_trim(g: &mut G, st: St, p: &Pal, x0: f32, x1: f32, ops: &[Op], side: f32, t: f32, ext: bool) {
     let q = p.trim_in; let gap = casing_gap(st); let rail = super::lining::RAIL;
     if matches!(st, St::Suburb | St::Brick | St::Cabin) { band(g, side, x0, x1, rail, rail + 0.06, t, 0.036, if ops.len() > 1 { 0.0 } else { 0.014 }, ops, gap, q) } else if st == St::Modern { band(g, side, x0, x1, rail, rail + 0.045, t, 0.02, 0.006, ops, gap, q) } // picture rail
     match st {
-        St::Suburb | St::Brick => { let y = if st == St::Brick { 1.1 } else { 0.95 }; band(g, side, x0, x1, 0.0, 0.17, t, 0.026, 0.01, ops, gap, q); band(g, side, x0, x1, y - 0.03, y + 0.05, t, 0.034, 0.01, ops, gap, q); band(g, side, x0, x1, 3.64, 3.75, t, 0.045, 0.016, ops, 0.0, q);
+        St::Suburb | St::Brick => { let y = if st == St::Brick { 1.1 } else { 0.95 }; band(g, side, x0, x1, 0.0, 0.17, t, 0.026, 0.01, ops, gap, q); band(g, side, x0, x1, y - 0.03, y + 0.05, t, 0.034, if ops.len() > 1 { 0.0 } else { 0.01 }, ops, gap, q); band(g, side, x0, x1, 3.64, 3.75, t, 0.045, 0.016, ops, 0.0, cove(q));
             if g.lod == 0 { wainscot(g, p, x0, x1, ops, side, t, 0.17, y - 0.03, gap) } }
         St::Modern => band(g, side, x0, x1, 0.0, 0.08, t, 0.014, 0.004, ops, gap, q),
         St::Barn => { for y in [0.0, 1.0, 2.62] { let y1 = y + 0.14; band(g, side, x0, x1, y, y1, t, 0.05, 0.012, ops, gap, q) } let n = ((x1 - x0) / 2.5).round() as i32; for i in 0..n { let x = x0 + (i as f32 + 0.5) * 2.5; if ops.iter().all(|o| x + 0.1 < o.r.x0 - gap || x - 0.1 > o.r.x1 + gap) { tb(g, side, rect(x - 0.08, x + 0.08, 0.0, 3.75), t, 0.09, 0.014, NY | PY, q) } } }
         St::Industrial => { if ext { for y in [1.45, 3.15] { band(g, side, x0, x1, y, y + 0.1, t, 0.06, 0.008, ops, gap, p.beam) } } band(g, side, x0, x1, 0.9, 0.97, t, 0.03, 0.008, ops, gap, q) }
-        St::Cabin => { band(g, side, x0, x1, 0.0, 0.18, t, 0.034, 0.014, ops, gap, q); band(g, side, x0, x1, 3.55, 3.75, t, 0.045, 0.014, ops, 0.0, q) }
+        St::Cabin => { band(g, side, x0, x1, 0.0, 0.18, t, 0.034, 0.014, ops, gap, q); band(g, side, x0, x1, 3.55, 3.75, t, 0.045, 0.014, ops, 0.0, cove(q)) }
     }
 }
 /// Interior partition, finished on both faces.
 pub fn partition(st: St, lod: u8, door: bool) -> MeshData {
     let p = pal(st); let mut g = G::new(lod); let ops: Vec<Op> = if door { vec![DOOR] } else { vec![] }; let holes: Vec<Rect> = ops.iter().map(|o| o.r).collect(); let (x0, x1) = (-2.5, 2.5);
-    for s in [-1.0, 1.0] { let inn = if matches!(st, St::Suburb | St::Brick) { let y = if st == St::Brick { 1.1 } else { 0.95 }; vec![seg(0.0, 0.0, y, 0.0, p.low_in), seg(y, 0.0, FRIEZE, 0.0, p.wall_in), seg(FRIEZE, 0.0, HI, 0.0, p.ceil)] } else { flat(0.0, HI, p.wall_in) }; g.sheet(&Sheet { side: s, off: TI, along_y: true, segs: &inn, c0: x0, c1: x1, holes: &holes, cw: 0.12, clip: None, fit: vec2(5.0, H) }); if lod == 0 { interior_trim(&mut g, st, &p, x0, x1, &ops, s, TI, false) } for o in &ops { casing_int(&mut g, o, &p, s, TI) } }
+    for s in [-1.0, 1.0] { let inn = if matches!(st, St::Suburb | St::Brick) { let y = if st == St::Brick { 1.1 } else { 0.95 }; vec![seg(0.0, 0.0, y, 0.0, p.low_in), seg(y, 0.0, FRIEZE, 0.0, p.wall_in), seg(FRIEZE, 0.0, HI, 0.0, p.ceil.mat(Mat::Plaster))] } else { flat(0.0, HI, p.wall_in) }; g.sheet(&Sheet { side: s, off: TI, along_y: true, segs: &inn, c0: x0, c1: x1, holes: &holes, cw: 0.12, clip: None, fit: vec2(5.0, H) }); if lod == 0 { interior_trim(&mut g, st, &p, x0, x1, &ops, s, TI, false) } for o in &ops { casing_int(&mut g, o, &p, s, TI) } }
     for (x, n) in [(x0, -1.0), (x1, 1.0)] { g.quad([vec3(x, 0.0, -TI), vec3(x, HI, -TI), vec3(x, HI, TI), vec3(x, 0.0, TI)], Vec3::X * n, p.raw) } g.quad([vec3(x0, HI, -TI), vec3(x1, HI, -TI), vec3(x1, HI, TI), vec3(x0, HI, TI)], Vec3::Y, p.raw); for o in &ops { reveals(&mut g, o, TI, p.trim_in) }
     if lod < 2 { let oc = occluder(-7.0, 7.0, -4.0, 4.0, 0.0).with(occluder(-7.0, 7.0, -4.0, 4.0, 3.75)); g.bake(0.8, &oc) } else { g.m }
 }

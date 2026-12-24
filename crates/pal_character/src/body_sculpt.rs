@@ -131,7 +131,7 @@ pub fn reduce(m: &MeshData, target: usize, imp: &Field) -> MeshData {
     let Ok(ad) = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&m.verts), 32, 0) else { return m.clone() };
     let at: Vec<f32> = m.verts.iter().flat_map(|v| { let n = v.n() * imp(v.p()); [n.x, n.y, n.z] }).collect();
     let idx = meshopt::simplify_with_attributes_and_locks(&m.idx, &ad, &at, &[1.0; 3], 12, &vec![false; m.verts.len()], target * 3, 1.0, meshopt::SimplifyOptions::None, None);
-    let mut o = m.clone(); o.idx = idx; unfold(&mut o); o.compact()
+    let mut o = m.clone(); o.idx = idx; unfold(&mut o); let mut o = o.compact(); right_normals(&mut o); o
 }
 /// Reduction can fold a sliver over its neighbour: the face then points into the body and is culled, which reads as a black notch.
 /// Swap the edge it shares with a neighbour wherever that leaves both faces pointing the way their vertex normals do.
@@ -151,6 +151,31 @@ fn unfold(m: &mut MeshData) {
         }
         if swaps == 0 { break }
     }
+    // what no swap can mend: pull one corner of the folded face onto its neighbour, if fewer faces around it point the wrong way afterwards
+    for _ in 0..4 {
+        let nt = m.idx.len() / 3; let tri = |m: &MeshData, i: usize| [m.idx[i * 3], m.idx[i * 3 + 1], m.idx[i * 3 + 2]]; let bad: Vec<usize> = (0..nt).filter(|&i| side(m, tri(m, i)).0 < -0.1).collect(); if bad.is_empty() { break }
+        let mut fan: Vec<Vec<usize>> = vec![vec![]; m.verts.len()]; for (k, v) in m.idx.iter().enumerate() { fan[*v as usize].push(k / 3) }
+        let mut touched = vec![false; m.verts.len()]; let mut done = 0;
+        for i in bad {
+            let t = tri(m, i); if t.iter().any(|v| touched[*v as usize]) { continue } let mut best: Option<(i32, f32, u32, u32)> = None;
+            for k in 0..3 { for (u, v) in [(t[k], t[(k + 1) % 3]), (t[(k + 1) % 3], t[k])] { let len = m.verts[u as usize].p().distance(m.verts[v as usize].p()); if len > 0.030 { continue }
+                let (mut was, mut now) = (0, 0); for &j in &fan[u as usize] { let q = tri(m, j); was += (side(m, q).0 < 0.0) as i32; if q.contains(&v) { continue } let q = q.map(|x| if x == u { v } else { x }); let r = side(m, q); now += (r.0 < 0.05 || r.1 < 1e-9) as i32 }
+                let gain = was - now; if gain > 0 && best.map_or(true, |b| gain > b.0 || gain == b.0 && len < b.1) { best = Some((gain, len, u, v)) } } }
+            if let Some((_, _, u, v)) = best { for &j in &fan[u as usize] { for x in tri(m, j) { touched[x as usize] = true } for k in 0..3 { if m.idx[j * 3 + k] == u { m.idx[j * 3 + k] = v } } } done += 1; }
+        }
+        m.idx = m.idx.chunks_exact(3).filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).flatten().copied().collect(); if done == 0 { break }
+    }
+}
+/// On a thin sheet the reduction can leave a corner of the inner side in the middle of the outer side: its normal then points into the body and paints a black blotch.
+/// Faces that disagree with the normal of a corner get the normal they have themselves (on a copy of the corner if other faces do agree with it).
+fn right_normals(m: &mut MeshData) {
+    let nt = m.idx.len() / 3; let mut sum = vec![(glam::Vec3::ZERO, 0u32, 0u32); m.verts.len()]; let mut bad = vec![];
+    for i in 0..nt { let t = [0, 1, 2].map(|k| m.idx[i * 3 + k] as usize); let q = t.map(|v| m.verts[v].p()); let g = (q[1] - q[0]).cross(q[2] - q[0]);
+        for (k, v) in t.into_iter().enumerate() { sum[v].2 += 1; if g.normalize_or_zero().dot(m.verts[v].n()) < -0.25 { sum[v].0 += g; sum[v].1 += 1; bad.push((i * 3 + k, v)) } } }
+    let mut copy = vec![u32::MAX; m.verts.len()];
+    for (at, v) in bad { let (g, n, all) = sum[v]; let g = g.normalize_or_zero(); if g == glam::Vec3::ZERO { continue }
+        if copy[v] == u32::MAX { let mut x = m.verts[v]; x.nrm = [(g.x * 127.0) as i8, (g.y * 127.0) as i8, (g.z * 127.0) as i8, x.nrm[3]]; if n == all { m.verts[v] = x; copy[v] = v as u32 } else { copy[v] = m.verts.len() as u32; m.verts.push(x) } }
+        m.idx[at] = copy[v]; }
 }
 pub fn area(m: &MeshData) -> f32 { m.idx.chunks(3).map(|t| { let p = [0, 1, 2].map(|k| m.verts[t[k] as usize].p()); (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5 }).sum() }
 

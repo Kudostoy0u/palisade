@@ -110,3 +110,13 @@ pub fn pick(cells: &[[Vec3; 4]], o: Vec3, d: Vec3) -> Option<u8> {
     for (i, q) in cells.iter().enumerate() { let c = (q[0] + q[1] + q[2] + q[3]) * 0.25; let t = (c - o).dot(d); if t <= 0.0 { continue } let miss = (o + d * t - c).length() - (q[0] - c).length(); if miss < 0.8 && near.map_or(true, |n| miss < n.0) { near = Some((miss, i as u8)) } }
     near.map(|n| n.1)
 }
+/// How well a piece answers "the one I am looking at": (false, distance) when the ray goes through one of its cells, else (true, angle) from the ray to
+/// the nearest part of it, if `pick` would still accept the near miss. Smaller is better.
+pub fn aim(cells: &[[Vec3; 4]], o: Vec3, d: Vec3, limit: f32) -> Option<(bool, f32)> {
+    let i = pick(cells, o, d)?; let q = cells.get(i as usize)?; let n = (q[1] - q[0]).cross(q[3] - q[0]); let t = (q[0] - o).dot(n) / n.dot(d); let p = o + d * t;
+    let inside = t.is_finite() && t > 0.0 && (0..4).all(|k| (q[(k + 1) % 4] - q[k]).cross(p - q[k]).dot(n) >= -1e-3 * n.length());
+    if inside { return (t < limit + 0.6).then_some((false, t)) }
+    let c = (q[0] + q[1] + q[2] + q[3]) * 0.25; if (c - o).dot(d) >= limit + 0.6 { return None }
+    let mut best = f32::MAX; for q in cells { for a in 0..=4 { for b in 0..=4 { let (u, v) = (a as f32 * 0.25, b as f32 * 0.25); let r = q[0].lerp(q[1], u).lerp(q[3].lerp(q[2], u), v) - o; if r.dot(d) > 0.0 { best = best.min(d.cross(r).length().atan2(r.dot(d))) } } } }
+    (best < f32::MAX).then_some((true, best))
+}

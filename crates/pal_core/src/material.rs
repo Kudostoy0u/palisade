@@ -34,6 +34,13 @@ mats! {
     BuildWood = 5.0, 0.0, M_OWNCOLOR; BuildBrick = 5.0, 0.0, M_OWNCOLOR; BuildMetal = 5.0, 0.35, M_OWNCOLOR; // player structures
     // ground skirts, u along the edge (tiles), v = 0 against the wall / road / cliff, v = 1 ragged outer side; lay 2-3 cm above the terrain
     EdgeSoil = 2.0, 0.0, M_CUTOUT|M_OWNCOLOR; EdgeGravel = 2.0, 0.0, M_CUTOUT|M_OWNCOLOR; EdgeScree = 2.0, 0.0, M_CUTOUT|M_OWNCOLOR;
+    // region surfaces (docs/REGIONS.md). Strips: u along the road, 4 m per repeat, every piece joins every other; lay 2-3 cm above the terrain
+    RutTrack = 4.0, 0.0, M_CUTOUT|M_OWNCOLOR;    // one wheel rut, 1 m wide: three variants at v 0, 0.25, 0.5 and at v 0.75 one that fades out towards u = 1; lay two rows 1.6 m apart
+    EdgeAsphalt = 4.0, 0.0, M_CUTOUT|M_OWNCOLOR; // broken road side, 0.75 m deep, at v 0 and 0.1875; half a broken road end, 2.5 m deep, at v 0.375 (u 0 outer corner, u 1 middle: mirror the other half). Lowest v touches the tar
+    Stubble = 4.0, 0.0, M_OWNCOLOR; Setts = 2.0, 0.0, M_OWNCOLOR; SlateSlab = 3.0, 0.0, M_OWNCOLOR; LeafLitter = 4.0, 0.0, M_OWNCOLOR; // stubble rows run along V
+    WetMud = 3.0, 0.0, M_OWNCOLOR; SaltCrust = 4.0, 0.0, M_OWNCOLOR; Cinder = 3.0, 0.0, M_OWNCOLOR; Ice = 5.0, 0.0, M_OWNCOLOR; ShellPavement = 3.0, 0.0, M_OWNCOLOR;
+    EdgeLitter = 2.0, 0.0, M_CUTOUT;             // leaves or straw by tint, like the other Edge strips
+    RoadWear = 4.0, 0.0, M_CUTOUT|M_OWNCOLOR;    // on tar only, lay 1 cm above: worn wheel line v 0..0.25, crack with weeds v 0.25..0.5 (both run along u); below, repairs: u 0..0.6 v 0.5..1 large, u 0.6..1 v 0.5..0.76 small, u 0.6..1 v 0.76..1 pothole
 }
 impl Mat {
     pub fn info(self) -> &'static MatInfo { &MATS[self as usize] }

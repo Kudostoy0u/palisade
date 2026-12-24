@@ -34,7 +34,7 @@ def analyse(mem, a):
 
 
 def match(seed, minutes, a):
-    with P.gpu_slot(wait=7200): return play(seed, minutes, a)
+    return play(seed, minutes, a)      # headless matches draw nothing, so they do not take the GPU slot
 
 
 def play(seed, minutes, a):
@@ -62,7 +62,7 @@ def play(seed, minutes, a):
     d = P.last_json(text); mins = max((time.time() - t0) / 60, 1e-3); spikes = None
     if isinstance(d, dict):
         spikes = next((d[k] for k in ("spikes_over_33ms", "spikes") if isinstance(d.get(k), (int, float))), None)
-        if spikes is not None and spikes / mins > a.spikes_per_min: why.append(f"{spikes} frame spikes over 33 ms ({spikes / mins:.1f}/min)")
+        if spikes is not None and spikes / mins > a.spikes_per_min: (why.append if P.load1() < (os.cpu_count() or 8) else P.warn)(f"{spikes} frame spikes over 33 ms ({spikes / mins:.1f}/min)" + ("" if P.load1() < (os.cpu_count() or 8) else f": not judged, this Mac is busy (load {P.load1():.0f})"))
     r = dict(seed=seed, minutes=round((time.time() - t0) / 60, 2), peak_mb=round(max((x for _, x in mem), default=0)), growth_mb_min=round(g, 2), spikes=spikes, problems=why)
     (P.fail if why else P.ok)(f"seed {seed}: {r['minutes']} min, peak {r['peak_mb']} MB, growth {r['growth_mb_min']:+.1f} MB/min, spikes {spikes}" + "".join(f"\n         {w}" for w in why))
     if not why: os.remove(lg)

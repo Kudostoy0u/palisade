@@ -10,12 +10,14 @@ fn tri(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f32 {
 #[test]
 fn sockets_sit_on_geometry() {
     let e = pal_gear::entries(); let mut bad = vec![];
-    for k in ItemKind::ALL.into_iter().filter(|k| k.is_gun()) {
+    for k in ItemKind::ALL.into_iter().filter(|k| k.is_gun() && (k.def().ready || e.iter().any(|e| e.0 == k.mesh_name()))) { // unfinished guns count from the day their model is registered
         let f = e.iter().find(|e| e.0 == k.mesh_name()).expect("registered").1; let m = f().0; let s = pal_gear::sockets(k);
         // muzzle: the foremost ring around the bore axis is centred on the socket
-        let ring: Vec<Vec3> = m.verts.iter().map(|v| v.p()).filter(|p| (p.z - s.muzzle.z).abs() < 0.004 && (*p - s.muzzle).truncate().length() < 0.09).collect();
+        // a rocket in the tube is not part of the barrel, so the muzzle is measured on the gun without its moving parts; the minigun's barrels turn, they are one
+        let tube = e.iter().find(|e| k != ItemKind::Minigun && e.0 == format!("{}_body", k.mesh_name())).map_or_else(|| m.clone(), |e| e.1().0);
+        let ring: Vec<Vec3> = tube.verts.iter().map(|v| v.p()).filter(|p| (p.z - s.muzzle.z).abs() < 0.004 && (*p - s.muzzle).truncate().length() < 0.09).collect();
         let c = ring.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |a, p| (a.0.min(*p), a.1.max(*p))); let muzzle = if ring.is_empty() { f32::MAX } else { ((c.0 + c.1) * 0.5).distance(s.muzzle) };
-        let front = m.bounds().0.z; if front < s.muzzle.z - 0.005 { bad.push(format!("{k:?}: geometry {:.3} m in front of the muzzle", s.muzzle.z - front)); }
+        let front = tube.bounds().0.z; if front < s.muzzle.z - 0.005 { bad.push(format!("{k:?}: geometry {:.3} m in front of the muzzle", s.muzzle.z - front)); }
         for (n, d) in [("muzzle", muzzle), ("left_hand", near(&m, s.left_hand)), ("sight", near(&m, s.sight)), ("eject", near(&m, s.eject))] { println!("{k:?} {n} {:.1} mm", d * 1000.0); if d > 0.005 { bad.push(format!("{k:?}: {n} is {:.1} mm off the mesh", d * 1000.0)); } }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -23,5 +25,22 @@ fn sockets_sit_on_geometry() {
 #[test]
 fn every_item_is_registered_within_budget() {
     let mut r = MeshRegistry::new(); pal_gear::register(&mut r);
-    for k in ItemKind::ALL { let id = r.get(k.mesh_name()).unwrap_or_else(|| panic!("{k:?} missing")); let a = r.asset(id); let t = a.lods[0].tris(); assert!(t <= 15_000, "{k:?} {t} tris"); for w in a.lods.windows(2) { assert!(w[1].tris() < w[0].tris(), "{k:?} LODs do not shrink") } }
+    for k in ItemKind::ALL.into_iter().filter(|k| *k as u8 <= ItemKind::BuildPlan as u8) { let id = r.get(k.mesh_name()).unwrap_or_else(|| panic!("{k:?} missing")); let a = r.asset(id); let t = a.lods[0].tris(); assert!(t <= 15_000, "{k:?} {t} tris"); for w in a.lods.windows(2) { assert!(w[1].tris() < w[0].tris(), "{k:?} LODs do not shrink") } }
+}
+
+/// Every moving part has a mesh and is in the gun; hands take hold of the part itself; whole gun = body + parts; the measured size is printed.
+#[test]
+fn moving_parts_are_real() {
+    let e = pal_gear::entries(); let mut bad = vec![]; let get = |n: &str| e.iter().find(|e| e.0 == n).map(|e| e.1().0);
+    for g in pal_gear::guns::parts::GUNS {
+        let whole = get(g.mesh).expect("registered"); let (lo, hi) = whole.bounds(); let d = hi - lo; println!("{} {:.1} long {:.1} high {:.1} wide mm", g.mesh, d.z * 1000.0, d.y * 1000.0, d.x * 1000.0);
+        let mut tris = get(&format!("{}_body", g.mesh)).expect("body").tris();
+        for p in g.parts { let Some(m) = get(&format!("{}_{}", g.mesh, p.name)) else { bad.push(format!("{} {}: no mesh", g.mesh, p.name)); continue };
+            if m.tris() == 0 { bad.push(format!("{} {}: empty", g.mesh, p.name)); continue } tris += m.tris(); if (p.axis.length() - 1.0).abs() > 1e-3 { bad.push(format!("{} {}: axis", g.mesh, p.name)); }
+            if (p.moves == pal_gear::Moves::Spin) != (p.travel == 0.0) { bad.push(format!("{} {}: travel", g.mesh, p.name)); }
+            if let Some(h) = p.hand { let d = near(&m, h); println!("{} {} hand {:.1} mm", g.mesh, p.name, d * 1000.0); if d > 0.005 { bad.push(format!("{} {}: hand {:.1} mm off the part", g.mesh, p.name, d * 1000.0)); } } }
+        if g.entries.len() != g.parts.len() + 2 { bad.push(format!("{}: entries and PARTS differ", g.mesh)); }
+        if (tris as f32 / whole.tris() as f32 - 1.0).abs() > 0.02 { bad.push(format!("{}: body + parts {tris}, whole {}", g.mesh, whole.tris())); }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

@@ -18,6 +18,8 @@ mod ground;
 mod house;
 mod masonry;
 mod metal;
+mod region;
+mod road;
 mod soft;
 mod wood;
 
@@ -36,7 +38,7 @@ const CUT_W: [f32; 4] = [0.7, 0.9, 0.5, 1.2];
 const NRM_W: [f32; 4] = [1.0, 1.0, 0.35, 0.45];
 
 /// Layers painted at 2048: what fills the screen, i.e. terrain splats and player structures. (Cloth, leather and gun metal repeat every 0.3-0.5 m, so 1024 already gives them 2000+ px/m.) Order = layer order in `MaterialSet::hi`.
-pub const HI: [Mat; 11] = [Mat::Grass, Mat::Meadow, Mat::Dirt, Mat::Sand, Mat::Rock, Mat::Snow, Mat::Asphalt, Mat::Farmland, Mat::BuildWood, Mat::BuildBrick, Mat::BuildMetal];
+pub const HI: [Mat; 17] = [Mat::Grass, Mat::Meadow, Mat::Dirt, Mat::Sand, Mat::Rock, Mat::Snow, Mat::Asphalt, Mat::Farmland, Mat::Gravel, Mat::Stubble, Mat::LeafLitter, Mat::WetMud, Mat::SaltCrust, Mat::Cinder, Mat::BuildWood, Mat::BuildBrick, Mat::BuildMetal];
 /// Set in `MaterialSet::slot` when the layer lives in `hi`; the low 7 bits are the layer index inside its array.
 pub const SLOT_HI: u8 = 0x80;
 /// All materials at their best resolution. `hi`: 2048, 12 mips. `base`: 1024, 11 mips. `slot[Mat as usize]` says where a material is.
@@ -54,12 +56,12 @@ pub fn offset(layer: usize, mip: u32) -> usize { layer * layer_bytes() + (0..mip
 
 /// Linear-average albedo (sRGB hex) from the art bible for layers that carry their own colour.
 pub fn target(m: Mat) -> Option<u32> {
-    Some(match m { Mat::Grass => 0x75A32A, Mat::Meadow => 0xA49C42, Mat::Dirt => 0xB28F58, Mat::Sand => 0xE3C98F, Mat::Rock => 0x8E8791, Mat::Snow => 0xE9F1F6, Mat::Asphalt => 0x55565E, Mat::Farmland => 0x8A5C3C, Mat::Brick => 0xB8674F, Mat::Hay => 0xE3BE63, _ => return None })
+    Some(match m { Mat::Grass => 0x75A32A, Mat::Meadow => 0xA49C42, Mat::Dirt => 0xB28F58, Mat::Sand => 0xE3C98F, Mat::Rock => 0x8E8791, Mat::Snow => 0xE9F1F6, Mat::Asphalt => 0x55565E, Mat::Farmland => 0x8A5C3C, Mat::Brick => 0xB8674F, Mat::Hay => 0xE3BE63, Mat::Stubble => 0xC8AA5C, Mat::LeafLitter => 0x935236, Mat::WetMud => 0x4B3E32, Mat::SaltCrust => 0xD9CDC3, Mat::Setts => 0x958C84, Mat::SlateSlab => 0x4B545E, Mat::Ice => 0x93A9B2, Mat::ShellPavement => 0xD3C7B1, Mat::Cinder => 0x4C484A, _ => return None })
 }
 /// Averages other crates balance their colours against (`kit_buildings values`): repainting these layers must not move them. sRGB, 0..255.
-fn pinned(m: Mat) -> Option<Vec3> { Some(match m { Mat::WoodPlanks => Vec3::new(211.52, 198.49, 179.41), Mat::WoodRough => Vec3::new(214.11, 201.36, 183.41), Mat::Flat => Vec3::new(216.47, 216.51, 216.57), Mat::WoodFloor => Vec3::new(218.41, 204.27, 183.70), Mat::WoodPainted => Vec3::new(217.63, 213.80, 207.84), _ => return None } / 255.0) }
+fn pinned(m: Mat) -> Option<Vec3> { Some(match m { Mat::WoodPlanks => Vec3::new(211.52, 198.49, 179.41), Mat::WoodRough => Vec3::new(214.11, 201.36, 183.41), Mat::Flat => Vec3::new(216.47, 216.51, 216.57), Mat::WoodFloor => Vec3::new(218.41, 204.27, 183.70), Mat::WoodPainted => Vec3::new(217.63, 213.80, 207.84), Mat::Gravel => GRAVEL, _ => return None } / 255.0) }
 /// How much of the tile-scale colour drift to remove (0..1).
-fn level(m: Mat) -> f32 { match m { Mat::Rock | Mat::Dirt | Mat::Asphalt | Mat::Concrete => 0.85, Mat::Grass | Mat::Meadow | Mat::Gravel | Mat::Plaster | Mat::Hay => 0.7, Mat::Sand | Mat::Snow | Mat::BrickPainted => 0.6, _ => 0.0 } }
+fn level(m: Mat) -> f32 { match m { Mat::Rock | Mat::Dirt | Mat::Asphalt | Mat::Concrete | Mat::Gravel | Mat::Cinder | Mat::LeafLitter | Mat::Stubble | Mat::SaltCrust => 0.85, Mat::WetMud | Mat::Ice | Mat::ShellPavement | Mat::Setts | Mat::SlateSlab => 0.8, Mat::Grass | Mat::Meadow | Mat::Plaster | Mat::Hay => 0.7, Mat::Sand | Mat::Snow | Mat::BrickPainted => 0.6, _ => 0.0 } }
 
 /// Level low frequencies (coarser than about 1/8 tile) and set the exact mean, both in linear light.
 fn grade(b: &mut Baked, m: Mat) {
@@ -88,7 +90,7 @@ fn seat(b: &mut Baked, want: Vec3, median: bool) {
     if median { let q: Vec<&[f32; 4]> = b.alb[..n * n / 2].iter().step_by(13).filter(|p| p[3] > 0.5).collect(); if !q.is_empty() { for c in 0..3 { let mut v: Vec<f32> = q.iter().map(|p| lin(p[c])).collect(); v.sort_by(f32::total_cmp); have[c] = v[v.len() / 2] } } }
     let g = Vec3::new(to_lin(want.x), to_lin(want.y), to_lin(want.z)) / have; b.alb.par_iter_mut().for_each(|p| { let v = (Vec3::new(lin(p[0]), lin(p[1]), lin(p[2])) * g).min(Vec3::splat(0.97)); p[0] = enc(v.x); p[1] = enc(v.y); p[2] = enc(v.z) });
 }
-/// Average of the Gravel layer, sRGB 0..255 (`sheet` prints it).
+/// Average of the Gravel layer, sRGB 0..255; gravel strips are matched to it.
 const GRAVEL: Vec3 = Vec3::new(142.0, 130.7, 121.7);
 
 /// Paint one material at 1024 (no compression).
@@ -109,6 +111,9 @@ fn paint_raw(m: Mat) -> Baked {
         Glass => soft::glass(), Emissive => soft::emissive(),
         BuildWood => build::wood(), BuildBrick => build::brick(), BuildMetal => build::metal(),
         EdgeSoil => edge::soil(), EdgeGravel => edge::gravel(), EdgeScree => edge::scree(),
+        RutTrack => road::ruts(), EdgeAsphalt => road::broken(), RoadWear => road::wear(),
+        Stubble => region::stubble(), LeafLitter => region::litter(), WetMud => region::mud(), SaltCrust => region::salt(), Cinder => region::cinder(),
+        Setts => region::setts(), SlateSlab => region::slate(), Ice => region::ice(), ShellPavement => region::pavement(), EdgeLitter => region::drift(),
     }
 }
 
@@ -191,7 +196,7 @@ const MAGIC: u64 = 0x3258_4554_4C41_50; // "PALTEX2"
 /// Hash of this crate's painting code and the material table: any edit invalidates old caches automatically.
 pub fn cache_key() -> u64 {
     let mut h = 0xcbf29ce484222325u64; let mut eat = |b: &[u8]| for &x in b { h = (h ^ x as u64).wrapping_mul(0x100000001b3) };
-    for s in [include_str!("lib.rs"), include_str!("bc7.rs"), include_str!("canvas.rs"), include_str!("build.rs"), include_str!("edge.rs"), include_str!("foliage.rs"), include_str!("ground.rs"), include_str!("house.rs"), include_str!("masonry.rs"), include_str!("metal.rs"), include_str!("soft.rs"), include_str!("wood.rs")] { eat(s.as_bytes()) }
+    for s in [include_str!("lib.rs"), include_str!("bc7.rs"), include_str!("canvas.rs"), include_str!("build.rs"), include_str!("edge.rs"), include_str!("foliage.rs"), include_str!("ground.rs"), include_str!("house.rs"), include_str!("masonry.rs"), include_str!("metal.rs"), include_str!("region.rs"), include_str!("road.rs"), include_str!("soft.rs"), include_str!("wood.rs")] { eat(s.as_bytes()) }
     for m in MATS { eat(m.name.as_bytes()); eat(&m.flags.to_le_bytes()) }
     h
 }

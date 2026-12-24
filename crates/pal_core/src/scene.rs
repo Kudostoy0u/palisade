@@ -95,5 +95,11 @@ pub struct FrameScene {
     pub storm: Option<StormViz>,
     /// 0..1 full-screen effects
     pub hurt: f32, pub heal: f32, pub scope: f32, pub saturation_loss: f32,
+    /// pressure of a hit on the picture: screen direction it came from (xy, unit, +y down; zero = all round), strength 0..1 already faded, kind as in `BlowKind`
+    pub blow: [f32; 4],
     pub ui: UiDrawList,
+    /// metres from the camera to whoever is watched: leaves in between fade out so that they never hide them. 0 = off
+    pub clear: f32,
+    /// radius around whoever is watched of the cone from the lens that holds nothing solid: lamps, rails and posts in it fade out. 0 = off
+    pub open: f32,
 }

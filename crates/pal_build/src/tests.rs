@@ -214,10 +214,12 @@ impl Player {
         for l in &a.lods { for v in &l.verts { assert!(v.p().is_finite() && v.uv[0].is_finite() && v.uv[1].is_finite()) } for c in l.idx.chunks(3) { let [p, q, s] = [0, 1, 2].map(|i| l.verts[c[i] as usize]); let n = (q.p() - p.p()).cross(s.p() - p.p()); if n.length() > 1e-5 { assert!(n.normalize().dot((p.n() + q.n() + s.n()).normalize()) > 0.2, "{}: normal against winding", a.name) } } }
         assert!(a.min.x >= -2.6 && a.max.x <= 2.6 && a.min.z >= -2.6 && a.max.z <= 2.6 && a.min.y >= -0.3 && a.max.y <= 4.15, "{} {} {}", a.name, a.min, a.max) } } }
     // worn stages: registered for every piece, within budget, visibly different, same outline (colliders do not change with damage)
-    let mut most = (0, String::new()); for k in KINDS { for r in RES { for m in legal_masks(k) { let whole = reg.asset(reg.id(&mesh_name(k, r, *m))); let mut last = whole.lods[0].clone(); for s in 1..STAGES as u8 { let a = reg.asset(reg.id(&stage_name(k, r, *m, s))); let l = &a.lods[0]; if l.tris() > most.0 { most = (l.tris(), a.name.clone()) }
+    let mut most = (0, String::new()); for k in KINDS { for r in RES { for m in legal_masks(k) { let whole = reg.asset(reg.id(&mesh_name(k, r, *m))); let mut last = whole.lods[0].clone(); for s in 1..STAGES as u8 { let a = reg.asset(reg.id(&stage_name(k, r, *m, s))); assert!(a.lods.len() == 3 && a.lods[1].tris() < 200 && a.lods[1].tris() > 0, "{}: the second shadow range draws level 1", a.name); let l = &a.lods[0]; if l.tris() > most.0 { most = (l.tris(), a.name.clone()) } 
+        let cap = if r == Brick { 2000 } else { 1500 }; // limit: 2000 open exception, Director 23 Dec, waits for the measurement of 200 walls (at most +0.3 ms)
+        assert!(l.tris() <= cap, "{} has {} tris, {cap} allowed", a.name, l.tris());
         assert!(l.verts.len() != last.verts.len() || l.verts.iter().zip(&last.verts).any(|(a, b)| a.pos != b.pos), "{} looks like the stage before", a.name); assert!((a.min - whole.min).abs().max_element() < 0.12 && (a.max - whole.max).abs().max_element() < 0.12, "{} {} {}", a.name, a.min - whole.min, a.max - whole.max); last = l.clone();
         for c in l.idx.chunks(3) { let [p, q, s] = [0, 1, 2].map(|i| l.verts[c[i] as usize]); let n = (q.p() - p.p()).cross(s.p() - p.p()); if n.length() > 1e-5 { assert!(n.normalize().dot((p.n() + q.n() + s.n()).normalize()) > 0.2, "{}: normal against winding", a.name) } } } } } }
-    println!("largest worn piece: {most:?}"); assert!(most.0 <= 1500, "{most:?}");
+    println!("largest worn piece: {most:?}");
     let b = BuildWorld::new(&reg); assert_eq!(b.mesh(Wall, Metal, 0b10010), reg.id("build/metal/wall/18")); assert_eq!(b.mesh(Floor, Wood, 0), reg.id("build/wood/floor/0")); for k in KINDS { assert_eq!(b.ghost(k), reg.id(ghost_name(k))); }
 }
 
@@ -229,8 +231,9 @@ impl Player {
     println!("failures of 36 by (wall on turn tick, velocity known, jump delay): {tally:?}"); let n = |f: bool, v: bool| [0u32, 1, 5].iter().map(|j| tally.get(&(f, v, *j)).copied().unwrap_or(0)).sum::<i32>();
     // turn, then ramp: always climbs once the sim passes the velocity, nearly always without it
     assert_eq!(n(false, true), 0, "{bad:#?}"); assert!(n(false, false) <= 4, "{bad:#?}");
-    // turn with the wall key still down: known to be imperfect (no jump below 85% cannot reach the next foot; blind scripts drift over a corner). Floors, not goals
-    assert!(n(true, true) <= 28, "{} of 108: {bad:#?}", n(true, true));
+    // turn with the wall key still down. Without a jump, a turn below 85% cannot reach the next foot (it is too high to step onto); with one it climbs, and
+    // the player's own wall never shuts them in after landing low on the next ramp. The rest are blind scripts that drift over a corner
+    assert!(tally.get(&(true, true, 1)).is_none() && n(true, true) <= 18, "{} of 108: {bad:#?}", n(true, true));
 }
 
 /// Coral rail caps sit only at the two ends of a run of wood walls, whichever way the walls face.
@@ -244,4 +247,57 @@ impl Player {
         let p = &b.pieces[&ids[1]]; assert_eq!(b.mesh_of(p), reg.id("build/wood/wall/0")); assert_eq!(b.mesh_of(&b.pieces[&ids[0]]), reg.id(&end_name(0, 0, ends[0])));
     } }
     for m in legal_masks(Wall) { for s in 0..STAGES as u8 { for e in 1..4 { let t = reg.asset(reg.id(&end_name(*m, s, e))).lods[0].tris(); assert!(t <= if s == 0 { 1200 } else { 1500 }, "{m} {s} {e}: {t}") } } }
+}
+
+/// Hull plates carry painted numerals: no side of any metal piece may show its picture mirrored, near or far, whole or worn.
+#[test] fn plating_never_reads_mirrored() {
+    for k in KINDS { for m in legal_masks(k) { for (lod, worn) in [(0u8, 0u8), (0, 1), (0, 2), (1, 0), (2, 0)] { let d = piece_mesh_worn(k, Metal, *m, lod, worn); let (mut n, mut sides) = (0, [0; 2]);
+        for t in d.idx.chunks(3) { let v = [0, 1, 2].map(|i| &d.verts[t[i] as usize]); if v.iter().any(|v| v.mat != Mat::BuildMetal as u8) { continue } let (a, b) = (v[1].p() - v[0].p(), v[2].p() - v[0].p()); let g = a.cross(b); if g.length() < 2e-3 || (k == Wall && g.normalize().z.abs() < 0.9) { continue }
+            let u = v.map(|v| Vec2::from(v.uv)); let h = (u[1] - u[0]).perp_dot(u[2] - u[0]); if h.abs() < 1e-7 { continue } assert!(h < 0.0, "{k:?} {m} lod {lod} worn {worn}: mirrored at {:?}", v[0].pos); n += 1; if k == Wall { sides[(g.z > 0.0) as usize] += 1 } }
+        assert!(n > 0 || k != Wall || *m == 511, "{k:?} {m} {lod}"); if k == Wall && *m == 0 { assert!(sides[0] > 0 && sides[1] > 0) } } } }
+}
+
+/// On any ground, a wall and what the preview shows on top of it hide a standing player, and a held key builds exactly that: rolling hills, 3000 spots.
+#[test] fn two_levels_shown_are_two_levels_built() {
+    let mut hf = HeightField::flat(257, 4.0, 0.0); let (n, o) = (hf.n, hf.origin); for (i, h) in hf.h.iter_mut().enumerate() { let q = o + vec2((i % n) as f32, (i / n) as f32) * 4.0; *h = 20.0 + 9.0 * (q.x * 0.021).sin() * (q.y * 0.017).cos() + 2.5 * (q.x * 0.07 + q.y * 0.05).sin() } let mut ph = PhysWorld::new(hf);
+    let mut r = math::Rng::new(19); let (mut low, mut shown) = (0, 0); for _ in 0..3000 { let mut b = BuildWorld::default(); let (x, z, yaw) = (r.range(-450.0, 450.0), r.range(-450.0, 450.0), r.range(-3.1, 3.1)); let feet = vec3(x, ph.ground(x, z), z); let eye = feet + Vec3::Y * 1.62;
+        let first = b.target_moving(None, eye, yaw, 0.0, feet, Vec3::ZERO, Wall, 0, &ph); assert!(first.valid, "{feet} {yaw}"); let top = |p: &Placement| (p.key.cell.y + 1) as f32 * GRID_H - feet.y; let more = b.cover_above(&first, feet, 9); assert!(b.cover_above(&first, feet, 1).is_none());
+        low += (top(&first) < target::COVER) as u32; shown += more.is_some() as u32; assert_eq!(more.is_some(), top(&first) < target::COVER, "{feet} {yaw} {first:?}"); assert!(top(more.as_ref().unwrap_or(&first)) >= target::COVER, "still too low at {feet}");
+        let a = b.place(&first, Wood, 0, &mut ph).unwrap(); let next = b.target_moving(Some(&first), eye, yaw, 0.0, feet, Vec3::ZERO, Wall, 0, &ph); match more { Some(m) => { assert!(next.valid && next.key == m.key && next.rot == m.rot, "shown {m:?}, a held key builds {next:?} at {feet} {yaw}"); assert!(b.cover_above(&next, feet, 9).is_none()) } None => assert!(!next.valid, "a second wall nobody showed: {next:?} at {feet}") }
+        b.destroy(a, &mut ph); }
+    println!("first wall too low: {low} of 3000, second level shown: {shown}"); assert!(low > 600);
+}
+
+/// A wall pressed while sprinting across a ramp, wherever on it, places something: counts the presses that are refused.
+#[test] fn walls_across_a_ramp_are_not_refused() {
+    let mut out = vec![]; for level in [0, 2] { for u in [0.1f32, 0.3, 0.5, 0.7, 0.8, 0.9] { let (mut no, mut near, mut far) = (0, 0, 0); for side in [1u8, 3] { for t in [0.15f32, 0.35, 0.55, 0.75, 0.9] { for sp in [0.0f32, 7.5] { let (mut b, mut ph) = (BuildWorld::default(), flat(0.0)); for l in 0..=level { put(&mut b, &mut ph, f(Ramp, 0, l, -l), 0).unwrap(); }
+        let c = ivec3(0, level, -level); let s = dir_step(side).as_vec3(); let feet = vec3(2.5, level as f32 * GRID_H + u * GRID_H + TOP, (c.z as f32 + 1.0 - u) * GRID) + s * ((t - 0.5) * GRID); let p = b.target_moving(None, feet + Vec3::Y * 1.62, side as f32 * FRAC_PI_2, 0.0, feet, s * sp, Wall, 0, &ph);
+        if sp > 5.0 { if !p.valid { no += 1 } else if p.key == SlotKey::wall(c, side) { near += 1 } else { far += 1 } } } } } assert!(no == 0 || level > 0 && u > 0.6, "level {level}, {u}: {no} refused"); out.push(format!("level {level}, {:.0} % up: refused {no}, near {near}, elsewhere {far} of 10", u * 100.0)) } } for l in &out { println!("across {l}") }
+}
+
+/// From 30 to 85 m the game draws level 1: a damaged wall must still look damaged there, on both sides, and the worse stage worse.
+#[test] fn damage_reads_at_thirty_metres() {
+    let mut reg = MeshRegistry::new(); register(&mut reg); let dark = |m: &MeshData, s: f32| { let mut a = 0.0; for c in m.idx.chunks(3) { let [p, q, r] = [0, 1, 2].map(|i| m.verts[c[i] as usize]); let n = (q.p() - p.p()).cross(r.p() - p.p()); if n.z * s > 0.0 && p.col[..3].iter().map(|v| *v as u32).sum::<u32>() < 270 { a += n.z.abs() * 0.5 } } a };
+    for r in RES { let lods = |st: u8| { let n = if st == 0 { mesh_name(Wall, r, 0) } else { stage_name(Wall, r, 0, st) }; reg.asset(reg.id(&n)).lods.clone() }; for s in [1.0f32, -1.0] { let a: Vec<f32> = (0..3u8).map(|t| dark(&lods(t)[1], s) - dark(&lods(0)[1], s)).collect(); println!("{r:?} side {s}: dark area at 30 m {a:?} m2"); assert!(a[1] > 0.5 && a[2] > a[1], "{r:?} side {s}: {a:?}") } for st in 1..3 { assert!(lods(st)[1].tris() < 200, "{r:?} {st}") } }
+}
+
+/// Damage grows, it never heals in one place and opens in another: what is dark in the first stage is dark in the second.
+#[test] fn damage_grows_where_it_started() {
+    for r in RES { for f in [1.0f32, -1.0] { let tris = |st: u8| -> Vec<[Vec2; 3]> { let m = piece_mesh_worn(Wall, r, 0, 1, st); m.idx.chunks(3).filter_map(|c| { let v = [0, 1, 2].map(|i| m.verts[c[i] as usize]); let n = (v[1].p() - v[0].p()).cross(v[2].p() - v[0].p()); (n.z * f > 0.0 && v[0].col[..3].iter().map(|x| *x as u32).sum::<u32>() < 270).then(|| v.map(|q| vec2(q.pos[0], q.pos[1]))) }).collect() };
+        let (a, b) = (tris(1), tris(2)); let inside = |t: &[Vec2; 3], p: Vec2| { let e = [0, 1, 2].map(|i| (t[(i + 1) % 3] - t[i]).perp_dot(p - t[i])); e.iter().all(|x| *x >= -1e-3) || e.iter().all(|x| *x <= 1e-3) };
+        let (mut n, mut kept) = (0, 0); for i in 0..100 { for j in 0..80 { let p = vec2((i as f32 + 0.5) / 100.0 * GRID - 2.5, (j as f32 + 0.5) / 80.0 * GRID_H); if a.iter().any(|t| inside(t, p)) { n += 1; kept += b.iter().any(|t| inside(t, p)) as u32 } } }
+        println!("{r:?} side {f}: {kept} of {n} damaged points stay damaged"); assert!(n > 50 && kept as f32 > n as f32 * 0.85, "{r:?} side {f}: {kept} of {n}") } }
+}
+
+/// Where the ground falls away under a wall, looking down at its foot shows the wall below and one click builds it there; a level view never does, nor any
+/// view where the wall stands on the ground. Rolling hills, 4000 spots.
+#[test] fn looking_down_closes_the_gap_under_a_wall() {
+    let mut hf = HeightField::flat(257, 4.0, 0.0); let (n, o) = (hf.n, hf.origin); for (i, h) in hf.h.iter_mut().enumerate() { let q = o + vec2((i % n) as f32, (i / n) as f32) * 4.0; *h = 20.0 + 9.0 * (q.x * 0.021).sin() * (q.y * 0.017).cos() + 2.5 * (q.x * 0.07 + q.y * 0.05).sin() } let mut ph = PhysWorld::new(hf);
+    let mut r = math::Rng::new(23); let (mut hang, mut down, mut slight, mut stands) = (0, 0, 0, 0); for _ in 0..4000 { let mut b = BuildWorld::default(); let (x, z, yaw) = (r.range(-450.0, 450.0), r.range(-450.0, 450.0), r.range(-3.1, 3.1)); let feet = vec3(x, ph.ground(x, z), z); let eye = feet + Vec3::Y * 1.62;
+        let aim = |b: &BuildWorld, ph: &PhysWorld, prev: Option<&Placement>, pitch: f32| b.target_moving(prev, eye, yaw, pitch, feet, Vec3::ZERO, Wall, 0, ph); let first = aim(&b, &ph, None, 0.0); if !first.valid { continue }
+        assert_eq!(aim(&b, &ph, None, -0.3).key, first.key, "nothing stands yet, so nothing hangs"); let e = BuildWorld::placement_xform(&first); let gap = [-2.4f32, -1.2, 0.0, 1.2, 2.4].iter().map(|x| { let q = e.transform_point3(vec3(*x, 0.0, 0.0)); q.y - ph.ground(q.x, q.z) }).fold(f32::MIN, f32::max);
+        let id = b.place(&first, Wood, 0, &mut ph).unwrap(); let below = SlotKey { cell: first.key.cell - IVec3::Y, ..first.key }; let is = |p: Placement| p.valid && p.key == below; assert!(!is(aim(&b, &ph, None, 0.0)), "level view at {feet}");
+        let steep = aim(&b, &ph, None, -1.0); if gap > 0.4 { hang += 1; slight += is(aim(&b, &ph, None, -0.6)) as u32; if is(steep) { down += 1; b.place(&steep, Wood, 0, &mut ph).unwrap(); assert!(!is(aim(&b, &ph, Some(&steep), -1.0))) } } else if gap < 0.3 { stands += 1; assert!(!is(steep), "nothing hangs at {feet}: {gap}") }
+        let _ = id; let mut ids: Vec<u32> = b.pieces.keys().copied().collect(); ids.sort(); for i in ids { b.destroy(i, &mut ph); } }
+    println!("hanging walls {hang}, wall below offered at pitch -0.6: {slight}, at -1.0: {down}; walls on the ground {stands}"); assert!(hang > 100 && down * 100 >= hang * 98 && slight * 2 > hang);
 }

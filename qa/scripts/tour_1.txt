@@ -1,0 +1,7 @@
+# QA picture tour, part 1 of 2 (menus, settings, HUD, map, inventory, door, cargo line). 1280x832, small window, class `look`, under 5 minutes. Same cameras as shots/qa/tour_p3 for side by side.
+wait 1.0; shot 80_menu; ui settings; wait 0.8; shot 81_settings; ui page 0; wait 0.3; shot 81_0_graphics; ui page 1; wait 0.3; shot 81_1_video; ui page 2; wait 0.3; shot 81_2_sound; ui page 3; wait 0.3; shot 81_3_controls; ui page 4; wait 0.3; shot 81_4_keys; ui page 5; wait 0.3; shot 81_5_controller; ui page 6; wait 0.3; shot 81_6_building; ui page 7; wait 0.3; shot 81_7_interface; ui page 8; wait 0.3; shot 81_8_access; ui page 9; wait 0.3; shot 81_9_match; ui menu; wait 0.4
+play ground; freeze on; storm off; god on; spot open; hp 62 40; give AssaultRifle Rare 1; give PumpShotgun Epic 2; give Sniper Legendary 3; give Medkit Common 4; res 340; ammo 90; press Slot1; wait 1.2; shot 82_hud_fight
+press Wall; wait 0.6; shot 83_hud_build; press Slot1; wait 0.4; press Map; wait 0.7; shot 84_map; press Map; wait 0.4; press Inventory; wait 0.7; shot 85_inventory; press Inventory; wait 0.4; screen paused; wait 0.6; shot 86_paused
+screen auto; wait 0.3; play ground; freeze on; storm off; god on
+hud on; tp 42.5 -74; door 1.9; wait 0.8; shot 64_door_closed; press Use; wait 0.1; shot 65_door_half; wait 1.4; shot 66_door_open; orbit 30 -6 3.6; wait 0.4; shot 67_door_open_left; orbit -30 -6 3.6; wait 0.4; shot 68_door_open_right; orbit off; wait 0.3
+line 0; wait 0.8; shot 69_line_wait; press Use; wait 2.5; shot 70_line_ride; wait 3; hud off

@@ -15,29 +15,42 @@ pub struct GunStats { pub name: &'static str, pub hold: Hold, /// index into Act
     pub reload: f32, /// per-shell reload
     pub shell_reload: bool, pub equip: f32, /// damage falloff start/end metres and multiplier at end
     pub falloff: (f32, f32, f32), /// Some((speed, gravity)) = travelling projectile
-    pub projectile: Option<(f32, f32)>, pub scoped: bool, pub ads_fov_mul: f32 }
+    pub projectile: Option<(f32, f32)>, pub scoped: bool, pub ads_fov_mul: f32, /// rounds per pull and rounds/s inside the burst; `rate` stays the average over burst and pause
+    pub burst: (u32, f32), /// seconds until the barrels are fast enough to fire, 0 = no spin-up
+    pub spin: f32, /// fed from the bag without a magazine: never reloads
+    pub belt: bool }
 
 const BASE: GunStats = GunStats { name: "", hold: Hold::Rifle, ammo: 1, mag: 30, damage: 30.0, head_mul: 1.6, structure: 28.0, rate: 5.5, auto: true, pellets: 1,
     base_spread: 0.011, ads_spread_mul: 0.35, bloom_per_shot: 0.006, bloom_max: 0.032, bloom_decay: 0.014, move_spread: 0.012, air_spread: 0.028, crouch_mul: 0.75,
-    recoil: Vec2::new(0.0095, 0.0035), reload: 2.2, shell_reload: false, equip: 0.30, falloff: (55.0, 130.0, 0.6), projectile: None, scoped: false, ads_fov_mul: 0.78 };
-const RIFLE: GunStats = GunStats { name: "Ridgeline Carbine", ..BASE };
-const PUMP: GunStats = GunStats { name: "Breakwater Pump", hold: Hold::Shotgun, ammo: 3, mag: 5, damage: 10.0, head_mul: 1.75, structure: 6.0, rate: 0.95, pellets: 10,
+    recoil: Vec2::new(0.0095, 0.0035), reload: 2.2, shell_reload: false, equip: 0.30, falloff: (55.0, 130.0, 0.6), projectile: None, scoped: false, ads_fov_mul: 0.78, burst: (1, 0.0), spin: 0.0, belt: false };
+const RIFLE: GunStats = GunStats { name: "Assault Rifle", ..BASE };
+const PUMP: GunStats = GunStats { name: "Pump Shotgun", hold: Hold::Shotgun, ammo: 3, mag: 5, damage: 10.0, head_mul: 1.75, structure: 6.0, rate: 0.95, pellets: 10,
     base_spread: 0.047, ads_spread_mul: 0.8, bloom_per_shot: 0.0, bloom_max: 0.0, bloom_decay: 1.0, move_spread: 0.004, air_spread: 0.008, crouch_mul: 0.92,
     recoil: Vec2::new(0.045, 0.010), reload: 0.62, shell_reload: true, equip: 0.42, falloff: (7.5, 26.0, 0.2375), ads_fov_mul: 0.85, ..BASE };
-const TAC: GunStats = GunStats { name: "Rattlegate Scattergun", mag: 8, damage: 9.6, head_mul: 1.5, structure: 4.0, rate: 2.4, pellets: 8, base_spread: 0.0575,
+const TAC: GunStats = GunStats { name: "Tactical Shotgun", mag: 8, damage: 9.6, head_mul: 1.5, structure: 4.0, rate: 2.4, pellets: 8, base_spread: 0.0575,
     recoil: Vec2::new(0.024, 0.008), reload: 0.46, equip: 0.34, falloff: (8.0, 17.8, 0.15), ..PUMP };
-const SMG: GunStats = GunStats { name: "Sandpiper SMG", hold: Hold::Smg, ammo: 0, damage: 17.0, structure: 15.0, rate: 11.0, base_spread: 0.018, ads_spread_mul: 0.6,
+const SMG: GunStats = GunStats { name: "SMG", hold: Hold::Smg, ammo: 0, damage: 17.0, structure: 15.0, rate: 11.0, base_spread: 0.018, ads_spread_mul: 0.6,
     bloom_per_shot: 0.0034, bloom_max: 0.030, bloom_decay: 0.012, move_spread: 0.007, air_spread: 0.016, recoil: Vec2::new(0.0052, 0.0035), reload: 1.9, equip: 0.24,
     falloff: (22.0, 60.0, 0.5), ads_fov_mul: 0.85, ..BASE };
-const PISTOL: GunStats = GunStats { name: "Tidemark Sidearm", hold: Hold::Pistol, ammo: 0, mag: 16, damage: 24.0, head_mul: 1.8, structure: 20.0, rate: 6.0, auto: false,
+const PISTOL: GunStats = GunStats { name: "Pistol", hold: Hold::Pistol, ammo: 0, mag: 16, damage: 24.0, head_mul: 1.8, structure: 20.0, rate: 6.0, auto: false,
     base_spread: 0.012, ads_spread_mul: 0.45, bloom_per_shot: 0.008, bloom_max: 0.036, bloom_decay: 0.016, move_spread: 0.007, air_spread: 0.018,
     recoil: Vec2::new(0.011, 0.004), reload: 1.4, equip: 0.18, falloff: (28.0, 75.0, 0.5), ads_fov_mul: 0.85, ..BASE };
-const SNIPER: GunStats = GunStats { name: "Longshore Bolt Rifle", hold: Hold::Sniper, ammo: 2, mag: 5, damage: 105.0, head_mul: 2.2, structure: 105.0, rate: 0.62, auto: false,
+const SNIPER: GunStats = GunStats { name: "Bolt-Action Sniper", hold: Hold::Sniper, ammo: 2, mag: 5, damage: 105.0, head_mul: 2.2, structure: 105.0, rate: 0.62, auto: false,
     base_spread: 0.045, ads_spread_mul: 0.0, bloom_per_shot: 0.0, bloom_max: 0.0, bloom_decay: 1.0, move_spread: 0.004, air_spread: 0.03, recoil: Vec2::new(0.06, 0.012),
     reload: 2.7, equip: 0.45, falloff: (1000.0, 1001.0, 1.0), projectile: Some((260.0, 11.0)), scoped: true, ads_fov_mul: 0.28, ..BASE };
-const LAUNCHER: GunStats = GunStats { name: "Groundswell Launcher", hold: Hold::Launcher, ammo: 4, mag: 1, damage: 100.0, head_mul: 1.0, structure: 500.0, rate: 0.8, auto: false,
+const LAUNCHER: GunStats = GunStats { name: "Rocket Launcher", hold: Hold::Launcher, ammo: 4, mag: 1, damage: 100.0, head_mul: 1.0, structure: 500.0, rate: 0.8, auto: false,
     base_spread: 0.010, ads_spread_mul: 0.2, bloom_per_shot: 0.0, bloom_max: 0.0, bloom_decay: 1.0, move_spread: 0.006, air_spread: 0.02, recoil: Vec2::new(0.05, 0.01),
     reload: 2.8, equip: 0.45, falloff: (1000.0, 1001.0, 1.0), projectile: Some((42.0, 0.0)), ads_fov_mul: 0.78, ..BASE };
+
+// Real gun types (docs/ART_BIBLE.md 7). Values are for Common like all others, although some start at Rare or Epic: +5 % damage per step brings them there.
+const BATTLE_RIFLE: GunStats = GunStats { damage: 33.5, head_mul: 1.6, structure: 32.0, mag: 30, bloom_per_shot: 0.005, bloom_max: 0.028, recoil: Vec2::new(0.0090, 0.0028), reload: 2.3, equip: 0.32, falloff: (65.0, 150.0, 0.65), ..BASE };
+const MINIGUN: GunStats = GunStats { hold: Hold::Hip, ammo: 0, mag: 100, damage: 14.5, head_mul: 1.4, structure: 26.0, rate: 16.0, base_spread: 0.024, ads_spread_mul: 0.7, bloom_per_shot: 0.0008, bloom_max: 0.014,
+    bloom_decay: 0.010, move_spread: 0.016, air_spread: 0.05, recoil: Vec2::new(0.0022, 0.0022), reload: 4.0, equip: 0.55, falloff: (28.0, 75.0, 0.45), ads_fov_mul: 0.88, spin: 0.9, belt: true, ..BASE };
+const HEAVY_SHOTGUN: GunStats = GunStats { mag: 7, damage: 9.2, head_mul: 1.7, structure: 7.0, rate: 1.15, base_spread: 0.043, reload: 0.58, equip: 0.46, falloff: (9.0, 28.0, 0.24), recoil: Vec2::new(0.040, 0.009), ..PUMP };
+const BULLPUP_RIFLE: GunStats = GunStats { damage: 27.0, head_mul: 1.7, structure: 26.0, rate: 5.4, base_spread: 0.013, ads_spread_mul: 0.18, bloom_per_shot: 0.0045, bloom_max: 0.026, recoil: Vec2::new(0.0075, 0.0025), reload: 2.4,
+    falloff: (80.0, 170.0, 0.7), ads_fov_mul: 0.52, burst: (3, 13.0), ..BASE };
+const COMPACT_SMG: GunStats = GunStats { mag: 50, damage: 17.5, rate: 11.5, structure: 16.0, base_spread: 0.020, bloom_max: 0.028, recoil: Vec2::new(0.0046, 0.0040), reload: 2.5, equip: 0.26, falloff: (20.0, 55.0, 0.45), ..SMG };
+const COMBAT_SHOTGUN: GunStats = GunStats { mag: 20, damage: 6.4, head_mul: 1.4, structure: 4.0, rate: 2.5, pellets: 9, base_spread: 0.040, shell_reload: false, reload: 3.2, equip: 0.38, falloff: (11.0, 26.0, 0.3), recoil: Vec2::new(0.026, 0.009), ..PUMP };
 
 /// Damage gain, fire-rate gain and cone tightening per rarity step.
 /// Pump: 100 body in two hits at every rarity, and a Legendary headshot (199.5) still leaves a full 200 HP player standing. The tighter cone loses
@@ -46,19 +59,16 @@ const LAUNCHER: GunStats = GunStats { name: "Groundswell Launcher", hold: Hold::
 fn rarity_step(k: ItemKind) -> (f32, f32, f32) { match k { ItemKind::PumpShotgun => (0.035, 0.0, 0.045), ItemKind::TacShotgun => (0.01, 0.05, 0.0), _ => (0.05, 0.0, 0.0) } }
 /// None for non-guns. Each rarity step above Common adds damage (see `rarity_step`), 5 % structure damage and cuts reload time by 5 %.
 pub fn gun(k: ItemKind, r: Rarity) -> Option<GunStats> {
+    let d = k.def();
     let mut g = match k { ItemKind::AssaultRifle => RIFLE, ItemKind::PumpShotgun => PUMP, ItemKind::TacShotgun => TAC, ItemKind::Smg => SMG, ItemKind::Pistol => PISTOL,
-        ItemKind::Sniper => SNIPER, ItemKind::Launcher => LAUNCHER, _ => return None };
+        ItemKind::Sniper => SNIPER, ItemKind::Launcher => LAUNCHER, ItemKind::BattleRifle => BATTLE_RIFLE, ItemKind::Minigun => MINIGUN, ItemKind::HeavyShotgun => HEAVY_SHOTGUN,
+        ItemKind::BullpupRifle => BULLPUP_RIFLE, ItemKind::CompactSmg => COMPACT_SMG, ItemKind::CombatShotgun => COMBAT_SHOTGUN, _ => return None };
+    g.name = d.name; g.hold = d.hold; g.ammo = d.ammo.map_or(g.ammo, |a| a as usize);
     let s = r as u32 as f32;
     let (dmg, rate, cone) = rarity_step(k); g.damage *= 1.0 + dmg * s; g.rate *= 1.0 + rate * s; g.base_spread *= 1.0 - cone * s; g.structure *= 1.0 + 0.05 * s; g.reload *= 1.0 - 0.05 * s;
     Some(g)
 }
-pub fn item_name(k: ItemKind) -> &'static str {
-    use ItemKind::*;
-    match k { Pickaxe => "Salvage Pick", AssaultRifle => RIFLE.name, PumpShotgun => PUMP.name, TacShotgun => TAC.name, Smg => SMG.name, Pistol => PISTOL.name, Sniper => SNIPER.name,
-        Launcher => LAUNCHER.name, Grenade => "Thumper Charge", Bandage => "Field Wrap", Medkit => "Trauma Kit", ShieldSmall => "Charge Cell", ShieldBig => "Heavy Charge Cell",
-        AmmoLight => "Light Rounds", AmmoMedium => "Medium Rounds", AmmoHeavy => "Heavy Rounds", AmmoShells => "Shells", AmmoRockets => "Rockets",
-        Wood => "Timber", Brick => "Brick", Metal => "Metal", BuildPlan => "Survey Plan" }
-}
+pub fn item_name(k: ItemKind) -> &'static str { k.def().name }
 impl GunStats {
     /// Damage multiplier at a distance.
     pub fn falloff_mul(&self, dist: f32) -> f32 { math::remap(dist, self.falloff.0, self.falloff.1, 1.0, self.falloff.2) }
@@ -73,11 +83,13 @@ impl GunStats {
 
 /// Radial explosion data. Damage is full inside `core` metres and falls linearly to `edge` at `radius`.
 #[derive(Clone, Copy, Debug)]
-pub struct Blast { pub radius: f32, pub core: f32, pub damage: f32, pub edge: f32, pub structure: f32 }
+pub struct Blast { pub radius: f32, pub core: f32, pub damage: f32, pub edge: f32, pub structure: f32, /// m/s given to a body at the centre
+    pub push: f32 }
 pub fn blast(k: ItemKind, r: Rarity) -> Option<Blast> {
     let m = 1.0 + 0.05 * r as u32 as f32;
-    match k { ItemKind::Launcher => Some(Blast { radius: 4.6, core: 1.2, damage: 100.0 * m, edge: 30.0, structure: 500.0 * m }),
-        ItemKind::Grenade => Some(Blast { radius: 5.2, core: 1.4, damage: 95.0, edge: 20.0, structure: 375.0 }), _ => None }
+    match k { ItemKind::Launcher => Some(Blast { radius: 4.6, core: 1.2, damage: 100.0 * m, edge: 30.0, structure: 500.0 * m, push: 7.0 }),
+        ItemKind::Grenade => Some(Blast { radius: 5.2, core: 1.4, damage: 95.0, edge: 20.0, structure: 375.0, push: 7.0 }),
+        ItemKind::ShockwaveGrenade => Some(Blast { radius: 5.5, core: 1.5, damage: 0.0, edge: 0.0, structure: 0.0, push: 26.0 }), _ => None }
 }
 impl Blast { pub fn at(&self, d: f32) -> f32 { if d > self.radius { 0.0 } else { math::remap(d, self.core, self.radius, self.damage, self.edge) } } }
 
@@ -86,21 +98,20 @@ pub struct Consumable { pub time: f32, pub amount: f32, /// cannot raise the vit
     pub cap: f32, pub shield: bool }
 pub fn consumable(k: ItemKind) -> Option<Consumable> {
     let c = |time, amount, cap, shield| Some(Consumable { time, amount, cap, shield });
-    match k { ItemKind::Bandage => c(3.0, 15.0, 75.0, false), ItemKind::Medkit => c(8.0, 100.0, 100.0, false), ItemKind::ShieldSmall => c(2.0, 25.0, 50.0, true), ItemKind::ShieldBig => c(4.5, 50.0, 100.0, true), _ => None }
+    match k { ItemKind::Bandage => c(3.0, 15.0, 75.0, false), ItemKind::Medkit => c(8.0, 100.0, 100.0, false), ItemKind::ShieldSmall => c(2.0, 25.0, 50.0, true), ItemKind::ShieldBig => c(4.5, 50.0, 100.0, true),
+        ItemKind::FishSprat => c(1.0, 10.0, 100.0, false), ItemKind::FishDab => c(1.5, 20.0, 100.0, false), ItemKind::FishBream => c(2.0, 40.0, 100.0, false), ItemKind::FishBrass => c(1.5, 25.0, 100.0, true),
+        ItemKind::FishWireling => c(1.0, 5.0, 100.0, false), ItemKind::FishChar => c(1.5, 15.0, 100.0, false), ItemKind::FishPerch => c(1.5, 15.0, 100.0, true), _ => None }
 }
-pub fn stack_max(k: ItemKind) -> u32 {
-    match k { ItemKind::Bandage => 15, ItemKind::Medkit => 3, ItemKind::ShieldSmall => 6, ItemKind::ShieldBig => 3, ItemKind::Grenade => 6, k if k.is_ammo_or_res() => 500, _ => 1 }
-}
+/// Eaten for the effect that pal_sandbox gives on `ConsumeEnd`, so also with full health or shield.
+pub fn has_effect(k: ItemKind) -> bool { matches!(k, ItemKind::FishWireling | ItemKind::FishChar | ItemKind::FishPerch) }
+pub fn stack_max(k: ItemKind) -> u32 { k.def().stack }
 pub fn ammo_item(i: usize) -> ItemKind { use ItemKind::*; [AmmoLight, AmmoMedium, AmmoHeavy, AmmoShells, AmmoRockets][i.min(4)] }
 pub fn res_item(r: Resource) -> ItemKind { [ItemKind::Wood, ItemKind::Brick, ItemKind::Metal][r as usize] }
 /// Some((true, i)) = ammo[i]; Some((false, i)) = res[i].
 pub fn bulk_index(k: ItemKind) -> Option<(bool, usize)> {
-    match k as u8 { n @ 13..=17 => Some((true, (n - 13) as usize)), n @ 18..=20 => Some((false, (n - 18) as usize)), _ => None }
+    match k.class() { ItemClass::Ammo => Some((true, (k as usize).wrapping_sub(ItemKind::AmmoLight as usize).min(4))), ItemClass::Material => Some((false, (k as usize).wrapping_sub(ItemKind::Wood as usize).min(2))), _ => None }
 }
-pub fn hold_of(k: ItemKind) -> Hold {
-    match k { ItemKind::Pickaxe => Hold::Pickaxe, ItemKind::Grenade => Hold::Throwable, ItemKind::BuildPlan => Hold::BuildPlan, k if k.is_consumable() => Hold::Consumable,
-        k => gun(k, Rarity::Common).map_or(Hold::Empty, |g| g.hold) }
-}
+pub fn hold_of(k: ItemKind) -> Hold { k.def().hold }
 
 #[cfg(test)]
 mod tests {

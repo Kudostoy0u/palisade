@@ -2,6 +2,7 @@
 use crate::canvas::*;
 use pal_core::math::*;
 use pal_core::{vec2, vec3, Vec2, Vec3};
+use std::f32::consts::PI;
 
 pub fn shingle() -> Baked {
     let sf = Strokes::get(); let mut cv = Canvas::new(grey(0.8), 0.88); let (nx, ny) = (7i32, 8i32); let ch = NF / ny as f32;
@@ -44,15 +45,14 @@ pub fn siding() -> Baked {
     finish(cv, Fin { edge: 0.08, cav: 0.12, light: 0.04, scale: 5.0, soft: true, ..Default::default() })
 }
 
+/// Striped paper, neutral for tinting: 12.5 cm stripes, and in every other one a small surveyor's mark (plumb bob under a cross line) in half drop. 2 m tile.
 pub fn wallpaper() -> Baked {
-    // Original motif: a drooping sprig between soft stripes, half-drop repeat.
     let mut cv = Canvas::new(grey(0.86), 0.8); let sf = Strokes::get();
-    cv.each(|x, y, u, v, p| { let s = (u * 8.0).fract(); let st = smoothstep(0.44, 0.47, (s - 0.5).abs()); let b = smoothstep(0.02, 0.0, ((s - 0.5).abs() - 0.40).abs() - 0.004); p.c = warm(grey(0.865 - st * 0.05 - b * 0.04 + sf.fine(x, y) * 0.012 + tn(u, v, 2, 3, 631) * 0.018), 0.012); p.h = tn(u, v, 100, 1, 632) * 0.15; });
-    let ink = hex(0xBDB6A8); let ink2 = hex(0xCBC5B6);
-    for c in 0..8 { for r in 0..4 { let o = vec2((c as f32 + 0.5) * 128.0, r as f32 * 256.0 + if c & 1 == 1 { 128.0 } else { 0.0 } + 40.0); let mir = if c & 1 == 1 { -1.0 } else { 1.0 };
-        cv.ribbon([o + vec2(-6.0 * mir, -78.0), o + vec2(22.0 * mir, -10.0), o + vec2(-8.0 * mir, 70.0)], 14, |t| 2.4 - t * 1.0, |_, _| Px { c: ink, h: 0.5, r: 0.7 });
-        for i in 0..7 { let t = 0.08 + i as f32 / 7.5; let p = o + vec2(-6.0 * mir, -78.0) * ((1.0 - t) * (1.0 - t)) + vec2(22.0 * mir, -10.0) * (2.0 * t * (1.0 - t)) + vec2(-8.0 * mir, 70.0) * (t * t); let side = if i & 1 == 0 { 1.0 } else { -1.0 }; let l = 38.0 - (t - 0.4).abs() * 20.0; cv.leaf(&Leaf { base: p, ang: 1.57 - side * 0.95, len: l, hw: 9.0, bend: side * 0.12, shape: ovate }, |s, tt| Px { c: if tt.abs() < 0.10 && s < 0.85 { hex(0xDAD5C9) } else if tt > 0.0 { ink } else { ink2 }, h: 0.6, r: 0.7 }) }
-        for k in 0..5 { let q = o + vec2(-8.0 * mir, 76.0) + Vec2::from_angle(k as f32 * 1.2566 + 0.3) * 6.5; cv.ribbon([q, q, q + Vec2::X * 0.1], 1, |_| 4.4, |_, _| Px { c: hex(0xD3C2AC), h: 0.6, r: 0.7 }) } } }
+    cv.each(|x, y, u, v, p| { let s = u * 16.0; let odd = (s as i32) & 1 == 1; let e = 0.5 - (s.fract() - 0.5).abs(); let line = smoothstep(0.022, 0.010, (e - 0.075).abs()); let k = 0.875 - odd as u32 as f32 * 0.050 - line * 0.045 + sf.fine(x, y) * 0.007 + tn(u, v, 2, 3, 631) * 0.014; p.c = warm(grey(k), 0.012); p.h = tn(u, v, 100, 1, 632) * 0.12; });
+    let (ink, soft) = (hex(0xB9B2A6), hex(0xCAC4B8));
+    for c in 0..8 { for r in 0..8 { let o = vec2((c as f32 * 2.0 + 0.5) * 64.0, (r as f32 + if c & 1 == 1 { 0.5 } else { 0.0 } + 0.25) * 128.0); let px = |c: Vec3| move |_: f32, _: f32| Px { c, h: 0.4, r: 0.72 };
+        cv.ribbon([o + vec2(-10.0, -20.0), o + vec2(0.0, -23.0), o + vec2(10.0, -20.0)], 6, |t| 1.5 * (1.0 - (t * 2.0 - 1.0).powi(4) * 0.7), px(ink)); cv.ribbon([o + vec2(0.0, -26.0), o + vec2(0.0, -10.0), o + vec2(0.0, 3.0)], 6, |_| 0.9, px(soft));
+        cv.leaf(&Leaf { base: o + vec2(0.0, 1.0), ang: PI * 0.5, len: 23.0, hw: 6.4, bend: 0.0, shape: petal }, |s, t| Px { c: if (s - 0.30).abs() < 0.05 { hex(0xDDD8CE) } else if t > 0.0 { ink } else { soft }, h: 0.5, r: 0.7 }); } }
     finish(cv, Fin { edge: 0.03, cav: 0.05, light: 0.03, scale: 1.0, ..Default::default() })
 }
 

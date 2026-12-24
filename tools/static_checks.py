@@ -3,61 +3,57 @@
   static_checks.py [--crate X]            report; exit 1 on a failure
   static_checks.py --api-accept [--crate X]   accept the current public API as the contract (Director approval needed)
   static_checks.py --api-snapshot DIR     build the baseline from another tree (used once, from the original stubs)"""
-import argparse, bisect, fnmatch, hashlib, os, re, sys
-import pallib as P
+import argparse, bisect, fnmatch, functools, hashlib, os, re, sys
+import pallib as P, test_limits as T
 
 API = P.rp("tools", "api_baseline.json")
 SIM_CRATES = ("pal_move", "pal_build", "pal_sim", "pal_ai", "pal_world")
 
 
 # ---------------------------------------------------------------- lexing
+TOKEN = re.compile(r"""//|/\*|(?<!\w)b?r#*"|"|'(?:\\x[0-9a-fA-F]{2}|\\u\{[^}]*\}|\\.|[^\\'])'""")
+TEXT = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*', re.S); NOTE = re.compile(r"/\*|\*/"); BRACKET = re.compile(r"[{(\[})\]]"); BODY = re.compile(r"[{;]"); VISIBLE = re.compile(r"[^\n]+")
+
+
+def blanks(t): return VISIBLE.sub(lambda m: " " * len(m[0]), t)
+
+
+@functools.lru_cache(maxsize=None)
 def strip(src):
     """Blank out comments, string and char literals, keeping length and newlines."""
-    out, i, n = list(src), 0, len(src)
-    def blank(a, b):
-        for k in range(a, b):
-            if out[k] != "\n": out[k] = " "
-    while i < n:
-        c = src[i]
-        if src.startswith("//", i):
-            j = src.find("\n", i); j = n if j < 0 else j; blank(i, j); i = j
-        elif src.startswith("/*", i):
-            d, j = 1, i + 2
-            while j < n and d:
-                if src.startswith("/*", j): d += 1; j += 2
-                elif src.startswith("*/", j): d -= 1; j += 2
-                else: j += 1
-            blank(i, j); i = j
-        elif c in "rb" and (m := re.match(r'b?r(#*)"', src[i:i + 12])) and not (i and (src[i - 1].isalnum() or src[i - 1] == "_")):
-            j = src.find('"' + m.group(1), i + m.end()); j = n if j < 0 else j + 1 + len(m.group(1)); blank(i, j); i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and src[j] != '"': j += 2 if src[j] == "\\" else 1
-            blank(i + 1, min(j, n)); i = j + 1
-        elif c == "'" and (m := re.match(r"'(\\x[0-9a-fA-F]{2}|\\u\{[^}]*\}|\\.|[^\\'])'", src[i:i + 14])):
-            blank(i + 1, i + m.end() - 1); i += m.end()
-        else: i += 1
-    return "".join(out)
+    out, i, n = [], 0, len(src)
+    while m := TOKEN.search(src, i):
+        a, t = m.start(), m[0]; lo = hi = None
+        if t == "//": j = src.find("\n", a); lo, hi = a, n if j < 0 else j
+        elif t == "/*":
+            d, j = 1, a + 2
+            while d and (k := NOTE.search(src, j)): d += 1 if k[0] == "/*" else -1; j = k.end()
+            lo, hi = a, n if d else j
+        elif t == '"': lo, hi = a + 1, TEXT.match(src, a + 1).end()
+        elif t[0] == "'": lo, hi = a + 1, m.end() - 1
+        else: q = '"' + "#" * t.count("#"); j = src.find(q, m.end()); lo, hi = a, n if j < 0 else j + len(q)
+        out += [src[i:lo], blanks(src[lo:hi])]; i = hi if t in ("//", "/*") or t[0] in "rb" else hi + 1
+        if i > hi: out.append(src[hi:i])
+    return "".join(out) + src[i:]
 
 
 def match_close(s, i):
     d = 0
-    for k in range(i, len(s)):
-        if s[k] in "{([": d += 1
-        elif s[k] in "})]":
-            d -= 1
-            if d == 0: return k
+    for m in BRACKET.finditer(s, i):
+        d += 1 if m[0] in "{([" else -1
+        if d == 0: return m.start()
     return len(s) - 1
 
 
+@functools.lru_cache(maxsize=None)
 def drop_tests(s):
     """Blank #[cfg(test)] items and #[test] functions."""
     for m in list(re.finditer(r"#\[(cfg\(test\)|test)\]", s)):
         a = m.start()
-        b = re.compile(r"[{;]").search(s, m.end())
+        b = BODY.search(s, m.end())
         if not b: continue
         e = match_close(s, b.start()) if s[b.start()] == "{" else b.start()
-        s = s[:a] + re.sub(r"[^\n]", " ", s[a:e + 1]) + s[e + 1:]
+        s = s[:a] + blanks(s[a:e + 1]) + s[e + 1:]
     return s
 
 
@@ -141,7 +137,10 @@ def parse_api(s, ctx, out):
                     fn, ty = f[4:].split(":", 1); out[name[0]].add(f"field {fn.strip()}:{norm(ty)}")
 
 
-def crate_api(d):
+def crate_api(d): return T.remember("api", d, __file__, lambda: api_now(d))
+
+
+def api_now(d):
     out = {}
     for f in P.source_files(os.path.join(d, "src")):
         if f.endswith(".rs"):
@@ -175,7 +174,10 @@ RULES = [  # (severity, name, regex, crates or None)
 ]
 
 
-def scan_sources(name, d):
+def scan_sources(name, d): return T.remember("scan " + name, d, __file__, lambda: scan_now(name, d))
+
+
+def scan_now(name, d):
     res, calls = [], {"unwrap/expect": 0, "panic!": 0, "unsafe": 0}
     for f in P.source_files(os.path.join(d, "src")):
         if not f.endswith(".rs"): continue
@@ -195,6 +197,10 @@ EMPTY_FN = re.compile(r"\bpub\s+fn\s+(\w+)[^;{]*[(,]\s*_\w+\s*:[^{]*\{\s*\}")   
 
 def stubs(d):
     """(todo!/unimplemented! count, [no-op public functions with ignored parameters])"""
+    return T.remember("stubs", d, __file__, lambda: stubs_now(d))
+
+
+def stubs_now(d):
     n, empty = 0, []
     for f in P.source_files(os.path.join(d, "src")):
         if f.endswith(".rs"):
@@ -244,6 +250,18 @@ def ownership_report(update=True):
 
 
 # ---------------------------------------------------------------- report
+PICTURES = dict(pal_props=1000, pal_app=1800, pal_render=300)      # MB per folder in shots/, others 500 (Director, 23 December: all together under 6 GB); pal_app holds the game's cache
+
+
+def pictures(names):
+    """[(crate, MB)] of folders in shots/ above their limit."""
+    r = []
+    for n in names:
+        b = sum(os.lstat(os.path.join(d, f)).st_blocks * 512 for d, _, fs in os.walk(os.path.join(P.ROOT, "shots", n)) for f in fs if os.path.exists(os.path.join(d, f))) >> 20
+        if b > PICTURES.get(n, 500): r.append((n, b))
+    return r
+
+
 def report(names, cr, ownership=True):
     base, failed = P.load_json(API, {}), 0
     P.head("static checks")
@@ -263,6 +281,15 @@ def report(names, cr, ownership=True):
             failed += bool(bad)
             if not bad and not groups: P.ok(f"{n}: clean; API contract intact; " + ", ".join([f"{len(base[n])} items"] + [f"{v} {k}" for k, v in calls.items() if v]))
         elif not groups: P.ok(f"{n}: clean (no API baseline)")
+    good = os.path.expanduser(os.environ.get("PAL_GREEN") or "~/Library/Caches/Palisade-dev") + "/good"
+    if os.path.isdir(good + "/crates") and os.path.realpath(good) != os.path.realpath(P.ROOT):      # reported by name; whether it blocks, QA and Integration decide for promotion 5
+        P.head("limits in tests against the last promoted copy")
+        r = [x for x in T.compare(good, P.ROOT, set(names))]; bad = [x for x in r if x[4]]
+        for what, c, where, text, _ in bad: P.warn(f"{c}: {what} {where} {text[:150]}: no reason beside it (// limit: why, QA yes)")
+        P.ok(f"{len(r)} changes, {len(bad)} without a reason (all: python3 tools/test_limits.py)")
+    for f in ("crates/pal_ui/tests/font_atlas.bin",):       # a system font's glyphs: made by a test, must not travel with the source
+        if "pal_ui" in names and os.path.exists(os.path.join(P.ROOT, f)): P.fail(f"{f} must not lie in the source: it is made from a font of this Mac. Delete it; the test makes it again"); failed += 1
+    for n, mb in pictures(names): P.warn(f"shots/{n} takes {mb:,} MB, the limit is {PICTURES.get(n, 500):,}: its owner clears old rounds (the last two stay, and promo3, promo4, golden images and what the owner of the game has seen)")
     if ownership:
         P.head("ownership")
         stray, changed, first = ownership_report()
@@ -277,7 +304,7 @@ def report(names, cr, ownership=True):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--crate", action="append"); ap.add_argument("--api-accept", action="store_true"); ap.add_argument("--api-snapshot")
-    a = ap.parse_args(); cr = P.crates()
+    a = ap.parse_args(); P.hold_wait("local"); cr = P.crates()
     names = a.crate or sorted(cr)
     if bad := [n for n in names if n not in cr]: sys.exit(f"unknown crate {bad}; have {' '.join(cr)}")
     if a.api_snapshot:

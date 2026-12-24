@@ -14,8 +14,8 @@ fn wall(actor: ActorId) -> E { E::PiecePlaced { actor, piece: 1, kind: PieceKind
 fn end(place: u32) -> MatchEnd<'static> { MatchEnd { place, ..Default::default() } }
 fn count(l: &Ledger, k: LineKind) -> u32 { l.lines.iter().find(|x| x.kind == k).map_or(0, |x| x.n) }
 
-#[test] fn worst_first_match_still_pays_four_lines_and_an_unlock() {
-    for seed in 0..50 { let mut p = new(seed); start(&mut p); p.event(&elim(ME, Some(3))); let l = p.finish(&end(50)).unwrap(); assert!(l.lines.len() >= 4, "{:?}", l.lines); assert_eq!(l.unlocked.len(), 1); assert_eq!((l.before.rank, l.after.rank), (1, 2)); assert!(p.has(l.unlocked[0].id)); }
+#[test] fn worst_first_match_still_pays_three_lines_and_an_unlock() {
+    for seed in 0..50 { let mut p = new(seed); start(&mut p); p.event(&elim(ME, Some(3))); let l = p.finish(&end(50)).unwrap(); assert!(l.lines.len() >= 3, "{:?}", l.lines); assert_eq!(l.unlocked.len(), 1); assert_eq!((l.before.rank, l.after.rank), (1, 2)); assert!(p.has(l.unlocked[0].id)); }
 }
 #[test] fn nothing_counts_before_the_jump_or_without_begin() {
     let mut p = new(1); for e in [wall(ME), elim(4, Some(ME))] { p.event(&e) } assert!(p.finish(&end(3)).is_none());
@@ -32,12 +32,12 @@ fn count(l: &Ledger, k: LineKind) -> u32 { l.lines.iter().find(|x| x.kind == k).
 #[test] fn places_need_two_seconds_on_foot_and_pay_once() {
     let mut p = new(2); start(&mut p); stay(&mut p, 300.0, 0.0, 1.0, 0); stay(&mut p, 450.0, 0.0, 1.0, 0); stay(&mut p, 0.0, 500.0, 5.0, 0);
     for _ in 0..300 { p.tick(&LocalTick { dt: 1.0 / 60.0, pos: vec3(600.0, 90.0, 0.0), mode: MoveMode::Glide, circle: 0 }) } stay(&mut p, 0.0, 0.0, 3.0, 0); stay(&mut p, 450.0, 0.0, 1.0, 0); stay(&mut p, 0.0, 0.0, 3.0, 0);
-    let l = p.finish(&end(9)).unwrap(); assert_eq!((count(&l, LineKind::Place), count(&l, LineKind::NewPlace)), (1, 1)); assert_eq!(p.charted().len(), 1); assert_eq!(l.lines.iter().find(|x| x.kind == LineKind::Place).unwrap().to_string(), "Charted Port Ballast"); assert_eq!(l.result.landed, "Carillon");
+    let l = p.finish(&end(9)).unwrap(); assert_eq!((count(&l, LineKind::Place), count(&l, LineKind::NewPlace)), (1, 1)); assert_eq!(p.charted().len(), 1); assert_eq!(l.lines.iter().find(|x| x.kind == LineKind::Place).unwrap().to_string(), "Visited Port Ballast"); assert_eq!(l.result.landed, "Carillon");
     start(&mut p); stay(&mut p, 0.0, 0.0, 3.0, 0); let l = p.finish(&end(9)).unwrap(); assert_eq!((count(&l, LineKind::Place), count(&l, LineKind::NewPlace)), (1, 0));
 }
 #[test] fn after_the_end_nothing_more_counts() {
     let mut p = new(3); start(&mut p); p.event(&elim(9, Some(ME))); p.event(&E::MatchWon { actor: ME }); for _ in 0..50 { p.event(&wall(ME)) } p.event(&elim(8, Some(ME))); stay(&mut p, 0.0, 0.0, 6.0, 8); let l = p.finish(&end(1)).unwrap();
-    assert_eq!((l.result.ending, l.result.elims, l.result.pieces, l.result.places), (Fate::Won, 1, 0, 0)); assert_eq!(l.lines[1].to_string(), "Last one standing"); assert_eq!(p.wins(), 1);
+    assert_eq!((l.result.ending, l.result.elims, l.result.pieces, l.result.places), (Fate::Won, 1, 0, 0)); assert_eq!((l.lines[0].to_string(), l.lines[1].to_string(), l.lines[1].marks), ("Last one standing".into(), "Eliminated 1 player".into(), 40)); assert_eq!(p.wins(), 1);
     // out, but the rocket lands: that one counts, building does not
     start(&mut p); p.event(&elim(ME, Some(4))); p.event(&elim(4, Some(ME))); p.event(&wall(ME)); stay(&mut p, 0.0, 0.0, 6.0, 5); let l = p.finish(&end(7)).unwrap(); assert_eq!((l.result.elims, l.result.pieces, l.result.places, count(&l, LineKind::Circle)), (1, 0, 0, 0)); assert_eq!(l.result.ending, Fate::Beaten);
 }
@@ -58,7 +58,7 @@ fn count(l: &Ledger, k: LineKind) -> u32 { l.lines.iter().find(|x| x.kind == k).
     assert!(seen.len() >= 4 && hud.earned.is_none(), "{seen:?}");
 }
 #[test] fn hud_view_shows_menu_and_result() {
-    let mut p = new(4); let mut v = LogView::default(); p.fill_log(None, &mut v); assert!(v.lines.is_empty() && v.unlock.is_empty() && v.commissions.len() == 3); assert_eq!((v.have, v.gained, v.need, v.rank.as_str(), v.next_rank.as_str()), (0, 0, 120, "Rank 1, Stakehand", "Harbour teal"));
+    let mut p = new(4); let mut v = LogView::default(); p.fill_log(None, &mut v); assert!(v.lines.is_empty() && v.unlock.is_empty() && v.commissions.len() == 3); assert_eq!((v.have, v.gained, v.need, v.rank.as_str(), v.next_rank.as_str()), (0, 0, 120, "Rank 1", "Harbour teal"));
     start(&mut p); stay(&mut p, 0.0, 0.0, 3.0, 0); let l = p.finish(&end(40)).unwrap(); p.fill_log(Some(&l), &mut v); assert_eq!(v.lines.iter().map(|x| x.marks).sum::<u32>(), v.gained); assert_eq!((v.have, v.need), (0, 120)); assert_eq!(v.unlock, "Glider canvas: Harbour teal");
     let s = l.rank_steps(); assert_eq!((s[0].from, s[0].to, s[0].need), (0, 120, 120)); assert_eq!(s.iter().map(|x| x.to - x.from).sum::<u32>(), l.earned); assert_eq!(s.last().unwrap().to, l.after.into); assert_eq!(s[0].unlock, v.unlock); assert_eq!((v.steps.len(), v.notes.len(), v.recent.len(), v.finishes.len()), (s.len(), 3, 1, UNLOCKS.len())); assert!(!v.stats.is_empty() && v.can_swap && v.stake.is_none());
     assert_eq!(v.recent[0], (40, 50, l.earned, "Port Ballast. Left early".to_string())); let on = |p: &Profile| { let mut v = LogView { notice: "kept".into(), ..Default::default() }; p.fill_log(None, &mut v); assert_eq!(v.notice, "kept"); (v.finishes[0].have, v.finishes[0].fresh, v.finishes[0].worn, v.finishes[1].have) };

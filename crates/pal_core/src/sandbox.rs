@@ -1,7 +1,7 @@
 //! World-system vocabulary (food, fuel stops, charge pools, cargo lines, fishing) shared by sim, animation, effects, audio and UI.
 //! Rules live in pal_sandbox. Owner: World systems. Things that last are read every frame from `pal_sandbox::Sandbox` as `Ambience`, `BodyPose` and
 //! `SandboxHud`; things that happen once are `GameEvent::Sandbox`. New values are appended.
-use crate::{game::ActorId, world::Surface};
+use crate::{game::{ActorId, ItemKind}, world::Surface};
 use glam::*;
 
 /// Colliders are `Owner::Prop(SANDBOX_PROP + i)` (chests from 0, supplies from 1 << 20, vehicles from 1 << 21).
@@ -32,7 +32,40 @@ pub enum SandboxEvent {
     CellBurst { by: Option<ActorId>, pos: Vec3, radius: f32, amount: f32 },
     /// cargo lines: hooked on, let go with `vel`, stopped by something in the way, and a cable that lost its support
     LineAttach { actor: ActorId, line: u32, pos: Vec3 }, LineRelease { actor: ActorId, line: u32, pos: Vec3, vel: Vec3 }, LineBlocked { actor: ActorId, line: u32, pos: Vec3 }, LineSnap { line: u32, pos: Vec3 },
+    /// fishing. The rod swings (`pos` = its tip, `vel` = of the lure); the lure comes down in water or on something solid; the line is drawn in empty
+    CastOut { actor: ActorId, pos: Vec3, vel: Vec3 }, LureDown { actor: ActorId, pos: Vec3, water: bool }, LureBack { actor: ActorId, pos: Vec3 },
+    /// a small tug that is no bite yet, the bite (the float goes under: press now), hooked, the fish pulls hard for half a second. `pos` = the float
+    FishNibble { actor: ActorId, pos: Vec3 }, FishBite { actor: ActorId, pos: Vec3 }, FishHook { actor: ActorId, pos: Vec3 }, FishPull { actor: ActorId, pos: Vec3 },
+    /// it got away; `snapped` = the line broke. / It leaves the water at `pos` and is in the hand half a second later; `item` may also be a weapon
+    FishLost { actor: ActorId, pos: Vec3, snapped: bool }, FishLanded { actor: ActorId, item: ItemKind, pos: Vec3 },
+    /// a rod was taken from a rack; a fish with a timed effect was eaten (`secs` it lasts)
+    RodTaken { actor: ActorId, pos: Vec3 }, FishEffect { actor: ActorId, item: ItemKind, secs: f32 },
+    /// the roof of a fuel stop groans and will lie on the ground after `secs`; now it does. `pos` = middle of the slab, `half` = its half extents, `rot` = how it lies (tilted once it is down)
+    RoofBreak { pos: Vec3, half: Vec3, rot: Quat, secs: f32 }, RoofDown { pos: Vec3, half: Vec3, rot: Quat },
+    /// a buried cache: one blow with the pickaxe (`left` until it is up), the tin is up, and the chart in it shows another cache at `pos`
+    Dig { actor: ActorId, pos: Vec3, left: u8 }, /// the rod goes back: winding up begins (0.9 s to full power, or cancelled)
+    CastWind { actor: ActorId, pos: Vec3 },
+    CacheOpen { actor: ActorId, pos: Vec3 }, ChartFound { actor: ActorId, pos: Vec3 },
+    /// grappler: fired from `pos`, the hook is in something at `pos`, it comes back empty, its owner lets go with `vel`
+    HookShot { actor: ActorId, pos: Vec3, vel: Vec3 }, HookBite { actor: ActorId, pos: Vec3, nrm: Vec3 }, HookMiss { actor: ActorId, pos: Vec3 }, HookOff { actor: ActorId, pos: Vec3, vel: Vec3 },
+    /// thrown up by a trampoline, or by a Launch Pad or blowhole (`pad`: the glider may open). A pad is set down, a pad goes to pieces.
+    Launched { actor: ActorId, pos: Vec3, vel: Vec3, pad: bool }, PadPlaced { actor: ActorId, pos: Vec3 }, PadBroken { pos: Vec3 },
+    /// a blowhole gurgles for `secs`, then (`jet`) throws a column of spray about 20 m high for `secs`
+    Blowhole { pos: Vec3, jet: bool, secs: f32 },
+    /// a driftwood fire is lit (for others in earshot too), and has burnt down
+    FireLit { actor: ActorId, pos: Vec3 }, FireDown { pos: Vec3 },
 }
+
+/// Where an angler is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FishStage { /// rod back, winding up
+    #[default] Charge, /// the lure is in the air
+    Fly, /// float on the water
+    Wait, /// float under water, for a moment
+    Bite, /// fish on the hook
+    Reel, /// the catch flies to the hand
+    Land, /// it is in the bag and held up for a second; ends at once when the hands are needed
+    Show }
 
 /// What a body is busy with, besides the ordinary actions of the sim. `t` 0..1 through it.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -40,7 +73,11 @@ pub enum BodyPose { #[default] None, /// left hand to mouth, weapon lowered in t
     Eat { food: Food, t: f32 },
     /// hanging under a cargo line by the left hand, body trailing, right hand free to shoot. `grip` (always 1.95 m above the feet) and `dir` (along the
     /// cable, the way it moves) are local to the actor: root between the feet, facing -Z, +X right. `speed` in m/s
-    Ride { grip: Vec3, dir: Vec3, speed: f32 } }
+    Ride { grip: Vec3, dir: Vec3, speed: f32 },
+    /// both hands on the rod. `k`: how far it is wound up (Charge), how far it bends (Reel), else 0; `t` = seconds in this stage; `lure` local like `grip`
+    Fish { stage: FishStage, t: f32, k: f32, lure: Vec3 },
+    /// grappler out: `to` = the hook, local like `grip`. `pull`: the line is taut, both hands on the gun, body stretched behind it and trailing
+    Hook { to: Vec3, pull: bool } }
 
 /// Something that lasts and wants an effect or a sound loop this frame. `key` is stable while it lasts.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -55,14 +92,29 @@ pub enum AmbienceKind { /// thin jet of fuel out of a hole, along `dir`
     Fire, /// fuel hose running from the pump at `pos` along `dir` to a vehicle
     Hose, /// a charge pool: glow, slow bubbles, hum. `k` = 1 while somebody stands in it
     Pool, /// trolley running along a cable at `pos`; `k` = share of top speed (whine, sparks when braking)
-    Trolley }
+    Trolley, /// good fishing spot on the water, `size` across: rings, bubbles, a shadow. `k` = how much is left in it
+    Ripple, /// fishing reel under load at the angler; `k` = strain of the line
+    Reel, /// driftwood fire: crackle, flames about 1 m high, light, sparks, and a pale column of smoke that everybody sees over the trees. `k` 0..1 rises when it is lit and falls while it burns down
+    Campfire, /// the grappler pulls its owner: `k` = share of full speed, `size` 1
+    Winch }
 
 /// For the local player's HUD.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct SandboxHud { /// ring in the middle of the screen: label, 0..1
     pub progress: Option<(&'static str, f32)>, /// something close by is about to blow up: (where, 0..1 of the way there)
     pub danger: Option<(Vec3, f32)>, /// the shield is being restored by a pool or drum
-    pub charging: bool }
+    pub charging: bool, /// rod in use, see `FishHud`
+    pub fish: Option<FishHud>, /// fish effects that run: which one, seconds left, share left 0..1
+    pub effects: [Option<(ItemKind, f32, f32)>; 3], /// a torn chart shows a buried cache here: for the map and a mark in the world
+    pub chart: Option<Vec3>, /// grappler in hand and ready: is there something under the crosshair that the hook reaches?
+    pub hook: Option<bool>, /// thrown high: jump opens the glider
+    pub glide: bool, /// beside a fire and getting better
+    pub warm: bool, /// closed lockers that a Glass Perch shows through walls to the one who ate it: middle of each, nearest first. Never send them to anybody else
+    pub lockers: [Option<Vec3>; 12] }
+/// `power` 0..1 while winding up. While reeling: `strain` breaks the line at 1 and `done` lands the fish at 1; `pull` = the fish is pulling hard, let go.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct FishHud { pub stage: FishStage, pub power: f32, pub strain: f32, pub done: f32, pub pull: bool, /// what came up, during `Land` and `Show`; may also be a weapon
+    pub caught: Option<ItemKind> }
 
 /// Surface of a sandbox prop, for impacts and footsteps.
 pub const PROP_SURFACE: Surface = Surface::Metal;

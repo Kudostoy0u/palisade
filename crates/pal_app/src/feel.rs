@@ -3,6 +3,7 @@
 //! Camera answers are for the actor being VIEWED (also while spectating) and are cosmetic: `CameraRig` keeps them off the crosshair, inside the
 //! comfort limits, and scales them by `Settings::shake`. Body answers wait in a `Cue` until that actor is posed next, because far actors skip frames.
 use crate::{play::Match, scene::Stage};
+use pal_audio::BodySound;
 use pal_character::Animator;
 use pal_core::{math::*, *};
 use pal_move::{CameraRig, Pulse};
@@ -12,7 +13,7 @@ const fn pulse(push_cm: f32, roll_deg: f32, zoom_pct: f32, trauma: f32, ms: f32)
 
 // ---------------- the table: push cm (+ = back), roll deg, zoom % (+ = closer), trauma, ms until 95 % gone
 /// WPN-1..7. The roll alternates from shot to shot.
-fn shot(k: ItemKind) -> Option<Pulse> { use ItemKind::*; Some(match k {
+fn shot(k: ItemKind) -> Option<Pulse> { let k = k.borrows().unwrap_or(k); use ItemKind::*; Some(match k {
     AssaultRifle => pulse(1.8, 0.12, -0.30, 0.0, 150.0), Smg => pulse(1.0, 0.07, -0.15, 0.0, 110.0), Pistol => pulse(1.6, 0.10, -0.20, 0.0, 150.0),
     TacShotgun => pulse(4.5, 0.35, -0.80, 0.0, 230.0), PumpShotgun => pulse(8.5, 0.70, -1.40, 0.0, 330.0), Sniper => pulse(10.0, 0.60, -1.60, 0.0, 380.0), Launcher => pulse(9.0, 0.50, -1.20, 0.0, 380.0), _ => return None }) }
 const HARVEST: Pulse = pulse(-1.5, 0.15, 0.0, 0.0, 140.0); // CMB-9
@@ -35,6 +36,17 @@ const BREAK_REACH: f32 = 8.0;
 const TREE_TRAUMA: f32 = 0.45;
 const TREE: Pulse = pulse(2.5, 0.0, -0.6, 0.0, 400.0); // CMB-13, scaled like the trauma
 const TREE_REACH: f32 = 14.0;
+/// share of that at the last blow of the axe, when the tree still has to fall
+const CUT: f32 = 0.3;
+/// Bodies are heard this near (own ear); leaves only from legs that really move through a crop that reaches the knee.
+const HEARD: f32 = 25.0;
+const KNEE: f32 = 0.5;
+const BRUSH: f32 = 0.6;
+
+/// What the sound of a body depends on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Body { pub on_foot: bool, pub crouch: bool, pub aim: bool, pub sliding: bool, pub grounded: bool, /// height of the crop he stands in, m
+    pub crop: f32, pub speed: f32, pub pos: Vec3 }
 
 /// What the next pose of an actor has to answer. Newest wins, but a weaker hit never hides a stronger one that has not been shown yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -58,7 +70,9 @@ pub struct Who { pub pos: Vec3, pub swinging: bool }
 #[derive(Clone, Debug, Default)]
 pub struct Feel { /// the last hit: who, where, by whom, how strong. One bullet can report twice (shield, then health).
     last: Option<(ActorId, Vec3, Option<ActorId>, f32)>, /// the last blast, so that what it throws falls away from it and not from the thrower
-    blast: Option<(Vec3, f32)>, side: bool, cues: Vec<(ActorId, Cue)> }
+    blast: Option<(Vec3, f32)>, side: bool, cues: Vec<(ActorId, Cue)>, /// crouched and aiming when last heard, per actor (None: not on foot)
+    was: Vec<Option<(bool, bool)>>, /// the tree that was cut through a moment ago
+    cut: Option<u32> }
 impl Feel {
     /// Answer one event. Call for every event of the frame, in order, before the actors are posed and the camera is updated.
     pub fn event(&mut self, e: &GameEvent, m: &mut Match, stage: &mut Stage) {
@@ -101,7 +115,10 @@ impl Feel {
             GameEvent::Land { actor, speed, .. } if actor == me => rig.land(speed),
             // a collapse is one rumble, not the sum of its pieces
             GameEvent::PieceDestroyed { pos, .. } => shake_to(rig, BREAK_TRAUMA * saturate(1.0 - pos.distance(here) / BREAK_REACH)),
-            GameEvent::ObjectDestroyed { pos, half, .. } => { let k = saturate(half.y / 3.0) * saturate(1.0 - pos.distance(here) / TREE_REACH); if k > 0.0 { shake_to(rig, TREE_TRAUMA * k); rig.pulse(&Pulse { push: TREE.push * k, zoom: TREE.zoom * k, ..TREE }) } }
+            // a tree that is cut through only starts to lean here: the shake comes when it lands
+            GameEvent::Living(LivingEvent::TreeCrack { object, .. }) => self.cut = Some(object),
+            GameEvent::Living(LivingEvent::TreeDown { from, to, crown, speed, .. }) => { let d = to - from; let near = from + d * saturate((here - from).dot(d) / d.length_squared().max(1e-4)); let k = saturate(1.0 - (near.distance(here) - crown).max(0.0) / TREE_REACH) * saturate(speed / 30.0); if k > 0.0 { shake_to(rig, TREE_TRAUMA * k); rig.pulse(&Pulse { push: TREE.push * k, zoom: TREE.zoom * k, ..TREE }) } }
+            GameEvent::ObjectDestroyed { object, pos, half, .. } => { let cut = self.cut.take() == Some(object); let k = saturate(half.y / 3.0) * saturate(1.0 - pos.distance(here) / TREE_REACH) * if cut { CUT } else { 1.0 }; if k > 0.0 { shake_to(rig, TREE_TRAUMA * k); rig.pulse(&Pulse { push: TREE.push * k, zoom: TREE.zoom * k, ..TREE }) } }
             GameEvent::TransportJump { actor, .. } if actor == me => rig.pulse(&LEAVE_COURIER),
             GameEvent::GliderOpen { actor, .. } if actor == me => rig.pulse(&GLIDER),
             GameEvent::ConsumeEnd { actor, .. } if actor == me => rig.pulse(&HEALED),
@@ -110,6 +127,20 @@ impl Feel {
             GameEvent::MatchWon { actor } if actor == me => rig.pulse(&WON),
             _ => {}
         }
+    }
+    /// Crouching, raising the sights, sliding and brushing through leaves. Once per frame, after the simulation: `audio.body(actor, what, pos, m.view_of)` in `say`.
+    pub fn bodies(&mut self, m: &Match, say: &mut dyn FnMut(ActorId, BodySound, Vec3)) {
+        let ear = m.viewed().mv.pos;
+        for (i, a) in m.sim.actors.iter().enumerate() { let v = &a.mv; let on_foot = a.alive && v.mode == MoveMode::Ground && !v.swimming && v.pos.distance_squared(ear) < HEARD * HEARD;
+            self.body(i as ActorId, &Body { on_foot, crouch: v.crouch, aim: a.ads > 0.5, sliding: v.sliding, grounded: v.grounded, crop: v.crop, speed: vec2(v.vel.x, v.vel.z).length(), pos: v.pos }, m.view_of, say) }
+    }
+    /// One body, free of the match. Somebody who has just come within hearing, landed or stood up from the water makes no sound for the state he is already in.
+    pub fn body(&mut self, i: ActorId, b: &Body, me: ActorId, say: &mut dyn FnMut(ActorId, BodySound, Vec3)) {
+        let k = i as usize; if self.was.len() <= k { self.was.resize(k + 1, None) }
+        if !b.on_foot { self.was[k] = None; return }
+        if let Some((crouch, aim)) = self.was[k] { if crouch != b.crouch { say(i, BodySound::Crouch { down: b.crouch }, b.pos) } if aim != b.aim && i == me { say(i, BodySound::Aim { on: b.aim }, b.pos) } }
+        self.was[k] = Some((b.crouch, b.aim));
+        if b.sliding && b.speed > BRUSH { say(i, BodySound::Slide { speed: b.speed }, b.pos) } else if b.grounded && b.crop > KNEE && b.speed > BRUSH { say(i, BodySound::Foliage { speed: b.speed }, b.pos) }
     }
     fn cue(&mut self, i: ActorId) -> &mut Cue { let k = match self.cues.iter().position(|c| c.0 == i) { Some(k) => k, None => { self.cues.push((i, Cue::default())); self.cues.len() - 1 } }; &mut self.cues[k].1 }
 }
@@ -191,7 +222,21 @@ mod t {
         let peak = |e: GameEvent| { let w = world(); let mut r = Rigged::new(false); for _ in 0..5 { r.frame(&w); } r.event(&e); r.rig.shake };
         let land = |h: f32| peak(GameEvent::Land { actor: 0, pos: Vec3::ZERO, speed: (2.0 * pal_move::GRAVITY * h).sqrt(), surface: Surface::Grass }); let (own, ten) = (peak(GameEvent::ShieldBreak { actor: 0, pos: Vec3::ZERO }), land(10.0)); println!("shake shown: own shield {:.2}, 10 m landing {:.2}", own * own, ten * ten); assert!(own * own > 2.0 * ten * ten);
     }
+    #[test] fn a_tree_shakes_when_it_lands_not_when_it_is_cut() {
+        let down = |x: f32, speed: f32| GameEvent::Living(LivingEvent::TreeDown { object: 4, from: vec3(x, 0.0, 0.0), to: vec3(x, 0.0, -9.0), crown: 2.0, speed, surface: Surface::Grass, leaf: None }); let gone = GameEvent::ObjectDestroyed { object: 4, pos: vec3(0.0, 4.0, -2.0), half: vec3(1.0, 4.0, 1.0), surface: Surface::Wood }; let crack = GameEvent::Living(LivingEvent::TreeCrack { object: 4, pos: vec3(0.0, 1.0, -2.0), dir: Vec3::X, height: 9.0, radius: 0.3 });
+        let size = |r: (f32, f32, f32, f32)| r.0 + r.1 + r.2; let land = size(answer(false, |r| r.event(&down(3.0, 30.0)))); let cut = size(answer(false, |r| { r.event(&crack); r.event(&gone) })); let plain = size(answer(false, |r| r.event(&gone))); let far = size(answer(false, |r| r.event(&down(40.0, 30.0))));
+        println!("landing {land:.3}, last blow {cut:.3}, other object {plain:.3}, far away {far:.3}"); assert!(land > cut * 1.5 && plain > cut * 1.5 && far < 0.01, "{land} {cut} {plain} {far}") }
     #[test] fn others_do_not_move_the_camera() {
         for e in [GameEvent::Shot { actor: 1, item: ItemKind::PumpShotgun, muzzle: AT[1], dir: Vec3::Z }, GameEvent::Land { actor: 1, pos: AT[1], speed: 25.0, surface: Surface::Grass }, GameEvent::GliderOpen { actor: 1, pos: AT[1] }, GameEvent::Eliminated { actor: 1, by: None, item: None, pos: AT[1] }] { let r = answer(false, |r| r.event(&e)); assert!(r.0 < 0.01 && r.1 < 0.03 && r.2 < 0.01, "{e:?}: {r:?}") }
+    }
+    #[test] fn bodies_speak_once_per_change_and_only_nearby() {
+        use BodySound::*; let mut f = Feel::default(); let mut on = |f: &mut Feel, i: ActorId, b: Body| { let mut v = vec![]; f.body(i, &b, 0, &mut |_, s, _| v.push(s)); v };
+        let b = Body { on_foot: true, grounded: true, ..Default::default() }; let down = Body { crouch: true, ..b };
+        assert!(on(&mut f, 0, down).is_empty(), "arriving crouched is silent"); assert!(on(&mut f, 0, down).is_empty()); assert_eq!(on(&mut f, 0, b), [Crouch { down: false }]); assert!(on(&mut f, 0, b).is_empty());
+        assert_eq!(on(&mut f, 0, Body { aim: true, ..b }), [Aim { on: true }]); assert_eq!(on(&mut f, 0, b), [Aim { on: false }]);
+        on(&mut f, 3, b); assert!(on(&mut f, 3, Body { aim: true, ..b }).is_empty(), "other people's sights are not heard"); assert_eq!(on(&mut f, 3, down), [Crouch { down: true }]);
+        on(&mut f, 3, Body { on_foot: false, ..b }); assert!(on(&mut f, 3, b).is_empty(), "coming back within hearing is no change");
+        let wheat = Body { crop: 1.2, speed: 4.0, ..b }; assert_eq!(on(&mut f, 0, wheat), [Foliage { speed: 4.0 }]); assert!(on(&mut f, 0, Body { speed: 0.1, ..wheat }).is_empty(), "standing still is silent"); assert!(on(&mut f, 0, Body { crop: 0.2, ..wheat }).is_empty());
+        assert!(on(&mut f, 0, Body { grounded: false, ..wheat }).is_empty()); assert_eq!(on(&mut f, 0, Body { grounded: false, sliding: true, speed: 9.0, ..b }), [Slide { speed: 9.0 }]);
     }
 }

@@ -1,3 +1,3 @@
 # Ramp rush and tower seen from the player's camera and from outside.
-play ground; freeze on; god on; spot open; res 500; press Ramp; wait 0.3; hold Fire 6; hold Forward 6; hold Sprint 6; wait 2.0; shot 40_ramp_rush; wait 0.1; shot 41_ramp_rush_next; wait 4.2; expect pieces>=7; expect height>=20
+play ground; freeze on; god on; spot open; res 500; face 0 0; press Ramp; wait 0.3; hold Fire 6; hold Forward 6; hold Sprint 6; wait 2.0; shot 40_ramp_rush; wait 0.1; shot 41_ramp_rush_next; wait 4.2; expect pieces>=7; expect height>=20
 orbit 60 -18 22; wait 0.4; shot 42_rush_outside; orbit off

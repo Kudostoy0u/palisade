@@ -27,48 +27,48 @@ macro_rules! sfx {
 }
 sfx! {
 // name       vars loud  near far  prio send jit  duck cap bus loop recipe
-ShotAr:         5, -13.0, 7.0, 220.0, 200, 0.16, 0.015, 0.7, 8, World, false, |r, _| gun(r, &AR);
-ShotPump:       4, -9.5,  8.0, 240.0, 210, 0.22, 0.012, 1.0, 5, World, false, |r, _| gun(r, &PUMP);
-ShotTac:        4, -11.0, 8.0, 220.0, 205, 0.20, 0.015, 0.9, 6, World, false, |r, _| gun(r, &TAC);
-ShotSmg:        6, -14.5, 6.0, 190.0, 195, 0.14, 0.018, 0.6, 8, World, false, |r, _| gun(r, &SMG);
-ShotPistol:     5, -13.0, 6.0, 190.0, 195, 0.16, 0.015, 0.6, 6, World, false, |r, _| gun(r, &PISTOL);
-ShotSniper:     4, -9.0,  10.0, 320.0, 215, 0.26, 0.010, 1.0, 4, World, false, |r, _| gun(r, &SNIPER);
-ShotLauncher:   4, -10.5, 8.0, 260.0, 215, 0.22, 0.030, 1.0, 4, World, false, |r, _| launcher(r);
-TailLight:      4, -26.5, 14.0, 300.0, 90, 0.10, 0.03, 0.2, 5, World, false, |r, _| tail(r, 0.55, 3000.0, 0.07, 0.2);
-TailPistol:     4, -25.0, 14.0, 300.0, 90, 0.10, 0.03, 0.2, 4, World, false, |r, _| tail(r, 0.80, 2300.0, 0.10, 0.4);
-TailRifle:      4, -22.0, 18.0, 380.0, 95, 0.10, 0.03, 0.3, 5, World, false, |r, _| tail(r, 1.1, 2100.0, 0.17, 0.6);
-TailShotgun:    4, -19.5, 18.0, 360.0, 96, 0.10, 0.03, 0.3, 4, World, false, |r, _| tail(r, 1.35, 1200.0, 0.24, 1.2);
-TailTac:        4, -21.0, 18.0, 340.0, 95, 0.10, 0.03, 0.3, 4, World, false, |r, _| tail(r, 0.95, 1800.0, 0.14, 0.6);
-TailLauncher:   4, -22.0, 18.0, 340.0, 95, 0.10, 0.03, 0.3, 3, World, false, |r, _| tail(r, 1.20, 700.0, 0.22, 1.4);
+ShotAr:         5, -13.0, 7.0, 220.0, 200, 0.16, 0.015, 0.7, 8, World, false, |r, _| guns::blast(r, &guns::M4);
+ShotPump:       4, -9.5,  8.0, 240.0, 210, 0.22, 0.012, 1.0, 5, World, false, |r, _| guns::blast(r, &guns::PUMP);
+ShotTac:        4, -11.0, 8.0, 220.0, 205, 0.20, 0.015, 0.9, 6, World, false, |r, _| guns::blast(r, &guns::SEMI12);
+ShotSmg:        6, -14.5, 6.0, 190.0, 195, 0.14, 0.018, 0.6, 8, World, false, |r, _| guns::blast(r, &guns::UZI);
+ShotPistol:     5, -13.0, 6.0, 190.0, 195, 0.16, 0.015, 0.6, 6, World, false, |r, _| guns::blast(r, &guns::PISTOL);
+ShotSniper:     4, -9.0,  10.0, 320.0, 215, 0.26, 0.010, 1.0, 4, World, false, |r, _| guns::blast(r, &guns::BOLT308);
+ShotLauncher:   4, -9.0, 8.0, 260.0, 215, 0.22, 0.030, 1.0, 4, World, false, |r, _| guns::rocket(r);
+TailLight:      4, -28.5, 14.0, 300.0, 90, 0.10, 0.03, 0.2, 5, World, false, |r, _| tail(r, 0.50, 2900.0, 0.050, 0.15);
+TailPistol:     4, -26.0, 14.0, 300.0, 90, 0.10, 0.03, 0.2, 4, World, false, |r, _| tail(r, 0.75, 1900.0, 0.092, 0.35);
+TailRifle:      4, -22.0, 18.0, 380.0, 95, 0.10, 0.03, 0.3, 5, World, false, |r, _| tail(r, 1.1, 2800.0, 0.155, 0.5);
+TailShotgun:    4, -18.8, 18.0, 360.0, 96, 0.10, 0.03, 0.3, 4, World, false, |r, _| tail(r, 1.45, 900.0, 0.32, 1.4);
+TailTac:        4, -21.5, 18.0, 340.0, 95, 0.10, 0.03, 0.3, 4, World, false, |r, _| tail(r, 0.95, 1300.0, 0.135, 0.9);
+TailLauncher:   4, -20.5, 18.0, 340.0, 95, 0.10, 0.03, 0.3, 3, World, false, |r, _| tail(r, 1.45, 1100.0, 0.27, 1.4);
 TailSniper:     4, -18.5, 26.0, 520.0, 100, 0.10, 0.02, 0.4, 3, World, false, |r, _| tail(r, 1.48, 1900.0, 0.27, 1.0);
-FarLight:       4, -20.0, 45.0, 420.0, 150, 0.22, 0.03, 0.1, 6, World, false, |r, _| far(r, &FAR_SMG);
-FarPistol:      4, -19.5, 45.0, 420.0, 150, 0.26, 0.03, 0.1, 5, World, false, |r, _| far(r, &FAR_PISTOL);
-FarRifle:       4, -18.0, 55.0, 560.0, 155, 0.30, 0.03, 0.1, 7, World, false, |r, _| far(r, &FAR_AR);
-FarShotgun:     4, -16.5, 55.0, 520.0, 155, 0.32, 0.03, 0.1, 5, World, false, |r, _| far(r, &FAR_PUMP);
-FarTac:         4, -17.5, 55.0, 500.0, 155, 0.28, 0.03, 0.1, 5, World, false, |r, _| far(r, &FAR_TAC);
-FarLauncher:    4, -17.5, 55.0, 500.0, 155, 0.28, 0.03, 0.1, 4, World, false, |r, _| far(r, &FAR_LAUNCHER);
-FarSniper:      4, -16.0, 80.0, 800.0, 160, 0.35, 0.02, 0.2, 4, World, false, |r, _| far(r, &FAR_SNIPER);
+FarLight:       4, -20.0, 45.0, 420.0, 150, 0.22, 0.03, 0.1, 6, World, false, |r, _| guns::away(r, 126.0, 1000.0, 0.020, 0.05);
+FarPistol:      4, -19.5, 45.0, 420.0, 150, 0.26, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 156.0, 2400.0, 0.020, 0.26);
+FarRifle:       4, -18.0, 55.0, 560.0, 155, 0.30, 0.03, 0.1, 7, World, false, |r, _| guns::cracked(r, 100.0, 2100.0, 0.034, 0.4, 0.55, 0.04);
+FarShotgun:     4, -16.5, 55.0, 520.0, 155, 0.32, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 46.0, 480.0, 0.130, 0.9);
+FarTac:         4, -17.5, 55.0, 500.0, 155, 0.28, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 80.0, 760.0, 0.056, 0.10);
+FarLauncher:    4, -17.5, 55.0, 500.0, 155, 0.28, 0.03, 0.1, 4, World, false, |r, _| guns::away(r, 50.0, 1400.0, 0.11, 0.22);
+FarSniper:      4, -16.0, 80.0, 800.0, 160, 0.35, 0.02, 0.2, 4, World, false, |r, _| guns::cracked(r, 62.0, 1900.0, 0.07, 0.95, 0.9, 0.085);
 BulletWhiz:     5, -19.0, 2.5, 30.0, 170, 0.05, 0.08, 0.0, 4, World, false, whiz;
-Casing:         5, -34.0, 2.0, 14.0, 20, 0.15, 0.06, 0.0, 4, World, false, casing;
+Casing:         5, -34.0, 2.0, 14.0, 20, 0.15, 0.06, 0.0, 4, World, false, |r, _| guns::case(r, 3500.0, true);
 ShellHull:      3, -34.0, 2.0, 14.0, 20, 0.15, 0.06, 0.0, 3, World, false, hull;
-DryFire:        2, -25.0, 3.0, 25.0, 140, 0.08, 0.02, 0.0, 2, World, false, |r, _| dry(r);
-PumpRack:       4, -21.0, 4.0, 45.0, 150, 0.12, 0.02, 0.0, 3, World, false, |r, _| pump_rack(r);
-BoltCycle:      4, -21.5, 4.0, 45.0, 150, 0.12, 0.02, 0.0, 2, World, false, |r, _| bolt(r);
-MagOutLight:    2, -25.0, 3.0, 32.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| mag_out(r, 1.35);
-MagOutRifle:    2, -24.0, 3.0, 36.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| mag_out(r, 1.0);
-MagOutHeavy:    2, -23.0, 3.0, 40.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| mag_out(r, 0.72);
-MagInLight:     2, -23.5, 3.0, 32.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| mag_in(r, 1.35);
-MagInRifle:     2, -22.5, 3.0, 36.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| mag_in(r, 1.0);
-MagInHeavy:     2, -21.5, 3.0, 40.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| mag_in(r, 0.72);
-ChargeLight:    2, -24.0, 3.0, 32.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| charge(r, 1.35);
-ChargeRifle:    2, -23.0, 3.0, 36.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| charge(r, 1.0);
-ChargeHeavy:    2, -22.0, 3.0, 40.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| charge(r, 0.72);
-ShellInsert:    5, -24.0, 3.0, 34.0, 130, 0.10, 0.03, 0.0, 3, World, false, |r, _| shell_in(r);
-SwapGun:        3, -27.0, 2.5, 22.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| swap_gun(r);
+DryFire:        2, -25.0, 3.0, 25.0, 140, 0.08, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 1050.0);
+PumpRack:       4, -21.0, 4.0, 45.0, 150, 0.12, 0.02, 0.0, 3, World, false, |r, _| guns::pump(r);
+BoltCycle:      4, -21.5, 4.0, 45.0, 150, 0.12, 0.02, 0.0, 2, World, false, |r, _| guns::turn_bolt(r);
+MagOutLight:    2, -25.0, 3.0, 32.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 1500.0);
+MagOutRifle:    2, -24.0, 3.0, 36.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 1050.0);
+MagOutHeavy:    2, -23.0, 3.0, 40.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 760.0);
+MagInLight:     2, -23.5, 3.0, 32.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 1500.0);
+MagInRifle:     2, -22.5, 3.0, 36.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 1050.0);
+MagInHeavy:     2, -21.5, 3.0, 40.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 760.0);
+ChargeLight:    2, -24.0, 3.0, 32.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 1500.0);
+ChargeRifle:    2, -23.0, 3.0, 36.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 1050.0);
+ChargeHeavy:    2, -22.0, 3.0, 40.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 760.0);
+ShellInsert:    5, -24.0, 3.0, 34.0, 130, 0.10, 0.03, 0.0, 3, World, false, |r, _| guns::shell(r);
+SwapGun:        3, -27.0, 2.5, 22.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| guns::draw(r, 1000.0, 0.28);
 SwapSoft:       3, -29.0, 2.5, 16.0, 80, 0.06, 0.04, 0.0, 3, World, false, |r, _| swap_soft(r);
-DrawLight:      3, -28.0, 2.5, 20.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| draw(r, 1.5, 0.12, 0);
-DrawShot:       3, -26.0, 2.5, 24.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| draw(r, 0.8, 0.22, 1);
-DrawHeavy:      3, -26.0, 2.5, 24.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| draw(r, 0.62, 0.28, 0);
+DrawLight:      3, -28.0, 2.5, 20.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| guns::draw(r, 1350.0, 0.16);
+DrawShot:       3, -26.0, 2.5, 24.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| guns::draw(r, 760.0, 0.34);
+DrawHeavy:      3, -26.0, 2.5, 24.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| guns::draw(r, 680.0, 0.40);
 DrawPick:       3, -28.0, 2.5, 20.0, 90, 0.08, 0.04, 0.0, 3, World, false, |r, _| draw(r, 1.0, 0.16, 2);
 DrawPlan:       3, -28.0, 2.5, 16.0, 90, 0.05, 0.04, 0.0, 3, World, false, |r, _| draw_plan(r);
 Rustle:         4, -35.0, 2.5, 12.0, 30, 0.02, 0.06, 0.0, 1, World, false, |r, _| rustle_turn(r);
@@ -98,9 +98,9 @@ BreakWood:      4, -15.5, 7.0, 110.0, 125, 0.14, 0.06, 0.2, 5, World, false, |r,
 BreakStone:     4, -15.0, 7.0, 120.0, 125, 0.16, 0.06, 0.2, 5, World, false, |r, _| break_stone(r);
 BreakMetal:     4, -15.5, 7.0, 130.0, 125, 0.18, 0.06, 0.2, 5, World, false, |r, _| break_metal(r);
 BreakGlass:     4, -17.0, 7.0, 100.0, 120, 0.16, 0.05, 0.1, 3, World, false, |r, _| glass(r, 1.1, 46);
-PlaceWood:      5, -19.0, 5.0, 70.0, 140, 0.10, 0.03, 0.0, 5, World, false, |r, _| place_wood(r);
-PlaceBrick:     5, -19.0, 5.0, 70.0, 140, 0.12, 0.03, 0.0, 5, World, false, |r, _| place_brick(r);
-PlaceMetal:     5, -19.5, 5.0, 75.0, 140, 0.14, 0.03, 0.0, 5, World, false, |r, _| place_metal(r);
+PlaceWood:      5, -19.0, 3.4, 70.0, 140, 0.10, 0.03, 0.0, 5, World, false, |r, _| place_wood(r);
+PlaceBrick:     5, -19.0, 3.4, 70.0, 140, 0.12, 0.03, 0.0, 5, World, false, |r, _| place_brick(r);
+PlaceMetal:     5, -19.5, 3.4, 75.0, 140, 0.14, 0.03, 0.0, 5, World, false, |r, _| place_metal(r);
 EditStart:      4, -26.0, 3.0, 20.0, 150, 0.06, 0.0, 0.0, 2, Cue, false, |r, _| edit_start(r);
 EditTick:       4, -28.0, 3.0, 12.0, 150, 0.03, 0.0, 0.0, 4, Cue, false, |r, _| edit_tick(r);
 EditConfirm:    4, -22.0, 4.0, 40.0, 150, 0.10, 0.02, 0.0, 3, World, false, |r, _| edit_confirm(r);
@@ -146,7 +146,7 @@ SupplyBeep:     1, -23.0, 9.0, 130.0, 125, 0.25, 0.0, 0.0, 3, World, false, |_, 
 Explosion:      4, -7.5, 12.0, 330.0, 245, 0.30, 0.03, 1.0, 5, World, false, |r, _| explosion(r);
 ExplosionFar:   4, -14.0, 60.0, 850.0, 170, 0.30, 0.04, 0.3, 4, World, false, |r, _| explosion_far(r);
 Debris:         3, -24.0, 9.0, 90.0, 70, 0.12, 0.05, 0.0, 3, World, false, |r, _| debris(r);
-GrenadeBounce:  4, -22.0, 4.0, 48.0, 185, 0.10, 0.06, 0.0, 3, World, false, |r, _| nade_bounce(r);
+GrenadeBounce:  4, -19.0, 5.0, 48.0, 185, 0.10, 0.06, 0.0, 3, World, false, |r, _| nade_bounce(r);
 GliderOpen:     2, -17.0, 5.0, 70.0, 170, 0.08, 0.03, 0.3, 4, World, false, |r, _| glider_open(r);
 GliderClose:    2, -22.0, 4.0, 40.0, 130, 0.06, 0.03, 0.0, 3, World, false, |r, _| glider_close(r);
 TransportHorn:  1, -19.0, 40.0, 700.0, 170, 0.35, 0.0, 0.3, 1, World, false, |r, _| horn(r);
@@ -249,19 +249,172 @@ EatBerries:     4, -26.0, 2.5, 16.0, 150, 0.04, 0.03, 0.0, 3, World, false, |r, 
 EatMushroom:    4, -26.0, 2.5, 16.0, 150, 0.04, 0.03, 0.0, 3, World, false, |r, _| sandbox::mushroom(r);
 EatCabbage:     4, -23.5, 2.5, 20.0, 150, 0.04, 0.03, 0.0, 3, World, false, |r, _| sandbox::cabbage(r);
 FuelHoled:      4, -18.0, 5.0, 75.0, 170, 0.14, 0.04, 0.0, 3, World, false, |r, _| sandbox::holed(r);
-FuelBell:       4, -14.5, 9.0, 120.0, 215, 0.12, 0.01, 0.2, 3, World, false, |r, _| sandbox::alarm_bell(r);
+FuelBell:       4, -16.3, 11.5, 170.0, 215, 0.12, 0.01, 0.2, 3, World, false, |r, _| sandbox::alarm_bell(r);
 Fireball:       4, -13.5, 11.0, 200.0, 175, 0.20, 0.04, 0.4, 3, World, false, |r, _| sandbox::fireball(r);
 FireOut:        2, -24.0, 4.0, 40.0, 90, 0.08, 0.04, 0.0, 2, World, false, |r, _| sandbox::quenched(r);
 Nozzle:         3, -23.0, 4.0, 40.0, 130, 0.08, 0.03, 0.0, 2, World, false, |r, _| sandbox::nozzle(r);
 LoopLeak:       1, -22.0, 4.0, 40.0, 140, 0.06, 0.0, 0.0, 4, World, true, |r, _| sandbox::leak(r);
-LoopBoil:       1, -18.5, 7.0, 80.0, 180, 0.10, 0.0, 0.0, 4, World, true, |r, _| sandbox::boil(r);
+LoopBoil:       1, -26.0, 7.0, 80.0, 180, 0.10, 0.0, 0.0, 4, World, true, |r, _| sandbox::boil(r);
 LoopHose:       1, -26.0, 3.0, 26.0, 110, 0.04, 0.0, 0.0, 2, World, true, |r, _| sandbox::hose(r);
 // ---- charge pools
 PoolIn:         4, -20.0, 4.0, 40.0, 145, 0.06, 0.03, 0.0, 3, World, false, |r, _| sandbox::pool_in(r);
 PoolOut:        4, -21.0, 4.0, 40.0, 140, 0.06, 0.03, 0.0, 3, World, false, |r, _| sandbox::pool_out(r);
-PoolPulse:      4, -22.5, 5.0, 40.0, 150, 0.12, 0.0, 0.0, 4, World, false, |r, _| sandbox::pool_pulse(r);
+PoolPulse:      4, -15.5, 8.0, 52.0, 150, 0.12, 0.0, 0.0, 4, World, false, |r, _| sandbox::pool_pulse(r);
 CellBurst:      4, -15.5, 5.0, 75.0, 175, 0.14, 0.03, 0.2, 3, World, false, |r, _| sandbox::cell_burst(r);
 LoopPool:       1, -27.0, 4.0, 34.0, 100, 0.04, 0.0, 0.0, 4, World, true, |r, _| sandbox::pool_rest(r);
+// ---- cargo lines
+LineOn:         4, -18.0, 5.0, 60.0, 155, 0.10, 0.03, 0.0, 3, World, false, |r, _| sandbox::line_on(r);
+LineOff:        4, -19.0, 5.0, 60.0, 150, 0.12, 0.03, 0.0, 3, World, false, |r, _| sandbox::line_off(r);
+LineBrake:      4, -19.0, 6.0, 80.0, 150, 0.10, 0.03, 0.0, 3, World, false, |r, _| sandbox::line_brake(r);
+LineHit:        3, -16.0, 5.0, 70.0, 165, 0.12, 0.03, 0.0, 3, World, false, |r, _| sandbox::line_hit(r);
+LineSnap:       4, -11.5, 12.0, 260.0, 205, 0.20, 0.02, 0.4, 2, World, false, |r, _| sandbox::line_snap(r);
+LoopTrolley:    1, -9.5, 9.0, 110.0, 165, 0.08, 0.0, 0.0, 4, World, true, |r, _| sandbox::trolley(r);
+// ---- small containers, and what furniture is full of
+SearchFridge: 4, -16.5, 3.5, 24.0, 140, 0.06, 0.03, 0.0, 3, World, false, |r, _| rooms::search(r, 0);
+OpenFridge: 3, -19.0, 3.0, 28.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| rooms::opened(r, 0);
+SearchTill: 4, -16.0, 3.5, 24.0, 140, 0.06, 0.03, 0.0, 3, World, false, |r, _| rooms::search(r, 1);
+OpenTill: 3, -19.0, 3.0, 28.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| rooms::opened(r, 1);
+SearchToolBag: 4, -16.5, 3.5, 24.0, 140, 0.06, 0.03, 0.0, 3, World, false, |r, _| rooms::search(r, 2);
+OpenToolBag: 3, -19.0, 3.0, 28.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| rooms::opened(r, 2);
+SearchCoolBox: 4, -17.0, 3.5, 24.0, 140, 0.06, 0.03, 0.0, 3, World, false, |r, _| rooms::search(r, 3);
+OpenCoolBox: 3, -19.0, 3.0, 28.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| rooms::opened(r, 3);
+BrokeTimber: 4, -18.5, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 0);
+BrokeCrockery: 4, -19.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 1);
+BrokeBooks: 4, -19.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 2);
+BrokeGoods: 4, -18.5, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 3);
+BrokeCushion: 4, -20.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 4);
+BrokeScreen: 4, -18.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 5);
+BrokePlumbing: 4, -19.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 6);
+BrokeAppliance: 4, -17.5, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 7);
+BrokeLamp: 4, -21.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 8);
+BrokeTin: 4, -19.0, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 9);
+BrokeStraw: 4, -20.5, 5.0, 60.0, 130, 0.12, 0.04, 0.0, 3, World, false, |r, _| rooms::broke(r, 10);
+// ---- fishing
+RodCast:        4, -12.0, 9.0, 95.0, 160, 0.10, 0.03, 0.0, 3, World, false, |r, _| fish::cast(r);
+LurePlop:       4, -22.0, 4.0, 36.0, 120, 0.08, 0.04, 0.0, 2, World, false, |r, _| fish::plop(r);
+LureTap:        3, -24.0, 3.0, 22.0, 110, 0.06, 0.04, 0.0, 2, World, false, |r, _| fish::tap(r);
+LureBack:       3, -22.5, 3.0, 24.0, 120, 0.05, 0.02, 0.0, 2, World, false, |r, _| fish::wind_in(r);
+FishNibble:     5, -27.0, 2.5, 14.0, 200, 0.05, 0.05, 0.0, 2, Cue, false, |r, _| fish::nibble(r);
+FishBite:       4, -11.5, 3.0, 20.0, 250, 0.08, 0.0, 0.6, 1, Cue, false, |r, _| fish::bite(r);
+FishHook:       4, -17.0, 3.5, 30.0, 180, 0.07, 0.03, 0.0, 2, World, false, |r, _| fish::hook(r);
+FishPull:       4, -16.5, 3.5, 30.0, 200, 0.06, 0.02, 0.0, 2, World, false, |r, _| fish::pull(r);
+FishSnap:       4, -15.5, 3.5, 32.0, 200, 0.08, 0.03, 0.2, 2, World, false, |r, _| fish::snapped(r);
+FishAway:       4, -20.5, 3.5, 30.0, 150, 0.08, 0.03, 0.0, 2, World, false, |r, _| fish::away(r);
+FishLeap:       4, -12.0, 9.0, 95.0, 180, 0.12, 0.03, 0.0, 3, World, false, |r, _| fish::leap(r);
+FishCatch:      4, -18.5, 3.0, 24.0, 160, 0.06, 0.03, 0.0, 2, World, false, |r, _| fish::catch(r);
+RodTaken:       3, -20.0, 3.0, 26.0, 140, 0.08, 0.02, 0.0, 2, World, false, |r, _| fish::rod_taken(r);
+FishBonus:      2, -20.0, 1.0, 9.0, 215, 0.14, 0.0, 0.0, 1, Cue, false, |r, _| fish::effect(r);
+LineStrain:     5, -19.0, 2.5, 18.0, 205, 0.05, 0.03, 0.0, 3, World, false, |r, _| fish::strain(r);
+LoopReel:       1, -21.0, 3.0, 26.0, 190, 0.05, 0.0, 0.0, 3, World, true, |r, _| fish::reel(r);
+LoopRipple:     1, -23.0, 7.0, 38.0, 100, 0.06, 0.0, 0.0, 3, World, true, |r, _| fish::ripple(r);
+RodWind:        3, -24.0, 3.0, 24.0, 130, 0.05, 0.03, 0.0, 2, World, false, |r, _| fish::wind(r);
+FishShow:       2, -19.5, 1.0, 9.0, 215, 0.14, 0.0, 0.0, 1, Cue, false, |r, _| fish::show(r);
+// ---- a felled tree
+TreeCrack:      4, -14.0, 9.0, 140.0, 150, 0.14, 0.05, 0.2, 3, World, false, |r, _| tree::crack(r);
+TreeFall:       3, -16.0, 11.0, 130.0, 140, 0.10, 0.04, 0.0, 3, World, false, |r, _| tree::fall(r);
+TreeLand:       4, -9.5, 15.0, 165.0, 175, 0.20, 0.04, 0.3, 4, World, false, |r, _| tree::land(r);
+TreeCrown:      4, -13.5, 13.0, 170.0, 130, 0.12, 0.05, 0.0, 3, World, false, |r, _| tree::crown(r);
+TreeLogs:       4, -19.0, 7.0, 90.0, 115, 0.12, 0.05, 0.0, 3, World, false, |r, _| tree::logs(r);
+// ---- buried caches
+DigEarth:       5, -18.5, 5.0, 45.0, 130, 0.08, 0.04, 0.0, 3, World, false, |r, _| dig::dig(r);
+DigTin:         3, -17.0, 6.0, 60.0, 150, 0.10, 0.03, 0.0, 2, World, false, |r, _| dig::tin(r);
+CacheOpen:      2, -17.0, 5.0, 50.0, 170, 0.12, 0.02, 0.0, 2, World, false, |r, _| dig::cache(r);
+ChartFound:     2, -22.0, 1.0, 9.0, 200, 0.08, 0.0, 0.0, 1, Cue, false, |r, _| dig::chart(r);
+// ---- real gun types
+ShotBattle:     5, -11.5, 8.0, 240.0, 205, 0.18, 0.015, 0.8, 8, World, false, |r, _| guns::blast(r, &guns::BATTLE);
+TailBattle:     4, -21.0, 20.0, 400.0, 96, 0.10, 0.03, 0.3, 5, World, false, |r, _| tail(r, 1.35, 2000.0, 0.21, 0.9);
+FarBattle:      4, -16.5, 85.0, 760.0, 156, 0.30, 0.03, 0.1, 6, World, false, |r, _| guns::cracked(r, 78.0, 1350.0, 0.06, 0.55, 0.5, 0.055);
+CaseLarge:      6, -32.0, 2.0, 14.0, 22, 0.15, 0.05, 0.0, 4, World, false, |r, _| guns::case(r, 2650.0, true);
+CaseSoft:       5, -40.0, 2.0, 10.0, 18, 0.05, 0.06, 0.0, 3, World, false, |r, _| guns::case(r, 3000.0, false);
+MagOutBattle:   3, -23.0, 3.0, 36.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 930.0);
+MagInBattle:    3, -20.5, 3.0, 38.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 930.0);
+BoltBattle:     3, -20.5, 3.0, 38.0, 130, 0.10, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 930.0);
+DrawBattle:     3, -24.5, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 3, World, false, |r, _| guns::draw(r, 880.0, 0.32);
+DryBattle:      3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 930.0);
+ShotRotary:     6, -12.0, 9.0, 260.0, 205, 0.14, 0.02, 0.8, 8, World, false, |r, _| guns::blast(r, &guns::ROTARY);
+FarRotary:      5, -17.5, 75.0, 700.0, 156, 0.26, 0.03, 0.1, 6, World, false, |r, _| guns::away(r, 72.0, 1800.0, 0.031, 0.10);
+LoopSpin:       1, -15.0, 16.0, 130.0, 190, 0.08, 0.0, 0.0, 3, World, true, |r, _| guns::spin(r);
+SpinOn:         3, -14.5, 16.0, 110.0, 150, 0.08, 0.03, 0.0, 2, World, false, |r, _| guns::clutch(r, false);
+SpinOff:        3, -23.5, 4.0, 45.0, 140, 0.08, 0.03, 0.0, 2, World, false, |r, _| guns::clutch(r, true);
+DrawRotary:     3, -22.0, 3.0, 30.0, 95, 0.08, 0.03, 0.0, 2, World, false, |r, _| guns::draw_heavy(r, 0.55);
+DryRotary:      3, -23.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 620.0);
+RocketOut:      3, -23.0, 3.0, 34.0, 130, 0.08, 0.02, 0.0, 2, World, false, |r, _| guns::round_out(r);
+RocketIn:       3, -19.5, 3.0, 40.0, 135, 0.10, 0.02, 0.0, 2, World, false, |r, _| guns::round_in(r);
+RocketLock:     3, -22.0, 3.0, 38.0, 130, 0.08, 0.02, 0.0, 2, World, false, |r, _| guns::round_lock(r);
+DrawRocket:     3, -23.0, 3.0, 28.0, 92, 0.08, 0.03, 0.0, 2, World, false, |r, _| guns::draw(r, 600.0, 0.45);
+DryRocket:      3, -23.5, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 760.0);
+ShotSpas: 4, -9.3, 8.5, 250.0, 205, 0.18, 0.015, 0.8, 7, World, false, |r, _| guns::blast(r, &guns::SPAS);
+FarSpas: 4, -15.5, 70.0, 700.0, 156, 0.30, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 38.0, 1500.0, 0.060, 0.95);
+DrawSpas: 3, -25.0, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 3, World, false, |r, _| guns::draw(r, 640.0, 0.46);
+DrySpas: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 640.0);
+ShotBullpup: 6, -12.8, 7.5, 235.0, 205, 0.18, 0.015, 0.8, 7, World, false, |r, _| guns::blast(r, &guns::AUG);
+FarBullpup: 4, -17.5, 75.0, 700.0, 156, 0.30, 0.03, 0.1, 5, World, false, |r, _| guns::cracked(r, 142.0, 1200.0, 0.028, 0.34, 0.4, 0.03);
+MagOutBullpup: 3, -23.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 1180.0);
+MagInBullpup: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 1180.0);
+BoltBullpup: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 1180.0);
+DrawBullpup: 3, -25.0, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 3, World, false, |r, _| guns::draw(r, 1100.0, 0.32);
+DryBullpup: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 1180.0);
+ShotCompact: 6, -14.0, 6.5, 210.0, 205, 0.18, 0.015, 0.8, 7, World, false, |r, _| guns::blast(r, &guns::P90);
+FarCompact: 4, -19.0, 65.0, 600.0, 156, 0.30, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 172.0, 3000.0, 0.012, 0.1);
+MagOutCompact: 3, -23.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 1350.0);
+MagInCompact: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 1350.0);
+BoltCompact: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 1350.0);
+DrawCompact: 3, -25.0, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 3, World, false, |r, _| guns::draw(r, 1250.0, 0.26);
+DryCompact: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 1350.0);
+ShotCombat: 5, -10.5, 8.0, 240.0, 205, 0.18, 0.015, 0.8, 7, World, false, |r, _| guns::blast(r, &guns::BOX12);
+FarCombat: 4, -16.3, 70.0, 660.0, 156, 0.30, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 60.0, 1300.0, 0.046, 0.42);
+MagOutCombat: 3, -23.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 700.0);
+MagInCombat: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 700.0);
+BoltCombat: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 700.0);
+DrawCombat: 3, -25.0, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 3, World, false, |r, _| guns::draw(r, 720.0, 0.38);
+DryCombat: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 700.0);
+MagOutSmg: 3, -23.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_out(r, 820.0);
+MagInSmg: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::mag_in(r, 820.0);
+BoltSmg: 3, -21.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 3, World, false, |r, _| guns::bolt(r, 820.0);
+DrawSmg: 3, -25.0, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 3, World, false, |r, _| guns::draw(r, 860.0, 0.22);
+DrySmg: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 820.0);
+DryPistol: 3, -25.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 1250.0);
+DryShotgun: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 700.0);
+DrySniper: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 900.0);
+// ---- machines that move by themselves
+LoopDiesel:     1, -28.0, 45.0, 290.0, 150, 0.08, 0.0, 0.0, 3, World, true, |r, _| mover_fx::diesel(r);
+LoopReelWheat:  1, -29.0, 16.0, 95.0, 110, 0.04, 0.0, 0.0, 3, World, true, |r, _| mover_fx::reel(r);
+LoopDrum:       1, -25.0, 38.0, 280.0, 150, 0.12, 0.0, 0.0, 2, World, true, |r, _| mover_fx::drum(r);
+MoverEngage:    3, -21.0, 15.0, 170.0, 170, 0.15, 0.03, 0.0, 3, World, false, |r, _| mover_fx::engage(r);
+MoverHorn:      6, -20.0, 38.0, 270.0, 180, 0.20, 0.01, 0.0, 2, World, false, |r, k| mover_fx::hoot(r, k);
+MoverSettle:    3, -19.0, 20.0, 220.0, 170, 0.20, 0.03, 0.0, 2, World, false, |r, _| mover_fx::settle(r);
+// ---- a flock goes up: somebody is there
+GullWings:      4, -18.5, 13.0, 150.0, 120, 0.22, 0.06, 0.2, 3, World, false, |r, _| wings(r);
+GullCry:        4, -21.0, 14.0, 170.0, 110, 0.30, 0.06, 0.0, 3, World, false, gull;
+// ---- things that move people, and the fire that mends them
+HookShot:       4, -15.0, 6.0, 130.0, 170, 0.14, 0.04, 0.4, 3, World, false, |r, _| gadget::shot(r);
+HookBite:       4, -17.0, 6.0, 90.0, 160, 0.12, 0.04, 0.2, 3, World, false, |r, _| gadget::bite(r);
+HookMiss:       3, -22.0, 4.0, 40.0, 130, 0.08, 0.04, 0.0, 2, World, false, |r, _| gadget::miss(r);
+HookOff:        3, -21.5, 4.0, 45.0, 130, 0.08, 0.04, 0.0, 2, World, false, |r, _| gadget::off(r);
+LoopWinch:      1, -17.5, 5.0, 80.0, 175, 0.08, 0.0, 0.0, 3, World, true, |r, _| gadget::winch(r);
+PadSet:         3, -19.0, 5.0, 60.0, 140, 0.10, 0.04, 0.0, 2, World, false, |r, _| gadget::pad_set(r);
+PadThrow:       4, -12.5, 9.0, 160.0, 190, 0.20, 0.04, 0.5, 3, World, false, |r, _| gadget::pad_throw(r);
+PadBreak:       3, -16.5, 7.0, 100.0, 150, 0.16, 0.05, 0.2, 2, World, false, |r, _| gadget::pad_break(r);
+Trampoline:     4, -17.0, 6.0, 80.0, 150, 0.12, 0.05, 0.2, 3, World, false, |r, _| gadget::bounce(r);
+HoleGurgle:     4, -19.0, 8.0, 90.0, 170, 0.16, 0.04, 0.0, 3, World, false, |r, _| gadget::gurgle(r);
+HoleJet:        4, -13.5, 11.0, 200.0, 180, 0.22, 0.04, 0.4, 3, World, false, |r, _| gadget::jet(r);
+FireLight:      3, -21.0, 4.0, 45.0, 130, 0.08, 0.04, 0.0, 2, World, false, |r, _| gadget::light(r);
+LoopCampfire:   1, -24.5, 6.0, 60.0, 110, 0.08, 0.0, 0.0, 3, World, true, |r, _| gadget::campfire(r);
+// ---- a fuel stop comes down
+RoofGroan:      4, -14.5, 13.0, 170.0, 195, 0.18, 0.05, 0.0, 3, World, false, |r, _| roof::groan(r);
+RoofTear:       4, -15.5, 11.0, 140.0, 180, 0.18, 0.05, 0.0, 3, World, false, |r, _| roof::tear(r);
+RoofSlab:       4, -8.0, 24.0, 420.0, 235, 0.30, 0.03, 0.8, 3, World, false, |r, _| roof::slab(r);
+// ---- grenades
+FuseTick:       4, -19.0, 5.0, 16.0, 235, 0.02, 0.01, 0.3, 4, World, false, |r, _| guns::fuse(r);
+AirPush:        4, -9.5, 11.0, 260.0, 235, 0.30, 0.03, 0.9, 3, World, false, |r, _| guns::push(r);
+// ---- the body
+CrouchDown:     5, -31.0, 4.0, 22.0, 90, 0.03, 0.05, 0.0, 4, World, false, |r, _| body_fx::crouch(r, true);
+CrouchUp:       5, -33.5, 4.0, 18.0, 80, 0.03, 0.05, 0.0, 4, World, false, |r, _| body_fx::crouch(r, false);
+AimOn:          5, -34.0, 2.5, 12.0, 60, 0.02, 0.04, 0.0, 2, World, false, |r, _| body_fx::aim(r, true);
+AimOff:         4, -37.0, 2.5, 10.0, 50, 0.02, 0.04, 0.0, 2, World, false, |r, _| body_fx::aim(r, false);
+LoopSkid:       1, -24.0, 6.0, 42.0, 165, 0.05, 0.0, 0.0, 4, World, true, |r, _| body_fx::skid(r);
+LoopCrop:       1, -23.0, 7.0, 60.0, 155, 0.03, 0.0, 0.0, 5, World, true, |r, _| body_fx::crop(r);
+LoopBrush:      1, -26.0, 5.0, 32.0, 150, 0.03, 0.0, 0.0, 5, World, true, |r, _| body_fx::brush(r);
 // ---- end of a match
 RecapPlace:     4, -22.0, 1.0, 9.0, 250, 0.08, 0.01, 0.0, 1, Cue, false, |r, _| recap::place(r);
 RecapTag:       3, -30.0, 1.0, 9.0, 240, 0.0, 0.02, 0.0, 1, Cue, false, |r, _| recap::tag(r);
@@ -270,6 +423,8 @@ RecapDone:      2, -22.0, 1.0, 9.0, 250, 0.12, 0.0, 0.1, 1, Cue, false, |r, _| r
 RankUp:         1, -16.5, 1.0, 9.0, 255, 0.16, 0.0, 0.5, 1, Cue, false, |r, _| recap::rank(r, 0);
 RankUpAgain:    1, -17.5, 1.0, 9.0, 255, 0.16, 0.0, 0.4, 1, Cue, false, |r, _| recap::rank(r, 1);
 RankUpThird:    1, -17.0, 1.0, 9.0, 255, 0.16, 0.0, 0.4, 1, Cue, false, |r, _| recap::rank(r, 2);
+WinLine:        1, -15.5, 1.0, 9.0, 255, 0.20, 0.0, 0.5, 1, Cue, false, |r, _| recap::win_line(r);
+PlaceName:      2, -25.0, 1.0, 9.0, 215, 0.14, 0.0, 0.0, 1, Cue, false, |r, _| recap::arrive(r);
 // ---- doors: wood, metal
 DoorOpenWood: 4, -14.0, 4.0, 46.0, 160, 0.12, 0.03, 0.0, 4, World, false, |r, _| door::open(r, false);
 DoorOpenMetal: 4, -14.0, 4.0, 46.0, 160, 0.16, 0.03, 0.0, 4, World, false, |r, _| door::open(r, true);
@@ -288,6 +443,15 @@ DoorRattleMetal: 4, -17.0, 4.0, 34.0, 150, 0.16, 0.03, 0.0, 4, World, false, |r,
 }
 #[path = "sfx_door.rs"] mod door;
 #[path = "sfx_recap.rs"] mod recap;
+#[path = "sfx_rooms.rs"] mod rooms;
+#[path = "sfx_fish.rs"] mod fish;
+#[path = "sfx_tree.rs"] mod tree;
+#[path = "sfx_guns.rs"] mod guns;
+#[path = "sfx_roof.rs"] mod roof;
+#[path = "sfx_gadget.rs"] mod gadget;
+#[path = "sfx_mover.rs"] mod mover_fx;
+#[path = "sfx_body.rs"] mod body_fx;
+#[path = "sfx_dig.rs"] mod dig;
 #[path = "sfx_sandbox.rs"] mod sandbox;
 #[path = "sfx_water.rs"] mod water;
 #[path = "sfx_vehicle.rs"] mod vehicle;
@@ -295,54 +459,8 @@ DoorRattleMetal: 4, -17.0, 4.0, 34.0, 150, 0.16, 0.03, 0.0, 4, World, false, |r,
 pub const VEHICLE_HZ: [[f32; 2]; 3] = vehicle::HZ;
 
 // ---------------------------------------------------------------- guns
-struct Gun { len: f32, f0: f32, sweep: f32, sweep_t: f32, body_t: f32, body: f32, punch_f: f32, punch_t: f32, punch: f32, crack_lo: f32, crack_hi: f32, crack_t: f32, crack: f32, click: f32, gas: f32, mech: f32, mech_f: f32, mech_at: f32, ring: (f32, f32), drive: f32, /// one distinct repeat of the blast: seconds, amount, brightness Hz
-    slap: (f32, f32, f32) }
-/// hard bright crack on a firm knock, with a steel edge
-const AR: Gun = Gun { len: 0.42, f0: 112.0, sweep: 3.4, sweep_t: 0.011, body_t: 0.050, body: 0.50, punch_f: 1150.0, punch_t: 0.036, punch: 0.95, crack_lo: 1900.0, crack_hi: 8600.0, crack_t: 0.024, crack: 1.35, click: 0.5, gas: 0.16, mech: 0.15, mech_f: 2350.0, mech_at: 0.034, ring: (1130.0, 0.14), drive: 1.7, slap: (0.0, 0.0, 0.0) };
-/// one huge slow push
-const PUMP: Gun = Gun { len: 0.70, f0: 50.0, sweep: 3.8, sweep_t: 0.022, body_t: 0.150, body: 1.05, punch_f: 560.0, punch_t: 0.095, punch: 1.15, crack_lo: 800.0, crack_hi: 4300.0, crack_t: 0.032, crack: 0.75, click: 0.35, gas: 0.34, mech: 0.04, mech_f: 1500.0, mech_at: 0.060, ring: (420.0, 0.08), drive: 2.2, slap: (0.0, 0.0, 0.0) };
-/// a bark, a second looser bark on its heels, and shells rattling
-const TAC: Gun = Gun { len: 0.5, f0: 84.0, sweep: 3.0, sweep_t: 0.014, body_t: 0.060, body: 1.0, punch_f: 560.0, punch_t: 0.056, punch: 1.35, crack_lo: 900.0, crack_hi: 3600.0, crack_t: 0.018, crack: 0.45, click: 0.4, gas: 0.12, mech: 0.42, mech_f: 1750.0, mech_at: 0.115, ring: (470.0, 0.32), drive: 2.0, slap: (0.066, 0.75, 1500.0) };
-/// dry ticking: all edge, no weight, over at once
-const SMG: Gun = Gun { len: 0.20, f0: 215.0, sweep: 2.4, sweep_t: 0.005, body_t: 0.013, body: 0.20, punch_f: 2300.0, punch_t: 0.012, punch: 0.55, crack_lo: 3000.0, crack_hi: 11500.0, crack_t: 0.008, crack: 1.1, click: 0.8, gas: 0.03, mech: 0.34, mech_f: 3500.0, mech_at: 0.026, ring: (2150.0, 0.12), drive: 1.4, slap: (0.0, 0.0, 0.0) };
-/// round-shouldered snap, answered by a slap off the nearest wall
-const PISTOL: Gun = Gun { len: 0.40, f0: 150.0, sweep: 3.0, sweep_t: 0.009, body_t: 0.036, body: 0.85, punch_f: 950.0, punch_t: 0.024, punch: 0.95, crack_lo: 1300.0, crack_hi: 5600.0, crack_t: 0.013, crack: 0.75, click: 0.5, gas: 0.04, mech: 0.05, mech_f: 2750.0, mech_at: 0.024, ring: (1240.0, 0.42), drive: 1.6, slap: (0.150, 0.85, 3600.0) };
-/// whip crack over a deep, long shove
-const SNIPER: Gun = Gun { len: 0.85, f0: 60.0, sweep: 4.6, sweep_t: 0.014, body_t: 0.140, body: 0.75, punch_f: 820.0, punch_t: 0.085, punch: 1.05, crack_lo: 1900.0, crack_hi: 10500.0, crack_t: 0.048, crack: 1.35, click: 0.9, gas: 0.26, mech: 0.05, mech_f: 2100.0, mech_at: 0.080, ring: (880.0, 0.10), drive: 2.0, slap: (0.0, 0.0, 0.0) };
 
 fn click(r: &mut Rng, hz: f32, ms: f32) -> S { S::noise(ms * 0.006, r).hp(hz).dec(0.00005, ms * 0.001) }
-fn gun(r: &mut Rng, g: &Gun) -> S {
-    let mut v = |x: f32, j: f32| x * (1.0 + r.range(-j, j));
-    let (f0, sw, bt, pf, ct, rf, mf, ma) = (v(g.f0, 0.04), v(g.sweep, 0.08), v(g.body_t, 0.07), v(g.punch_f, 0.08), v(g.crack_t, 0.12), v(g.ring.0, 0.03), v(g.mech_f, 0.05), v(g.mech_at, 0.1));
-    let st = g.sweep_t;
-    // the low end is mostly noise: a short sine gives the knock, band-limited noise carries the weight, so nothing rings like a drum
-    let boom = sine(g.len, |t| f0 * (0.86 + 0.14 * (-t / 0.05).exp() + sw * (-t / st).exp())).dec(0.0003, bt * 0.5).drive(1.8);
-    let low = S::noise(g.len, r).lp4(f0 * 2.6).hp(f0 * 0.6).dec(0.0008, bt * 0.95).drive(2.0);
-    let push = S::noise(g.len, r).bp(f0 * 1.5, 0.8).swell(bt * 0.5, bt * 0.25, bt * 1.2);
-    let punch = S::noise(g.len, r).hp(90.0).vlp(0.9, |t| pf * (0.55 + 1.6 * (-t / 0.012).exp())).dec(0.0003, g.punch_t * 1.25).drive(2.6);
-    let crack = S::noise(g.len, r).hp(g.crack_lo).lp4(g.crack_hi).pk(g.crack_lo * 1.7, 1.0, 5.0).dec(0.0001, ct).drive(2.4);
-    let gas = S::noise(g.len, r).vbp(0.6, |t| 700.0 + 2600.0 * (-t / 0.05).exp()).swell(0.022, 0.012, g.body_t * 1.9);
-    let ring = modal(g.len, &[(rf, 1.0, g.crack_t * 2.2), (rf * 1.71, 0.6, g.crack_t * 1.6), (rf * 2.63, 0.35, g.crack_t)]);
-    let mech = body(0.09, r, mf, &[(1.0, 1.0, 0.012), (1.43, 0.8, 0.009), (2.17, 0.6, 0.007), (3.1, 0.35, 0.005)], 0.04).mix(click(r, 2500.0, 1.0), 0.7, 0.0);
-    let mech2 = body(0.09, r, mf * 0.78, &[(1.0, 1.0, 0.016), (1.61, 0.7, 0.010), (2.4, 0.5, 0.007)], 0.04);
-    let mut s = S::zero(g.len).mix(boom, g.body * 0.95, 0.0).mix(low, g.body * 0.95, 0.0).mix(push, g.body * 0.35, 0.0).mix(punch, g.punch, 0.0).mix(crack, g.crack, 0.0)
-        .mix(click(r, 3200.0, 0.8), g.click, 0.0).mix(gas, g.gas, 0.0).mix(ring, g.ring.1, 0.0).drive(g.drive)
-        .mix(mech, g.mech, ma).mix(mech2, g.mech * 0.7, ma * if g.slap.1 > 0.6 { 1.35 } else { 2.1 });
-    if g.slap.1 > 0.0 { let e = S::noise(0.16, r).lp4(g.slap.2).hp(g.f0).dec(0.003, 0.012 + g.punch_t * 0.5); s = s.mix(e, g.slap.1, g.slap.0) }
-    let j = r.range(0.9, 1.1);
-    s = s.taps(&[(0.0071 * j, 0.16), (0.0127 * j, 0.11), (0.0213 * j, 0.09), (0.0347 * j, 0.06)], 1800.0);
-    s.lo(95.0, -2.0).pk(1900.0, 0.7, 2.5).hi(9000.0, -2.0).cut(g.len).finish(g.len * 0.35)
-}
-fn launcher(r: &mut Rng) -> S {
-    let l = 0.95; let f = r.range(0.96, 1.04);
-    // hollow tube "thoomp" then motor ignition hiss
-    let tube = modal(l, &[(92.0 * f, 1.0, 0.13), (187.0 * f, 0.75, 0.085), (283.0 * f, 0.45, 0.055), (468.0 * f, 0.22, 0.035)]);
-    let kick = sine(l, |t| 50.0 * f * (1.0 + 2.6 * (-t / 0.018).exp())).dec(0.0005, 0.07).drive(1.8);
-    let puff = S::noise(l, r).vlp(0.8, |t| 380.0 + 2600.0 * (-t / 0.03).exp()).dec(0.001, 0.10).drive(2.0);
-    let ign = S::noise(l, r).vbp(0.7, |t| 700.0 + 2400.0 * smooth(0.05, 0.4, t)).swell(0.20, 0.07, 0.30);
-    S::zero(l).mix(tube, 0.9, 0.0).mix(kick, 1.0, 0.0).mix(puff, 0.8, 0.0).mix(ign, 0.42, 0.0).mix(click(r, 1800.0, 2.0), 0.35, 0.0).drive(1.5)
-        .taps(&[(0.011, 0.15), (0.023, 0.11), (0.041, 0.07)], 1500.0).cut(l).finish(0.35)
-}
 /// Outdoor report tail: decaying air plus slap-backs from hills and houses.
 fn tail(r: &mut Rng, len: f32, f: f32, tau: f32, low: f32) -> S {
     let wash = S::pink(len, r).hp(120.0).vlp(0.7, |t| 260.0 + f * (-t / (tau * 1.2)).exp()).hold(0.012, 0.02, tau);
@@ -355,35 +473,6 @@ fn tail(r: &mut Rng, len: f32, f: f32, tau: f32, low: f32) -> S {
     }
     s.cut(len).finish(len * 0.4)
 }
-/// What is left of each gun across a valley. Fine detail is gone out there, so each keeps one habit the ear can hold on to.
-struct Far { len: f32, f0: f32, bright: f32, tau: f32, knock: f32, crack: f32, /// seconds between the bullet's crack and the muzzle blast
-    gap: f32, /// tube resonance: Hz, amount
-    tube: (f32, f32), /// repeats of the blast: seconds, amount, brightness factor
-    echo: &'static [(f32, f32, f32)], air: f32 }
-/// crack, then a firm knock
-const FAR_AR: Far = Far { len: 0.75, f0: 138.0, bright: 1350.0, tau: 0.046, knock: 0.9, crack: 0.60, gap: 0.030, tube: (560.0, 0.12), echo: &[(0.10, 0.30, 0.8), (0.19, 0.18, 0.6)], air: 0.25 };
-/// a dry tick, gone at once
-const FAR_SMG: Far = Far { len: 0.34, f0: 285.0, bright: 2700.0, tau: 0.015, knock: 0.45, crack: 0.0, gap: 0.0, tube: (1150.0, 0.30), echo: &[], air: 0.05 };
-/// a snap answered by one clear slap from the nearest wall
-const FAR_PISTOL: Far = Far { len: 0.62, f0: 205.0, bright: 1900.0, tau: 0.026, knock: 0.8, crack: 0.0, gap: 0.0, tube: (820.0, 0.22), echo: &[(0.165, 0.62, 0.8)], air: 0.08 };
-/// a door slammed in the hills: nearly all weight
-const FAR_PUMP: Far = Far { len: 1.05, f0: 58.0, bright: 430.0, tau: 0.125, knock: 1.1, crack: 0.0, gap: 0.0, tube: (170.0, 0.15), echo: &[(0.21, 0.40, 0.8), (0.40, 0.22, 0.6)], air: 0.45 };
-/// a short bark with a second, looser one on its heels
-const FAR_TAC: Far = Far { len: 0.60, f0: 98.0, bright: 820.0, tau: 0.044, knock: 0.8, crack: 0.0, gap: 0.0, tube: (390.0, 0.45), echo: &[(0.072, 0.70, 1.35)], air: 0.12 };
-/// whip crack, a gap, then a long roll that comes back twice
-const FAR_SNIPER: Far = Far { len: 1.42, f0: 78.0, bright: 900.0, tau: 0.095, knock: 0.8, crack: 1.5, gap: 0.085, tube: (300.0, 0.08), echo: &[(0.33, 0.50, 0.8), (0.62, 0.30, 0.6)], air: 0.40 };
-/// a hollow tube cough, no crack at all, then the motor
-const FAR_LAUNCHER: Far = Far { len: 1.05, f0: 90.0, bright: 330.0, tau: 0.060, knock: 0.7, crack: 0.0, gap: 0.0, tube: (184.0, 1.3), echo: &[(0.26, 0.20, 0.8)], air: 0.10 };
-fn far(r: &mut Rng, g: &Far) -> S {
-    let j = r.range(0.96, 1.04); let l = g.len; let mut s = S::zero(l);
-    if g.crack > 0.0 { s = s.mix(S::noise(0.08, r).hp(900.0).lp(4200.0).dec(0.0004, 0.008), 0.7 * g.crack, 0.0) } // supersonic: arrives before the blast
-    let (f0, st) = (g.f0 * j, 0.012); let thump = sine(l * 0.8, |t| f0 * (1.0 + 0.9 * (-t / st).exp())).dec(0.0015, g.tau * 0.8).drive(1.8); let nz = S::noise(l * 0.8, r).lp4(g.bright * j).hp(g.f0 * 0.7).dec(0.0012, g.tau);
-    let blast = S::zero(l * 0.8).mix(thump, 0.8 * g.knock, 0.0).mix(nz, 1.25, 0.0).mix(modal(l * 0.8, &[(g.tube.0 * j, 1.0, g.tau * 1.6), (g.tube.0 * 1.52 * j, 0.55, g.tau), (g.tube.0 * 2.55 * j, 0.25, g.tau * 0.6)]), g.tube.1, 0.0);
-    s = s.mix(blast, 1.0, g.gap);
-    for &(at, k, b) in g.echo { let n = S::noise(0.3, r).lp4(g.bright * b).hp(g.f0 * 0.8).dec(0.006, g.tau * 0.9 + 0.006); s = s.mix(n, k, g.gap + at * r.range(0.95, 1.05)) }
-    if g.tube.1 > 1.0 { s = s.mix(S::noise(0.7, r).vbp(0.8, |t| 500.0 + 1300.0 * smooth(0.0, 0.4, t)).swell(0.26, 0.10, 0.18), 0.22, 0.05) }
-    s.mix(S::pink(l, r).lp4(g.bright * 0.6).hp(80.0).hold(0.02, 0.0, 0.05 + g.tau * 1.4), g.air, g.gap).cut(l).finish(l * 0.35)
-}
 fn whiz(r: &mut Rng, v: usize) -> S {
     let l = 0.26; let f = [2100.0, 2700.0, 1750.0, 3200.0, 2400.0][v % 5]; let c = 0.085;
     let snap = S::noise(0.03, r).hp(2200.0).dec(0.0001, 0.003);
@@ -391,11 +480,6 @@ fn whiz(r: &mut Rng, v: usize) -> S {
     let air = S::noise(l, r).vbp(5.0, drop).swell(c, 0.022, 0.050);
     let hiss = S::noise(l, r).hp(4000.0).swell(c, 0.012, 0.028);
     S::zero(l).mix(air, 1.0, 0.0).mix(hiss, 0.3, 0.0).mix(snap, 0.6, c - 0.004).finish(0.06)
-}
-fn casing(r: &mut Rng, _: usize) -> S {
-    let f = r.range(3900.0, 5200.0); let mut s = S::zero(0.42); let mut t = 0.0; let mut dt = r.range(0.07, 0.11); let mut g = 1.0;
-    for _ in 0..5 { s = s.mix(body(0.12, r, f, &[(1.0, 1.0, 0.022), (1.52, 0.7, 0.016), (2.31, 0.4, 0.010)], 0.03).mix(click(r, 4000.0, 0.5), 0.3, 0.0), g, t); t += dt; dt *= 0.62; g *= 0.55; }
-    s.finish(0.08)
 }
 fn hull(r: &mut Rng, _: usize) -> S {
     let f = r.range(820.0, 1050.0); let mut s = S::zero(0.4); let mut t = 0.0; let mut dt = r.range(0.09, 0.12); let mut g = 1.0;
@@ -413,23 +497,7 @@ fn slide(r: &mut Rng, secs: f32, f0: f32, f1: f32) -> S {
     let rate = r.range(170.0, 220.0);
     S::noise(secs, r).vbp(1.4, move |t| f0 + (f1 - f0) * t / secs).map(move |t, x| { let u = t / secs; x * (std::f32::consts::PI * u).sin().max(0.0).powf(0.7) * (0.62 + 0.38 * (TAU * rate * t).sin()) })
 }
-fn dry(r: &mut Rng) -> S { S::zero(0.16).mix(clack(r, 1.7, 0.7), 1.0, 0.0).mix(clack(r, 2.5, 0.5), 0.35, 0.045).finish(0.04) }
-fn pump_rack(r: &mut Rng) -> S {
-    let j = r.range(0.95, 1.05);
-    S::zero(0.46).mix(clack(r, 0.80, 1.0), 0.55, 0.0).mix(slide(r, 0.10, 1300.0, 2300.0), 0.42, 0.008).mix(clack(r, 0.66, 1.3), 0.95, 0.105 * j)
-        .mix(slide(r, 0.09, 2300.0, 1400.0), 0.40, 0.175 * j).mix(clack(r, 0.58, 1.4), 1.1, 0.262 * j).mix(sine(0.1, |_| 118.0).dec(0.001, 0.022), 0.5, 0.263 * j).drive(1.3).finish(0.1)
-}
-fn bolt(r: &mut Rng) -> S {
-    S::zero(0.78).mix(clack(r, 1.15, 1.2), 0.7, 0.0).mix(slide(r, 0.13, 1500.0, 2900.0), 0.38, 0.085).mix(clack(r, 0.85, 1.6), 0.9, 0.215)
-        .mix(body(0.2, r, 3300.0, &[(1.0, 1.0, 0.03), (1.5, 0.6, 0.02)], 0.03), 0.18, 0.23).mix(slide(r, 0.12, 2800.0, 1500.0), 0.36, 0.34).mix(clack(r, 0.75, 1.3), 1.0, 0.465).mix(clack(r, 1.0, 0.9), 0.75, 0.575).drive(1.3).finish(0.12)
-}
-fn mag_out(r: &mut Rng, k: f32) -> S { S::zero(0.32).mix(clack(r, 1.5 * k, 0.8), 0.7, 0.0).mix(slide(r, 0.085, 1900.0 * k, 1100.0 * k), 0.5, 0.030).mix(sine(0.08, |_| 210.0 * k).dec(0.001, 0.016), 0.4, 0.115).mix(clack(r, 0.9 * k, 0.6), 0.4, 0.118).finish(0.08) }
-fn mag_in(r: &mut Rng, k: f32) -> S { S::zero(0.26).mix(slide(r, 0.06, 1100.0 * k, 1700.0 * k), 0.38, 0.0).mix(clack(r, 0.72 * k, 1.0), 1.0, 0.062).mix(sine(0.1, |_| 140.0 * k).dec(0.001, 0.025), 0.6, 0.063).drive(1.25).finish(0.08) }
-/// bolt drawn and let go: the last beat of a reload
-fn charge(r: &mut Rng, k: f32) -> S { S::zero(0.30).mix(slide(r, 0.05, 1600.0 * k, 2600.0 * k), 0.40, 0.0).mix(clack(r, 1.12 * k, 1.5), 0.95, 0.055).mix(clack(r, 1.6 * k, 1.0), 0.3, 0.082).drive(1.25).finish(0.1) }
-fn shell_in(r: &mut Rng) -> S { S::zero(0.24).mix(slide(r, 0.05, 900.0, 1500.0), 0.5, 0.0).mix(clack(r, 1.0, 0.7), 0.9, 0.052).mix(sine(0.07, |_| 230.0).dec(0.001, 0.014), 0.5, 0.052).mix(clack(r, 1.9, 0.6), 0.35, 0.085).finish(0.06) }
 fn cloth(r: &mut Rng, secs: f32, f: f32) -> S { let w = r.range(24.0, 38.0); let p = r.f() * TAU; S::pink(secs, r).hp(300.0).lp(f).map(move |t, x| { let u = t / secs; x * (std::f32::consts::PI * u).sin().max(0.0) * (0.65 + 0.35 * (TAU * w * t + p).sin()) }) }
-fn swap_gun(r: &mut Rng) -> S { S::zero(0.3).mix(cloth(r, 0.2, 3200.0), 0.7, 0.0).mix(clack(r, 1.1, 0.7), 0.55, 0.10).mix(clack(r, 1.45, 0.6), 0.42, 0.155).finish(0.08) }
 fn swap_soft(r: &mut Rng) -> S { S::zero(0.24).mix(cloth(r, 0.2, 3800.0), 1.0, 0.0).mix(sine(0.06, |_| 190.0).dec(0.002, 0.014), 0.35, 0.09).finish(0.07) }
 /// taking a tool in hand: contact at once, then cloth, then it settles. `kind` 1 = loose shells rattle, 2 = steel head rings
 fn draw(r: &mut Rng, k: f32, settle: f32, kind: u8) -> S {
@@ -713,6 +781,11 @@ fn chirp(l: f32, f0: f32, f1: f32, bow: f32) -> S { sine(l, move |t| { let u = t
 fn bird_a(r: &mut Rng, _: usize) -> S { let mut s = S::zero(0.2); let mut t = 0.0; let b = r.range(2900.0, 3700.0); for _ in 0..3 + r.below(4) { let l = r.range(0.05, 0.10); let (a, c, d) = (b * r.range(0.9, 1.25), b * r.range(0.8, 1.2), r.range(-400.0, 700.0)); s = s.mix(chirp(l, a, c, d), r.range(0.6, 1.0), t); t += l + r.range(0.03, 0.09) } s.finish(0.02) }
 fn bird_b(r: &mut Rng, _: usize) -> S { let f = r.range(4300.0, 5200.0); let rate = r.range(24.0, 32.0); let l = r.range(0.45, 0.8); sine(l, move |t| f + 500.0 * (TAU * rate * t).sin()).map(move |t, x| x * (0.5 - 0.5 * (TAU * rate * t).cos()) * (std::f32::consts::PI * t / l).sin().max(0.0)).finish(0.05) }
 fn bird_c(r: &mut Rng, _: usize) -> S { let f = r.range(560.0, 680.0); let mut s = S::zero(1.1); for (at, l, k) in [(0.0, 0.16, 1.0), (0.24, 0.36, 1.12), (0.70, 0.22, 0.98)] { s = s.mix(chirp(l, f * k, f * k * 0.96, f * 0.05).mix(chirp(l, f * k * 2.0, f * k * 1.92, 0.0), 0.12, 0.0), 0.9, at) } s.lp(2500.0).finish(0.1) }
+/// seven birds leave at once: each beats fast and hard, then slower and further off
+fn wings(r: &mut Rng) -> S {
+    let l = 1.45; let mut s = S::zero(l); for b in 0..7 { let (mut t, mut dt, f) = (0.02 * b as f32 + r.range(0.0, 0.10), r.range(0.085, 0.115), r.range(700.0, 1250.0)); while t < l - 0.14 { let far = t / l; let n = S::noise(0.09, r).bp(f * (1.0 - 0.25 * far), 0.8).swell(0.022, 0.012, 0.022).norm(); s = s.mix(n, (1.0 - far).powf(1.3) * r.range(0.6, 1.0), t); dt *= 1.05; t += dt * r.range(0.94, 1.06) } }
+    s.mix(rustle(r, 0.5, 14), 0.35, 0.0).finish(0.4)
+}
 fn gull(r: &mut Rng, _: usize) -> S { let f = r.range(1050.0, 1250.0); let mut s = S::zero(0.4); let mut t = 0.0; for i in 0..2 + r.below(3) { let l = r.range(0.18, 0.3); let k = f * (1.0 - 0.05 * i as f32); s = s.mix(osc(l, W::Saw, 0.0, move |x| k * (0.75 + 0.45 * smooth(0.0, 0.05, x) - 0.35 * x / l)).bp(2300.0, 1.2).map(move |x, v| v * (std::f32::consts::PI * x / l).sin().max(0.0)), 0.9, t); t += l + 0.05 } s.finish(0.05) }
 
 // ---------------------------------------------------------------- loops (seamless; modulators complete whole cycles)

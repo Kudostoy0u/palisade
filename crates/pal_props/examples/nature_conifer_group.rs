@@ -6,9 +6,12 @@
 //!   lods <mesh>...       LOD0..3 at the same size
 //!   far                  all species at 400 m in colour and as one-colour outlines, the readability test
 //!   stats                triangles, build time, darkest tint, lowest openness, and how well each LOD holds outline and mean colour
+//!   scene <folder>       snow pines for the real renderer: bakes a scene folder for pal_render's `view` example (cameras snow_*)
 //! PNGs go to shots/pal_props/conifer_<cmd>_<species>.png
 use pal_core::{material::*, math::*, mesh::*, *};
 use rayon::prelude::*;
+#[path = "../../pal_app/src/world_cache.rs"] #[allow(dead_code)] mod world_cache;
+#[allow(dead_code)] mod paths { pub fn write_atomic(p: &std::path::Path, d: &[u8]) -> std::io::Result<()> { std::fs::write(p, d) } } // world_cache.rs expects it at the crate root
 
 /// species, (mesh, share), spacing in trunk-to-trunk metres, scale range, ground
 type Species = (&'static str, &'static [(&'static str, u32)], f32, (f32, f32), Mat);
@@ -103,9 +106,27 @@ fn grove_view(reg: &MeshRegistry, s: &Species, dist: f32, seed: u64, zoom: f32, 
 }
 fn solo(m: &MeshData, like: &MeshData, back: bool, g: Mat, size: (usize, usize), h: f32, flat: bool, cards: &Cards) -> Shot { let (a, b) = like.bounds(); let c = vec3((a.x + b.x) * 0.5, h * 0.5, (a.z + b.z) * 0.5); let d = vec3(-0.42, 0.08, 0.91).normalize() * if back { vec3(-1.0, 1.0, -1.0) } else { Vec3::ONE }; let dist = 40.0; render(m, &View { eye: c + d * dist, at: c, ppr: h * 1.12 / size.1 as f32 / dist, size, ground: Some(g), flat }, cards) }
 
+/// Snow field with a grove of ten, one portrait of each age (sunny, shaded, windward, lee side) and every LOD side by side.
+fn scene(d: &std::path::Path, mut reg: MeshRegistry) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)?; const G: f32 = 60.0; let n = 513; let names = ["pine_snow_a", "pine_snow_b", "pine_snow_young"];
+    let hf = phys::HeightField { n, spacing: 2.0, origin: vec2(-512.0, -512.0), h: (0..n * n).map(|k| G + 0.5 * (fbm2(vec2((k % n) as f32, (k / n) as f32) * 0.05, 3, 5) - 0.5)).collect() };
+    for s in names { let l = reg.asset(reg.id(&format!("nature/{s}"))).lods.clone(); for (i, m) in l.into_iter().enumerate() { reg.add_lods(&format!("nature/dbg_{s}_{i}"), vec![(m, 2000.0)], vec![]); } }
+    let mut objects = vec![]; let mut put = |n: &str, x: f32, z: f32, yaw: f32, s: f32| objects.push(WorldObject { mesh: reg.id(&format!("nature/{n}")), pos: vec3(x, G - 0.1, z), rot: Quat::from_rotation_y(yaw), scale: s, tint: [255; 4], harvest: None, surface: Surface::Wood, solid: true });
+    let mut r = Rng::new(23); for i in 0..10 { let a = i as f32 * 2.399963 + 0.7; let q = (i as f32 + 0.6).sqrt() * 3.6; put(names[[0, 1, 2, 0, 1, 0, 2, 1, 0, 2][i]], a.cos() * q * 1.35, a.sin() * q, r.range(-0.6, 0.6), r.range(0.9, 1.12)) }
+    let mut cams = String::new(); let mut cam = |n: &str, e: [f32; 3], t: [f32; 3], f: f32| cams.push_str(&format!("snow_{n} {} {} {} {} {} {} {f}\n", e[0], G + e[1], e[2], t[0], G + t[1], t[2]));
+    cam("030", [-9.0, 2.2, -36.0], [0.0, 4.4, 0.0], 40.0); cam("120", [20.0, 4.0, -128.0], [0.0, 5.0, 0.0], 14.0); cam("400", [0.0, 14.0, -400.0], [0.0, 5.0, 0.0], 8.0);
+    for (j, (s, h)) in names.iter().zip([10.4f32, 7.2, 3.5]).enumerate() { let x = (j as f32 - 1.0) * 60.0; put(s, x, 150.0, 0.0, 1.0); let k = ["a", "b", "young"][j]; let y = (h * 0.42).min(3.4);
+        for (v, dx, dz) in [("005n", 0.25f32, -0.97f32), ("005s", -0.2, 0.98), ("005w", -1.0, 0.0), ("005e", 1.0, 0.0)] { let q = 5.0 + if j < 2 { 2.2 } else { 0.0 }; cam(&format!("{k}_{v}"), [x + dx * q, 1.7, 150.0 + dz * q], [x + 0.2, y, 150.0], 58.0) }
+        for i in 0..4 { put(&format!("dbg_{s}_{i}"), x + (1.5 - i as f32) * 9.0, 260.0, 0.0, 1.0) } cam(&format!("lods_{k}"), [x, 3.0, 215.0], [x, h * 0.5, 260.0], 26.0) }
+    let c = n * n; let w = WorldData { terrain: Terrain { splat_a: vec![[0; 4]; c], splat_b: vec![[0, 255, 0, 0]; c], tint: vec![[128, 128, 128, 0]; c], hf }, objects, loot: vec![], pois: vec![], water: vec![], map: Image::new(8, 8), lobby: Vec3::ZERO };
+    let hash = std::fs::read("crates/pal_props/src/nature_conifer.rs")?.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3)); let info = format!("{:08x} nature_conifer.rs, {} meshes, {} objects\n", hash as u32, reg.meshes.len(), w.objects.len());
+    reg.save(&d.join("meshes.bin"))?; world_cache::save(&w, &reg, &d.join("world.bin"))?; std::fs::write(d.join("cams.txt"), cams)?; std::fs::write(d.join("info.txt"), &info)?;
+    let m = pal_textures::flatten(&pal_textures::generate_set()); let mut o: Vec<u8> = [m.size, m.layers, m.mips].iter().flat_map(|v| v.to_le_bytes()).collect(); o.extend((m.albedo.len() as u64).to_le_bytes()); o.extend(&m.albedo); o.extend(&m.nrm); std::fs::write(d.join("mats.bin"), o)?; print!("scene {info}"); Ok(())
+}
 fn main() {
     let t = std::time::Instant::now(); let mut reg = MeshRegistry::new(); pal_props::nature::register(&mut reg); println!("nature register {:.2} s", t.elapsed().as_secs_f32()); let cards = Cards { leaves: Card::new(Mat::Leaves), needles: Card::new(Mat::Needles) };
     let args: Vec<String> = std::env::args().skip(1).collect(); let cmd = args.first().map_or("stats", |s| s.as_str()); let pick: Vec<&Species> = SPECIES.iter().filter(|s| args.len() < 2 || args[1..].iter().any(|a| a == s.0)).collect(); let get = |n: &str| reg.asset(reg.id(&format!("nature/{n}")));
+    if cmd == "scene" { let d = args.get(1).map_or("shots/pal_props/conifer_scene", |s| s.as_str()); if let Err(e) = scene(std::path::Path::new(d), reg) { eprintln!("scene: {e}"); std::process::exit(1) } return }
     match cmd {
         "grove" => for s in pick { let sz = (1000usize, 660usize); let near = |d: f32, z: f32| grove_view(&reg, s, d, 11, z, sz, false, &cards); let far = |d: f32, k: u32| up(&grove_view(&reg, s, d, 11, 1.0, (sz.0 / k as usize, sz.1 / k as usize), false, &cards), k); grid(&[near(5.0, 2.4), near(30.0, 1.25), far(120.0, 2), far(400.0, 5)], 2, &format!("grove_{}", s.0)) },
         "ages" => for s in pick { let h = s.1.iter().map(|n| get(n.0).max.y).fold(0.0, f32::max) + 0.5; let mut ims = vec![]; for back in [false, true] { for n in s.1 { let m = &get(n.0).lods[0]; ims.push(solo(m, m, back, s.4, (560, 640), h, false, &cards).img) } } grid(&ims, s.1.len() as u32, &format!("ages_{}", s.0)) },

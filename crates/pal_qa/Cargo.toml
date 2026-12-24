@@ -58,3 +58,7 @@ required-features = ["world"]
 [[test]]
 name = "basics"
 required-features = ["world"]
+
+[[bin]]
+name = "arsenal"
+required-features = ["world"]

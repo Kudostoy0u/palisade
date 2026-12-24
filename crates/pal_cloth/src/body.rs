@@ -29,12 +29,12 @@ pub fn fit(m: &MeshData, skip: impl Fn(Vec3) -> bool) -> Vec<Capsule> {
     }
     o.push(Capsule { joint: Neck as u8, a: bp(Neck) - Vec3::Y * 0.02, b: bp(Head) + Vec3::Y * 0.02, ra: 0.062, rb: 0.058, gear: false }); o.push(Capsule { joint: Head as u8, a: vec3(0.0, 1.67, 0.0), b: vec3(0.0, 1.74, 0.0), ra: 0.098, rb: 0.10, gear: false });
     // limbs: radius near each end from the vertices that follow that joint
-    let mut limb = |j: J, a: Vec3, b: Vec3, ra: f32, rb: f32, set: &[J]| { let d = b - a; let l2 = d.length_squared(); let (mut va, mut vb) = (vec![], vec![]);
+    let mut limb = |j: J, a: Vec3, b: Vec3, ra: f32, rb: f32, set: &[J], q: f32| { let d = b - a; let l2 = d.length_squared(); let (mut va, mut vb) = (vec![], vec![]);
         for (i, v) in m.verts.iter().enumerate() { let p = v.p(); if skip(p) || !own(i, set) { continue } let t = (p - a).dot(d) / l2; if !(-0.05..=1.05).contains(&t) { continue } let r = p.distance(a + d * t); if r > 0.16 { continue } if t < 0.4 { va.push(r) } if t > 0.6 { vb.push(r) } }
-        o.push(Capsule { joint: j as u8, a, b, ra: pct(&mut va, 0.62).unwrap_or(ra).min(ra * 1.4), rb: pct(&mut vb, 0.62).unwrap_or(rb).min(rb * 1.4), gear: false }) };
+        o.push(Capsule { joint: j as u8, a, b, ra: pct(&mut va, q).unwrap_or(ra).min(ra * 1.4), rb: pct(&mut vb, q).unwrap_or(rb).min(rb * 1.4), gear: false }) };
     for (cl, ua, fa, ha, fi, th, sh, ft) in [(ClavL, UpArmL, ForeArmL, HandL, FingersL, ThighL, ShinL, FootL), (ClavR, UpArmR, ForeArmR, HandR, FingersR, ThighR, ShinR, FootR)] {
-        limb(cl, bp(Chest).lerp(bp(ua), 0.35) + Vec3::Y * 0.10, bp(ua), 0.065, 0.075, &[cl, Chest]); limb(ua, bp(ua), bp(fa), 0.075, 0.062, &[ua, cl]); limb(fa, bp(fa), bp(ha), 0.060, 0.048, &[fa]); limb(ha, bp(ha), bp(fi) + (bp(fi) - bp(ha)) * 0.9, 0.055, 0.050, &[ha, fi]);
-        limb(th, bp(th) - Vec3::Y * 0.04, bp(sh), 0.095, 0.070, &[th]); limb(sh, bp(sh), bp(ft), 0.070, 0.055, &[sh]);
+        limb(cl, bp(Chest).lerp(bp(ua), 0.35) + Vec3::Y * 0.10, bp(ua), 0.065, 0.075, &[cl, Chest], 0.62); limb(ua, bp(ua), bp(fa), 0.075, 0.062, &[ua, cl], 0.62); limb(fa, bp(fa), bp(ha), 0.060, 0.048, &[fa], 0.62); limb(ha, bp(ha), bp(fi) + (bp(fi) - bp(ha)) * 0.9, 0.055, 0.050, &[ha, fi], 0.62);
+        limb(th, bp(th) - Vec3::Y * 0.04, bp(sh), 0.095, 0.070, &[th], 0.92); limb(sh, bp(sh), bp(ft), 0.070, 0.055, &[sh], 0.62);
     }
     o
 }

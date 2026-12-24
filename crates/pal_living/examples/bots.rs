@@ -33,7 +33,7 @@ fn play(w: &Arc<WorldData>, reg: &MeshRegistry, ways: &[Door], seed: u64) -> Mat
     m.stuck = s.actors.iter().filter_map(|a| ai.bot(a.id)).map(|b| b.travel.stuck).sum(); m.mins = s.time / 60.0; m.over = s.phase == Phase::Over; m
 }
 fn main() {
-    let seeds = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(6u64); let mut reg = MeshRegistry::new(); pal_props::register(&mut reg); pal_living::models::register(&mut reg); pal_build::register(&mut reg); pal_world::proxy::fill(&mut reg);
+    let seeds = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(6u64); let mut reg = MeshRegistry::new(); pal_props::register(&mut reg); pal_living::models::register(&mut reg); pal_living::shards::register(&mut reg); pal_living::trees::register(&mut reg); pal_build::register(&mut reg); pal_world::proxy::fill(&mut reg);
     let mut w = pal_world::generate(1, &reg); let r = furnish(&mut w, &reg, 1); let mut bare = pal_world::generate(1, &reg); bare.objects.retain(|o| !is_door(&reg.asset(o.mesh).name)); let (w, bare) = (Arc::new(w), Arc::new(bare)); println!("{} doors", r.hung);
     let cfg = SimConfig { seed: 1, bots: 1, ground_start: true }; let mk = |w: &Arc<WorldData>| { let mut s = Sim::new(w.clone(), &reg, &cfg); s.storm.active = false; let l = Living::new(&s, &reg); let mut ai = AiDirector::new(&s, AiConfig { skill: 0.5 }, 1); ai.set_doors(&s, l.door_ids()); (s, l, ai) };
     let (s0, l0, ai) = mk(&w); let (_, _, ai_bare) = mk(&bare); let nav = ai.nav(); let nav_bare = ai_bare.nav();

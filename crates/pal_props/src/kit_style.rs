@@ -48,7 +48,7 @@ fn base_pal(st: St) -> Pal {
             wall_in: fixed(Corrugated, 252, 248, 236), low_in: fixed(Concrete, 226, 220, 206), trim_in: fixed(MetalPainted, 216, 160, 60), floor: fixed(Concrete, 134, 127, 116), ceil: fixed(Corrugated, 238, 234, 222), beam: fixed(MetalPainted, 72, 120, 126),
             roof: prim(Corrugated, 238, 228, 204), roof_far: prim(Corrugated, 232, 222, 198), ridge: prim(MetalPainted, 220, 210, 186), found: fixed(Concrete, 192, 186, 172), stone: fixed(Concrete, 200, 192, 178), raw: fixed(MetalPainted, 120, 130, 136), glass, door: prim(MetalPainted, 82, 156, 156) },
         St::Cabin => Pal { st, ext: prim(WoodRough, 196, 138, 80).horiz(), far: prim(WoodRough, 186, 132, 78).horiz(), trim: fixed(WoodRough, 150, 104, 64), frame: fixed(WoodPainted, 236, 176, 66), accent: fixed(WoodPainted, 226, 166, 60), base: fixed(WoodRough, 150, 104, 64),
-            wall_in: fixed(WoodPainted, 250, 241, 222).horiz(), low_in: fixed(WoodPainted, 250, 241, 222).horiz(), trim_in: fixed(WoodRough, 160, 114, 70), floor: fixed(WoodPlanks, 146, 122, 82), ceil: fixed(WoodPlanks, 248, 218, 176), beam: fixed(WoodRough, 156, 108, 66),
+            wall_in: fixed(WoodPainted, 232, 222, 202).horiz(), low_in: fixed(WoodPainted, 232, 222, 202).horiz(), trim_in: fixed(WoodRough, 160, 114, 70), floor: fixed(WoodPlanks, 146, 122, 82), ceil: fixed(WoodPlanks, 248, 218, 176), beam: fixed(WoodRough, 156, 108, 66),
             roof: prim(Shingle, 136, 116, 100), roof_far: prim(Shingle, 128, 110, 95), ridge: prim(WoodRough, 124, 94, 70), found: fixed(StoneBlock, 206, 214, 196), stone: fixed(StoneBlock, 206, 214, 196), raw: fixed(WoodRough, 216, 178, 128), glass, door: prim(WoodPlanks, 176, 124, 76) },
     }
 }
@@ -56,19 +56,22 @@ pub const CHINK: Paint = fixed(Plaster, 222, 208, 180);
 
 /// Paint finishes per style. 0 is the plain mesh name; 1..=3 are the `.b`, `.c`, `.d` meshes.
 pub const FINISHES: u8 = 4;
-pub const FINISH_NAMES: [(St, [&str; 4]); 6] = [(St::Suburb, ["cream", "harbour blue", "peach", "mint"]), (St::Brick, ["rose brick", "limewashed", "plum brick", "seafoam wash"]), (St::Barn, ["oxblood", "straw", "silvered", "sage"]),
+/// Cabin only, mesh suffix `.e`: silver timber with dusk blue shutters for the region water. Never chosen by [`super::scheme`], a place has to ask for it.
+pub const RIVER: u8 = 4;
+pub fn pick(cabin: bool, finish: u8) -> u8 { if cabin && finish == RIVER { RIVER } else { finish % FINISHES } }
+pub const FINISH_NAMES: [(St, [&str; 4]); 6] = [(St::Suburb, ["cream", "harbour blue", "peach", "mint"]), (St::Brick, ["rose brick", "limewashed", "ochre wash", "seafoam wash"]), (St::Barn, ["oxblood", "straw", "silvered", "sage"]),
     (St::Modern, ["warm white", "clay", "ink", "lichen"]), (St::Industrial, ["sea-teal", "mustard", "cream", "plum"]), (St::Cabin, ["honey", "walnut", "moss", "driftwood"])];
 /// Palette of a finish: wall, shutters, window frames, door, room colours and roof change together.
 pub fn pal_finish(st: St, finish: u8) -> Pal {
-    let mut p = base_pal(st); let f = finish % FINISHES; if f == 0 { return roles(p) }
+    let mut p = base_pal(st); let f = pick(st == St::Cabin, finish); if f == 0 { return roles(p) }
     let ext = |p: &mut Pal, m, r, g, b| { p.ext = Paint { h: p.ext.h, ..prim(m, r, g, b) }; p.far = p.ext.k(0.975) }; let roof = |p: &mut Pal, r: u8, g: u8, b: u8| { p.roof.col = [r, g, b]; p.roof_far.col = p.roof.k(0.95).col; p.ridge.col = p.roof.k(0.9).col };
     match (st, f) {
         (St::Suburb, 1) => { ext(&mut p, Siding, 138, 174, 200); p.accent.col = [58, 74, 112]; p.door.col = [230, 166, 66]; p.wall_in.col = [222, 236, 244]; p.low_in.col = [204, 220, 230]; roof(&mut p, 136, 122, 118) }
         (St::Suburb, 2) => { ext(&mut p, Siding, 246, 190, 154); p.accent.col = [48, 134, 136]; p.door.col = [62, 98, 126]; p.wall_in.col = [255, 232, 212]; p.low_in.col = [246, 218, 196] }
         (St::Suburb, _) => { ext(&mut p, Siding, 178, 214, 186); p.accent.col = [86, 112, 100]; p.door.col = [226, 92, 66]; p.wall_in.col = [226, 242, 226]; p.low_in.col = [206, 226, 208]; roof(&mut p, 92, 114, 126) }
-        (St::Brick, 1) => { ext(&mut p, BrickPainted, 242, 231, 206); p.accent.col = [62, 80, 118]; p.frame.col = [62, 80, 118]; p.door.col = [232, 98, 70]; p.low_in.col = [168, 190, 212]; p.trim_in.col = [92, 114, 150]; p.wall_in.col = [250, 244, 226]; roof(&mut p, 120, 122, 142) }
-        (St::Brick, 2) => { ext(&mut p, Brick, 214, 190, 200); p.accent.col = [222, 166, 62]; p.frame.col = [244, 235, 211]; p.door.col = [222, 166, 62]; p.low_in.col = [226, 196, 132]; p.trim_in.col = [184, 138, 74]; p.wall_in.col = [255, 244, 218]; roof(&mut p, 150, 96, 88) }
-        (St::Brick, _) => { ext(&mut p, BrickPainted, 162, 198, 192); p.accent.col = [230, 104, 78]; p.frame.col = [244, 235, 211]; p.door.col = [230, 104, 78]; p.low_in.col = [238, 184, 160]; p.trim_in.col = [190, 104, 82]; p.wall_in.col = [255, 240, 222] }
+        (St::Brick, 1) => { ext(&mut p, BrickPainted, 242, 231, 206); p.accent.col = [62, 80, 118]; p.frame.col = [62, 80, 118]; p.door.col = [232, 98, 70]; p.low_in.col = [168, 190, 212]; p.trim_in.col = [92, 114, 150]; p.wall_in.col = [250, 244, 226]; p.trim.col = [150, 160, 176]; p.base.col = [132, 142, 158]; roof(&mut p, 120, 122, 142) }
+        (St::Brick, 2) => { ext(&mut p, BrickPainted, 230, 180, 104); p.trim.col = [166, 98, 80]; p.base.col = [150, 92, 76]; p.accent.col = [70, 92, 110]; p.frame.col = [244, 235, 211]; p.door.col = [70, 92, 110]; p.low_in.col = [226, 196, 132]; p.trim_in.col = [184, 138, 74]; p.wall_in.col = [255, 244, 218]; roof(&mut p, 110, 112, 124) }
+        (St::Brick, _) => { ext(&mut p, BrickPainted, 162, 198, 192); p.accent.col = [230, 104, 78]; p.frame.col = [244, 235, 211]; p.door.col = [230, 104, 78]; p.low_in.col = [238, 184, 160]; p.trim_in.col = [190, 104, 82]; p.wall_in.col = [255, 240, 222]; p.trim.col = [246, 242, 230]; p.base.col = [226, 220, 206]; roof(&mut p, 146, 100, 104) }
         (St::Barn, 1) => { ext(&mut p, WoodPainted, 224, 178, 98); p.accent.col = [186, 132, 60]; p.door.col = [168, 68, 56]; roof(&mut p, 168, 92, 70) }
         (St::Barn, 2) => { ext(&mut p, WoodRough, 196, 190, 178); p.accent.col = [96, 122, 132]; p.door.col = [66, 96, 116]; roof(&mut p, 150, 164, 172) }
         (St::Barn, _) => { ext(&mut p, WoodPainted, 124, 152, 120); p.accent.col = [84, 112, 88]; p.door.col = [226, 176, 88]; roof(&mut p, 184, 194, 196) }
@@ -80,6 +83,7 @@ pub fn pal_finish(st: St, finish: u8) -> Pal {
         (St::Industrial, _) => { ext(&mut p, Corrugated, 134, 112, 132); p.trim.col = [232, 222, 198]; p.frame.col = [232, 222, 198]; p.door.col = [226, 172, 74]; roof(&mut p, 214, 206, 188) }
         (St::Cabin, 1) => { ext(&mut p, WoodRough, 158, 112, 76); p.trim.col = [206, 168, 118]; p.frame.col = [244, 235, 211]; p.accent.col = [226, 98, 70]; p.door.col = [214, 92, 66]; roof(&mut p, 112, 108, 122) }
         (St::Cabin, 2) => { ext(&mut p, WoodRough, 142, 158, 120); p.trim.col = [236, 224, 192]; p.accent.col = [236, 224, 192]; p.door.col = [222, 164, 62]; roof(&mut p, 146, 112, 88) }
+        (St::Cabin, RIVER) => { ext(&mut p, WoodRough, 204, 196, 178); p.trim.col = [120, 100, 84]; p.frame.col = [122, 143, 172]; p.accent.col = [122, 143, 172]; p.door.col = [122, 143, 172]; roof(&mut p, 104, 124, 116) }
         (St::Cabin, _) => { ext(&mut p, WoodRough, 204, 196, 178); p.trim.col = [120, 100, 84]; p.frame.col = [52, 142, 142]; p.accent.col = [52, 142, 142]; p.door.col = [52, 142, 142]; roof(&mut p, 104, 124, 116) }
     }
     roles(p)

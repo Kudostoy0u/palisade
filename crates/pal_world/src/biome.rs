@@ -25,15 +25,17 @@ pub fn gn(p: Vec2, seed: u32) -> f32 {
 pub fn gfb(mut p: Vec2, oct: u32, seed: u32) -> f32 { let (mut a, mut s, mut n) = (1.0, 0.0, 0.0); for o in 0..oct { s += a * gn(p, seed.wrapping_add(o * 17)); n += a; a *= 0.5; p = vec2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + 11.3 } s / n }
 
 fn blob(p: Vec2, x: f32, z: f32, rx: f32, rz: f32) -> f32 { let q = (p - vec2(x, z)) / vec2(rx, rz); let l = q.length_squared(); if l > 1.26 { return 0.0 } 1.0 - smoothstep(0.62, 1.12, l.sqrt()) }
-/// `h` = terrain height at p.
-pub fn biome(p0: Vec2, h: f32) -> Biome {
+/// `h` = terrain height at p. Snow by altitude alone; regions with a snowline of their own are in [`biome_with`].
+pub fn biome(p0: Vec2, h: f32) -> Biome { biome_with(&[], p0, h) }
+/// As `biome`, with the local snowlines of the plan.
+pub fn biome_with(lines: &[crate::plan::Snowline], p0: Vec2, h: f32) -> Biome {
     let p = p0 + vec2(gfb(p0 / 130.0, 3, 901), gfb(p0 / 130.0, 3, 902)) * 60.0;
     let b = |x, z, rx, rz| blob(p, x, z, rx, rz);
     let mut o = Biome {
         pine: b(-470., 110., 250., 190.).max(b(-450., -420., 400., 340.)).max(b(-770., -330., 170., 260.)),
         broad: b(20., -640., 300., 190.).max(b(500., -590., 260., 190.)).max(b(690., -390., 200., 170.)).max(b(300., -260., 170., 130.) * 0.8).max(b(-180., 730., 250., 130.) * 0.9),
         autumn: b(360., 370., 215., 165.), wet: b(-20., 275., 150., 140.), farm: b(-210., 520., 240., 170.).max(b(690., 440., 130., 120.) * 0.7),
-        palm: 0.0, meadow: b(230., 0., 330., 210.).max(b(-650., 330., 260., 170.)).max(b(560., 40., 300., 260.) * 0.5), snow: if h < 60.0 { 0.0 } else { smoothstep(78.0, 93.0, h + gfb(p0 / 28.0, 3, 77) * 10.0) } };
+        palm: 0.0, meadow: b(230., 0., 330., 210.).max(b(-650., 330., 260., 170.)).max(b(560., 40., 300., 260.) * 0.5), snow: { let (mut lo, mut z) = (78.0f32, 0.0f32); for l in lines { let k = 1.0 - smoothstep(0.0, l.fade.max(1.0), (l.lo - p0).max(p0 - l.hi).max(Vec2::ZERO).length()); let y = lerp(78.0, l.line, k); if y < lo { lo = y; z = k } } if h < lo - 18.0 { 0.0 } else { smoothstep(lo, lo + 15.0 - 6.0 * z, h + gfb(p0 / 28.0, 3, 77) * (10.0 - 5.0 * z)) } } };
     o.palm = (1.0 - smoothstep(4.0, 8.0, h)) * smoothstep(-100., 240., p.y + p.x * 0.25) * (1.0 - o.wet);
     o.wet *= 1.0 - smoothstep(5.0, 10.0, h); o.pine *= 1.0 - 0.75 * o.snow;
     o

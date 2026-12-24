@@ -4,9 +4,10 @@
   tools/picture.sh --judge <folder>           judge pictures that exist (no build, no capture, reference unchanged)
   tools/picture.sh --accept "<reason>"        the last failed pictures are intended: LOOK at the sheet first. They become the reference.
 1. Rendering's crates/pal_render/tests/draws.rs in that tree: every way a mesh reaches the screen shows its colour.
-2. Three fixed game views on this Mac (town, forest, lineup), each with the renderer's class mask: what every pixel IS, taken from what was really drawn.
+2. Three fixed game views on this Mac (town, world_quillhaven for trees, lineup), each with the renderer's class mask: what every pixel IS, taken from what was really drawn.
    New colours or light change nothing here; missing things do. FAIL when
    - a view shows less of its main class than the floor below (works without a reference), or
+   - one class fills more than 70 % of it: the camera sits inside something, so the view proves nothing, or
    - a class lost at least 25 % of its area against the last good build AND one connected gap of at least 5 % of the picture opened where objects were, or
    - a class that covered at least 1 % of the picture lost at least 80 % of its area.
 Not covered: glass, water, holograms, particles, the Squall, and anything beyond 150 m.
@@ -18,8 +19,8 @@ import pallib as P, image_diff as D
 
 HOME = os.path.expanduser(os.environ.get("PAL_GREEN") or "~/Library/Caches/Palisade-dev"); REF = os.path.join(HOME, "picture"); NEW = os.path.join(HOME, "picture_new")
 CLASSES = {"houses and props": .2, "leaves": .4, "people": 1.0}                      # red channel of the mask, pal_render light.metal
-FLOORS = {"town": ("houses and props", 3.0), "forest": ("leaves", 8.0), "lineup": ("people", 1.0)}    # % of the picture
-LOST, GAP, SMALL, TILE = 25.0, 5.0, 0.5, 40; GONE, SEEN = 80.0, 1.0
+FLOORS = {"town": ("houses and props", 3.0), "world_quillhaven": ("leaves", 5.0), "lineup": ("people", 1.0)}    # % of the picture
+LOST, GAP, SMALL, TILE = 25.0, 5.0, 0.5, 40; GONE, SEEN = 80.0, 1.0; BLOCKED = 70.0
 
 
 def classes(path):
@@ -53,6 +54,7 @@ def judge(view, new, ref=None):
     """(failures, [line about each class]) for one view; `new` and `ref` are class maps."""
     F, info = [], [f"{k} {area(m):.1f} %" for k, m in new.items()]
     if view in FLOORS and area(new[FLOORS[view][0]]) < FLOORS[view][1]: F.append(f"{FLOORS[view][0]} cover {area(new[FLOORS[view][0]]):.1f} % of the picture, at least {FLOORS[view][1]:g} % expected")
+    F += [f"{k} fill {area(m):.0f} % of the picture: the camera is inside something" for k, m in new.items() if area(m) > BLOCKED]
     if ref is None: return F, info
     if next(iter(ref.values())).shape != next(iter(new.values())).shape: return F + ["another picture size than the reference"], info
     gap = (tiles(np.any(list(ref.values()), 0)) > .4) & (tiles(np.any(list(new.values()), 0)) < .1); hole = largest(gap) / gap.size * 100; info = []
@@ -100,8 +102,8 @@ def draws(tree):
 
 def capture(cmd):
     P.head("three game views"); shutil.rmtree(NEW, ignore_errors=True); os.makedirs(NEW)
-    try:
-        with P.gpu_slot(): code, log, _, to = P.run([*cmd, "--headless-shot", ",".join(FLOORS), "--shot-mask", "--seed", "7", "--size", "1280x832", "--mute", "--out", NEW], timeout=900)
+    try:        # green.sh -> mac.sh builds first and then takes the GPU slot by itself: holding it here would block everybody during the build
+        code, log, _, to = P.run([*cmd, "--headless-shot", ",".join(FLOORS), "--shot-mask", "--seed", "7", "--size", "1280x832", "--mute", "--out", NEW], timeout=3600)
     except TimeoutError as e: P.fail(str(e)); return 2
     if code or to: P.fail("the capture " + ("timed out" if to else f"ended with exit code {code}")); [P.info(l) for l in log.splitlines()[-6:]]; return 2
     return 0

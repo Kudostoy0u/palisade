@@ -9,13 +9,14 @@
 //! | `pads`, `mac` | controllers: hot plug, several at once, vibration |
 //! | `stick`, `aim` | dead zones, response curves, aim help (pure functions) |
 //! | `prefs` | all options in one table: file, limits, texts, defaults |
+//! | `latency` | input-to-picture time for the benchmark |
 //! | `sound`, `palette`, `rumble` | sound directions and captions, colour sets, what vibrates |
 //!
 //! One rendered frame, in this order (the simulation runs zero or more ticks in the middle):
 //! ```
 //! use pal_input::*; use glam::*; use pal_core::GameEvent;
 //! let (prefs, report) = Prefs::parse("sensitivity = 1.2\nbind.Jump = Space\nfullscreen = true");
-//! assert!(report.problems.is_empty() && prefs.extra("fullscreen") == Some("true"));
+//! assert!(report.problems.is_empty() && prefs.base.fullscreen);
 //! let mut input = Input::with(prefs); let mut pads = Pads::with(Box::new(pads::NoPads)); let mut ring = SoundRing::new();
 //! let (dt, mut yaw, mut pitch, eye, me) = (1.0 / 60.0, 0.0f32, 0.0f32, vec3(0.0, 1.6, 0.0), 0);
 //! // Window events, any time before the frame. `Key::parse(&format!("{code:?}"))` converts winit's KeyCode.
@@ -40,6 +41,6 @@
 //! Driving: with `Context::driving`, `mv.y` is throttle (+) and brake or reverse (-), `mv.x` steering, each -1..1 on its own; `jump` is
 //! the handbrake and `use_pressed` leaves the seat.
 #![allow(clippy::possible_missing_else, clippy::suspicious_else_formatting, clippy::excessive_precision, clippy::neg_cmp_op_on_partial_ord)] // dense layout: `if a { b } if c { d }` on one line is meant; published colour constants; `!(x > y)` refuses NaN on purpose
-pub mod actions; pub mod aim; pub mod input; pub mod keys; #[cfg(target_os = "macos")] pub mod mac; pub mod pads; pub mod palette; pub mod prefs; pub mod rumble; pub mod sound; pub mod stick;
+pub mod actions; pub mod aim; pub mod input; pub mod keys; pub mod latency; #[cfg(target_os = "macos")] pub mod mac; pub mod pads; pub mod palette; pub mod prefs; pub mod rumble; pub mod sound; pub mod stick;
 #[cfg(test)] mod tests;
 pub use {actions::*, input::*, keys::*, pads::{PadInfo, PadNotice, Pads}, palette::{palette, Palette}, prefs::*, rumble::{rumble_for, Rumble}, sound::{Caption, Mark, SoundKind, SoundRing}};

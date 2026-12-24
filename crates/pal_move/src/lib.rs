@@ -35,11 +35,26 @@ pub struct MoveState { /// feet position
     pub auto_crouch: bool,
     /// Set before `step` on every tick something else holds the actor up (a cargo line): hanging level in the air is then not taken for being jammed. `step` clears it.
     pub carried: bool,
+    /// Height of the crop standing at this actor's feet, metres (`CropMap::height`; 0 = open ground). Whoever knows the field sets it before `step`.
+    pub crop: f32,
+    /// Lift view and aim over a crop lower than 1.9 m (`raised`)? Off until the crops show who moves in them.
+    pub see_over: bool,
+    /// On ground too steep to stand on, sliding down (set by `step`).
+    pub sliding: bool,
+    /// How far view and crosshair ray are lifted over that crop right now, metres: eased by `step`, gone while aiming down sights (see `raise`). Body, hit shapes and muzzle stay.
+    pub raised: f32,
+    /// How far the floor under this actor went in this tick, metres (moving machines, ferries). Add to it before `step`, which takes him along and clears it. Not part of `vel`.
+    pub floor_by: Vec3,
+    /// How far that floor turned to the left, radians. Taken and cleared by `step`; view and body stay with the player's own hand for now.
+    pub floor_turn: f32,
+    /// colliders of the vehicle this actor sits in: `aim` looks past them. Whoever seats him sets it, whoever lets him out clears it
+    pub aboard: Option<Owner>,
     pub(crate) wet: swim::Wet, pub(crate) step_vel: f32, pub(crate) climb: f32, pub(crate) wedged: f32,
     /// ticks spent caught inside or under something, and the overlap and displacement of the last tick
     pub(crate) caught: u8, pub(crate) overlap: f32, pub(crate) moved: f32,
     /// being carried to this free spot
-    pub(crate) freeing: Option<Vec3> }
+    pub(crate) freeing: Option<Vec3>, /// speed of the floor in this tick
+    pub(crate) floor_v: Vec2 }
 #[derive(Clone, Copy, Debug)]
 pub struct MoveMods { pub speed_mul: f32, pub ads: f32, pub can_sprint: bool, pub max_y: f32 }
 impl Default for MoveMods { fn default() -> Self { MoveMods { speed_mul: 1.0, ads: 0.0, can_sprint: true, max_y: 1000.0 } } }

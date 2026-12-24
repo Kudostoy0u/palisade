@@ -34,6 +34,17 @@ fn braking_stops_and_turns_round() {
     let (mut s, mut sb) = rig(&[TOP_END, FAR]); let mut zs = vec![]; play(&mut sb, &mut s, 420, |s, _, t, i| { i[0].use_pressed = t == 2; i[0].yaw = 0.0; i[0].mv.y = if t > 150 { -1.0 } else { 0.0 }; zs.push(s.actors[0].mv.pos.z) }); let far = zs.iter().copied().fold(0.0, f32::min); assert!(far < -20.0 && *zs.last().unwrap() > far + 5.0, "{far} {:?}", zs.last());
 }
 #[test]
+fn the_sim_knows_who_hangs_and_which_way_he_travels() {
+    // after every tick: hanging exactly while he rides, along the cable, at the speed of the ride
+    let agree = |s: &Sim, sb: &Sandbox, t: usize| { let (l, r) = (s.actors[0].line, sb.ride(0)); assert_eq!(l.is_some(), r.is_some(), "tick {t}"); if let (Some((d, v)), Some(r)) = (l, r) { assert!((d.length() - 1.0).abs() < 1e-3 && (v - r.speed.abs()).abs() < 1e-3, "tick {t}: {d} {v} {}", r.speed) } l };
+    for case in 0..4 {
+        let (mut s, mut sb) = rig(&[TOP_END, FAR, FAR + 9.0]); if case == 2 { s.phys.add_all(&[Shape::boxy(vec3(0.0, 15.0, -45.0), vec3(5.0, 30.0, 0.3))], Vec3::Y * Y, Quat::IDENTITY, 1.0, phys::Owner::Object(9002)); }
+        let (mut down, mut up) = (0, 0); play(&mut sb, &mut s, 700, |s, sb, t, i| { if let Some((d, _)) = agree(s, sb, t) { if d.z < -0.5 { down += 1 } else if d.z > 0.5 { up += 1 } } i[0].use_pressed = t == 2; i[0].jump_pressed = case == 1 && t == 100; i[0].yaw = 0.0; i[0].mv.y = if case == 3 && t > 150 { -1.0 } else { 0.0 } });
+        assert!(down > 50, "case {case}: {down}"); assert_eq!(up > 0, case == 3, "only the one who brakes comes back: case {case}, {up}"); if case < 3 { assert!(s.actors[0].line.is_none(), "case {case}: still hanging") }
+    }
+    let (mut s, mut sb) = rig(&[TOP_END, FAR, FAR + 9.0]); hop(&mut sb, &mut s, 150, |_, _, _| {}); assert!(s.actors[0].line.is_some()); s.harm(0, Some(1), 500.0, Vec3::ZERO, None, false); play(&mut sb, &mut s, 5, |_, _, _, _| {}); assert!(s.actors[0].line.is_none(), "the dead do not hang");
+}
+#[test]
 fn jumping_off_keeps_the_speed() {
     let (mut s, mut sb) = rig(&[TOP_END, FAR]); let mut before = 0.0; let e = hop(&mut sb, &mut s, 260, |s, t, i| { i.jump_pressed = t == 250; if t == 250 { before = s.actors[0].mv.vel.xz().length() } }); assert!(sb.ride(0).is_none() && before > 10.0); let v = s.actors[0].mv.vel; assert!(v.xz().length() > before - 1.5 && s.actors[0].mv.pos.z < -20.0, "{before} {v}"); assert_eq!(ev(&e, |e| matches!(e, SandboxEvent::LineRelease { vel, .. } if vel.y > 4.0)), 1);
 }

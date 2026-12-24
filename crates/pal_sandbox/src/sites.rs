@@ -8,7 +8,13 @@ use pal_core::{math::*, *};
 pub struct FoodSpot { pub food: Food, pub pos: Vec3, pub yaw: f32, pub scale: f32 }
 #[derive(Clone, Debug, Default)]
 pub struct Sites { pub food: Vec<FoodSpot>, pub tanks: Vec<TankSpot>, /// brine works: middle on the ground and yaw
-    pub works: Vec<(Vec3, f32)>, pub lines: Vec<crate::LineSpot> }
+    pub works: Vec<(Vec3, f32)>, pub lines: Vec<crate::LineSpot>, /// good fishing spots on the surface; rod racks with their yaw, front away from the water
+    pub ripples: Vec<Vec3>, pub racks: Vec<(Vec3, f32)>, /// objects a fuel blast leaves standing: the canopies over the pumps
+    pub spare: Vec<u32>, /// the parts of a broken roof exist, so roofs may come down
+    pub falls: bool, /// buried caches with the yaw of their stake
+    pub caches: Vec<(Vec3, f32)>, /// trampolines and blowholes
+    pub springs: Vec<crate::launch::SpringSpot>, /// driftwood fires with their yaw
+    pub fires: Vec<(Vec3, f32)> }
 /// `object` = the world object this tank takes the place of.
 #[derive(Clone, Copy, Debug)]
 pub struct TankSpot { pub kind: crate::TankKind, pub pos: Vec3, pub rot: Quat, pub object: Option<u32> }
@@ -20,10 +26,14 @@ const TN: i32 = (2.0 * WORLD_HALF / TREE) as i32 + 1;
 
 /// What planning needs to know about the island.
 struct Land<'a> { w: &'a WorldData, phys: &'a PhysWorld, /// (place, leafy, crown radius) of trees by 12 m cell
-    trees: Vec<Vec<(Vec2, bool, f32)>>, buf: Vec<Contact> }
+    trees: Vec<Vec<(Vec2, bool, f32)>>, /// everything green that stands taller than a person, same cells: (place, radius, height of its top)
+    crowns: Vec<Vec<(Vec2, f32, f32)>>, /// bushes and ferns, which have no colliders: (place, radius)
+    low: Vec<Vec<(Vec2, f32)>>, crops: pal_core::crops::CropMap, buf: Vec<Contact> }
 impl Land<'_> {
     fn h(&self, p: Vec2) -> f32 { self.phys.ground(p.x, p.y) }
     fn wet(&self, p: Vec2) -> bool { let h = self.h(p); h < 0.25 || self.w.water.iter().any(|b| (p - b.center).abs().cmplt(b.half).all() && b.level + 0.1 > h) }
+    /// Surface of the water at a point, if it is under water.
+    fn level(&self, p: Vec2) -> Option<f32> { let h = self.h(p); self.w.water.iter().filter(|b| (p - b.center).abs().cmplt(b.half).all()).map(|b| b.level).chain([0.0]).filter(|l| *l > h).reduce(f32::max) }
     fn slope(&self, p: Vec2) -> f32 { let n = self.phys.hf.normal(p.x, p.y); (1.0 - n.y * n.y).max(0.0).sqrt() / n.y.max(0.05) }
     /// (splat_a, splat_b) at a point, zero when the world has none (tests).
     fn splat(&self, p: Vec2) -> ([u8; 4], [u8; 4]) {
@@ -44,17 +54,28 @@ impl Land<'_> {
     fn air(&mut self, lo: Vec3, hi: Vec3, r: f32) -> bool { let mut buf = std::mem::take(&mut self.buf); self.phys.capsule_contacts(lo, hi, r, &mut buf, |o| o == Owner::Terrain); let ok = buf.is_empty(); self.buf = buf; ok }
     /// Room for a post and the people who come and go there: open ground, off the road.
     fn foot(&mut self, p: Vec2) -> Option<Vec3> { if p.abs().max_element() > WORLD_HALF - 40.0 || self.slope(p) > 0.32 || self.trees_near(p, 6.0).next().is_some() || self.splat(p).1[2] > 90 { return None } self.clear(p, 1.6) }
+    /// Would leaves fill the picture of somebody hanging from a cable at `c`? No collider tells, so by size: 2 m beside the crown and a little below the feet stay free.
+    fn leaves(&self, c: Vec3) -> bool {
+        let p = xz(c); let k = |v: f32| (((v + WORLD_HALF) / TREE) as i32).clamp(0, TN - 1); let r = 14.0; let (a, b) = ((k(p.x - r), k(p.y - r)), (k(p.x + r), k(p.y + r)));
+        (a.1..=b.1).any(|z| (a.0..=b.0).any(|x| self.crowns[(z * TN + x) as usize].iter().any(|t| t.2 > c.y - crate::line::HANG - 0.3 && t.0.distance_squared(p) < (t.1 + 2.0) * (t.1 + 2.0))))
+    }
     /// Free air for cable and rider all the way.
     fn span(&mut self, a: Vec3, b: Vec3) -> bool {
-        let (len, sag) = (a.distance(b), crate::line::sag(a, b)); let n = (len / 1.2) as i32; let deck = a.y - self.h(xz(a)) > 2.0; let at = |i: i32| crate::line::cable(a, b, sag, i as f32 / n as f32);
+        let (len, sag) = (a.distance(b), crate::line::sag(a, b)); let n = (len / 0.8) as i32; let deck = a.y - self.h(xz(a)) > 2.0; let at = |i: i32| crate::line::cable(a, b, sag, i as f32 / n as f32);
         // cheap checks for the whole way first
-        for i in 2..n - 1 { let c = at(i); let h = c.y - self.h(xz(c)); if h < 3.2 || h < 13.0 && self.trees_near(xz(c), 9.0).any(|t| t.0.distance(xz(c)) < t.2 + 0.8) { return false } }
-        for i in 1..n { let c = at(i); if (i as f32) < crate::line::END / 1.2 && !deck { continue } if !self.air(c - Vec3::Y * (crate::line::HANG - 0.45), c, 0.5) { return false } }
+        for i in 3..n - 2 { let c = at(i); let h = c.y - self.h(xz(c)); if h < 3.2 { return false } }
+        for i in (0..=n).step_by(3) { if self.leaves(at(i)) { return false } }
+        for i in 1..n { let c = at(i); if (i as f32) < crate::line::END / 0.8 && !deck { continue } let near = deck && (i as f32) * 0.8 < 9.0; let r = if near { 0.37 } else { 0.5 }; if !self.air(c - Vec3::Y * (crate::line::HANG - r - if near { 0.02 } else { 0.0 }), c, r) { return false } }
         true
     }
-    /// Dry, level enough to stand something on, and nothing solid within `r`.
+    /// Hidden in a bush, a fern or a standing crop.
+    fn hidden(&self, p: Vec2, r: f32) -> bool {
+        let k = |v: f32| (((v + WORLD_HALF) / TREE) as i32).clamp(0, TN - 1); let d = r + 3.0; let (a, b) = ((k(p.x - d), k(p.y - d)), (k(p.x + d), k(p.y + d)));
+        self.crops.height(p) > 0.4 || (a.1..=b.1).any(|z| (a.0..=b.0).any(|x| self.low[(z * TN + x) as usize].iter().any(|t| t.0.distance_squared(p) < (t.1 * 0.9 + r) * (t.1 * 0.9 + r))))
+    }
+    /// Dry, level enough to stand something on, in the open, and nothing solid within `r`.
     fn clear(&mut self, p: Vec2, r: f32) -> Option<Vec3> {
-        if self.wet(p) || self.slope(p) > 0.55 { return None }
+        if self.wet(p) || self.slope(p) > 0.55 || self.hidden(p, r.min(1.2)) { return None }
         let q = vec3(p.x, self.h(p), p.y); let mut buf = std::mem::take(&mut self.buf); self.phys.capsule_contacts(q + Vec3::Y * (r + 0.15), q + Vec3::Y * 1.7, r, &mut buf, |o| o == Owner::Terrain); let ok = buf.is_empty(); self.buf = buf;
         ok.then_some(q)
     }
@@ -64,12 +85,19 @@ struct Spread { d: f32, max: usize, v: Vec<Vec2> }
 impl Spread { fn take(&mut self, p: Vec2) -> bool { if self.v.len() >= self.max || self.v.iter().any(|q| q.distance_squared(p) < self.d * self.d) { return false } self.v.push(p); true } }
 
 impl Sites {
-    pub fn plan(w: &WorldData, reg: &MeshRegistry, phys: &PhysWorld, seed: u64) -> Sites {
-        let mut l = Land { w, phys, trees: vec![vec![]; (TN * TN) as usize], buf: vec![] };
+    pub fn plan(w: &WorldData, reg: &MeshRegistry, phys: &PhysWorld, seed: u64) -> Sites { Self::plan_for(w, reg, phys, seed, Some(seed)) }
+    /// For matches against other people: everything one may know follows from `seed`; the buried caches follow from `secret`, and a machine that does not get it plans none.
+    pub fn plan_for(w: &WorldData, reg: &MeshRegistry, phys: &PhysWorld, seed: u64, secret: Option<u64>) -> Sites {
+        let mut l = Land { w, phys, trees: vec![vec![]; (TN * TN) as usize], crowns: vec![vec![]; (TN * TN) as usize], low: vec![vec![]; (TN * TN) as usize], crops: pal_core::crops::CropMap::new(w, reg), buf: vec![] };
         let c = |v: f32| (((v + WORLD_HALF) / TREE) as i32).clamp(0, TN - 1);
         for o in &w.objects { let Some(m) = reg.meshes.get(o.mesh.0 as usize) else { continue }; let Some(n) = m.name.strip_prefix("nature/") else { continue };
+            let (r, top) = ((m.max.x - m.min.x).max(m.max.z - m.min.z) * 0.5 * o.scale, m.max.y * o.scale); if top > 2.5 && !["rock", "cliff", "arch", "sea_stack"].iter().any(|k| n.starts_with(k)) { l.crowns[(c(o.pos.z) * TN + c(o.pos.x)) as usize].push((xz(o.pos), r, o.pos.y + top)) }
+            if n.starts_with("bush") || n.starts_with("fern") { l.low[(c(o.pos.z) * TN + c(o.pos.x)) as usize].push((xz(o.pos), r)) }
             let leafy = n.starts_with("oak_") && !n.contains("snow") || n.starts_with("maple"); if leafy || n.starts_with("pine") || n.starts_with("birch") { l.trees[(c(o.pos.z) * TN + c(o.pos.x)) as usize].push((xz(o.pos), leafy, (m.max.x - m.min.x) * 0.5 * o.scale)) } }
-        let mut s = Sites::default(); let mut rng = Rng::new(seed ^ 0xF00D); s.food(&mut l, &mut rng); s.tanks(&mut l, reg, &mut rng); s.works(&mut l); s.lines(&mut l, reg); s
+        let mut s = Sites::default(); let mut rng = Rng::new(seed ^ 0xF00D); s.food(&mut l, &mut rng); s.tanks(&mut l, reg, &mut rng); s.works(&mut l); s.lines(&mut l, reg); if crate::kinds::LIVE { s.water(&mut l, reg, &mut rng) } if crate::launch::PLACED { s.springs(&mut l, &mut rng) } if crate::fire::PLACED { s.fires(&mut l, &mut rng) }
+        // last, and nothing above may look at them
+        if let Some(k) = secret { s.caches(&mut l, &mut Rng::new(k ^ 0xCAC4E)) }
+        let roof = reg.get("clutter/gas_canopy"); s.spare = w.objects.iter().enumerate().filter(|(_, o)| Some(o.mesh) == roof).map(|(i, _)| i as u32).collect(); s.falls = [crate::models::ROOF, crate::models::FRAME].iter().all(|k| reg.get(crate::models::NAMES[*k]).is_some()); s
     }
     /// Every pump the World lead put down becomes a live one; each group gets a few drums, close enough to go up with it, off the driving lane.
     fn tanks(&mut self, l: &mut Land, reg: &MeshRegistry, rng: &mut Rng) {
@@ -91,15 +119,16 @@ impl Sites {
     /// Cargo lines: from decks of cranes and towers first, then down from high ground. Every one is checked for free air along the whole way.
     fn lines(&mut self, l: &mut Land, reg: &MeshRegistry) {
         use crate::LineSpot; const GAP: f32 = 130.0; let mut found: Vec<(f32, LineSpot)> = vec![]; let turn = |k: i32, n: i32| Vec2::from_angle(k as f32 / n as f32 * std::f32::consts::TAU);
-        for (name, kind) in [("crane", 200.0), ("lighthouse", 180.0), ("clock_tower", 140.0), ("water_tower", 120.0), ("radio_mast", 40.0)] { let Some(m) = reg.get(&format!("clutter/{name}")) else { continue };
-            for i in 0..l.w.objects.len() { let o = &l.w.objects[i]; if o.mesh != m { continue } let (c, g) = (o.pos, l.h(xz(o.pos))); let own = Owner::Object(i as u32); let mut deck: Vec<Vec3> = vec![];
+        // with the height of the deck people come out on, never a landing of the stairs; on small copies the stairs are too narrow to climb
+        for (name, kind, deck_y) in [("crane", 200.0, 8.6), ("lighthouse", 180.0, 20.0), ("clock_tower", 140.0, 14.4), ("water_tower", 120.0, 9.2)] { let Some(m) = reg.get(&format!("clutter/{name}")) else { continue };
+            for i in 0..l.w.objects.len() { let o = &l.w.objects[i]; if o.mesh != m || o.scale < 0.8 { continue } let (c, g) = (o.pos, l.h(xz(o.pos))); let own = Owner::Object(i as u32); let mut deck: Vec<Vec3> = vec![];
                 for x in -10..=10 { for z in -10..=10 { let p = xz(c) + vec2(x as f32, z as f32) * 0.8; let mut top = g + 60.0;
                     // every storey: a flat metre with room for a post and a person
-                    for _ in 0..6 { let Some(h) = l.phys.raycast(vec3(p.x, top, p.y), Vec3::NEG_Y, (top - g - 4.0).max(0.1), |_| false) else { break }; top = h.pos.y - 0.3; if top < g + 4.5 { break } if h.owner != own || h.nrm.y < 0.98 { continue }
+                    for _ in 0..6 { let Some(h) = l.phys.raycast(vec3(p.x, top, p.y), Vec3::NEG_Y, (top - g - 4.0).max(0.1), |_| false) else { break }; top = h.pos.y - 0.3; if top < g + 4.5 { break } if h.owner != own || h.nrm.y < 0.98 || ((h.pos.y - c.y) / o.scale - deck_y).abs() > 0.3 { continue }
                         let flat = [(0.4, 0.4), (-0.4, 0.4), (0.4, -0.4), (-0.4, -0.4)].iter().all(|q| l.phys.raycast(h.pos + vec3(q.0, 0.5, q.1), Vec3::NEG_Y, 0.8, |_| false).is_some_and(|r| (r.pos.y - h.pos.y).abs() < 0.06)); if flat && l.air(h.pos + Vec3::Y * 0.6, h.pos + Vec3::Y * 4.0, 0.4) { deck.push(h.pos) } } } }
                 let mut best: Option<(f32, LineSpot)> = None;
-                for k in 0..24 { let d = turn(k, 24); for len in [60.0, 80.0, 105.0, 130.0] { let score = len + kind; if best.is_some_and(|b| b.0 >= score) { continue } let Some(b) = l.foot(xz(c) + d * len) else { continue };
-                    let mut v: Vec<Vec3> = deck.iter().copied().filter(|p| p.y - b.y > 0.08 * len).collect(); v.sort_by(|p, q| xz(*q).dot(d).total_cmp(&xz(*p).dot(d))); if let Some(a) = v.into_iter().take(12).find(|a| l.span(*a, b)) { best = Some((score, LineSpot { a, b, on: [Some(i as u32), None] })) } } }
+                for k in 0..72 { let d = turn(k, 72); for len in [60.0, 70.0, 80.0, 92.0, 105.0, 118.0, 130.0, 145.0, 160.0] { let score = len + kind; if best.is_some_and(|b| b.0 >= score) { continue } let Some(b) = l.foot(xz(c) + d * len) else { continue };
+                    let mut v: Vec<Vec3> = deck.iter().copied().filter(|p| p.y - b.y > 0.08 * len && [0.8, 1.5].iter().all(|r| { let q = *p + vec3(d.x, 0.0, d.y) * *r; l.phys.raycast(q + Vec3::Y * 0.5, Vec3::NEG_Y, 0.7, |_| false).is_some_and(|h| (h.pos.y - p.y).abs() < 0.35) })).collect(); v.sort_by(|p, q| xz(*q).dot(d).total_cmp(&xz(*p).dot(d))); if let Some(a) = v.into_iter().take(12).find(|a| l.span(*a, b)) { best = Some((score, LineSpot { a, b, on: [Some(i as u32), None] })) } } }
                 found.extend(best) } }
         let n = (WORLD_HALF / 24.0) as i32;
         for x in -n..=n { for z in -n..=n { let p = vec2(x as f32, z as f32) * 24.0; if l.h(p) < 10.0 { continue } let Some(a) = l.foot(p) else { continue }; let mut best = 0.0; let mut spot = None;
@@ -109,6 +138,43 @@ impl Sites {
         // half from towers and cranes, half from cliffs and hills
         for (deck, max) in [(true, 7), (false, 14)] { for (_, s) in found.iter().filter(|f| f.1.on[0].is_some() == deck) { if self.lines.len() >= max { break } let m = xz(s.a + s.b) * 0.5; if self.lines.iter().all(|o| (xz(o.a + o.b) * 0.5).distance(m) > GAP) { self.lines.push(*s) } } }
         let v = &self.lines; self.food.retain(|f| v.iter().all(|s| f.pos.distance(s.a).min(f.pos.distance(s.b)) > 2.5));
+    }
+    /// Ripples a short cast from a dry, open place to stand, first where people live and where docks are; racks of rods beside the best of those places.
+    fn water(&mut self, l: &mut Land, reg: &MeshRegistry, rng: &mut Rng) {
+        let dock = reg.get("clutter/dock"); let docks: Vec<Vec2> = l.w.objects.iter().filter(|o| Some(o.mesh) == dock).map(|o| xz(o.pos)).collect(); let mut found: Vec<(f32, Vec3, Vec3)> = vec![];
+        for _ in 0..40000 { let p = vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (WORLD_HALF - 60.0); let Some(w) = l.level(p) else { continue }; if !(0.4..9.0).contains(&(w - l.h(p))) { continue }
+            let mut stand: Option<(f32, Vec3)> = None;
+            for k in 0..12 { let d = Vec2::from_angle(k as f32 * 0.5236); for r in [6.0, 8.0, 10.0, 12.0, 13.5] { let q = p + d * r; if l.wet(q) { continue } let h = l.h(q); if !(0.05..2.6).contains(&(h - w)) || l.slope(q) > 0.45 { break } if stand.is_some_and(|s| s.0 <= r) { break }
+                let Some(q) = l.clear(q, 0.6) else { break }; if l.phys.line_clear(q + Vec3::Y * 1.7, vec3(p.x, w + 0.4, p.y), |o| o == Owner::Terrain) { stand = Some((r, q)) } break } }
+            let Some((_, q)) = stand else { continue }; let home = l.w.pois.iter().map(|o| (o.pos.distance(p) - o.radius).max(0.0)).chain(docks.iter().map(|d| (d.distance(p) - 15.0).max(0.0) * 0.6)).fold(400.0f32, f32::min); found.push((home + rng.f() * 90.0, vec3(p.x, w, p.y), q)) }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0)); let mut s = Spread { d: 75.0, max: 64, v: vec![] }; let mut r = Spread { d: 130.0, max: 28, v: vec![] };
+        for (_, p, q) in found { if !s.take(xz(p)) { continue } self.ripples.push(p);
+            // the rack stands a few steps back from the water, to one side
+            let back = xz(q - p).normalize_or(Vec2::X); for (b, a) in [(1.6, 2.2), (1.6, -2.2), (2.8, 0.0), (3.2, 2.6), (3.2, -2.6), (0.6, 3.0), (0.6, -3.0)] { let c = xz(q) + back * b + back.perp() * a; if l.slope(c) > 0.2 || (l.h(c) - q.y).abs() > 1.0 { continue } let Some(c) = l.clear(c, 0.9) else { continue }; if r.take(xz(c)) { self.racks.push((c, dir_to_yaw_pitch(vec3(back.x, 0.0, back.y)).0)) } break } }
+        let v = &self.racks; self.food.retain(|f| v.iter().all(|s| f.pos.distance(s.0) > 1.6));
+    }
+    /// Out in the open between the places, where a walk otherwise brings nothing: 40 to 260 m from the edge of the nearest one.
+    fn caches(&mut self, l: &mut Land, rng: &mut Rng) {
+        let mut s = Spread { d: 170.0, max: 26, v: vec![] };
+        for _ in 0..6000 { if s.v.len() >= s.max { break } let p = vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (WORLD_HALF - 70.0); let home = l.w.pois.iter().map(|q| q.pos.distance(p) - q.radius).fold(f32::MAX, f32::min); if !(40.0..260.0).contains(&home) || l.slope(p) > 0.28 || l.trees_near(p, 3.5).count() > 0 { continue }
+            let Some(q) = l.clear(p, 0.9) else { continue }; if self.food.iter().any(|f| f.pos.distance(q) < 2.0) || self.lines.iter().any(|f| f.a.distance(q).min(f.b.distance(q)) < 4.0) || self.racks.iter().any(|f| f.0.distance(q) < 4.0) || self.tanks.iter().any(|f| f.pos.distance(q) < 4.0) || self.springs.iter().any(|f| f.pos.distance(q) < 5.0) || self.fires.iter().any(|f| f.0.distance(q) < 4.0) { continue }
+            if s.take(p) { self.caches.push((q, rng.f() * 6.283)) } }
+    }
+    /// Fires where people would camp: on level ground outside the places, not far from one, with an open sky.
+    fn fires(&mut self, l: &mut Land, rng: &mut Rng) {
+        let mut s = Spread { d: 190.0, max: 20, v: vec![] };
+        for _ in 0..8000 { if s.v.len() >= s.max { break } let p = vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (WORLD_HALF - 60.0); let home = l.w.pois.iter().map(|q| q.pos.distance(p) - q.radius).fold(f32::MAX, f32::min); if !(8.0..220.0).contains(&home) || l.slope(p) > 0.09 || l.trees_near(p, 3.0).next().is_some() { continue }
+            let Some(q) = l.clear(p, 1.7) else { continue }; if q.y < 1.0 || !l.air(q + Vec3::Y * 1.5, q + Vec3::Y * 12.0, 0.8) || self.food.iter().any(|f| f.pos.distance(q) < 2.5) || self.lines.iter().any(|f| f.a.distance(q).min(f.b.distance(q)) < 5.0) || self.racks.iter().any(|f| f.0.distance(q) < 4.0) || self.tanks.iter().any(|f| f.pos.distance(q) < 12.0) || self.springs.iter().any(|f| f.pos.distance(q) < 6.0) || self.works.iter().any(|f| f.0.distance(q) < 26.0) { continue }
+            if s.take(p) { self.fires.push((q, rng.f() * 6.283)) } }
+    }
+    /// Trampolines on open flat ground beside houses, one or two to a place; blowholes on low shore.
+    fn springs(&mut self, l: &mut Land, rng: &mut Rng) {
+        use crate::launch::*; let v = |s: &Sites, q: Vec3, d: f32| !(s.food.iter().any(|f| f.pos.distance(q) < d) || s.lines.iter().any(|f| f.a.distance(q).min(f.b.distance(q)) < d + 2.0) || s.racks.iter().any(|f| f.0.distance(q) < d) || s.tanks.iter().any(|f| f.pos.distance(q) < d + 3.0) || s.works.iter().any(|f| f.0.distance(q) < 26.0) || s.springs.iter().any(|f| f.pos.distance(q) < 45.0));
+        for i in 0..l.w.pois.len() { let (c, r) = (l.w.pois[i].pos, l.w.pois[i].radius); let mut n = 0; for _ in 0..120 { if n >= 1 + (r > 80.0) as i32 { break } let p = c + rng.in_disc() * r; if l.slope(p) > 0.05 || l.splat(p).1[2] > 60 || l.trees_near(p, 5.0).next().is_some() { continue }
+            let Some(q) = l.clear(p, 2.1) else { continue }; if q.y < 1.5 || !v(self, q, 3.0) || !l.air(q + Vec3::Y * 2.0, q + Vec3::Y * 14.0, 1.2) { continue } self.springs.push(SpringSpot { kind: Spring::Trampoline, pos: q, yaw: rng.f() * 6.283 }); n += 1 } }
+        let mut s = Spread { d: 220.0, max: 9, v: vec![] };
+        for _ in 0..30000 { if s.v.len() >= s.max { break } let p = vec2(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (WORLD_HALF - 50.0); let h = l.h(p); if !(1.0..6.0).contains(&h) || l.slope(p) > 0.22 || !(0..8).any(|k| l.h(p + Vec2::from_angle(k as f32 * 0.785) * 16.0) < -0.5) { continue }
+            let Some(q) = l.clear(p, 1.8) else { continue }; if !v(self, q, 4.0) || !l.air(q + Vec3::Y * 2.0, q + Vec3::Y * 26.0, 1.5) || !s.take(p) { continue } self.springs.push(SpringSpot { kind: Spring::Blowhole, pos: q, yaw: rng.f() * 6.283 }) }
     }
     fn food(&mut self, l: &mut Land, rng: &mut Rng) {
         let spread = |k: Food| { let c = CLUSTERS[k as usize]; Spread { d: c.2, max: c.1, v: vec![] } };

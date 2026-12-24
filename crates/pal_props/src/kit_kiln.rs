@@ -1,0 +1,81 @@
+//! Kiln country (regions north and quill). Brick panels that take the place of the standard ones, same openings and sizes:
+//! `shell_*` = a house the movers emptied: frame, glass and door torn out, ragged brick jambs, plaster coming off; `door_glazed` = doorway in a surround of glazed bricks.
+//! Finishes: "" rose brick with bottle green glaze, .b limewashed with amber glaze. Everything else comes from kit/brick, walls and roofs in any combination.
+use super::geo::*;
+use super::style::{pal_finish, Pal, St};
+use super::wall::{self, band, tb, Op, H, K, T};
+use pal_core::material::Mat;
+use pal_core::math::{self, *};
+use pal_core::*;
+use std::f32::consts::TAU;
+
+pub const PARTS: [&str; 4] = ["shell_window", "shell_door", "shell_wide", "door_glazed"];
+pub const FINISHES: u8 = 2;
+const RAW: Paint = fixed(Mat::Brick, 226, 206, 192);
+const GLAZE: [[u8; 3]; 2] = [[44, 104, 88], [204, 136, 56]];
+fn ops(part: &str) -> Vec<Op> { match part { "shell_window" => wall::window(St::Brick), "shell_wide" => vec![wall::WIDE], _ => vec![wall::DOOR] } }
+fn r01(a: i32, b: i32, s: u32) -> f32 { math::hash2(a, b, s) }
+
+/// Everything a brick panel has except what stands in and around its opening.
+fn base(p: &Pal, lod: u8, ops: &[Op], reveal: Paint, gap: f32) -> G {
+    let mut g = G::new(lod); let holes: Vec<Rect> = ops.iter().map(|o| o.r).collect(); let fit = vec2(5.0, H); let (x0, x1) = (-2.5, 2.5);
+    let (ay, segs) = wall::cladding(p, lod, x0, x1); g.sheet(&Sheet { side: -1.0, off: T, along_y: ay, segs: &segs, c0: x0, c1: x1, holes: &holes, cw: 0.2, clip: None, fit });
+    let inn = [seg(0.0, 0.0, 1.1, 0.0, p.low_in), seg(1.1, 0.0, wall::FRIEZE, 0.0, p.wall_in), seg(wall::FRIEZE, 0.0, H, 0.0, p.ceil.mat(Mat::Plaster))]; g.sheet(&Sheet { side: 1.0, off: T, along_y: true, segs: &inn, c0: x0, c1: x1, holes: &holes, cw: 0.12, clip: None, fit });
+    let e = 0.004; for (x, n) in [(x0 + e, -1.0), (x1 - e, 1.0)] { g.quad([vec3(x, 0.0, -T + 0.006), vec3(x, H - 0.01, -T + 0.006), vec3(x, H - 0.01, T), vec3(x, 0.0, T)], Vec3::X * n, p.raw) }
+    g.quad([vec3(x0, H - 0.01, -T), vec3(x1, H - 0.01, -T), vec3(x1, H - 0.01, T), vec3(x0, H - 0.01, T)], Vec3::Y, p.raw); let mut c = vec![]; wall::band_gaps(x0, x1, ops, &mut c); for (a, b) in c { g.quad([vec3(a, 0.01, -T), vec3(b, 0.01, -T), vec3(b, 0.01, T), vec3(a, 0.01, T)], -Vec3::Y, p.raw) }
+    for o in ops { wall::reveals(&mut g, o, T, reveal); if o.k != K::Win && lod < 2 { g.board(vec3(o.r.x0, 0.0, -T - 0.05), vec3(o.r.x1, 0.018, T), 0.008, NY | NX | PX, 0, p.stone.k(0.8)) } }
+    band(&mut g, -1.0, x0, x1, 0.0, 0.24, T, 0.036, 0.014, ops, gap, p.base); band(&mut g, -1.0, x0, x1, 3.78, H, T, 0.042, 0.014, ops, 0.0, p.trim);
+    if lod == 0 { band(&mut g, -1.0, x0, x1, 3.68, 3.78, T, 0.024, 0.01, ops, 0.0, p.ext.k(0.9)); wall::interior_trim(&mut g, St::Brick, p, x0, x1, ops, 1.0, T, true) }
+    g
+}
+fn finish(g: G, ops: &[Op]) -> MeshData { if g.lod > 1 { return g.m } let sills: Vec<Rect> = ops.iter().filter(|o| o.k == K::Win).map(|o| o.r).collect(); let mut m = g.bake(0.6, &wall::room_occluders()); weather(&mut m, &sills, 0.1, H, 0.24); m }
+/// Bricks on end over an opening, a few of them gone.
+fn soldiers(g: &mut G, r: Rect, reach: f32, h: f32, depth: f32, lost: f32, q: Paint) {
+    let (a, b) = (r.x0 - reach, r.x1 + reach); if g.lod > 0 { tb(g, -1.0, rect(a, b, r.y1, r.y1 + h), T, depth, 0.0, 0, q.k(0.94)); return }
+    let n = ((b - a) / 0.125).round() as i32; let w = (b - a) / n as f32; for i in 0..n { let x = a + i as f32 * w; let k = r01(i, 1, 73); if k < lost { continue } tb(g, -1.0, rect(x + 0.006, x + w - 0.006, r.y1, r.y1 + h - if i % 2 == 0 { 0.0 } else { 0.012 }), T, depth, 0.0, 0, q.k(0.86 + k * 0.24)) }
+}
+/// Where the coat has come off: a broken edge of the coat, a dark line under it, and the brick 1 cm further back.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bare(g: &mut G, side: f32, r: Rect, c: Vec2, h: Vec2, seed: u32, q: Paint, coat: Paint) {
+    let keep = |p: Vec2| vec2(if c.x > r.x1 { p.x.clamp(r.x1, 2.48) } else { p.x.clamp(-2.48, r.x0) }, p.y); let n = if g.lod == 0 { 9 } else { 6 }; let z = |p: Vec2, d: f32| p.extend(side * (T + d));
+    let ring = |grow: f32| -> Vec<Vec2> { (0..n).map(|i| { let a = (i as f32 + (r01(i, 3, seed) - 0.5) * 0.7) / n as f32 * TAU; let d = vec2(a.cos(), a.sin()); keep(c + d * h * (0.74 + r01(i, 5, seed) * 0.46) + d * grow * (0.6 + r01(i, 6, seed) * 0.8)) }).collect() }; let (p, o) = (ring(0.0), ring(0.034));
+    for i in 0..n as usize { let j = (i + 1) % n as usize; let (a, b) = (p[i], p[j]); if (a - b).length() < 0.004 { continue }
+        g.poly(&[z(c, 0.002), z(a, 0.002), z(b, 0.002)], Vec3::Z * side, q); let m = g.m.verts.len(); if m >= 3 { for (k, e) in [(2, a), (1, b)] { let s = if e.y > c.y { 0.6 } else { 0.86 }; for x in &mut g.m.verts[m - k].col[..3] { *x = (*x as f32 * s) as u8 } } } // the lip above throws its shadow on the brick
+        if g.lod > 0 || (a.x == b.x && (a.x == r.x0 || a.x == r.x1)) { continue } let out = ((a + b) * 0.5 - c).normalize_or(Vec2::Y);
+        g.quad([z(o[i], 0.001), z(o[j], 0.001), z(b, 0.012), z(a, 0.012)], (out * 0.35).extend(side).normalize(), coat); g.quad([z(a, 0.012), z(b, 0.012), z(b, 0.002), z(a, 0.002)], (-out).extend(0.0), q.k(0.4)) }
+}
+
+fn shell(part: &str, lod: u8, f: u8) -> MeshData {
+    let p = pal_finish(St::Brick, f); let ops = ops(part); let mut g = base(&p, lod, &ops, RAW.k(0.9), 0.06);
+    for o in &ops { let r = o.r; let win = o.k == K::Win; let w = 0.115;
+        // toothed jambs: the frame was built in and took the edge of the brickwork along
+        if lod == 0 { let n = ((r.y1 - r.y0) / 0.125) as i32; for (s, x) in [(1.0f32, r.x0), (-1.0, r.x1)] { for i in 0..n { let k = r01(i, s as i32 + 4, 71); if k < 0.3 { continue } let y = r.y0 + i as f32 * 0.125; let d = if i % 2 == 0 { 0.03 } else { 0.012 } + k * 0.035; let (a, b) = if s > 0.0 { (x, x + d) } else { (x - d, x) };
+            g.board(vec3(a, y + 0.006, -T + 0.012 + k * 0.03), vec3(b, y + 0.119, T - 0.1 + k * 0.08), 0.0, if s > 0.0 { NX } else { PX }, 0, RAW.k(0.78 + k * 0.3)) } } }
+        soldiers(&mut g, r, 0.12, 0.25, 0.022, if o.k == K::Wide { 0.1 } else { 0.06 }, RAW);
+        // the sill broke when the frame came out: the right part hangs a little
+        if win { let cut = if lod < 2 { r.x0 + 0.62 } else { r.x1 + 0.14 }; tb(&mut g, -1.0, rect(r.x0 - 0.14, cut, r.y0 - 0.12, r.y0), T, 0.1, 0.018, 0, p.trim); if lod < 2 { g.xf(Mat4::from_translation(vec3(0.0, -0.012, 0.0)) * Mat4::from_rotation_z(-0.012), |g| tb(g, -1.0, rect(cut + 0.02, r.x1 + 0.14, r.y0 - 0.12, r.y0), T, 0.092, 0.018, 0, p.trim.k(0.95))) } }
+        if lod < 2 { let q = RAW.k(0.92); for a in [rect(r.x0 - w, r.x0, r.y0, r.y1 + w), rect(r.x1, r.x1 + w, r.y0, r.y1 + w), rect(r.x0, r.x1, r.y1, r.y1 + w)] { tb(&mut g, 1.0, a, T, 0.004, 0.0, 0, q) } if win { tb(&mut g, 1.0, rect(r.x0 - w, r.x1 + w, r.y0 - 0.05, r.y0), T, 0.004, 0.0, 0, q) } } // bare strip where the inner frame sat
+    }
+    if lod < 2 { let r = ops[0].r; let c = (r.x1 + 2.5) * 0.5; let w = (2.5 - r.x1) * 0.3; let k = part.len() as u32; let ri = rect(r.x0 - 0.115, r.x1 + 0.115, r.y0, r.y1 + 0.115); // plaster off inside, limewash off outside, starting at the corners of the opening
+        bare(&mut g, 1.0, ri, vec2(r.x0 - 0.2, 2.1), vec2(w.min(0.3), 0.34), 81 + k, RAW.k(0.96), p.wall_in); bare(&mut g, 1.0, ri, vec2(c + 0.1, 1.5), vec2(w * 0.7, 0.2), 92 + k, RAW.k(0.9), p.wall_in);
+        if f == 1 { // one closed patch per place, another set for each opening, so that three in a row do not repeat
+            let spots: [(f32, f32, f32, f32); 2] = match part { "shell_door" => [(r.x0 - 0.2, 0.56, 0.32, 0.4), (r.x1 + 0.8, 2.3, 0.34, 0.15)], "shell_wide" => [(r.x1 + 0.2, 1.05, 0.26, 0.5), (r.x0 - 0.42, 3.05, 0.3, 0.16)], _ => [(r.x1 + 0.2, r.y1 - 0.14, 0.3, 0.36), (r.x0 - 0.62, 0.56, 0.4, 0.2)] };
+            for (i, (x, y, w, h)) in spots.into_iter().enumerate() { bare(&mut g, -1.0, r, vec2(x, y), vec2(w, h), 83 + k + i as u32 * 11, RAW.k(1.0 - i as f32 * 0.05), p.ext) } } }
+    finish(g, &ops)
+}
+
+fn door_glazed(lod: u8, f: u8) -> MeshData {
+    let p = pal_finish(St::Brick, f); let ops = ops("door_glazed"); let r = ops[0].r; let c = GLAZE[f as usize % 2]; let q = fixed(Mat::Plastic, c[0], c[1], c[2]); let mut g = base(&p, lod, &ops, q.k(0.82), 0.3);
+    // long and short glazed bricks up both sides, a flat arch, a stone cap that throws the rain off
+    let n = 10; let h = r.y1 / n as f32;
+    for (s, x) in [(-1.0f32, r.x0), (1.0, r.x1)] { let span = |w: f32| if s < 0.0 { (x - w, x) } else { (x, x + w) }; if lod == 2 { let (a, b) = span(0.3); tb(&mut g, -1.0, rect(a, b, 0.0, r.y1), T, 0.05, 0.0, NY, q); continue }
+        for i in 0..n { let (a, b) = span(if i % 2 == 0 { 0.36 } else { 0.22 }); let k = r01(i, s as i32 + 9, 91); let y = i as f32 * h; tb(&mut g, -1.0, rect(a, b, y + if i == 0 { 0.0 } else { 0.005 }, y + h - 0.005), T, 0.05, 0.014, if i == 0 { NY } else { 0 }, q.k(0.88 + k * 0.24)) } }
+    let (y0, y1) = (r.y1, r.y1 + 0.38); if lod == 2 { tb(&mut g, -1.0, rect(r.x0 - 0.3, r.x1 + 0.3, y0, y1), T, 0.05, 0.0, 0, q) } else { let m = 9; let t = |i: i32| { let f = i as f32 / m as f32; (lerp(r.x0 - 0.1, r.x1 + 0.1, f), lerp(r.x0 - 0.34, r.x1 + 0.34, f)) };
+        for i in 0..m { let ((l0, l1), (r0, r1)) = (t(i), t(i + 1)); let key = i == m / 2; let top = y1 + if key { 0.05 } else { 0.0 }; let e = 0.005; g.plate(&[vec2(l0 + e, y0), vec2(r0 - e, y0), vec2(r1 - e, top), vec2(l1 + e, top)], -1.0, T, if key { 0.075 } else { 0.05 }, 0.012, if key { p.trim } else { q.k(0.88 + r01(i, 5, 93) * 0.24) }) } }
+    tb(&mut g, -1.0, rect(r.x0 - 0.42, r.x1 + 0.42, y1 + 0.05, y1 + 0.14), T, 0.13, 0.02, 0, p.trim);
+    wall::casing_int(&mut g, &ops[0], &p, 1.0, T); if lod < 2 { wall::lantern(&mut g, vec3(r.x1 + 0.62, 2.05, -T)) }
+    finish(g, &ops)
+}
+pub fn mesh(part: &str, lod: u8, f: u8) -> Option<MeshData> { Some(match part { "shell_window" | "shell_door" | "shell_wide" => shell(part, lod, f), "door_glazed" => door_glazed(lod, f), _ => return None }) }
+pub fn shapes(part: &str) -> Vec<Shape> { if PARTS.contains(&part) { wall::wall_shapes(-2.5, 2.5, H, T, &ops(part)) } else { vec![] } }
+pub fn register(reg: &mut MeshRegistry) { for p in PARTS { for f in 0..FINISHES { let l: Vec<(MeshData, f32)> = [(0u8, 32.0f32), (1, 95.0), (2, 1600.0)].into_iter().filter_map(|(k, d)| mesh(p, k, f).map(|mut m| { super::style::strip_roles(&mut m); (m, d) })).collect(); reg.add_lods(&format!("kit/kilnhouse/{p}{}", ["", ".b"][f as usize % 2]), l, shapes(p)); } } }

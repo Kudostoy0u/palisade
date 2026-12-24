@@ -141,21 +141,25 @@ impl Drape {
 pub fn hand(p: Vec3, k: f32, t: f32) -> f32 {
     let c = arm_co(ax(p)); let q = vec3((c.x - WRIST) / k, c.y / k, c.z / k); let g = t / k;
     if q.x < -0.09 { return 0.05 } let r3 = |s: f32, v: f32, f: f32| vec3(s, v, f);
+    // Datum's hand (the largest) is the first with the new shape: a shorter palm, so that its knuckles sit on the finger joints 0.094 and 0.131 m from the wrist, and drawn joints and finger pads
+    let fine = k > 1.23; let sh = if fine { (0.0885 - 0.0975 / k).clamp(0.0, 0.012) } else { 0.0 };
     // palm: wedge, thicker at the heel and thumb side
-    let mut d = rbox(q, r3(0.050, -0.001, 0.0), vec3(0.042, 0.0125, 0.0385), 0.0118);
+    let mut d = rbox(q, r3(0.050 - sh * 0.5, -0.001, 0.0), vec3(0.042 - sh * 0.5, 0.0125, 0.0385), 0.0118);
     d = su(d, ellipsoid(q, r3(0.030, -0.008, 0.021), vec3(0.030, 0.0135, 0.0175)), 0.012); // thenar
     d = su(d, ellipsoid(q, r3(0.036, -0.007, -0.022), vec3(0.036, 0.0120, 0.0160)), 0.012);
     d = su(d, cone(q, r3(-0.085, 0.0, 0.0), r3(0.012, 0.0, 0.0), 0.0290, 0.0265), 0.020); // wrist
     let mut fing = 1e3f32;
-    for (z, s0, l, r, a) in [(0.0305f32, 0.088f32, 0.074f32, 0.0099f32, 0.035f32), (0.0104, 0.093, 0.082, 0.0103, 0.008), (-0.0100, 0.090, 0.076, 0.0098, -0.018), (-0.0296, 0.082, 0.060, 0.0086, -0.055)] {
-        let (l1, l2, l3) = (l * 0.46, l * 0.30, l * 0.24); let dir = |b: f32| r3(b.cos(), -b.sin(), a); let p0 = r3(s0 - 0.006, 0.0025, z); let p1 = p0 + dir(0.16) * l1; let p2 = p1 + dir(0.50) * l2; let p3 = p2 + dir(0.76) * l3;
-        let f = cone(q, p0, p1, r * 1.05, r * 0.97).min(cone(q, p1, p2, r * 1.0, r * 0.93)).min(cone(q, p2, p3, r * 0.95, r * 0.84)); let f = su(f, sphere(q, p1 + r3(0.0, 0.0015, 0.0), r * 1.02), 0.004);
-        d = su(d, sphere(q, p0 + r3(-0.002, 0.0030, 0.0), r * 1.02), 0.009); fing = fing.min(f);
+    for (z, s0, l, r, a, bend) in [(0.0318f32, 0.088f32, 0.074f32, 0.0096f32, 0.060f32, 0.55f32), (0.0106, 0.093, 0.082, 0.0098, 0.014, 0.95), (-0.0106, 0.090, 0.076, 0.0094, -0.030, 1.10), (-0.0312, 0.082, 0.060, 0.0083, -0.085, 1.30)] { let (s0, l) = (s0 - sh, if fine { l * 1.015 } else { l });
+        let (l1, l2, l3) = (l * 0.46, l * 0.30, l * 0.24); let dir = |b: f32| r3(b.cos(), -b.sin(), a); let p0 = r3(s0 - 0.006, 0.0025, z); let p1 = p0 + dir(0.16 * bend) * l1; let p2 = p1 + dir(0.50 * bend) * l2; let p3 = p2 + dir(0.76 * bend) * l3;
+        let f = cone(q, p0, p1, r * 1.05, r * 0.97).min(cone(q, p1, p2, r * 1.0, r * 0.93)).min(cone(q, p2, p3, r * 0.95, r * 0.84)); let f = if fine { let f = su(f, sphere(q, p1 + r3(0.0, 0.0014, 0.0), r * 1.06), 0.003); let f = su(f, sphere(q, p2 + r3(0.0, 0.0008, 0.0), r * 0.99), 0.0025); su(f, ellipsoid(q, p2.lerp(p3, 0.80) + r3(0.0, -0.0012, 0.0), vec3(r * 1.10, r * 0.86, r * 0.92)), 0.003) } else { su(f, sphere(q, p1 + r3(0.0, 0.0015, 0.0), r * 1.02), 0.004) };
+        d = su(d, sphere(q, p0 + r3(-0.001, 0.0052, 0.0), r * 1.04), 0.0045); d = su(d, cone(q, p0 + r3(-0.052, 0.0022, -z * 0.35), p0 + r3(-0.004, 0.0046, 0.0), 0.0052, 0.0076), 0.006); fing = fing.min(f);
     }
-    d = su(d, fing, 0.0065);
+    // valleys between the knuckles run a little way up the back of the hand
+    for z in [0.0212f32, 0.0, -0.0209] { d = ss(d, cone(q, r3(0.066 - sh, 0.0185, z * 0.8), r3(0.100 - sh, 0.0130, z), 0.0022, 0.0050), 0.004) }
+    d = su(d, fing, 0.0040);
     let o = r3(WRIST, 0.0, 0.0); let (t0, t1, t2) = (TH0 - o, TH1 - o, TH2 - o); let tm = t1.lerp(t2, 0.52);
     let th = su(cone(q, t0, t1, 0.0150, 0.0122), cone(q, t1, tm, 0.0120, 0.0112).min(cone(q, tm, t2, 0.0116, 0.0092)), 0.004);
-    (su(d, th, 0.010) - g) * k
+    (su(d, th, 0.010) - g * (1.0 - 0.6 * smoothstep(0.085 - sh, 0.105 - sh, q.x))) * k
 }
 /// Skin forearm + hand for rolled sleeves.
 pub fn bare_arm(f: &Form, p: Vec3, k: f32) -> f32 { su(f.arm(p).max(arm_co(ax(p)).x - WRIST - 0.01), hand(p, k, 0.0), 0.012) }

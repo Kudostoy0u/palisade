@@ -83,7 +83,8 @@ impl Live {
     fn get(&self, m: Metric) -> u32 { self.n[m as usize] }
     /// What this match adds to a commission.
     fn gained(&self, s: &Slot) -> u32 { if s.def.metric == Metric::NamedPlace { s.place.as_ref().is_some_and(|p| self.charted.contains(p)) as u32 } else { self.get(s.def.metric) } }
-    fn minutes(&self) -> u32 { (self.secs / 60.0).ceil().max(1.0) as u32 }
+    /// Whole minutes played: three seconds on the island are not a minute.
+    fn minutes(&self) -> u32 { (self.secs / 60.0).max(0.0) as u32 }
 }
 
 /// The player's whole Survey Log. See the crate docs for the call order.
@@ -255,9 +256,9 @@ impl Profile {
     fn records(&mut self, l: &Live, r: &MatchResult) -> Vec<String> {
         let b = &mut self.bests; let mut out = vec![]; let first = self.matches == 1;
         if r.place > 0 && (b.place == 0 || r.place < b.place) { b.place = r.place; if !first && r.place > 1 { out.push(format!("Best finish yet: {}", Ordinal(r.place))) } }
-        if r.elims > b.elims { b.elims = r.elims; if !first && r.elims > 1 { out.push(format!("Most knockouts in a match: {}", r.elims)) } }
-        if r.places > b.places { b.places = r.places; if !first && r.places > 1 { out.push(format!("Most places in one outing: {}", r.places)) } }
-        if l.reach > b.reach { b.reach = l.reach; if !first && l.reach > 60 { out.push(format!("Longest shot home: {} m", l.reach)) } }
+        if r.elims > b.elims { b.elims = r.elims; if !first && r.elims > 1 { out.push(format!("Most eliminations in a match: {}", r.elims)) } }
+        if r.places > b.places { b.places = r.places; if !first && r.places > 1 { out.push(format!("Most places visited in a match: {}", r.places)) } }
+        if l.reach > b.reach { b.reach = l.reach; if !first && l.reach > 60 { out.push(format!("Longest elimination: {} m", l.reach)) } }
         b.damage = b.damage.max(r.damage); b.marks = b.marks.max(r.marks);
         b.streak = if r.ending == Fate::Won { b.streak + 1 } else { 0 }; if b.streak > b.best_streak { b.best_streak = b.streak; if b.streak > 1 { out.push(format!("{} wins in a row", b.streak)) } }
         out
@@ -266,10 +267,12 @@ impl Profile {
     fn price(&self, l: &Live, end: Option<(u32, u32)>) -> Vec<Line> {
         use {LineKind as K, Metric as M}; let mut v = Vec::with_capacity(16); let g = |m| l.get(m);
         { let mut put = |k, n: u32, marks: u32| if n > 0 && marks > 0 { v.push(Line::new(k, n, marks)) };
-        if self.matches == 0 { put(K::FirstEntry, 1, FIRST_ENTRY) }
+        // the place and the eliminations first: a rank-up stops the count for a moment, and these two are what the player is waiting for
         if let Some((place, players)) = end { put(K::Placement, place + 1, placement(place, players)) }
+        put(K::Elimination, g(M::Elims), g(M::Elims).saturating_mul(ELIM));
+        if self.matches == 0 { put(K::FirstEntry, 1, FIRST_ENTRY) }
         if !l.info.ground_start { put(K::Crossing, 1, CROSSING) }
-        put(K::Elimination, g(M::Elims), g(M::Elims).saturating_mul(ELIM)); put(K::Place, g(M::Places), g(M::Places) * PLACE); put(K::NewPlace, g(M::NewPlaces), g(M::NewPlaces) * NEW_PLACE);
+        put(K::Place, g(M::Places), g(M::Places) * PLACE); put(K::NewPlace, g(M::NewPlaces), g(M::NewPlaces) * NEW_PLACE);
         put(K::Locker, g(M::Lockers), g(M::Lockers).min(LOCKERS_PAID) * LOCKER); put(K::Crate, g(M::Crates), g(M::Crates).saturating_mul(CRATE)); put(K::Circle, g(M::Circles), g(M::Circles) * CIRCLE);
         put(K::Building, g(M::Pieces), steps_paid(&BUILDING, g(M::Pieces))); put(K::Salvage, salvage(&l.n), steps_paid(&SALVAGE, salvage(&l.n)));
         put(K::FieldTime, l.minutes(), l.minutes() * MINUTE); }
@@ -310,11 +313,11 @@ impl Profile {
     /// Lifetime numbers, worded and formatted for a page.
     pub fn stat_rows(&self) -> Vec<(&'static str, String)> {
         use Metric::*; let t = |m| group(self.total(m)); let b = &self.bests; let per = |a: u64, n: u64| if n > 0 { a as f32 / n as f32 } else { 0.0 }; let m = self.matches as u64;
-        vec![("Matches", group(m)), ("Last one standing", group(self.wins as u64)), ("Best finish", if b.place > 0 { Ordinal(b.place).to_string() } else { "-".into() }), ("Among the last ten", t(Tens)), ("Salvagers knocked out", t(Elims)),
-            ("Knockouts per match", format!("{:.1}", per(self.total(Elims), m))), ("Accuracy", format!("{:.0}%", per(self.hits, self.shots) * 100.0)), ("Damage dealt", t(Damage)), ("Longest shot home", format!("{} m", b.reach)),
-            ("Places on your chart", if self.names.is_empty() { group(self.charted.len() as u64) } else { format!("{} of {}", self.names.iter().filter(|n| self.charted.contains(n)).count(), self.names.len()) }),
-            ("Salvage lockers", t(Lockers)), ("Supply crates", t(Crates)), ("Circles outlasted", t(Circles)), ("Pieces raised", t(Pieces)), ("Openings cut", t(Edits)), ("Materials salvaged", group(self.total(Timber) + self.total(Brick) + self.total(Metal))),
-            ("Distance on foot", format!("{:.1} km", self.total(Metres) as f32 / 1000.0)), ("Time in the field", format!("{} h {:02} min", self.secs / 3600, self.secs / 60 % 60))]
+        vec![("Matches", group(m)), ("Last one standing", group(self.wins as u64)), ("Best finish", if b.place > 0 { Ordinal(b.place).to_string() } else { "-".into() }), ("Among the last ten", t(Tens)), ("Players eliminated", t(Elims)),
+            ("Eliminations per match", format!("{:.1}", per(self.total(Elims), m))), ("Accuracy", format!("{:.0}%", per(self.hits, self.shots) * 100.0)), ("Damage dealt", t(Damage)), ("Longest elimination", format!("{} m", b.reach)),
+            ("Places visited", if self.names.is_empty() { group(self.charted.len() as u64) } else { format!("{} of {}", self.names.iter().filter(|n| self.charted.contains(n)).count(), self.names.len()) }),
+            ("Salvage lockers", t(Lockers)), ("Supply crates", t(Crates)), ("Circles survived", t(Circles)), ("Pieces built", t(Pieces)), ("Edits made", t(Edits)), ("Materials gathered", group(self.total(Timber) + self.total(Brick) + self.total(Metal))),
+            ("Distance on foot", format!("{:.1} km", self.total(Metres) as f32 / 1000.0)), ("Time played", format!("{} h {:02} min", self.secs / 3600, self.secs / 60 % 60))]
     }
 
     // ------------------------------------------------ unlocks

@@ -1,7 +1,7 @@
 //! Bot navigation: a multi-storey walkability grid plus a time-sliced path service.
 //!
 //! * Columns of 0.5 m, grouped 4x4 into 2 m blocks. A block without colliders keeps only a 16-bit "bad column" mask (steep / deep water) and reads its
-//!   height straight from the heightfield; a block near colliders becomes `Dense`: up to 8 stacked surfaces per column with a clearance flag.
+//!   height straight from the heightfield; a block near colliders becomes `Dense`: up to 16 stacked surfaces per column with a clearance flag.
 //! * `Fine` search: A* over (column, surface) in a 96 m window. `Coarse`: A* over 8 m cells whose links were verified on the fine grid at build time.
 //!   The two run side by side, each with its own FIFO queue, so a cross-island search never holds up a bot that wants to get through a door.
 //! * Nothing here iterates a hash map, so results depend only on the order of calls.
@@ -15,7 +15,7 @@ const COL: f32 = 0.5;
 const N: i32 = 4096;
 const B: i32 = N / 4;
 const C: i32 = B / 4;
-const LAYERS: usize = 8;
+const LAYERS: usize = 16;
 const DENSE: u32 = 1 << 31;
 
 /// A jump clears this much; a walk steps up / down this much per column (dense, open terrain).
@@ -33,6 +33,9 @@ const R_LINE: f32 = 0.34;
 const DEEP: f32 = 0.8;
 /// Cost per metre climbed or descended; also used by the heuristic so searches lean towards ramps when the goal is on another floor.
 const CLIMB: f32 = 0.8;
+/// What a metre of height beyond the next floor really costs on top: the way round to every flight of stairs. Without it a search for a high roof floods
+/// the whole street before it tries the second floor.
+const STOREY: f32 = 4.0;
 
 const FREE: u8 = 0;
 /// passable but close to something
@@ -109,7 +112,7 @@ fn raster(phys: &PhysWorld, dr: &[bool], bx: i32, bz: i32, level: f32, con: &mut
         let mut s = [(0.0f32, false); 32]; let mut n = 0; let mut y = top.max(g + 1.0);
         while n < 31 { let Some(h) = phys.raycast(vec3(x, y, z), -Vec3::Y, y - g - 0.02, |o| door(dr, o)) else { break }; if h.owner == Owner::Terrain { break } s[n] = (h.pos.y, h.nrm.y < 0.65); n += 1; y = h.pos.y - 0.02; if y - g < 0.03 { break } }
         s[n] = (g, steep(hf, x, z)); n += 1;
-        for (l, &(y, st)) in s[..n].iter().rev().take(LAYERS).enumerate() {
+        let mut f = [(0.0f32, 0u8); 32]; for (l, &(y, st)) in s[..n].iter().rev().enumerate() {
             let p = vec3(x, y, z);
             let flag = if st || level - y > DEEP { BAD } else {
                 phys.capsule_contacts(p + Vec3::Y * 0.8, p + Vec3::Y * 1.57, R_TIGHT, con, |o| door(dr, o));
@@ -118,8 +121,11 @@ fn raster(phys: &PhysWorld, dr: &[bool], bx: i32, bz: i32, level: f32, con: &mut
                 if any >= R_BODY { if near < R_TIGHT { TIGHT } else { FREE } } else {
                     phys.capsule_contacts(p + Vec3::Y * (JUMP + R_BODY), p + Vec3::Y * 2.6, R_BODY, con, |o| door(dr, o)); if con.is_empty() { HOP } else { WALL } }
             };
-            d.s[k][l] = enc(y, flag); d.n[k] = l as u8 + 1;
+            f[l] = (y, flag);
         }
+        // more surfaces than fit (decks, shelves, beams): give up those nobody can stand on first, then the highest
+        for drop in [WALL, BAD, HOP] { let mut l = n; while n > LAYERS && l > 0 { l -= 1; if f[l].1 == drop { f.copy_within(l + 1..n, l); n -= 1 } } }
+        for (l, &(y, flag)) in f[..n].iter().take(LAYERS).enumerate() { d.s[k][l] = enc(y, flag); d.n[k] = l as u8 + 1 }
     }
     Err(d)
 }
@@ -204,6 +210,24 @@ impl NavGrid {
         let mut best: Option<(f32, Vec2)> = None; for k in 0..16 { let d = Vec2::from_angle(k as f32 * 0.3927); let mut r = 2.0; while r < 160.0 { let q = p.xz() + d * r; if q.abs().max_element() > WORLD_HALF - 4.0 { break } if !self.deep_water(phys, q.x, q.y) { let c = r - d.dot(towards) * 8.0; if best.map_or(true, |b| c < b.0) { best = Some((c, q)) } break } r += 2.0 + r * 0.06 } }
         best.map(|b| b.1)
     }
+    /// Lies in a hole: well below the ground around it (bunker, cellar, cutting).
+    pub fn sunken(&self, phys: &PhysWorld, p: Vec3) -> bool { p.y < Self::rim(phys, p) - 1.5 }
+    /// Median height of the ground 16 m around.
+    fn rim(phys: &PhysWorld, p: Vec3) -> f32 { let mut r = std::array::from_fn::<f32, 16, _>(|i| { let q = Vec2::from_angle(i as f32 * 0.3927) * 16.0; phys.ground(p.x + q.x, p.z + q.y) }); r.sort_by(f32::total_cmp); r[8] }
+    /// Separate ways from here into the open, on foot: 0 none, 1 when a single spot 3.4 m wide can close them all, else 2. For checks at start-up, not for every tick.
+    pub fn ways_out(&self, phys: &PhysWorld, p: Vec3) -> u8 {
+        let Some((sx, sz, sh)) = self.snap(phys, p, 3.0) else { return 0 }; let rim = Self::rim(phys, p); const R: i32 = 56; let w = 2 * R + 1;
+        let flood = |shut: Option<Vec3>| -> Option<Vec<Vec3>> {
+            let mut from = vec![(u32::MAX, 0.0f32); (w * w) as usize * LAYERS]; let id = |x: i32, z: i32, l: u8| (((z - sz + R) * w + x - sx + R) as usize) * LAYERS + l as usize; let s0 = id(sx, sz, sh.layer); from[s0] = (s0 as u32, sh.y); let mut q = VecDeque::from([s0]);
+            while let Some(i) = q.pop_front() { let c = (i / LAYERS) as i32; let (x, z, y) = (c % w + sx - R, c / w + sz - R, from[i].1);
+                let open = self.probe(phys, x, z, 1e6).is_some_and(|t| (t.y - y).abs() < 0.1); if open && y > rim - 1.0 || (x - sx).abs().max((z - sz).abs()) == R {
+                    let mut path = vec![]; let mut j = i; loop { let c = (j / LAYERS) as i32; path.push(at(c % w + sx - R, c / w + sz - R, from[j].1)); if j == s0 { return Some(path) } j = from[j].0 as usize } }
+                for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] { let (nx, nz) = (x + dx, z + dz); if (nx - sx).abs() > R || (nz - sz).abs() > R { continue } let Some(h) = self.probe(phys, nx, nz, y + JUMP) else { continue }; if h.flag > HOP || h.y < y - MAX_DROP { continue }
+                    if shut.is_some_and(|s| (s.y - h.y).abs() < 1.8 && flat(s, at(nx, nz, 0.0)) < 1.7) { continue } let j = id(nx, nz, h.layer); if from[j].0 == u32::MAX { from[j] = (i as u32, h.y); q.push_back(j) } } }
+            None };
+        let Some(path) = flood(None) else { return 0 }; let a = at(sx, sz, sh.y);
+        if path.iter().step_by(2).any(|c| (flat(*c, a) > 2.2 || (c.y - a.y).abs() > 2.0) && c.y < rim - 0.3 && flood(Some(*c)).is_none()) { 1 } else { 2 }
+    }
     /// Nearest free standing point; prefers the same floor and spots not behind a wall.
     pub fn nearest(&self, phys: &PhysWorld, p: Vec3, max_r: f32) -> Option<Vec3> { let (ix, iz, h) = self.snap(phys, p, max_r)?; let q = sane(p); Some(if (ix, iz) == (col(q.x), col(q.z)) && h.flag == FREE { vec3(q.x, if h.open { phys.ground(q.x, q.z) } else { h.y }, q.z) } else { at(ix, iz, h.y) }) }
     fn snap(&self, phys: &PhysWorld, p: Vec3, max_r: f32) -> Option<(i32, i32, Hit)> {
@@ -239,7 +263,7 @@ impl NavGrid {
     fn lowest(&self, phys: &PhysWorld, ix: i32, iz: i32) -> Option<(Hit, bool)> { let mut top = 1e6; let mut best = None; let mut n = 0; while let Some(h) = self.probe(phys, ix, iz, top) { if h.stand() { best = Some((h, n > 0)) } n += 1; top = h.y - 0.01; if h.open { break } } best }
     /// Local flood between two standing points inside a column box, using only moves that work both ways.
     fn linked(&self, phys: &PhysWorld, a: Vec3, b: Vec3, lo: (i32, i32), hi: (i32, i32)) -> bool {
-        let w = hi.0 - lo.0; let mut seen = vec![0u8; (w * (hi.1 - lo.1)) as usize]; let goal = (col(b.x), col(b.z)); let mut st = VecDeque::from([(col(a.x), col(a.z), a.y)]);
+        let w = hi.0 - lo.0; let mut seen = vec![0u16; (w * (hi.1 - lo.1)) as usize]; let goal = (col(b.x), col(b.z)); let mut st = VecDeque::from([(col(a.x), col(a.z), a.y)]);
         while let Some((x, z, y)) = st.pop_front() { if (x, z) == goal && (y - b.y).abs() < 0.5 { return true }
             for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] { let (nx, nz) = (x + dx, z + dz); if nx < lo.0 || nz < lo.1 || nx >= hi.0 || nz >= hi.1 { continue } let Some(h) = self.probe(phys, nx, nz, y + JUMP) else { continue };
                 if h.flag > HOP || h.y < y - JUMP { continue } let s = &mut seen[((nz - lo.1) * w + nx - lo.0) as usize]; if *s >> h.layer & 1 == 0 { *s |= 1 << h.layer; st.push_back((nx, nz, h.y)) } } }
@@ -296,7 +320,7 @@ const JUMPED: u8 = 64;
 #[derive(Default)]
 struct Fine { on: bool, who: u32, ticket: u64, from: Vec3, to: Vec3, ox: i32, oz: i32, start: u32, goal: u32, goal_ok: bool, goal_y: f32, best: u32, best_h: f32, pops: usize,
     heap: BinaryHeap<Open>, nodes: Vec<Node>, gen: u16, /// columns made expensive by `penalise`, stamped with gen
-    pen: Vec<u16>, spots: Vec<Vec3>, /// flood marks for `sealed`: gen << 8 | layer bits
+    pen: Vec<u16>, spots: Vec<Vec3>, /// flood marks for `sealed`: gen << 16 | layer bits
     mark: Vec<u32>, limit: usize, /// work done outside `search`, in expansions
     debt: usize,
     // string pulling
@@ -376,7 +400,7 @@ impl NavGrid {
 impl Fine {
     fn id(&self, ix: i32, iz: i32, layer: u8) -> Option<u32> { let (x, z) = (ix - self.ox, iz - self.oz); (x >= 0 && z >= 0 && x < W && z < W).then(|| ((z * W + x) as usize * LAYERS) as u32 + layer as u32) }
     fn xz(&self, id: u32) -> (i32, i32) { let c = id as i32 / LAYERS as i32; (c % W + self.ox, c / W + self.oz) }
-    fn h(&self, id: u32, y: f32) -> f32 { let (a, b) = (self.xz(id), self.xz(self.goal)); octile(a.0 - b.0, a.1 - b.1) * COL + CLIMB * (y - self.goal_y).abs() }
+    fn h(&self, id: u32, y: f32) -> f32 { let (a, b) = (self.xz(id), self.xz(self.goal)); let dy = (y - self.goal_y).abs(); octile(a.0 - b.0, a.1 - b.1) * COL + CLIMB * dy + STOREY * (dy - 3.0).max(0.0) }
     fn begin(&mut self, nav: &NavGrid, phys: &PhysWorld, stuck: &VecDeque<(Vec3, u64)>) -> bool {
         // swimming, or walled in: head for the closest coarse point instead
         let snap = |p: Vec3| nav.snap(phys, p, 3.0).map(|s| (s, true)).or_else(|| { let c = nav.near_cell(p, 6, |c| c.ok)?; nav.snap(phys, nav.cells[c as usize].p, 2.0).map(|s| (s, false)) });
@@ -387,15 +411,15 @@ impl Fine {
         self.spots.clear(); for (p, _) in stuck { let n = self.spots.len(); let (cx, cz) = (col(p.x), col(p.z)); for z in -2..=2i32 { for x in -2..=2i32 { if x * x + z * z < 7 { if let Some(i) = self.id(cx + x, cz + z, 0) { self.pen[i as usize / LAYERS] = self.gen; self.spots.truncate(n); self.spots.push(*p) } } } } }
         (self.start, self.goal, self.best, self.pops, self.smooth, self.complete) = (si, gi, si, 0, false, false); self.best_h = f32::MAX; self.heap.clear();
         self.nodes[si as usize] = Node { g: 0.0, y: s.2.y, par: NONE, gen: self.gen, flag: s.2.flag, run: 0 }; self.heap.push(Open { f: 0.0, id: si });
-        self.limit = if !g.2.open && g.2.layer > 0 && self.sealed(nav, phys, (g.0, g.1, g.2)) { SEALED_LIMIT } else { FINE_LIMIT }; true
+        self.limit = if !g.2.open && g.2.layer > 0 && self.sealed(nav, phys, (g.0, g.1, g.2)) { SEALED_LIMIT } else { FINE_LIMIT + ((s.2.y - g.2.y).abs().min(48.0) * 400.0) as usize /* every storey between costs a floor's worth of search */ }; true
     }
     /// Raised goals (roofs, player towers) are often out of reach. Flood backwards from the goal with generous moves: if that runs dry quickly without meeting
     /// the start there is no way up, and the search may settle for a cheap best effort.
     fn sealed(&mut self, nav: &NavGrid, phys: &PhysWorld, g: (i32, i32, Hit)) -> bool {
-        let mut st = vec![(g.0, g.1, g.2.y)]; let mut n = 0; self.mark[self.goal as usize / LAYERS] = (self.gen as u32) << 8 | 1 << g.2.layer;
+        let mut st = vec![(g.0, g.1, g.2.y)]; let mut n = 0; self.mark[self.goal as usize / LAYERS] = (self.gen as u32) << 16 | 1 << g.2.layer;
         while let Some((x, z, y)) = st.pop() { n += 1; self.debt = n / 2; if n > 500 { return false }
             for (dx, dz) in DIRS8.into_iter().chain([(2, 0), (0, 2), (-2, 0), (0, -2)]) { let (nx, nz) = (x + dx, z + dz); let mut top = y + MAX_DROP; while let Some(h) = nav.probe(phys, nx, nz, top) { if h.y < y - JUMP { break } top = h.y - 0.01;
-                if h.flag <= HOP { let Some(id) = self.id(nx, nz, h.layer) else { return false }; if id == self.start { return false } let m = &mut self.mark[id as usize / LAYERS]; if *m >> 8 != self.gen as u32 { *m = (self.gen as u32) << 8 } if *m >> h.layer & 1 == 0 { *m |= 1 << h.layer; st.push((nx, nz, h.y)) } } if h.open { break } } } }
+                if h.flag <= HOP { let Some(id) = self.id(nx, nz, h.layer) else { return false }; if id == self.start { return false } let m = &mut self.mark[id as usize / LAYERS]; if *m >> 16 != self.gen as u32 { *m = (self.gen as u32) << 16 } if *m >> h.layer & 1 == 0 { *m |= 1 << h.layer; st.push((nx, nz, h.y)) } } if h.open { break } } } }
         true
     }
     /// True when finished (goal reached, exhausted or over the limit).

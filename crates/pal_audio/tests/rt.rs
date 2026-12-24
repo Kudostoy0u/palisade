@@ -15,7 +15,7 @@ fn run(a: &mut Audio, secs: f32, out: &mut Vec<f32>, l: &Listener, s: &Settings,
 fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32); for x in v { s += (x * x) as f64; n += 1 } (s / n.max(1) as f64).sqrt() as f32 }
 
 #[test] fn hammer_is_finite_bounded_and_allocation_free() {
-    let mut a = Audio::offline_sfx(); let mut r = math::Rng::new(9); let l = Listener { pos: vec3(3.0, 2.0, 1.0), ..Listener::default() };
+    let mut a = Audio::offline_shared(false); let mut r = math::Rng::new(9); let l = Listener { pos: vec3(3.0, 2.0, 1.0), ..Listener::default() };
     let amb = Ambient { mode: MoveMode::Glide, altitude: 60.0, in_storm: true, transport: Some(vec3(20.0, 50.0, 0.0)), chests: vec![vec3(6.0, 1.0, 2.0); 6], near_water: 1.0, forest: 1.0, low_health: true, ..Ambient::default() };
     let mut b = [0f32; FRAME * 2]; let mut pk = 0f32; let mut due = 0.0;
     for f in 0..60 * 20 { due += 200.0 / 60.0; while due >= 1.0 { due -= 1.0; let mut e = random_event(&mut r, l.pos); if f % 97 == 0 { e = GameEvent::Explosion { pos: Vec3::NAN, radius: f32::NAN } } a.event(&e, 0) }
@@ -24,7 +24,7 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
     let s = a.stats(); println!("{s:?} peak {pk}"); assert!(pk > 0.1 && pk <= 0.8901, "peak {pk}"); assert_eq!(ALLOCS.load(Relaxed), 0, "allocation in the audio callback"); assert_eq!(s.nan_resets, 0); assert_eq!(s.dropped_cmds, 0); assert!(s.peak_voices as usize > 64);
 }
 #[test] fn direction_height_and_distance_are_readable() {
-    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let l = Listener { pos: vec3(0.0, 1.5, 0.0), ..Listener::default() }; let mut w = vec![]; run(&mut a, 0.5, &mut w, &l, &on(), MusicMood::None, &quiet());
+    let mut a = Audio::offline_shared(false); a.set_ambience(0.0); let l = Listener { pos: vec3(0.0, 1.5, 0.0), ..Listener::default() }; let mut w = vec![]; run(&mut a, 0.5, &mut w, &l, &on(), MusicMood::None, &quiet());
     let mut hear = |p: Vec3| { let mut v = vec![]; for k in 0..4 { let _ = k; a.event(&GameEvent::Footstep { actor: 7, pos: p, surface: Surface::Wood, loud: 1.0 }, 0); run(&mut a, 0.5, &mut v, &l, &on(), MusicMood::None, &quiet()) } v };
     let lr = |v: &[f32]| (rms(v.iter().step_by(2).copied()), rms(v.iter().skip(1).step_by(2).copied())); let hf = |v: &[f32]| { let m = dsp::S(v.chunks(2).map(|c| c[0] + c[1]).collect()); rms(m.clone().hp(1500.0).0.into_iter()) / rms(m.0.into_iter()) }; let lf = |v: &[f32]| { let m = dsp::S(v.chunks(2).map(|c| c[0] + c[1]).collect()); rms(m.clone().lp4(250.0).0.into_iter()) / rms(m.0.into_iter()) };
     let right = hear(vec3(6.0, 0.0, 0.0)); let (x, y) = lr(&right); assert!(y > x * 1.8, "right ear leads: {x} {y}"); let left = hear(vec3(-6.0, 0.0, 0.0)); let (x, y) = lr(&left); assert!(x > y * 1.8);
@@ -36,7 +36,7 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
 }
 #[test] fn loops_have_no_seam_and_stop() {
     for s in Sfx::ALL.iter().filter(|s| s.def().looped) { let c = bank::render_clip(*s, 0); let n = c.data.len(); let step = |i: usize| (c.data[(i + 1) % n] as f32 - c.data[i] as f32).abs(); let mut d: Vec<f32> = (0..n - 1).map(step).collect(); d.sort_by(f32::total_cmp); assert!(step(n - 1) <= d[n * 999 / 1000] * 1.5 + 2.0, "{s:?} seam"); }
-    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let l = Listener::default(); let mut v = vec![];
+    let mut a = Audio::offline_shared(false); a.set_ambience(0.0); let l = Listener::default(); let mut v = vec![];
     a.event(&GameEvent::ConsumeStart { actor: 0, item: ItemKind::ShieldBig, pos: Vec3::ZERO }, 0); run(&mut a, 1.0, &mut v, &l, &on(), MusicMood::None, &quiet()); let with = rms(v[48_000..].iter().copied());
     a.event(&GameEvent::Swap { actor: 0, item: ItemKind::Wood, pos: Vec3::ZERO }, 0); v.clear(); run(&mut a, 2.0, &mut v, &l, &on(), MusicMood::None, &quiet()); let after = rms(v[144_000..].iter().copied()); println!("consume {with} after {after}"); assert!(with > after * 3.0);
 }
@@ -44,9 +44,9 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
     let (mut p, mut c) = ring::ring::<u64>(256); let t = std::thread::spawn(move || { let mut n = 0u64; while n < 200_000 { if let Some(x) = c.pop() { assert_eq!(x, n); n += 1 } else { std::thread::yield_now() } } }); let mut i = 0; while i < 200_000 { if p.push(i) { i += 1 } else { std::thread::yield_now() } } t.join().unwrap();
 }
 #[test] fn attenuation_is_monotonic() { for d in DEFS { let mut p = 2.0; for i in 0..200 { let a = attenuation(i as f32 * d.far / 180.0, d.near, d.far); assert!(a <= p + 1e-6 && a >= 0.0); p = a } assert_eq!(p, 0.0) } }
-#[test] fn weapons_sit_in_a_consistent_loudness_window() { let guns = [Sfx::ShotAr, Sfx::ShotPump, Sfx::ShotTac, Sfx::ShotSmg, Sfx::ShotPistol, Sfx::ShotSniper, Sfx::ShotLauncher]; for g in guns { for v in 0..g.def().vars as usize { let c = bank::render_clip(g, v); let f: Vec<f32> = c.data.iter().map(|x| *x as f32 * c.scale).collect(); let l = dsp::loudness(&f, 0.05); assert!((l - g.def().loud).abs() < 0.6 && (-15.0..=-8.5).contains(&l), "{g:?} {l}"); assert!(f.iter().all(|x| x.abs() <= 0.9)) } } }
+#[test] fn weapons_sit_in_a_consistent_loudness_window() { let guns = [Sfx::ShotAr, Sfx::ShotPump, Sfx::ShotTac, Sfx::ShotSmg, Sfx::ShotPistol, Sfx::ShotSniper, Sfx::ShotLauncher, Sfx::ShotBattle, Sfx::ShotRotary, Sfx::ShotSpas, Sfx::ShotBullpup, Sfx::ShotCompact, Sfx::ShotCombat]; for g in guns { for v in 0..g.def().vars as usize { let c = bank::render_clip(g, v); let f: Vec<f32> = c.data.iter().map(|x| *x as f32 * c.scale).collect(); let l = dsp::loudness(&f, 0.05); assert!((l - g.def().loud).abs() < 0.6 && (-15.0..=-8.5).contains(&l), "{g:?} {l}"); assert!(f.iter().all(|x| x.abs() <= 0.9)) } } }
 #[test] fn events_follow_how_the_sim_emits_them() {
-    let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let p = vec3(3.0, 0.0, -4.0); let l = Listener { pos: vec3(0.0, 4.0, 2.5), ..Listener::default() }; let mut v = vec![]; let step = |a: &mut Audio, ev: &[GameEvent]| -> Vec<Sfx> { run(a, 0.2, &mut vec![], &l, &on(), MusicMood::None, &quiet()); a.trace = Some(vec![]); for e in ev { a.event(e, 0) } a.trace.take().unwrap() };
+    let mut a = Audio::offline_shared(false); a.set_ambience(0.0); let p = vec3(3.0, 0.0, -4.0); let l = Listener { pos: vec3(0.0, 4.0, 2.5), ..Listener::default() }; let mut v = vec![]; let step = |a: &mut Audio, ev: &[GameEvent]| -> Vec<Sfx> { run(a, 0.2, &mut vec![], &l, &on(), MusicMood::None, &quiet()); a.trace = Some(vec![]); for e in ev { a.event(e, 0) } a.trace.take().unwrap() };
     let gun = |item| GameEvent::Shot { actor: 0, item, muzzle: p, dir: Vec3::X }; let pump = GameEvent::PumpAction { actor: 0, pos: p };
     let s = step(&mut a, &[gun(ItemKind::Sniper), pump]); assert!(s.contains(&Sfx::BoltCycle) && !s.contains(&Sfx::PumpRack)); let s = step(&mut a, &[gun(ItemKind::PumpShotgun), pump]); assert!(s.contains(&Sfx::PumpRack) && !s.contains(&Sfx::BoltCycle));
     let hit = [GameEvent::Impact { pos: p, nrm: Vec3::Y, surface: Surface::Wood }, GameEvent::PieceHit { piece: 1, pos: p, res: Resource::Wood }]; assert_eq!(step(&mut a, &hit).len(), 1); assert_eq!(step(&mut a, &hit[1..]).len(), 1);
@@ -55,7 +55,7 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
     a.event(&GameEvent::ConsumeStart { actor: 0, item: ItemKind::Medkit, pos: p }, 0); run(&mut a, 0.8, &mut v, &l, &on(), MusicMood::None, &quiet()); let with = rms(v[v.len() - 24_000..].iter().copied()); a.event(&GameEvent::ConsumeCancelled { actor: 0, item: ItemKind::Medkit, pos: p }, 0); run(&mut a, 0.8, &mut v, &l, &on(), MusicMood::None, &quiet()); let after = rms(v[v.len() - 24_000..].iter().copied()); assert!(with > 1e-3 && after < with * 0.02, "{with} {after}");
 }
 #[test] fn enemy_steps_cut_through_the_ambience() {
-    let mut a = Audio::offline_sfx(); let l = Listener { pos: vec3(0.0, 2.5, 3.0), ..Listener::default() }; let amb = Ambient { forest: 0.6, near_water: 0.4, storm_dist: 9999.0, ..Ambient::default() };
+    let mut a = Audio::offline_shared(false); let l = Listener { pos: vec3(0.0, 2.5, 3.0), ..Listener::default() }; let amb = Ambient { forest: 0.6, near_water: 0.4, storm_dist: 9999.0, ..Ambient::default() };
     let mono = |v: &[f32]| v.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect::<Vec<f32>>(); let mut v = vec![]; run(&mut a, 4.0, &mut v, &l, &on(), MusicMood::None, &amb); let bed = dsp::loudness(&mono(&v[192_000..]), 0.0);
     // steps alone against the resting bed: a step also ducks the bed while it sounds, so measuring the two together would hide it
     a.set_ambience(0.0); let amb = quiet(); run(&mut a, 1.0, &mut v, &l, &on(), MusicMood::None, &amb);
@@ -67,9 +67,19 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
 /// Own steps: heard on every surface and in every gait, different by surface, and quieter than an enemy's from the same place.
 #[test] fn own_steps_are_present_but_below_an_enemys() {
     let l = Listener { pos: vec3(0.0, 1.7, 0.0), ..Listener::default() }; let amb = Ambient { forest: 0.6, near_water: 0.4, storm_dist: 9999.0, ..Ambient::default() }; let mono = |v: &[f32]| v.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect::<Vec<f32>>();
-    let mut b = Audio::offline_sfx(); let mut v = vec![]; run(&mut b, 8.0, &mut v, &l, &on(), MusicMood::None, &amb); let bed = dsp::loudness(&mono(&v[192_000..]), 0.0); let mut a = Audio::offline_sfx(); a.set_ambience(0.0); let mut tone: Vec<(Surface, Vec<f32>)> = vec![];
+    let mut b = Audio::offline_shared(false); let mut v = vec![]; run(&mut b, 8.0, &mut v, &l, &on(), MusicMood::None, &amb); let bed = dsp::loudness(&mono(&v[192_000..]), 0.0); let mut a = Audio::offline_shared(false); a.set_ambience(0.0); let mut tone: Vec<(Surface, Vec<f32>)> = vec![];
     for s in [Surface::Grass, Surface::Dirt, Surface::Sand, Surface::Rock, Surface::Snow, Surface::Wood, Surface::Metal, Surface::Water] { let mut row = vec![]; for loud in [1.0f32, 0.6, 0.15] { let mut lev = [0f32; 2]; for actor in [0u32, 4] { let mut v = vec![]; run(&mut a, 0.6, &mut v, &l, &on(), MusicMood::None, &quiet()); v.clear(); for _ in 0..6 { a.event(&GameEvent::Footstep { actor, pos: vec3(0.0, 0.0, -2.0), surface: s, loud }, 0); run(&mut a, 0.33, &mut v, &l, &on(), MusicMood::None, &quiet()) } let m = mono(&v); let mut p: Vec<f32> = m.chunks(15_840).map(|c| dsp::loudness(c, 0.05)).collect(); p.sort_by(f32::total_cmp); lev[(actor == 4) as usize] = p[2] - bed;
             if actor == 0 && loud == 1.0 { let e = |f: f32| dsp::to_db(rms(dsp::S(m.clone()).bp(f, 1.4).0.into_iter())); let mut t: Vec<f32> = [90.0, 180.0, 360.0, 720.0, 1440.0, 2900.0, 5800.0].map(e).to_vec(); let q = t.iter().cloned().fold(f32::MIN, f32::max); t.iter_mut().for_each(|x| *x = (*x - q).max(-40.0)); tone.push((s, t)) } } row.push(lev) }
         println!("{s:?}: own/enemy at 2 m, dB over the bed: sprint {:.1?} walk {:.1?} crouch {:.1?}", row[0], row[1], row[2]); for r in &row { assert!(r[0] > 0.0 && r[0] < r[1] - 2.0, "{s:?} {row:?}") } }
     let mut worst = (99f32, Surface::Grass, Surface::Grass); for i in 0..tone.len() { for j in 0..i { let d = (tone[i].1.iter().zip(&tone[j].1).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / 7.0).sqrt(); if d < worst.0 { worst = (d, tone[i].0, tone[j].0) } } } println!("closest surfaces: {worst:?}"); assert!(worst.0 > 2.0);
+}
+
+/// Each gun is its own: its shot is further from every other gun's than its own variations are from each other (dB over 9 bands and 6 stretches of time).
+#[test] fn guns_can_be_told_apart() {
+    let print = |id: Sfx, v: usize| { let c = bank::render_clip(id, v); let f: Vec<f32> = c.data.iter().map(|x| *x as f32 * c.scale).collect(); let mut o = vec![]; for b in [70.0f32, 150.0, 300.0, 600.0, 1200.0, 2400.0, 4800.0, 9000.0, 14000.0] { let x = dsp::S(f.clone()).bp(b, 1.4).0; for t in [0.0f32, 0.008, 0.025, 0.06, 0.13, 0.26, 0.5].windows(2) { let (i, j) = ((t[0] * 48e3) as usize, ((t[1] * 48e3) as usize).min(x.len())); let e = if i < j { x[i..j].iter().map(|x| x * x).sum::<f32>() / (j - i) as f32 } else { 0.0 }; o.push((10.0 * (e + 1e-9).log10()).max(-62.0)) } } o };
+    let d = |a: &[f32], b: &[f32]| (a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.len() as f32).sqrt();
+    for (set, least) in [([Sfx::ShotPistol, Sfx::ShotSmg, Sfx::ShotCompact, Sfx::ShotAr, Sfx::ShotBullpup, Sfx::ShotBattle, Sfx::ShotRotary, Sfx::ShotTac, Sfx::ShotCombat, Sfx::ShotPump, Sfx::ShotSpas, Sfx::ShotSniper, Sfx::ShotLauncher], 2.5f32), ([Sfx::FarPistol, Sfx::FarLight, Sfx::FarCompact, Sfx::FarRifle, Sfx::FarBullpup, Sfx::FarBattle, Sfx::FarRotary, Sfx::FarTac, Sfx::FarCombat, Sfx::FarShotgun, Sfx::FarSpas, Sfx::FarSniper, Sfx::FarLauncher], 2.0)] {
+        let p: Vec<Vec<Vec<f32>>> = set.iter().map(|s| (0..s.def().vars as usize).map(|v| print(*s, v)).collect()).collect(); let m: Vec<Vec<f32>> = p.iter().map(|g| (0..g[0].len()).map(|i| g.iter().map(|v| v[i]).sum::<f32>() / g.len() as f32).collect()).collect();
+        for i in 0..set.len() { let own = p[i].iter().map(|v| d(v, &m[i])).sum::<f32>() / p[i].len() as f32; let (near, j) = (0..set.len()).filter(|j| *j != i).map(|j| (d(&m[i], &m[j]), j)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(); assert!(near >= least && near > own * 1.2, "{:?} is {near:.1} dB from {:?}, its own variations {own:.1}", set[i], set[j]) }
+    }
 }

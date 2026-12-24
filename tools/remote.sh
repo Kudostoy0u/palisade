@@ -4,7 +4,10 @@
 #   PAL_LANE=nav tools/remote.sh cargo test -p pal_ai   separate checkout+target, no lock contention
 #   tools/remote.sh --back all|PATH,PATH cargo ...   also bring caches, .bin and other large files (same as PAL_BACK=...); without it they are only listed
 #   PAL_LANE=nav tools/remote.sh get PATH...         fetch files that stayed on the box without running anything (folders too)
+#   tools/remote.sh log [LANE [JOB]]                 the whole output of a job, newest first, also after a cut connection: the job goes on on the box and
+#                                                    its output is kept there for 6 hours (/work/logs). Without a lane: the last 20 jobs. No need to run it again
 #   tools/remote.sh status | up | down               (up/down: Director only)
+if [ -f "$(dirname "$0")/_loose.sh" ]; then . "$(dirname "$0")/_loose.sh"; fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
 S=~/.palisade; R=us-east-1; TAG=palisade-build; KEY=$S/key
@@ -29,19 +32,23 @@ up)
     if aws ec2 run-instances --image-id "$AMI" --instance-type $T --key-name $TAG --security-group-ids "$SG" --subnet-id "$NET" --associate-public-ip-address \
       --instance-initiated-shutdown-behavior terminate --metadata-options HttpTokens=required \
       --instance-market-options 'MarketType=spot,SpotOptions={MaxPrice=1.40,SpotInstanceType=one-time}' \
-      --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=150,VolumeType=gp3,Throughput=500,Iops=6000,DeleteOnTermination=true}' \
+      --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=350,VolumeType=gp3,Throughput=500,Iops=6000,DeleteOnTermination=true}' \
       --user-data file://tools/remote-init.sh --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$TAG}]" "ResourceType=volume,Tags=[{Key=Name,Value=$TAG}]" \
       --query 'Instances[0].[InstanceId,InstanceType]' --output text; then break; fi
   done ;;
 down) for i in $(find_box | cut -f1); do aws ec2 terminate-instances --instance-ids "$i" --query 'TerminatingInstances[].[InstanceId,CurrentState.Name]' --output text; done; rm -f "$S/host" ;;
 status) B=$(find_box); [ -n "$B" ] || { echo "no box running"; exit 0; }; echo "$B"; ssh "${SSHO[@]}" ubuntu@"$(echo "$B" | cut -f2)" 'ls /work/.ready 2>&1; uptime; df -h /work | tail -1; echo "jobs: $(pgrep -fc pal-job || true)"; ls /work/lanes' ;;
-""|-h|--help) sed -n 2,8p "$0" ;;
+log) H=$(cat "$S/host" 2>/dev/null || true); [ -n "$H" ] || { echo "no box is known"; exit 3; }; [[ "${2:-}${3:-}" =~ ^[A-Za-z0-9_-]*$ ]] || { echo "remote.sh log LANE [JOB]"; exit 2; }
+  if [ -z "${2:-}" ]; then ssh "${SSHO[@]}" ubuntu@"$H" 'cd /work/logs 2>/dev/null || exit 0; ls -t */*.log | head -20 | while read -r f; do e=$(tail -1 "$f" | cut -c1-60); case "$e" in "== exit "*) ;; *) e="== no end yet" ;; esac; echo "${f%.log}  $e  $(head -1 "$f" | cut -c1-110)"; done'
+  else ssh "${SSHO[@]}" ubuntu@"$H" "cd /work/logs/$2 2>/dev/null && f=\$(ls -t ${3:-*}.log 2>/dev/null | head -1) && [ -n \"\$f\" ] || { echo 'no output kept for $2 ${3:-}' >&2; exit 1; }; cat \"\$f\"; case \"\$(tail -1 \"\$f\")\" in '== exit '*) ;; *) echo '== no end yet: the job is still running, or it was ended from outside' ;; esac"; fi ;;
+""|-h|--help) sed -n 2,10p "$0" ;;
 *)
+  [ ! -f "$S/hold.json" ] || [ "${1:-}" = get ] || ( . tools/_py.sh; py tools/hold.py wait box "$@" )      # tools/hold.sh: one important run goes first
   ONLY=${PAL_BACK_ONLY:-}; [ "${1:-}" != --back ] || { PAL_BACK=$2; shift 2; }; BACK=${PAL_BACK:-}
   case "$*" in *"-p pal_app"*--bake*) BACK="${BACK:+$BACK,}shots/pal_app/home" ;; esac       # the game loads this cache here
   T0=$SECONDS; CM="$S/cm.$$"; SSHO+=(-o ControlMaster=auto -o ControlPath="$CM" -o ControlPersist=30)      # one connection for the whole call
   RS="ssh -i $KEY -o UserKnownHostsFile=$S/known_hosts -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ControlPath=$CM"
-  trap 'ssh -o ControlPath="$CM" -O exit box >/dev/null 2>&1 || true; [ "$(readlink "$S/large" 2>/dev/null || true)" != $$ ] || unlink "$S/large"' EXIT
+  trap 'ssh -o ControlPath="$CM" -O exit box >/dev/null 2>&1 || true; [ "$(readlink "$S/large" 2>/dev/null || true)" != $$ ] || unlink "$S/large"; [ -z "${SEAT:-}" ] || [ "$(readlink "$SEAT" 2>/dev/null || true)" != $$ ] || unlink "$SEAT"' EXIT
   H=$(cat "$S/host" 2>/dev/null || true)
   if [ -z "$H" ] || ! ssh "${SSHO[@]}" ubuntu@"$H" test -e /work/.ready >/dev/null 2>&1; then H=$(find_box | head -1 | cut -f2); [ -n "$H" ] || { echo "remote box is not running; ask the Director (do not fall back to heavy local runs)"; exit 3; }
     ssh "${SSHO[@]}" ubuntu@"$H" test -e /work/.ready >/dev/null 2>&1 || { echo "box is still starting, retry in a minute"; exit 3; }; echo "$H" > "$S/host"; fi
@@ -53,8 +60,11 @@ status) B=$(find_box); [ -n "$B" ] || { echo "no box running"; exit 0; }; echo "
   TREES="$S/trees"; grep -qxF "$PWD" "$TREES" 2>/dev/null || echo "$PWD" >> "$TREES"
   seed() { while IFS= read -r f; do case "$f" in *.bin) ;; *) continue ;; esac; [ ! -e "$f" ] || continue; got=; case "$f" in *_[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].bin)
     while IFS= read -r t; do if [ "$t" != "$PWD" ] && [ -f "$t/$f" ]; then mkdir -p "$(dirname "$f")"; cp -c "$t/$f" "$f" 2>/dev/null && got=1 && break; fi; done < "$TREES" ;; esac; [ -n "$got" ] && echo here || echo load; done; }
-  turn() { told=; until ln -s $$ "$S/large" 2>/dev/null; do o=$(readlink "$S/large" || true); if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then unlink "$S/large" 2>/dev/null || true; continue; fi
-    [ -n "$told" ] || { echo "remote.sh: large files come one job at a time, waiting for process ${o:-?}" >&2; told=1; }; sleep 1; done; }
+  # nothing large comes home during a quiet window, not even for the job that the window lets through
+  quiet() { [ -f "$S/hold.json" ] || return 1; local t u; t=$(<"$S/hold.json"); case "$t" in *'"mode": "quiet"'*) ;; *) return 1 ;; esac; u=${t#*'"until": '}; u=${u%%[!0-9]*}; [ "${u:-0}" -gt "$(date +%s)" ]; }
+  turn() { told=; while quiet; do [ -n "$told" ] || { echo "remote.sh: this Mac is being measured, large files come home afterwards" >&2; told=1; }; sleep 15; done
+    told=; until ln -s $$ "$S/large" 2>/dev/null; do o=$(readlink "$S/large" || true); if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then unlink "$S/large" 2>/dev/null || true; continue; fi
+    [ -n "$told" ] || { echo "remote.sh: large files come one job at a time, waiting for process ${o:-?}" >&2; told=1; }; sleep 2; done; }
   back() { [ "$(readlink "$S/large" 2>/dev/null || true)" != $$ ] || unlink "$S/large"; }
   fetch() { [ -n "$1" ] || return 0; local n ok=0; n=$(printf '%s\n' "$1" | seed); case "$n" in *here*) echo "remote.sh: $(printf '%s\n' "$n" | grep -c here) large files were already on this Mac in another copy" >&2 ;; esac
     case "$n" in *load*) turn ;; esac; printf '%s\n' "$1" | rsync -az -e "$RS" --files-from=- ubuntu@"$H":$D/ ./ || ok=1; back
@@ -62,13 +72,21 @@ status) B=$(find_box); [ -n "$B" ] || { echo "no box running"; exit 0; }; echo "
   if [ "${1:-}" = get ]; then shift; [ $# -gt 0 ] || { echo "remote.sh get: which files?"; exit 2; }
     F=$(ssh "${SSHO[@]}" ubuntu@"$H" "cd $D && find $(printf '%q ' "$@") -type f" < /dev/null) && [ -n "$F" ] || { echo "remote.sh: lane $L has no $*" >&2; exit 1; }
     fetch "$F"; echo "remote.sh: $(printf '%s\n' "$F" | wc -l | tr -d ' ') files from lane $L in $((SECONDS-T0)) s" >&2; exit 0; fi
+  # Reading the tree and copying costs the owner's laptop processor time: two jobs at a time do it, the others wait asleep (30 jobs a minute brought it down on 23 Dec).
+  SEAT=; seat() { [ -d "$S" ] || return 0; local i o; while :; do case "$(cat "$S/laptop" 2>/dev/null || true)" in *" brake "*) sleep 15; continue ;; esac; for i in 1 2; do ln -s $$ "$S/seat.$i" 2>/dev/null && { SEAT="$S/seat.$i"; return 0; }; o=$(readlink "$S/seat.$i" || true)
+    [ -z "$o" ] || kill -0 "$o" 2>/dev/null || unlink "$S/seat.$i" 2>/dev/null || true; done; sleep 5; done; }
+  unseat() { [ -z "$SEAT" ] || { [ "$(readlink "$SEAT" 2>/dev/null || true)" != $$ ] || unlink "$SEAT"; SEAT=; }; }
   T1=$SECONDS; ssh "${SSHO[@]}" ubuntu@"$H" "mkdir -p $D/shots $D/target/run && touch /work/.last" < /dev/null
   # Checks the manifests first (exit 4 = yours names a missing file; nothing sent), then syncs by content. PAL_BASE=green: other crates from the verified copy.
-  ( . tools/_py.sh; py tools/sync.py --lane "$L" --dest ubuntu@"$H":$D/ --rsh "$RS" -- "$@" ) || exit $?
+  ( . tools/_py.sh ); seat; sy=0; ( export PAL_NO_WAIT=1; . tools/_py.sh; py() { exec /usr/bin/nice -n 15 python3 "$@"; }; py tools/sync.py --lane "$L" --dest ubuntu@"$H":$D/ --rsh "$RS" -- "$@" ) || sy=$?; unseat; [ $sy = 0 ] || exit $sy
   T2=$SECONDS; Q=$(printf '%q ' "$@"); rc=0; ID=$(date +%s)_$$
   # The marker is set inside the lane's lock: files of a job that ran while this one was waiting are not ours.
-  J='echo $(($(date +%s)-$2)) > target/run/$1.q; touch target/run/$1; timeout 3600 bash -lc "$3"; rc=$?; find shots -type f -newer target/run/$1 -printf "%s\t%p\n" > target/run/$1.all; exit $rc'
-  ssh "${SSHO[@]}" ubuntu@"$H" "cd $D && exec -a pal-job flock $D/.lock bash -c $(printf %q "$J") pal-job $ID \$(date +%s) $(printf %q "source ~/.cargo/env; export CARGO_BUILD_JOBS=24 RAYON_NUM_THREADS=16 CARGO_TERM_COLOR=never; $Q")" || rc=$?
+  J='echo $(($(date +%s)-$2)) > target/run/$1.q; touch target/run/$1; mkdir -p "/work/logs/$5"; find /work/logs -type f -name "*.log" -mmin +360 -delete; o="/work/logs/$5/$1.log"; echo "== $(date +%T) ${3##*CARGO_TERM_COLOR=never; }" > "$o"; t0=$(date +%s); { { { nice -n $4 timeout 3600 bash -lc "$3" 4>&-; echo $? > target/run/$1.rc; } 2>&3 3>&- | tee -a -p "$o" 3>&-; } 3>&1 1>&4 | tee -a -p "$o" >&2; } 4>&1; rc=$(cat target/run/$1.rc 2>/dev/null); rc=${rc:-1}; echo "== exit $rc after $(($(date +%s)-t0)) s" >> "$o"; find shots -type f -newer target/run/$1 -printf "%s\t%p\n" > target/run/$1.all; g=$(df -k / | awk "NR==2 {print int(\$4 / 1048576)}"); if [ "$g" -lt 20 ] && [ -f tools/box_tidy.sh ]; then echo "build box: only $g GB free, compiler output of idle lanes is being cleared (/work/tidy.log)" >&2; (setsid bash tools/box_tidy.sh > /dev/null 2>&1 < /dev/null 9>&- &); fi; exit $rc'
+  # Long jobs give way to short checks (measured 23 Dec with five heavy jobs beside one check: 2.3 s instead of 7.7 s); alone they still get the whole box.
+  # Who goes first, how many processors a job gets and how many long trials run at once is decided on the box: tools/box_rank.sh (nice is only for a box without it).
+  N=15; TH=16; case "$L" in promo*|green*|mac_green*) N=0; TH=48 ;; esac
+  ssh "${SSHO[@]}" ubuntu@"$H" "cd $D && q0=\$(date +%s); mkdir -p /work/bin; [ -e /work/bin/rank.sh ] || cp tools/box_rank.sh /work/bin/rank.sh 2>/dev/null; PAL_CMD=$(printf %q "$*"); [ ! -f /work/bin/rank.sh ] || . /work/bin/rank.sh; exec -a pal-job flock $D/.lock bash -c $(printf %q "$J") pal-job $ID \$q0 $(printf %q "source ~/.cargo/env; export CARGO_BUILD_JOBS=$TH RAYON_NUM_THREADS=$TH CARGO_TERM_COLOR=never; $Q") $N $L" || rc=$?
+  [ $rc != 255 ] || echo "remote.sh: the connection was cut. The job goes on on the box; do not start it again. Its output: tools/remote.sh log $L $ID   Its files afterwards: PAL_LANE=$L tools/remote.sh get <path>" >&2
   T3=$SECONDS; A=$(ssh "${SSHO[@]}" ubuntu@"$H" "cd $D/target/run && cat $ID.q $ID.all" < /dev/null 2>/dev/null) || true; q=${A%%$'\n'*}
   # lines: "+ path" comes home, "- path" stays, "= text" summary, "! text" what stayed
   A=$(printf '%s\n' "$A" | awk -F'\t' -v back="$BACK" -v only="$ONLY" '
@@ -76,8 +94,11 @@ status) B=$(find_box); [ -n "$B" ] || { echo "no box running"; exit 0; }; echo "
     NR > 1 && NF == 2 { l = tolower($2); small = l ~ /\.(txt|md|json|jsonl|csv|tsv|html|log|svg)$/ && $1 <= 1048576; pic = l ~ /\.(png|jpg|gif|wav|mp4)$/; hid = l ~ /\/(cache|\.mac)\//
       y = only != "" ? under($2, only) : (back == "all" || under($2, back) || ((small || pic) && !hid) || l ~ /^shots\/\.mac\/[^\/]*\.tgz$/); print (y ? "+ " : "- ") $2; if (y) { n++; b += $1 } else { k++; c += $1; if (k <= 3) ex = ex " " $2 } }
     END { printf "= %d files, %.1f MB\n", n, b / 1e6; if (k) printf "! %d files, %.1f MB:%s%s\n", k, c / 1e6, ex, (k > 3 ? " ..." : "") }')
+  [ ! -f "$S/hold.json" ] || ( PAL_RESULT=1; . tools/_py.sh ) || true      # results come home after a measuring window; the job on the box went on
   printf '%s\n' "$A" | sed -n 's/^- //p' | mark "$L"; fetch "$(printf '%s\n' "$A" | sed -n 's/^+ //p')" || [ $rc != 0 ] || rc=1
   echo "remote.sh: connect $((T1-T0)) s, sync $((T2-T1)) s, queue ${q:-?} s, run $((T3-T2-${q:-0})) s, back $((SECONDS-T3)) s ($(printf '%s\n' "$A" | sed -n 's/^= //p'))" >&2
+  # tools/status.sh shows the waits of the last 15 minutes from this: request to start, run, bringing back
+  printf '{"when":%s,"kind":"box","who":"%s","wait":%s,"run":%s,"back":%s,"code":%s,"cmd":"%s"}\n' "$(date +%s)" "$L" "$((T2-T0+${q:-0}))" "$((T3-T2-${q:-0}))" "$((SECONDS-T3))" "$rc" "$(printf %s "${*:1:8}" | tr -cd 'A-Za-z0-9 _./=-' | cut -c1-70)" >> "$S/waits.jsonl" || true
   left=$(printf '%s\n' "$A" | sed -n 's/^! //p'); [ -z "$left" ] || [ -n "$ONLY" ] || echo "remote.sh: STAYED ON THE BOX, any copy here is old: $left  Fetch: PAL_LANE=$L tools/remote.sh get <path>. mac.sh run fetches what it is asked to open." >&2
   exit $rc ;;
 esac

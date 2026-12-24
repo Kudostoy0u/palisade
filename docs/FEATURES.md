@@ -1,6 +1,6 @@
-# PALISADE feature list (Director; owner's decisions of 23 Dec override docs/ADVISOR.md section E)
-The owner wants the full breadth of the genre, not a slim version. Players' needs are the genre's; every name, model, sound, sign and mark is ours.
-Status: HAVE (works in the simulation) | BUILD (staffed now) | NEXT (after the first full match runs) | IDEA (Advisor details it first)
+# PALISADE feature list
+The aim is the full breadth of the genre. Every name, model, sound, sign and mark is ours.
+Status: HAVE (works in the simulation) | BUILD (in work or partly in) | NEXT (planned) | IDEA
 
 | Feature | In our world | Status | Owner |
 |---|---|---|---|
@@ -14,8 +14,8 @@ Status: HAVE (works in the simulation) | BUILD (staffed now) | NEXT (after the f
 | Campfires | driftwood fires, heal those nearby | NEXT | World systems |
 | Bounce, launch and updraft | tarpaulin trampolines, blowhole updrafts that reopen the glider | NEXT | World systems |
 | Vending and upgrade benches | barter machines paid with materials | NEXT | Combat |
-| Practice yard, Survey Log, controller, settings | see docs/POLISH.md | BUILD/NEXT | Progression, Input |
-| Match endings: elimination camera, live spectating, recap, rank-up, unlocks, survey chart | docs/MATCH_END.md | BUILD | Match endings |
+| Practice yard, Survey Log, controller, settings | each has its own page in the menu | BUILD/NEXT | Progression, Input |
+| Match endings: elimination camera, live spectating, recap, rank-up, unlocks, survey chart | after every match | BUILD | Match endings |
 | Doors | swing, burst open at a sprint, shot apart; bots use them and leave them open | BUILD | Living world (pal_living) |
 | Small searchable things | tool bags, cool boxes, fridges, tills | BUILD | Living world |
 | Furniture that breaks its own way | crockery, chairs, shelves, screens | BUILD | Living world |
@@ -25,9 +25,9 @@ Status: HAVE (works in the simulation) | BUILD (staffed now) | NEXT (after the f
 | Courier's pick, bonded locker, strongbox, first-aid cabinet | special loot, once or twice per match | NEXT | Combat |
 | Thirty small unnamed sites; ladders on towers | see World's site list | NEXT | World |
 | Kedge line (grapple), buried survey caches | the two story-makers chosen first | NEXT | World systems |
-| More guns: transit rifle, signal revolver; gust charge; sail-spring | after the hero gate | NEXT | Gear, Combat |
+| Real gun types (SCAR, AUG, P90, SPAS-12, minigun, RPG...), grappler, shockwave grenade, launch pad | modelled one after another; the first are in the source, not yet in matches | BUILD | Arsenal lead |
 | Moving back pieces, wraps, pick and canopy families | after the hero gate | NEXT | Gear, Cloth |
-| Everything else in the genre | full catalogue with cost, value and our version | IDEA | Advisor |
+| Everything else in the genre | full catalogue with cost, value and our version | IDEA | |
 
 ## Rules for every feature
 1. Runs in the deterministic simulation through InputFrame and GameEvent, so bots use it too. A feature bots ignore is not finished.

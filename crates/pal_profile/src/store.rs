@@ -16,8 +16,8 @@ pub enum Note { /// first start
 impl Note {
     /// One line for the player, None when there is nothing to say.
     pub fn message(&self) -> Option<&'static str> {
-        match self { Note::New | Note::Loaded => None, Note::FromBackup => Some("The survey log was damaged. The previous copy is in use; at most one match is missing."), Note::Salvaged => Some("The survey log was damaged. Most of it could be read."),
-            Note::StartedOver => Some("The survey log could not be read, so a new one was started. The old file was kept."), Note::Newer(_) => Some("This survey log comes from a newer version. A copy was kept."), Note::Unreadable(_) => Some("The survey log could not be opened. This session will not be saved.") }
+        match self { Note::New | Note::Loaded => None, Note::FromBackup => Some("The file with your progress was damaged. The previous copy is in use; at most one match is missing."), Note::Salvaged => Some("The file with your progress was damaged. Most of it could be read."),
+            Note::StartedOver => Some("Your progress could not be read, so it starts again. The old file was kept."), Note::Newer(_) => Some("Your progress comes from a newer version. A copy was kept."), Note::Unreadable(_) => Some("Your progress could not be opened. This session will not be saved.") }
     }
 }
 pub struct Opened { pub store: Store, pub profile: Profile, pub note: Note, /// a match the game did not finish last time (crash, power cut), now paid out: show it once on the menu
@@ -52,7 +52,7 @@ impl Store {
     /// Write on another thread. Saves never overtake each other. An error of the previous save is returned here. For the usual
     /// `if profile.take_dirty() { store.save_in_background(&profile) }`.
     pub fn save_in_background(&mut self, p: &Profile) -> io::Result<()> {
-        let before = self.wait(); if self.frozen { return Err(io::Error::other("the survey log could not be opened safely, so it is not overwritten")) }
+        let before = self.wait(); if self.frozen { return Err(io::Error::other("your progress could not be opened safely, so it is not overwritten")) }
         let data = encode(p).into_bytes(); if data == self.last && before.is_ok() { return Ok(()) }
         let (dir, keep) = (self.dir.clone(), std::mem::replace(&mut self.good, true)); self.last.clone_from(&data);
         self.job = Some(std::thread::Builder::new().name("survey-log".into()).spawn(move || write(&dir, &data, keep))?); before

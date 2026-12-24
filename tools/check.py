@@ -18,7 +18,7 @@ CLIPPY = ["-A", "clippy::all", "-D", "clippy::correctness", "-W", "clippy::suspi
           "-A", "clippy::needless_range_loop", "-A", "clippy::too_many_arguments"]
 
 
-MAC = {"pal_render": "draws"}        # empty without macOS, so the Linux box would prove nothing: its picture test is compiled there for macOS and run here
+MAC = {"pal_render": ("--lib", "ui_shader", "draws")}        # empty without macOS, so the Linux box would prove nothing: its tests are compiled there for macOS and run here
 PART = {"pal_app": "window and renderer", "pal_ui": "CoreText", "pal_audio": "the audio device"}      # the box checks the rest of these crates
 
 
@@ -37,16 +37,24 @@ def cargo(args, crate, timeout):
         mine = f"/{crate}#" in m["package_id"] or f"/{crate}@" in m["package_id"] or m["target"]["name"] == crate
         if d["level"] == "error" and sp: errs.append(txt if mine else f"[dependency] {txt}")
         elif d["level"] == "warning" and mine and sp: warns.append(txt)
-    if to: errs.append(f"timed out after {timeout} s")
+    if to:      # cargo sums up failures only at the end of a test file, which a stopped run never reaches
+        text = "\n".join(tail); f = re.findall(r"Running (?:unittests )?(\S+)", text); long = re.findall(r"test (\S+) has been running for over", text); done = set(re.findall(r"test (\S+) \.\.\. (?:ok|FAILED|ignored)", text))
+        errs += [f"timed out after {timeout} s" + (f", in {f[-1]}" if f else "")] + [f"still running: {t}" for t in dict.fromkeys(long) if t not in done] + [f"failed before: {t}" for t in dict.fromkeys(re.findall(r"test (\S+) \.\.\. FAILED", text))]
     return code == 0, list(dict.fromkeys(errs)), list(dict.fromkeys(warns)), secs, tail
 
 
 def check_crate(n, cr, a):
     st = dict(hash=P.fingerprint(n, cr), when=time.time(), build=None, test=None, clippy=None, warnings=0, passed=0, failed=0)
     if sys.platform == "darwin" and n in MAC:
-        code, out, secs, to = P.mac_cargo("test", "-p", n, "--test", MAC[n]); good = code == 0 and not to and "1 passed" in out; st["build"] = st["test"] = good
-        if good: P.ok(f"{n} builds for macOS, every shader compiles, {MAC[n]} passes ({secs:.0f} s)"); P.warn(f"{n}: its other tests and clippy were not run (tools/mac.sh has no way to do that yet)")
-        else: P.fail(f"{n} {MAC[n]}" + (" timed out" if to else "")); [P.info(l) for l in [l for l in out.splitlines() if re.search(r"error|panicked|% red|FAILED|not running|STOPPED", l)][:10] or out.splitlines()[-6:]]
+        good, notrun = True, False
+        for t in MAC[n]:      # all of them, also after a failure: the gate should name everything that is red
+            what = "unit tests" if t == "--lib" else t; code, out, secs, to = P.mac_cargo("test", "-p", n, *([t] if t == "--lib" else ["--test", t]), gate=True, env={"PAL_NO_DRAW": "1"} if t == "ui_shader" else None); r = re.search(r"test result: ok\. (\d+) passed; 0 failed", out)
+            if code == 0 and not to and r and int(r[1]): st["passed"] += int(r[1]); P.ok(f"{n} {what}: {r[1]} passed ({secs:.0f} s)")
+            elif code == 5: notrun = True; P.warn(f"{n} {what} NOT RUN: no turn on the GPU within 30 minutes. That says nothing about the crate; run the check again")
+            else: good = False; st["failed"] += 1; P.fail(f"{n} {what}" + (" timed out" if to else ": no test ran" if code == 0 else "")); [P.info(l) for l in [l for l in out.splitlines() if re.search(r"error|panicked|% red|FAILED|not running|STOPPED", l)][:10] or out.splitlines()[-6:]]
+        st["build"] = st["test"] = good
+        if good and notrun: st["test"] = None; return None
+        if good: P.ok(f"{n} builds for macOS, every shader compiles"); P.warn(f"{n}: clippy was not run (it is empty on Linux)")
         st.update(ok=good and st["hash"] == P.fingerprint(n, cr), complete=False); P.save_json(os.path.join(STAMPS, n + ".json"), st); return good
     if sys.platform == "darwin" and n in PART: P.info(f"{n}: checked on Linux, so without {PART[n]}")
     good = True
@@ -81,11 +89,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--crate", action="append"); ap.add_argument("--test-args", default="")
     for f in ("--quick", "--force", "--no-clippy", "--no-test", "--strict"): ap.add_argument(f, action="store_true")
-    a = ap.parse_args(); t0 = time.time(); cr = P.crates()
+    a = ap.parse_args(); P.hold_wait("local"); t0 = time.time(); cr = P.crates()
     names = a.crate or [n for n in P.topo(cr) if n != "pal_qa"]
     if bad := [n for n in names if n not in cr]: sys.exit(f"unknown crate {', '.join(bad)}; have {' '.join(cr)}")
     P.ok(f"disk {P.disk_guard():.1f} GB free")
-    failed = []
+    failed, notrun = [], []
     for n in names:
         if cr[n].get("broken"): failed.append(n)
     P.head("manifests")
@@ -103,10 +111,16 @@ def main():
         if skipped: P.ok(f"unchanged since last pass: {' '.join(skipped)}")
         for n in todo:
             P.disk_guard()
-            if not check_crate(n, cr, a): failed.append(n)
-    P.head(f"{'FAILED: ' + ', '.join(dict.fromkeys(failed)) if failed else 'PASS'}  ({time.time() - t0:.0f} s)")
+            r = check_crate(n, cr, a)
+            if r is None: notrun.append(n)
+            elif not r: failed.append(n)
+    P.head(f"{'FAILED: ' + ', '.join(dict.fromkeys(failed)) if failed else 'NOT RUN: ' + ', '.join(notrun) if notrun else 'PASS'}  ({time.time() - t0:.0f} s)")
     if stat and not failed: P.info("stubs/drift above are reported only; name the crate or use --strict to make them fail")
-    sys.exit(1 if failed else 0)
+    if a.crate and not a.quick and not a.no_test and not a.no_clippy:      # how long teams wait for a gate
+        try:
+            with open(P.WAITS, "a") as f: f.write(json.dumps(dict(when=int(time.time()), kind="gate", who=" ".join(names)[:60], run=int(time.time() - t0), code=1 if failed else 2 if notrun else 0)) + "\n")
+        except OSError: pass
+    sys.exit(1 if failed else 2 if notrun else 0)
 
 
 if __name__ == "__main__": main()

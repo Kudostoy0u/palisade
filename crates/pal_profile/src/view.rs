@@ -10,18 +10,18 @@ impl Ledger {
         for rank in self.before.rank..=self.after.rank {
             let last = rank == self.after.rank; let need = if rank == RANKS { BAR } else { rank_cost(rank) }; let to = if last { self.after.into } else { need };
             // past the top rank the bar wraps: show where it ends up
-            out.push(RankStep { rank, title: rank_title(rank).into(), from: from.min(to), to, need, unlock: if last { String::new() } else { unlock_at(rank + 1).map_or(String::new(), full_name) } }); from = 0;
+            out.push(RankStep { rank, title: String::new(), from: from.min(to), to, need, unlock: if last { String::new() } else { unlock_at(rank + 1).map_or(String::new(), full_name) } }); from = 0;
         }
         out
     }
 }
 fn full_name(u: &'static Unlock) -> String { format!("{}: {}", u.kind.label(), u.name) }
 impl MatchResult {
-    /// How it went, in one line: "Port Ballast. Knocked out by Ode, Sandpiper SMG".
+    /// How it went, in one line: "Port Ballast. Eliminated by Ode, Sandpiper SMG".
     pub fn line(&self) -> String {
         let mut s = String::new(); if !self.landed.is_empty() { let _ = write!(s, "{}. ", self.landed); }
         match self.ending { Fate::Won => s += "Last one standing", Fate::Squall => s += "Caught by the Squall", Fate::Fall => s += "A long way down", Fate::Left => s += "Left early", Fate::Interrupted => s += "Match cut short",
-            Fate::Beaten => { s += "Knocked out"; if !self.by.is_empty() { let _ = write!(s, " by {}", self.by); } if !self.with.is_empty() { let _ = write!(s, ", {}", self.with); } } }
+            Fate::Beaten => { s += "Eliminated"; if !self.by.is_empty() { let _ = write!(s, " by {}", self.by); } if !self.with.is_empty() { let _ = write!(s, ", {}", self.with); } } }
         s
     }
 }
@@ -38,7 +38,7 @@ impl Profile {
         let r = last.map_or_else(|| self.rank(), |l| l.before); let open = last.map_or_else(|| self.commissions().to_vec(), |l| l.commissions.to_vec());
         *out = LogView {
             lines: last.map_or(vec![], |l| l.lines.iter().map(|x| Earned { text: x.to_string(), marks: x.marks, ..Default::default() }).collect()),
-            rank: format!("Rank {}, {}", r.rank, r.title), next_rank: r.next.map_or(String::new(), |u| u.name.into()), have: r.into, gained: last.map_or(0, |l| l.earned), need: r.need,
+            rank: format!("Rank {}", r.rank), next_rank: r.next.map_or(String::new(), |u| u.name.into()), have: r.into, gained: last.map_or(0, |l| l.earned), need: r.need,
             unlock: last.map_or(String::new(), |l| l.unlocked.iter().map(|u| full_name(u)).collect::<Vec<_>>().join(", ")),
             commissions: open.iter().map(|c| { let mut v = pal_core::CommissionView::default(); (v.text, v.have, v.need) = (c.title.to_string(), c.progress, c.target); v }).collect(), notes: open.iter().map(|c| c.note.to_string()).collect(),
             steps: last.map_or(vec![], |l| l.rank_steps()), records: last.map_or(vec![], |l| l.records.clone()), notice: std::mem::take(&mut out.notice),

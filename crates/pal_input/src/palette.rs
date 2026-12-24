@@ -10,9 +10,9 @@ pub struct Palette { /// outlines, damage arcs, map marks of opponents
     pub safe: Rgb, pub health: Rgb, pub shield: Rgb }
 impl Palette { pub fn rarity(&self, r: Rarity) -> Rgb { self.rarity[r as usize] } }
 const NORMAL: Palette = Palette { enemy: [0xFF, 0x6B, 0x4A], rarity: [[158, 166, 173], [88, 184, 72], [58, 142, 230], [160, 86, 222], [240, 160, 48]], squall: [0xFF, 0x6B, 0x4A], safe: [0xFB, 0xFA, 0xF4], health: [0x9B, 0xD3, 0x6A], shield: [0x58, 0xD6, 0xE8] };
-const RED: Palette = Palette { enemy: [0xFE, 0x4F, 0x28], rarity: [[157, 167, 175], [41, 207, 133], [44, 146, 233], [158, 87, 222], [243, 153, 29]], squall: [0xFF, 0x4D, 0x14], health: [0x9E, 0xCF, 0x64], shield: [0x57, 0xD8, 0xE4], ..NORMAL };
-const GREEN: Palette = Palette { enemy: [0xBA, 0x34, 0x26], rarity: [[167, 168, 174], [95, 179, 70], [71, 156, 216], [151, 78, 231], [247, 165, 47]], squall: [0xC0, 0x29, 0x1C], health: [0xA4, 0xD1, 0x57], shield: [0x3C, 0xD6, 0xEB], ..NORMAL };
-const BLUE: Palette = Palette { enemy: [0xFF, 0x6C, 0x48], rarity: [[159, 165, 175], [86, 207, 86], [42, 141, 236], [161, 86, 223], [238, 161, 57]], squall: [0xFF, 0x6B, 0x48], health: [0xAE, 0xCA, 0x58], shield: [0x37, 0xDF, 0xF0], ..NORMAL };
+const RED: Palette = Palette { enemy: [0xFE, 0x4F, 0x28], rarity: [[133, 143, 151], [17, 219, 157], [20, 170, 255], [158, 87, 222], [243, 153, 29]], squall: [0xFF, 0x4D, 0x14], health: [0x9E, 0xCF, 0x64], shield: [0x57, 0xD8, 0xE4], ..NORMAL };
+const GREEN: Palette = Palette { enemy: [0xBA, 0x34, 0x26], rarity: [[179, 192, 198], [71, 155, 46], [59, 156, 204], [127, 54, 207], [247, 165, 47]], squall: [0xC0, 0x29, 0x1C], health: [0xA4, 0xD1, 0x57], shield: [0x3C, 0xD6, 0xEB], ..NORMAL };
+const BLUE: Palette = Palette { enemy: [0xFF, 0x55, 0x3C], rarity: [[183, 177, 151], [62, 231, 62], [66, 141, 236], [161, 86, 223], [250, 137, 33]], squall: [0xFF, 0x55, 0x3C], health: [0xAE, 0xCA, 0x58], shield: [0x37, 0xDF, 0xF0], ..NORMAL };
 pub fn palette(v: Vision) -> &'static Palette { match v { Vision::Normal => &NORMAL, Vision::Red => &RED, Vision::Green => &GREEN, Vision::Blue => &BLUE } }
 
 fn linear(c: Rgb) -> [f32; 3] { c.map(|c| { let c = c as f32 / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }) }

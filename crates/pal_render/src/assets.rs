@@ -9,7 +9,10 @@ use rayon::prelude::*;
 #[derive(Clone, Copy, Default, Debug)]
 pub struct LodGpu { pub base_v: u32, pub first: [u32; 3], pub count: [u32; 3], pub skinned: bool }
 #[derive(Clone, Copy, Default, Debug)]
-pub struct MeshGpu { pub center: Vec3, pub radius: f32, pub y: [f32; 2], pub lod0: u32, pub lods: u32, pub dist: [f32; 5], pub tint_all: bool }
+pub struct MeshGpu { pub center: Vec3, pub radius: f32, pub y: [f32; 2], pub lod0: u32, pub lods: u32, pub dist: [f32; 5], pub tint_all: bool, /// wear is modelled (build pieces): the drawn cracks only support it
+    pub worn: bool, /// battered walls and crops: their shadow is drawn from a simpler level in the second range
+    pub battered: bool, /// name ends in `_ns`: casts no shadow (things inside a window opening)
+    pub no_shadow: bool }
 /// CPU-side lookup shared with the culling threads.
 pub struct MeshTab { pub table: Vec<MeshGpu>, pub lods: Vec<LodGpu> }
 pub struct Meshes { pub tab: MeshTab, pub vb: Buf, pub skin_vb: Buf, pub skin: Buf, pub ib: Buf }
@@ -21,7 +24,7 @@ impl Meshes {
     pub fn new(g: &Gpu, reg: &MeshRegistry) -> Result<Meshes, String> {
         let (mut table, mut lods) = (Vec::with_capacity(reg.meshes.len()), vec![]); let (mut nv, mut ns, mut ni) = (0usize, 0usize, 0usize);
         for m in &reg.meshes {
-            let mut e = MeshGpu { center: (m.min + m.max) * 0.5, radius: ((m.max - m.min) * 0.5).length().max(0.02), y: [m.min.y, m.max.y], lod0: lods.len() as u32, lods: m.lods.len().min(5) as u32, dist: [0.0; 5], tint_all: false };
+            let mut e = MeshGpu { center: (m.min + m.max) * 0.5, radius: ((m.max - m.min) * 0.5).length().max(0.02), y: [m.min.y, m.max.y], lod0: lods.len() as u32, lods: m.lods.len().min(5) as u32, dist: [0.0; 5], tint_all: false, worn: m.name.starts_with("build/"), battered: m.name.starts_with("nature/crop_") || m.name.starts_with("build/") && (m.name.contains("/worn1") || m.name.contains("/worn2")), no_shadow: m.name.ends_with("_ns") };
             for (i, l) in m.lods.iter().take(5).enumerate() { e.dist[i] = m.lod_dist.get(i).copied().unwrap_or(1e9); let sk = !l.skin.is_empty();
                 lods.push(LodGpu { base_v: if sk { ns } else { nv } as u32, first: [ni as u32; 3], count: [0; 3], skinned: sk }); if sk { ns += l.verts.len() } else { nv += l.verts.len() } ni += l.idx.len(); }
             e.tint_all = m.lods.first().map_or(true, |l| l.verts.iter().all(|v| v.flags & 3 == 0)); table.push(e);
@@ -110,7 +113,7 @@ impl World {
         let mut slot = vec![u32::MAX; o.len()]; let (mut inst, mut objs, mut chunks) = (Vec::with_capacity(order.len()), Vec::with_capacity(order.len()), Vec::<Chunk>::new()); let mut last = None;
         for (s, &i) in order.iter().enumerate() { let w = &o[i as usize]; let m = &meshes.tab.table[w.mesh.0 as usize]; slot[i as usize] = s as u32;
             let x = Mat4::from_scale_rotation_translation(Vec3::splat(w.scale), w.rot, w.pos); let (c, r) = (x.transform_point3(m.center), m.radius * w.scale.abs());
-            let rows = x.transpose(); inst.push(StaticInst { r: [rows.x_axis.into(), rows.y_axis.into(), rows.z_axis.into()], tint: w.tint, seed: i, yr: [0.0; 2] }); objs.push(CullObj { c, r, mesh: w.mesh.0, inv_scale: 1.0 / w.scale.abs().max(1e-3) });
+            let rows = x.transpose(); inst.push(StaticInst { r: [rows.x_axis.into(), rows.y_axis.into(), rows.z_axis.into()], tint: w.tint, seed: i, yr: [{ let h = m.y[1] * w.scale.abs(); if m.battered && !m.worn && h < 1.7 { h } else { 0.0 } }, m.y[1] * w.scale.abs()] }); objs.push(CullObj { c, r, mesh: w.mesh.0, inv_scale: 1.0 / w.scale.abs().max(1e-3) });
             let k = key(w.pos); if last != Some(k) { last = Some(k); chunks.push(Chunk { first: s as u32, count: 0, min: Vec3::splat(f32::MAX), max: Vec3::splat(f32::MIN), max_dist: 0.0, max_r: 0.0 }) }
             if let Some(h) = chunks.last_mut() { h.count += 1; h.min = h.min.min(c - r); h.max = h.max.max(c + r); h.max_r = h.max_r.max(r); h.max_dist = h.max_dist.max(m.dist[(m.lods.max(1) - 1) as usize] * w.scale.abs()) } }
         let t = &data.terrain; let n = t.hf.n; if t.hf.h.len() != n * n || n < 2 { return Err("terrain heightfield size mismatch".into()) }

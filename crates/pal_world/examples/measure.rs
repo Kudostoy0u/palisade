@@ -4,7 +4,7 @@ use pal_world::*;
 /// pal_move::SPRINT; pal_world does not depend on pal_move.
 const fn pal_run() -> f32 { 7.8 }
 fn main() {
-    let seed = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(7); let reg = proxy::dev_registry(); let g = generate_full(seed, &reg); let w = &g.world; let hf = &w.terrain.hf; const RUN: f32 = pal_run(); const N: usize = 512; const NEAR: f32 = 40.0; let cell = |i: usize, j: usize| vec2(i as f32, j as f32) * 4.0 - WORLD_HALF + 2.0; println!("stages {:?}", g.timing.0);
+    let seed = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(1); let reg = proxy::dev_registry(); let g = generate_full(seed, &reg); let w = &g.world; let hf = &w.terrain.hf; const RUN: f32 = pal_run(); const N: usize = 512; const NEAR: f32 = 40.0; let cell = |i: usize, j: usize| vec2(i as f32, j as f32) * 4.0 - WORLD_HALF + 2.0; println!("stages {:?}", g.timing.0);
     let land: Vec<bool> = (0..N * N).map(|k| { let p = cell(k % N, k / N); hf.height(p.x, p.y) > 0.3 && !w.water.iter().any(|q| (p - q.center).abs().cmplt(q.half).all() && hf.height(p.x, p.y) < q.level) }).collect(); let km2 = land.iter().filter(|l| **l).count() as f32 * 16e-6;
     let mut kinds = std::collections::BTreeMap::new(); for o in &w.objects { let n = &reg.asset(o.mesh).name; *kinds.entry(n.split('/').next().unwrap_or("").to_string()).or_insert(0u32) += 1 } let lk = |k: LootKind| w.loot.iter().filter(|l| l.kind == k).count();
     println!("land {km2:.2} km2 | objects {} {kinds:?} | buildings {} ({:.0}/km2) | loot {} (chest {} floor {} ammo {}; {:.0}/km2)", w.objects.len(), g.plan.blds.len(), g.plan.blds.len() as f32 / km2, w.loot.len(), lk(LootKind::Chest), lk(LootKind::Floor), lk(LootKind::AmmoBox), w.loot.len() as f32 / km2);

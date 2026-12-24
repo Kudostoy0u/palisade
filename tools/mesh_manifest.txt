@@ -22,6 +22,7 @@ clutter/ picnic_table slide swing_set basketball_hoop tent barrier_road market_s
 gear/ ar pump tac smg sniper launcher pickaxe | tris=8000-15000 hero
 gear/ pistol | tris=6000-10000 hero
 gear/ grenade bandage medkit shield_small shield_big build_plan | tris=2000-6000 hero
+gear/ tide_rod fish_sprat fish_dab fish_bream fish_brass fish_wireling fish_char fish_perch | tris=2000-6000 hero
 gear/ ammo_light ammo_medium ammo_heavy ammo_shells ammo_rockets res_wood res_brick res_metal | tris=100-4000* hero
 gear/ rocket | tris=100-4000*
 gear/ chest_closed chest_open ammo_box supply_crate | tris=300-8000* solid

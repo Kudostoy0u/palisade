@@ -72,19 +72,29 @@ pub fn thrust(s: &Spec, v: f32, gas: f32, slow: f32) -> f32 {
 }
 /// Largest useful angle of the front wheels at speed `v`: at speed a little more than the tyres can hold, so the car answers but does not plough.
 pub fn lock_at(s: &Spec, v: f32) -> f32 {
-    let v = v.abs(); let l = lerp(s.lock, s.lock_fast, saturate(v / s.top)); if s.wheels.is_empty() { return l }
+    let v = v.abs(); let l = lerp(s.lock, s.lock_fast, saturate((v - 3.0) / (s.top - 3.0))); if s.wheels.is_empty() { return l }
     l.min((wheelbase(s) * s.grip * GRAVITY * 1.2 / (v * v).max(1.0)).atan() + 0.06)
 }
 /// The pedal means brake while rolling the other way.
 fn braking(gas: f32, v: f32) -> f32 { if gas > 0.0 && v < -0.4 || gas < 0.0 && v > 0.4 { gas.abs() } else { 0.0 } }
 
+/// Pull towards upright, rad/s2 for each unit of sin(roll) beyond 0.5.
+const UPRIGHT: f32 = 200.0;
+/// How far down along `-up` the ground is from `o`; negative if `o` is below it, infinite if there is none within `far`. Secant steps: exact on any slope at any
+/// tilt, where dividing the height by `up.y` puts the ground of a 45 degree bank right under a car that flies parallel to it, at any distance.
+fn down_to(hf: &HeightField, o: Vec3, up: Vec3, far: f32) -> f32 {
+    let f = |t: f32| { let q = o - up * t; q.y - hf.height(q.x, q.z) }; let (mut a, mut fa) = (0.0, f(0.0)); let mut b = (fa / up.y).clamp(-far, far); let (mut over, mut under) = if fa > 0.0 { (Some(0.0), None) } else { (None, Some(0.0)) };
+    for _ in 0..4 { let fb = f(b); if fb.abs() < 0.002 { return b } if fb > 0.0 { over = Some(b) } else { under = Some(b) } let d = fa - fb; if d * (b - a) < 1e-6 { break } let c = (b + fb * (b - a) / d).clamp(-2.0 * far, 2.0 * far); a = b; fa = fb; b = c; }
+    if f(b).abs() < 0.01 { return b }
+    // a sharp edge: halve the stretch between a point above the ground and one below it
+    if let (Some(mut x), Some(mut y)) = (over, under) { for _ in 0..7 { let m = (x + y) * 0.5; if f(m) > 0.0 { x = m } else { y = m } } return (x + y) * 0.5 } f32::INFINITY
+}
 /// Where wheel `w` meets something: (way down from full bump, normal, point, owner). The tyre is round: three rays along it.
 fn cast(s: &Spec, w: &Wheel, b: &Body, hf: &HeightField, near: &[Near]) -> Option<(f32, Vec3, Vec3, Owner)> {
     let up = b.up(); if up.y < 0.25 { return None } let reach = s.bump + s.droop; let mut best: Option<(f32, Vec3, Vec3, Owner)> = None; let mut low = reach;
     for k in [0.0, -0.6, 0.6] {
         let dz = w.r * k; let o = b.at(w.hub + vec3(0.0, s.bump, dz)); let rise = (w.r * w.r - dz * dz).sqrt();
-        let mut t = (o.y - hf.height(o.x, o.z)) / up.y; let q = o - up * t; t += (q.y - hf.height(q.x, q.z)) / up.y;
-        if t - rise < low { let q = o - up * t; low = t - rise; best = Some((low, hf.normal(q.x, q.z), q, Owner::Terrain)) }
+        let t = down_to(hf, o, up, reach + w.r); if t - rise < low { let q = o - up * t; low = t - rise; best = Some((low, hf.normal(q.x, q.z), q, Owner::Terrain)) }
         let max = low + rise; if max <= 0.0 { continue } let e = o - up * max; let (lo, hi) = (o.min(e), o.max(e));
         for c in near { if c.lo.cmpgt(hi).any() || c.hi.cmplt(lo).any() { continue } if let Some((t, n)) = ray_shape(&c.shape, o, -up, max) { if n.dot(up) > 0.35 && t - rise < low { low = t - rise; best = Some((low, n, o - up * t, c.owner)) } } }
     }
@@ -106,28 +116,39 @@ pub fn roll(s: &Spec, b: &mut Body, t: &mut [Tyre; 4], d: &Drive, hf: &HeightFie
     // ---- tyres
     let v = b.vel.dot(b.fwd()); let brake = braking(d.gas, v); let ground = t.iter().filter(|t| t.on).count(); let slow = if ground == 0 { 1.0 } else { 1.0 - 1.5 * t.iter().filter(|t| t.on).map(|t| grip_of(t.surface).1).sum::<f32>() / ground as f32 };
     let a = if brake > 0.0 { 0.0 } else { thrust(s, v, d.gas, slow) * d.engine }; let hold = d.parked || d.gas == 0.0 && v.abs() < 0.8; let driven: f32 = s.wheels.iter().enumerate().filter(|w| w.1.drive).map(|w| share(s, w.0)).sum::<f32>().max(0.1);
+    // all four from the same state, then all at once: one after the other the first wheel would always win and pull to its side
+    let mut js4 = [(Vec3::ZERO, Vec3::ZERO); 4]; let mut lost_v = 0.0;
     for (i, w) in s.wheels.iter().enumerate().take(4) {
         let y = &mut t[i]; let mw = m * share(s, i); y.load = load[i] / (mw * GRAVITY); if !y.on { y.skid = 0.0; y.spin += ((v + d.gas * 6.0) / w.r - y.spin) * 2.0 * h; y.angle += y.spin * h; continue }
         // both front wheels turn about the same point
         let st = if w.steer && d.steer.abs() > 1e-3 { let r = base / d.steer.tan(); (base / (r + w.hub.x)).atan() } else { 0.0 };
         let dir = b.rot * yaw_dir(st); let f = (dir - y.n * dir.dot(y.n)).normalize_or(dir); let side = f.cross(y.n);
-        let hand = d.hand && !w.steer; let (stick, drag) = grip_of(y.surface); let arm = y.p + y.n * ((b.pos - y.p).dot(y.n) * (1.0 - s.tip)); let u = b.vel_at(arm); let (vf, vs) = (u.dot(f), u.dot(side));
+        let hand = d.hand && !w.steer; let (stick, drag) = grip_of(y.surface); let arm = y.p + y.n * ((b.pos - y.p).dot(y.n) * (1.0 - if hold { 0.0 } else { s.tip })); let u = b.vel_at(arm); let (vf, vs) = (u.dot(f), u.dot(side));
         let slide = saturate((vs.abs() - 0.6) / 3.0); let mu = lerp(s.grip, s.grip_slide, slide) * stick * if hand { s.hand_grip } else { 1.0 }; let most = mu * load[i].clamp(0.5 * mw * GRAVITY, 1.6 * mw * GRAVITY) * h;
         let mut j = if w.drive { a * share(s, i) / driven * m * h } else { 0.0 };
-        let stop = if hold { 1e3 } else if hand { s.brake * 0.55 } else if brake > 0.0 { s.brake * brake } else if d.gas == 0.0 || d.engine == 0.0 { COAST } else { 0.0 } + drag * vf.abs(); j -= vf.signum() * (vf.abs() * mw).min(stop * mw * h);
+        let stop = if hold { 1e3 } else if hand { s.brake * 0.55 } else if brake > 0.0 { (s.brake * brake - self::drag(s, v)).max(0.0) } else if d.gas == 0.0 || d.engine == 0.0 { COAST } else { 0.0 } + drag * vf.abs(); j -= vf.signum() * (vf.abs() * mw).min(stop * mw * h);
         let raw = j; j = j.clamp(-most, most); let left = (most * most - 0.36 * j * j).max(0.0).sqrt(); let want = -vs * mw; let js = want.clamp(-left, left);
-        b.push(arm, f * j + side * js);
+        js4[i] = (arm, f * j + side * js); if !hand { lost_v += (js * vs).abs() / m }
         let lost = if want.abs() > left { saturate(vs.abs() / 4.0) } else { 0.0 }; let burn = if raw.abs() > most * 1.05 { 0.6 } else { 0.0 }; let locked = if hand { saturate(vf.abs() / 6.0) } else { 0.0 }; y.skid = damp(y.skid, lost.max(burn).max(locked), 25.0, h);
         y.spin = if hand { 0.0 } else { (vf + if burn > 0.0 { d.gas.signum() * 4.0 } else { 0.0 }) / w.r }; y.angle += y.spin * h;
     }
+    for (p, j) in js4 { if j != Vec3::ZERO { b.push(p, j) } }
+    // sliding sideways costs speed; with the foot down most of it comes back along the nose, so a slide is a way round a corner and not a brake
+    if d.gas > 0.0 && d.engine > 0.0 && ground > 1 && v > 0.0 && v < s.top * 0.9 { b.vel += b.fwd() * (0.75 * d.gas * lost_v / b.vel.length().max(5.0)) }
     let sp = b.vel.length(); if sp > 0.1 { b.vel -= b.vel * (drag(s, sp) / sp * h).min(1.0) }
     // ---- helpers nobody should notice
     let up = b.up();
-    if ground == 0 { if up.y > 0.1 { let n = Vec3::Y; b.ang += up.cross(n) * 7.0 * h } b.ang -= b.ang * (1.6 * h) }
-    else { let n = t.iter().filter(|t| t.on).map(|t| t.n).sum::<Vec3>().normalize_or(Vec3::Y); let lean = up.cross(n); if up.dot(n) < 0.94 { b.ang += lean * 28.0 * h } b.ang -= (b.ang - n * b.ang.dot(n)) * (1.2 * h);
+    if ground == 0 { if up.y > 0.1 { b.ang += up.cross(Vec3::Y) * 16.0 * h } b.ang -= b.ang * (2.6 * h) }
+    else { let n = t.iter().filter(|t| t.on).map(|t| t.n).sum::<Vec3>().normalize_or(Vec3::Y); let lean = up.cross(n); if up.dot(n) < 0.94 { b.ang += lean * 28.0 * h }
+        // leaning more than 30 degrees to one side it is held towards upright: `n` is only what the touching wheels stand on, and on the edge of a bank that is the bank
+        let f = b.fwd(); let roll = up.cross(Vec3::Y).dot(f); if roll.abs() > 0.5 { b.ang += f * ((roll.abs() - 0.5) * roll.signum() * UPRIGHT * h) }
+        b.ang -= (b.ang - n * b.ang.dot(n)) * (1.2 * h);
+        // one axle over an edge: the nose drops, but it does not dive
+        if t[0].on as u8 + t[1].on as u8 == 0 || t[2].on as u8 + t[3].on as u8 == 0 { let a = b.rot * Vec3::X; b.ang -= a * b.ang.dot(a) * (7.0 * h).min(1.0) }
         // no spin beyond what a hand on the wheel can catch; without the handbrake the tail comes back by itself
         let yaw = b.ang.dot(n); let most = if d.hand { 2.9 } else { 2.4 }; if yaw.abs() > most && ground > 1 { b.ang -= n * (yaw - most * yaw.signum()) * (12.0 * h).min(1.0) }
-        let flat = b.vel - n * b.vel.dot(n); if ground > 2 && !d.hand && v > 5.0 { let slip = (b.fwd().cross(flat.normalize_or(b.fwd()))).dot(n); if slip.abs() > 0.3 { b.ang += n * (slip - 0.3 * slip.signum()) * 9.0 * h } } }
+        // the tail goes out only as far as it can be brought back: further with the handbrake
+        let flat = b.vel - n * b.vel.dot(n); let sp = flat.length(); if ground > 1 && sp > 5.0 { let slip = b.fwd().cross(flat / sp).dot(n).atan2(b.fwd().dot(flat / sp)); let free = if d.hand { 0.6 } else { 0.25 }; if slip.abs() > free && slip.abs() < 2.2 { let k = (slip.abs() - free) * slip.signum(); b.ang += n * (k * 22.0 - if b.ang.dot(n) * k < 0.0 { b.ang.dot(n) * 4.0 } else { 0.0 }) * h } } }
 }
 
 /// Points of the hull that carry it, model space, and how deep they lie at rest.
@@ -150,7 +171,7 @@ pub fn float(s: &Spec, b: &mut Body, d: &Drive, hf: &HeightField, h: f32) -> (f3
         let vs = b.vel.dot(side); b.vel += f * a * h - side * vs * (2.6 * wet * h).min(1.0); let sp = b.vel.length(); if sp > 0.1 { b.vel -= b.vel * (drag(s, sp) / sp * h).min(1.0) }
         // the motor swings the stern: at a crawl it still turns a little with the throttle open
         let go = v + d.gas * 1.2 * (1.0 - saturate(v.abs() / 3.0)) * screw as u8 as f32; let want = go * d.steer.tan() / HULL_BASE; b.ang.y += (want - b.ang.y) * (5.0 * wet * h).min(1.0);
-        let up = b.up(); let lean = (Vec3::Y - side * -(b.ang.y * v * 0.012).clamp(-0.22, 0.22)).normalize(); let r = up.cross(lean); b.ang += (r - Vec3::Y * r.y) * 9.0 * wet * h; let a = b.ang; b.ang -= vec3(a.x, 0.0, a.z) * (2.5 * wet * h) }
+        let up = b.up(); let lean = (Vec3::Y - side * (b.ang.y * v * 0.012).clamp(-0.22, 0.22)).normalize(); let r = up.cross(lean); b.ang += (r - Vec3::Y * r.y) * 9.0 * wet * h; let a = b.ang; b.ang -= vec3(a.x, 0.0, a.z) * (2.5 * wet * h) }
     else { b.ang -= b.ang * (1.2 * h); if b.up().y > 0.1 { b.ang += b.up().cross(Vec3::Y) * 5.0 * h } }
     (wet, screw)
 }
@@ -175,7 +196,7 @@ pub fn sunk(s: &Spec, b: &Body, hf: &HeightField) -> f32 { s.balls.iter().map(|&
 pub fn solve(b: &mut Body, t: &mut [Touch], rub: f32, other: &dyn Fn(Owner, Vec3, Vec3) -> (Vec3, f32), kick: &mut Vec<(Owner, Vec3, Vec3)>) {
     for _ in 0..4 { for c in t.iter_mut() {
         let (ov, og) = if matches!(c.owner, Owner::Prop(_)) { other(c.owner, c.p, c.n) } else { (Vec3::ZERO, 0.0) }; let v = b.vel_at(c.p) - ov; let bounce = if c.vn > 4.0 { 0.12 * c.vn } else { 0.0 };
-        let j = ((bounce - v.dot(c.n)) / (b.give(c.p, c.n) + og)).max(-c.j); c.j += j; let side = v - c.n * v.dot(c.n); let l = side.length(); let mut k = c.n * j;
+        let j = ((bounce - v.dot(c.n) - c.j * og) / (b.give(c.p, c.n) + og)).max(-c.j); c.j += j; let side = v - c.n * v.dot(c.n); let l = side.length(); let mut k = c.n * j;
         if l > 1e-3 && j > 0.0 { let d = side / l; k -= d * (l / b.give(c.p, d)).min(rub * j) } b.push(c.p, k); if og > 0.0 { kick.push((c.owner, c.p, -k)) } } }
     let mut out = Vec3::ZERO; for c in t.iter() { let d = c.depth - 0.008 - out.dot(c.n); if d > 0.0 { out += c.n * d * 0.7 } } b.pos += out.clamp_length_max(0.16);
 }

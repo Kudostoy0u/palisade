@@ -24,13 +24,20 @@ mod home;
 mod street;
 #[path = "clutter_yard.rs"]
 mod yard;
+#[path = "clutter_wayside.rs"]
+mod wayside;
+#[path = "clutter_wall.rs"]
+pub mod wall;
+#[path = "clutter_ground.rs"]
+mod ground;
 use util::*;
 
 /// Every name promised in docs/DESIGN.md.
 pub const NAMES: &[&str] = &["fence_wood", "fence_picket", "fence_chain", "hedge", "wall_stone", "car_sedan", "car_pickup", "van", "tractor", "boat_small", "bench", "lamp_post", "power_pole", "mailbox", "dumpster", "trash_can",
-    "crate_wood", "crate_stack", "pallet", "barrel", "hay_bale", "hay_round", "water_tower", "silo", "windpump", "billboard", "gas_pump", "gas_canopy", "shipping_container", "container_open", "dock", "dock_post", "lighthouse",
+    "crate_wood", "crate_stack", "pallet", "barrel", "hay_bale", "hay_round", "water_tower", "silo", "windpump", "billboard", "gas_pump", "gas_canopy", "shipping_container", "container_open", "dock", "dock_inner", "dock_post", "lighthouse",
     "radio_mast", "crane", "greenhouse", "sofa", "armchair", "bed", "table", "chair", "fridge", "stove", "counter", "cabinet", "bookshelf", "tv_stand", "toilet", "sink", "bathtub", "floor_lamp", "rug", "desk", "shelf_store",
-    "picnic_table", "slide", "swing_set", "basketball_hoop", "tent", "campfire", "traffic_cone", "barrier_road", "bridge_segment", "market_stall", "fountain", "statue_surveyor", "clock_tower", "planter", "sign_road", "antenna_dish", "solar_panel"];
+    "picnic_table", "slide", "swing_set", "basketball_hoop", "tent", "campfire", "traffic_cone", "barrier_road", "bridge_segment", "market_stall", "fountain", "statue_surveyor", "clock_tower", "planter", "sign_road", "antenna_dish", "solar_panel", "wheelbarrow", "wheelbarrow_loaded", "wheelbarrow_tipped",
+    "wheelbarrow_leaning", "bicycle", "bicycle_lying", "scarecrow", "scarecrow_felt", "hand_cart", "well", "stile", "mark_lane", "mark_lane_end", "mark_hatch", "mark_arrow", "mark_puddle", "mark_oil", "drain_cover", "rope_coil_heavy", "hand_trolley", "asphalt_slab_a", "asphalt_slab_b", "asphalt_slab_c", "milestone", "trough", "milk_churns", "beehive", "beehive_skep", "log_pile", "washing_line", "field_gate", "field_gate_open", "field_gate_wide", "field_gate_wide_open", "finger_post", "gas_canopy_roof", "gas_canopy_frame"];
 
 /// One prop. `r` = overall radius (drives LOD distances, part culling and AO reach), `tess` = longest edge at LOD0,
 /// `ground` = stands on terrain (contact AO + grime), `far` = landmark, visible to the horizon.
@@ -40,7 +47,7 @@ pub const fn px(name: &'static str, f: fn(&mut K), r: f32, tess: f32, ground: bo
 
 /// Finished props first; anything still missing falls back to a correctly sized block-out.
 pub fn all() -> Vec<&'static Prop> {
-    let mut v: Vec<&'static Prop> = [vehicles::PROPS, landmarks::PROPS, site::PROPS, home::PROPS, street::PROPS, yard::PROPS].into_iter().flatten().collect();
+    let mut v: Vec<&'static Prop> = [vehicles::PROPS, landmarks::PROPS, site::PROPS, home::PROPS, street::PROPS, yard::PROPS, wall::PROPS, wayside::PROPS, ground::PROPS].into_iter().flatten().collect();
     for b in block::PROPS { if !v.iter().any(|q| q.name == b.name) { v.push(b) } } v
 }
 /// Names that are still block-outs.
@@ -50,7 +57,8 @@ pub fn tints(name: &str) -> &'static [[u8; 4]] {
     const CAR: &[[u8; 4]] = &[[43, 154, 152, 255], [217, 153, 58, 255], [127, 163, 189, 255], [233, 221, 195, 255], [184, 103, 79, 255], [124, 74, 107, 255], [169, 205, 176, 255], [238, 99, 69, 255]];
     const BOX: &[[u8; 4]] = &[[43, 154, 152, 255], [216, 160, 56, 255], [124, 74, 107, 255], [233, 221, 195, 255], [232, 89, 60, 255]];
     const CLOTH: &[[u8; 4]] = &[[43, 154, 152, 255], [224, 168, 58, 255], [168, 68, 58, 255], [127, 163, 189, 255], [239, 176, 140, 255], [92, 90, 120, 255]];
-    match name { "car_sedan" | "car_pickup" | "van" => CAR, "shipping_container" | "container_open" | "boat_small" => BOX, "tent" | "market_stall" | "sofa" | "armchair" | "bed" | "rug" => CLOTH, "tractor" => &[[168, 68, 58, 255], [43, 154, 152, 255]], _ => &[] }
+    const MARK: &[[u8; 4]] = &[[255, 255, 255, 255], [238, 178, 62, 255], [232, 104, 72, 255]];
+    match name { "mark_lane" | "mark_lane_end" | "mark_hatch" | "mark_arrow" => MARK, "car_sedan" | "car_pickup" | "van" => CAR, "shipping_container" | "container_open" | "boat_small" => BOX, "tent" | "market_stall" | "sofa" | "armchair" | "bed" | "rug" => CLOTH, "wheelbarrow" | "wheelbarrow_loaded" | "wheelbarrow_tipped" | "wheelbarrow_leaning" | "bicycle" | "bicycle_lying" | "hand_cart" | "scarecrow" | "scarecrow_felt" | "beehive" | "washing_line" => &[[43, 154, 152, 255], [168, 68, 58, 255], [217, 153, 58, 255], [233, 221, 195, 255], [91, 127, 166, 255]], _ => &[] }
 }
 pub fn build(q: &Prop) -> (Vec<(MeshData, f32)>, Vec<Shape>) {
     let mut shapes = vec![]; let mut l: Vec<(MeshData, f32)> = vec![];
@@ -66,6 +74,6 @@ pub fn register(reg: &mut MeshRegistry) {
 }
 #[cfg(test)]
 mod tests { use super::*;
-    #[test] fn every_design_name_registers() { let mut r = MeshRegistry::new(); register(&mut r); for n in NAMES { let id = r.get(&format!("clutter/{n}")).unwrap_or_else(|| panic!("missing {n}")); let a = r.asset(id); assert!(a.lods[0].tris() > 0 && a.lod_dist.windows(2).all(|w| w[0] < w[1]), "{n}"); assert!(!a.shapes.is_empty() || *n == "rug", "{n} has no collider");
-        for v in &a.lods[0].verts { assert!(v.p().is_finite(), "{n} has a bad vertex") } } assert_eq!(r.meshes.len(), NAMES.len()); }
+    #[test] fn every_design_name_registers() { let mut r = MeshRegistry::new(); register(&mut r); for n in NAMES { let id = r.get(&format!("clutter/{n}")).unwrap_or_else(|| panic!("missing {n}")); let a = r.asset(id); assert!(a.lods[0].tris() > 0 && a.lod_dist.windows(2).all(|w| w[0] < w[1]), "{n}"); assert!(!a.shapes.is_empty() || n.starts_with("mark_") || matches!(*n, "rug" | "gas_canopy_roof" | "gas_canopy_frame" | "drain_cover" | "asphalt_slab_c"), "{n} has no collider");
+        for v in &a.lods[0].verts { assert!(v.p().is_finite(), "{n} has a bad vertex") } } assert_eq!(r.meshes.len(), NAMES.len() + wall::PROPS.len()); }
 }

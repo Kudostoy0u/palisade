@@ -19,9 +19,14 @@ pub fn scalp(h: &Head, az: f32, el: f32, lift: f32) -> Vec3 {
     let (a, e) = (az.to_radians(), el.to_radians()); let c = Head::world(vec3(0.0, 0.028, -0.004)); let d = vec3(a.sin() * e.cos(), e.sin(), -a.cos() * e.cos()); let f = |p: Vec3| h.skull(p);
     cast(&f, c + d * 0.22, -d, 0.22, lift).unwrap_or(c + d * 0.1)
 }
+/// Point on the skull (lifted) in polar coordinates round a crown given by azimuth and elevation: `turn` 0 = down the back, + = to the right (deg), `r` = angle away from the crown (deg).
+pub fn whorl(h: &Head, crown: (f32, f32), turn: f32, r: f32, lift: f32) -> Vec3 {
+    let (a, e) = (crown.0.to_radians(), crown.1.to_radians()); let c = Head::world(vec3(0.0, 0.028, -0.004)); let n = vec3(a.sin() * e.cos(), e.sin(), -a.cos() * e.cos()); let down = (Vec3::NEG_Y + n * n.y).normalize_or(Vec3::Z); let right = down.cross(n).normalize_or(Vec3::X); let right = if right.x < 0.0 { -right } else { right };
+    let (t, r) = (turn.to_radians(), r.to_radians()); let d = n * r.cos() + (down * t.cos() + right * t.sin()) * r.sin(); let f = |p: Vec3| h.skull(p); cast(&f, c + d * 0.22, -d, 0.22, lift).unwrap_or(c + d * 0.1)
+}
 /// Thin hair layer following the skull. `groove(q)` returns carved relief (metres, + = raised).
 pub fn cap<'a>(h: &'a Head, line: Line, thick: f32, groove: impl Fn(Vec3) -> f32 + Sync + 'a) -> impl Fn(Vec3) -> f32 + Sync + 'a {
-    move |p: Vec3| { let q = Head::local(p); let l = line.at(q); let e = q.y - l; let t = thick * (0.30 + 0.70 * smoothstep(0.0, 0.035, e)); let mut d = h.skull(p) - t; if d < 0.02 { d -= groove(q) * smoothstep(0.0, 0.012, e) } si(d, -e * 0.8, 0.005) }
+    move |p: Vec3| { let q = Head::local(p); let l = line.at(q); let e = q.y - l; let t = thick * (0.14 + 0.86 * smoothstep(0.0, 0.034, e)); let mut d = h.skull(p) - t; if d < 0.02 { d -= groove(q) * smoothstep(0.0, 0.012, e) } si(d, -e * 0.8, 0.005) }
 }
 pub fn head_box() -> (Vec3, Vec3) { (vec3(-0.13, 1.58, -0.15), vec3(0.13, 1.90, 0.15)) }
 /// Mesh a hair field, colour it with depth-dependent tone and add it head-locked.
@@ -30,9 +35,10 @@ pub fn hair_mesh(f: &Field, lo: Vec3, hi: Vec3, cell: f32, tris: usize, col: Rgb
         let k = 0.95 + 0.10 * smoothstep(-0.05, 0.12, q.y) + 0.06 * noise3(v.p() * 70.0, 9) + ((lap - 0.06) * 1.5).clamp(-0.45, 0.22); let c = mul_rgb([v.col[0], v.col[1], v.col[2]], k); v.col[..3].copy_from_slice(&c) })
 }
 /// One carved lock from root through via points; root width -> tip. `out` pushes flat side away from the head centre.
-pub fn tuft(path: &[Vec3], w: f32, taper: &[f32], flat: f32, col: Rgb) -> MeshData {
+pub fn tuft(path: &[Vec3], w: f32, taper: &[f32], flat: f32, col: Rgb) -> MeshData { tuft_n(path, w, taper, flat, col, 5) }
+pub fn tuft_n(path: &[Vec3], w: f32, taper: &[f32], flat: f32, col: Rgb, segs: u32) -> MeshData {
     let c = Head::world(vec3(0.0, 0.02, 0.0)); let ws: Vec<f32> = taper.iter().map(|t| t * w).collect(); let n = (path.len() * 2).clamp(5, 7);
-    set_paint(lock(&curve(path, n), &ws, flat, |p| (p - c).normalize_or(Vec3::Y), 5), Mat::Hair, col).map(|v| { let k = v.uv[1] / 0.3; v.uv = [v.uv[0] / 0.3, k] })
+    set_paint(lock(&curve(path, n), &ws, flat, |p| (p - c).normalize_or(Vec3::Y), segs), Mat::Hair, col).map(|v| { let k = v.uv[1] / 0.3; v.uv = [v.uv[0] / 0.3, k] })
 }
 /// Cluster of springy curls filling an ellipsoid shell: smooth union of carved balls.
 pub struct Curls { b: Vec<(Vec3, f32, Vec3)>, c: Vec3, r: Vec3 }
@@ -82,4 +88,37 @@ pub struct Mass { pub p: Vec<(Vec3, f32)>, lo: Vec3, hi: Vec3 }
 impl Mass { pub fn new(path: &[Vec3], r: &[f32]) -> Self { let c = curve(path, 7); let p: Vec<(Vec3, f32)> = c.iter().enumerate().map(|(i, q)| { let t = i as f32 / 6.0 * (r.len() - 1) as f32; let k = (t as usize).min(r.len() - 2); (*q, lerp(r[k], r[k + 1], t - k as f32)) }).collect(); let (mut lo, mut hi) = (Vec3::splat(1e3), Vec3::splat(-1e3)); for (q, r) in &p { lo = lo.min(*q - *r - 0.012); hi = hi.max(*q + *r + 0.012) } Mass { p, lo, hi } } }
 pub fn massed<'a>(base: impl Fn(Vec3) -> f32 + Sync + 'a, ms: Vec<Mass>, k: f32) -> impl Fn(Vec3) -> f32 + Sync + 'a {
     move |p: Vec3| { let mut d = base(p); for m in &ms { if p.cmplt(m.lo).any() || p.cmpgt(m.hi).any() { continue } let mut e = 1e3f32; for w in m.p.windows(2) { e = e.min(cone(p, w[0].0, w[1].0, w[0].1, w[1].1)) } d = su(d, e, k) } d }
+}
+
+/// One lock as a field: an oval section swept along the scalp, wide side to the head, narrowing and lifting towards the tip. `split` parts its outer half into strands of uneven length.
+pub struct Sweep { p: Vec<Vec3>, y: Vec<Vec3>, w: Vec<f32>, h: f32, c: Vec3, r: f32, n: usize, ends: [f32; 5], grain: f32, len: f32 }
+/// Where a point lies on a lock: signed distance, direction root to tip, position along it 0..1, distance across in metres, strand number.
+#[derive(Clone, Copy)]
+pub struct OnLock { pub d: f32, pub dir: Vec3, pub t: f32, pub side: f32, pub strand: u32 }
+impl Sweep {
+    pub fn new(path: &[Vec3], w: f32, taper: &[f32], h: f32) -> Self {
+        let n = 10; let p = curve(path, n); let hc = Head::world(vec3(0.0, 0.02, 0.0));
+        let y = (0..n).map(|i| { let t = (p[(i + 1).min(n - 1)] - p[i.saturating_sub(1)]).normalize_or(Vec3::Y); let o = (p[i] - hc).normalize_or(Vec3::Y); (o - t * o.dot(t)).normalize_or(Vec3::Z) }).collect();
+        let ws = (0..n).map(|i| { let f = i as f32 / (n - 1) as f32 * (taper.len() - 1) as f32; let k = (f as usize).min(taper.len() - 2); w * lerp(taper[k], taper[k + 1], f - k as f32) }).collect();
+        let c = p.iter().copied().sum::<Vec3>() / n as f32; let r = p.iter().map(|q| q.distance(c)).fold(0.0, f32::max) + w * 1.3; let len = p.windows(2).map(|q| q[0].distance(q[1])).sum::<f32>().max(1e-4); Sweep { p, y, w: ws, h, c, r, n: 1, ends: [1.0; 5], grain: 0.0002, len }
+    }
+    /// Parts the outer half into `n` strands (at most 5), each ending somewhere between `short` and the full length.
+    pub fn split(mut self, n: usize, short: f32, r: &mut Rng) -> Self { self.n = n.clamp(1, 5); for e in &mut self.ends { *e = r.range(short, 1.0) } let k = (r.range(0.0, self.n as f32) as usize).min(self.n - 1); self.ends[k] = 1.0; self }
+    /// Depth of the strand relief along the lock (metres).
+    pub fn grain(mut self, g: f32) -> Self { self.grain = g; self }
+    pub fn sdf(&self, q: Vec3) -> f32 { let far = q.distance(self.c) - self.r; if far > 0.012 { return far } self.probe(q).d }
+    /// Signed distance (approximate) with shallow, uneven strands along the lock (regular ones read as corduroy), and the place on it.
+    pub fn probe(&self, q: Vec3) -> OnLock {
+        const FROM: f32 = 0.42; let mut best = OnLock { d: f32::MAX, dir: Vec3::NEG_Y, t: 0.0, side: 0.0, strand: 0 }; let m = self.p.len() - 1; let wm = self.w[self.w.len() / 2].max(0.0012);
+        for i in 0..m { let (a, b) = (self.p[i], self.p[i + 1]); let ab = b - a; let t = ((q - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            let y = self.y[i].lerp(self.y[i + 1], t); let w = lerp(self.w[i], self.w[i + 1], t).max(0.0012); let h = self.h * (0.35 + 0.65 * (w / wm).min(1.0)); let r = q - (a + ab * t); let v = r.dot(y); let u = (r - y * v).length(); let dir = ab.normalize_or(Vec3::Y); let side = r.dot(dir.cross(y)); let tt = (i as f32 + t) / m as f32;
+            let mut d = (((u / w).powi(2) + (v / h).powi(2)).sqrt() - 1.0) * w.min(h); let mut strand = 0;
+            if self.n > 1 && tt > FROM { let part = smoothstep(FROM, FROM + 0.26, tt); let mut e = f32::MAX; let fw = wm / self.n as f32; let over = (r - y * v - dir.cross(y) * side).length();
+                for k in 0..self.n { let x = ((tt - FROM) / (self.ends[k] - FROM)).max(0.0); let c = ((k as f32 + 0.5) / self.n as f32 * 2.0 - 1.0) * wm * (1.0 + 0.10 * part); let sw = (fw * 1.12 * (1.0 - x.min(1.0).powi(3)).max(0.0).sqrt()).max(0.0010); let sh = (self.h * (0.80 - 0.10 * (k % 2) as f32) * (0.35 + 0.65 * (sw / fw).min(1.0))).max(0.0012);
+                    let g = ((((side - c) / sw).powi(2) + (over / sw).powi(2) + (v / sh).powi(2)).sqrt() - 1.0) * sw.min(sh) + (tt - self.ends[k]).max(0.0) * self.len; if g < e { e = g; strand = k as u32 } }
+                d = lerp(d, e, part) }
+            let ph = self.c.x * 210.0 + self.c.z * 170.0; d -= self.grain * ((side * 1130.0 + 2.6 * (side * 290.0 + ph).sin()).sin() + 0.6 * (side * 2100.0 + 3.0 * (tt * 3.0 + ph).sin()).sin()) * 0.7 * smoothstep(0.0, 0.5, v / h);
+            if d < best.d { best = OnLock { d, dir, t: tt, side, strand } } }
+        best
+    }
 }

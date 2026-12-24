@@ -1,7 +1,7 @@
 //! Layered painter. A [`Look`] is a stack of layers run per texel, from big to small: base colour, painted light, panels, seams, dirt, wear, thread.
 //! Colours are sRGB 0..1; roughness and metalness are linear; `h` is height in metres and becomes normal detail. Masks are signed: negative = inside.
 use glam::*;
-use pal_core::math::{self, hash2, lerp, saturate, smoothstep, worley2};
+use pal_core::math::{hash2, lerp, saturate, smoothstep, worley2};
 use std::collections::HashMap;
 
 
@@ -84,6 +84,10 @@ impl<'a> Look<'a> {
     fn worn_on(self, form: f32, col: impl Into<Tone>, rough: f32, metal: f32, amt: f32, seed: u32) -> Self { let c = col.into(); self.with(move |s, o| { let n = noise3(s.p * 46.0, seed) * 0.62 + noise3(s.p * 120.0, seed + 3) * 0.23 + noise3(s.p * 330.0, seed + 5) * 0.15; let big = fbm3(s.p * 9.0, 2, seed + 9); let gap = lerp(0.42, 1.12, smoothstep(0.36, 0.62, noise3(s.p * 24.0, seed + 11))); let e = s.edge.max(s.form * form) * (0.45 + 1.1 * big) * gap + (n - 0.5) * 0.42; let th = lerp(1.0, 0.24, amt); let t = smoothstep(th, th + 0.10, e); let halo = smoothstep(th - 0.22, th, e) * (1.0 - t); o.col = tint(o.col, halo * 0.35).lerp(c.at(s.way) * (0.86 + 0.28 * n), t); o.rough = lerp(o.rough, rough + (n - 0.5) * 0.14, t); o.metal = lerp(o.metal, metal, t); o.h -= 0.00012 * t; o.worn = o.worn.max(t) }) }
     /// Cloth rubbed pale on ridges and edges.
     pub fn fade(self, k: f32) -> Self { self.with(move |s, o| { let n = fbm3(s.p * 60.0, 2, 33); let t = saturate(s.edge * 1.3 + s.form * 0.6 - 0.12 + (n - 0.5) * 0.3) * k; o.col = tint(o.col, t * 0.75); o.worn = o.worn.max(t * 0.6) }) }
+    /// [`fade`](Self::fade) only where `mask` says so (0..1): cuffs, elbows, pocket edges.
+    pub fn fade_on(self, k: f32, mask: impl Fn(Vec3) -> f32 + Sync + Send + 'a) -> Self { self.with(move |s, o| { let m = mask(s.p); if m <= 0.0 { return } let n = fbm3(s.p * 60.0, 2, 33); let t = saturate(s.edge * 1.3 + s.form * 0.6 - 0.12 + (n - 0.5) * 0.3 + 0.22 * m) * k * m; o.col = tint(o.col, t * 0.6); o.rough -= 0.06 * t; o.worn = o.worn.max(t * 0.6) }) }
+    /// Felted wool: no threads, a soft matted nap of short fibres that lies along the grain, with slow clumps.
+    pub fn nap(self, k: f32, seed: u32) -> Self { self.with(move |s, o| { let q = s.q + (vec2(noise2(s.q * 210.0, seed), noise2(s.q * 210.0, seed + 1)) - 0.5) * 0.006; let f = fbm2(vec2(q.x * 620.0, q.y * 190.0), 3, seed + 2) - 0.5; let c = fbm3(s.p * 95.0, 2, seed + 4) - 0.5; let calm = 1.0 - 0.6 * o.worn; shade(o, (f * 0.16 + c * 0.10) * k * calm); o.h += (f * 0.00022 + c * 0.00018) * k * calm; o.rough += f * 0.05 * k }) }
     /// Thread structure along the grain. Pitch 2-4 mm; fades out by itself when texels get too coarse.
     pub fn weave(self, w: Weave, pitch: f32, k: f32) -> Self { self.with(move |s, o| { let k = k * saturate((pitch / s.px - 1.8) / 1.6); if k <= 0.0 { return } let q = s.q / pitch; let wob = noise2(s.q * 9.0, 3) * 0.6; let (h, slub) = match w {
         Weave::Plain => { let (a, b) = (q.x + wob, q.y + wob); let over = ((a.floor() + b.floor()).rem_euclid(2.0)) < 1.0; let (fx, fy) = (a.rem_euclid(1.0) - 0.5, b.rem_euclid(1.0) - 0.5); let v = if over { (1.0 - fx * fx * 3.4) * (1.0 - fy * fy * 1.4) } else { (1.0 - fy * fy * 3.4) * (1.0 - fx * fx * 1.4) }; (v, hash2(if over { a.floor() as i32 } else { b.floor() as i32 + 9000 }, 1, 7)) }
@@ -147,7 +151,8 @@ pub struct Seams { seg: Vec<(Vec3, Vec3, f32, usize)>, grid: HashMap<IVec3, Vec<
 impl Seams {
     pub fn new(v: &[Seam], r: f32) -> Self { let mut o = Seams { r, ..Default::default() }; for l in v { let mut s = 0.0; for w in l.path.windows(2) { let i = o.seg.len() as u32; o.seg.push((w[0], w[1], s, l.style)); s += w[0].distance(w[1]); let (a, b) = (((w[0].min(w[1]) - r) / r).floor().as_ivec3(), ((w[0].max(w[1]) + r) / r).floor().as_ivec3()); for z in a.z..=b.z { for y in a.y..=b.y { for x in a.x..=b.x { o.grid.entry(ivec3(x, y, z)).or_default().push(i) } } } } } o }
     /// Signed distance in the surface: positive on the right of the walking direction, seen from outside.
-    pub fn at(&self, p: Vec3, n: Vec3) -> SeamHit { if self.seg.is_empty() { return SeamHit::default() } let mut b = SeamHit { d: self.r, s: 0.0, id: 0 }; let mut bd = self.r; if let Some(v) = self.grid.get(&(p / self.r).floor().as_ivec3()) { for &i in v { let (a, c, s, st) = self.seg[i as usize]; let e = c - a; let l = e.length().max(1e-9); let t = ((p - a).dot(e) / (l * l)).clamp(0.0, 1.0); let w = p - a - e * t; let w = w - n * w.dot(n); let d = w.length(); if d < bd { bd = d; b = SeamHit { d: if e.cross(n).dot(w) >= 0.0 { d } else { -d }, s: s + l * t, id: st + 1 } } } } b }
+    /// Of two lines at the same distance the one at the height of the surface wins, not the one on the far side of a thin strap.
+    pub fn at(&self, p: Vec3, n: Vec3) -> SeamHit { if self.seg.is_empty() { return SeamHit::default() } let mut b = SeamHit { d: self.r, s: 0.0, id: 0 }; let mut bd = self.r; if let Some(v) = self.grid.get(&(p / self.r).floor().as_ivec3()) { for &i in v { let (a, c, s, st) = self.seg[i as usize]; let e = c - a; let l = e.length().max(1e-9); let t = ((p - a).dot(e) / (l * l)).clamp(0.0, 1.0); let w = p - a - e * t; let up = w.dot(n); let w = w - n * up; let d = w.length(); let far = d + (up.abs() - 0.0015).max(0.0); if far < bd { bd = far; b = SeamHit { d: if e.cross(n).dot(w) >= 0.0 { d } else { -d }, s: s + l * t, id: st + 1 } } } } b }
 }
 
 /// Stroke lettering for lot numbers and stencils, one unit high. Returns signed distance in units.

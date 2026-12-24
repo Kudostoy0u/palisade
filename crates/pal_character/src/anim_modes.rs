@@ -38,7 +38,7 @@ impl Modes {
         rig.wfree = None;
     }
     fn skydive(&mut self, rig: &mut Rig, i: &AnimInput, v: Vec3, _t: f32, time: f32, dt: f32) {
-        self.dive = damp(self.dive, smoothstep(31.0, 46.0, -v.y), 5.0, dt); let d = self.dive; let side = self.bank.update((v.x * 0.022 - i.yaw_rate * 0.10).clamp(-0.6, 0.6), 1.3, 0.8, dt); let push = self.surge.update((-v.z * 0.012).clamp(-0.25, 0.3), 1.2, 0.8, dt);
+        self.dive = damp(self.dive, smoothstep(31.0, 46.0, -v.y), 12.0, dt); let d = self.dive; let side = self.bank.update((v.x * 0.022 - i.yaw_rate * 0.10).clamp(-0.6, 0.6), 1.3, 0.8, dt); let push = self.surge.update((-v.z * 0.012).clamp(-0.25, 0.3), 1.2, 0.8, dt);
         let n = |f: f32, p: f32| (time * f * TAU + p).sin() * 0.6 + (time * f * 2.7 * TAU + p * 1.7).sin() * 0.4; let buzz = lerp(1.0, 0.45, d);
         // belly-to-earth spread -> streamlined head-down
         let pitch = lerp(-1.38, -2.72, d) - push * (1.0 - d) + 0.035 * n(0.7, 0.0) * buzz; let q = ry(-side * 0.5) * rx(pitch) * ry(side * 1.1); let b = Body { hp: vec3(0.0, 0.98, 0.0), q };

@@ -189,7 +189,7 @@ impl Sim {
         let broke = sh > 0.0 && a.shield == 0.0; let dead = a.health < 0.01;
         if let Some(b) = by_id.filter(|b| *b != id) { a.last_hit_by = Some(b); a.last_hit_time = time; }
         if sh > 0.0 { self.events.push(GameEvent::Damage { target: id, by: by_id, amount: sh, head, shield: true, pos }) }
-        if broke { self.events.push(GameEvent::ShieldBreak { actor: id, pos }) }
+        if broke { let pos = self.actors[i].center(); self.events.push(GameEvent::ShieldBreak { actor: id, pos }) }
         if hp > 0.0 { self.events.push(GameEvent::Damage { target: id, by: by_id, amount: hp, head, shield: false, pos }) }
         if let Some(b) = by.filter(|b| *b != i) { self.actors[b].damage_dealt += sh + hp; }
         if dead { self.eliminate(i, by.filter(|b| *b != i), item); }
@@ -199,12 +199,15 @@ impl Sim {
         let time = self.time; let place = self.alive() as u32;
         let a = &mut self.actors[i];
         let credit = by.map(|b| b as u32).or(a.last_hit_by.filter(|_| time - a.last_hit_time < CREDIT_SECS));
-        a.alive = false; a.health = 0.0; a.shield = 0.0; a.place = place; a.mv.mode = MoveMode::Dead; a.mv.vel = Vec3::ZERO; a.build_piece = None; a.placement = None; a.edit = None; a.interact = None; a.interact_t = 0.0; a.offer = None; a.use_lock = false; a.use_open = false; a.stowed = false;
+        a.alive = false; a.health = 0.0; a.shield = 0.0; a.place = place; a.mv.mode = MoveMode::Dead; let vel = a.mv.vel; /* the body flies or slides on, see `fall_body` */ a.build_piece = None; a.placement = None; a.edit = None; a.interact = None; a.interact_t = 0.0; a.offer = None; a.use_lock = false; a.use_open = false; a.stowed = false; a.strike = None; a.line = None; a.seat = None;
         a.weak_point = None; a.ads = 0.0; a.action.kind = ActionKind::None;
         let pos = a.mv.pos;
+        // the gun in hand, else (a rocket was still flying during the swap) the one in the bag
+        let out = item.zip(credit).and_then(|(k, b)| { let g = &self.actors[b as usize]; g.held_stack().filter(|s| s.item == k).or_else(|| g.slots.iter().flatten().find(|s| s.item == k)).map(|s| s.rarity) });
+        self.actors[i].out_by = out;
         if let Some(b) = credit { self.actors[b as usize].kills += 1; }
         self.events.push(GameEvent::Eliminated { actor: i as u32, by: credit, item, pos });
-        self.drop_everything(i);
+        self.drop_everything(i, vel);
         if i == 0 && place > 1 { self.events.push(GameEvent::MatchLost { place }) }
         if place <= 2 && self.phase != Phase::Over {
             self.phase = Phase::Over; self.transport.active = false;

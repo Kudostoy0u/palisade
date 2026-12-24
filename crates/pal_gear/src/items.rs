@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub fn list() -> Vec<Entry> { vec![
     ("gear/grenade", grenade), ("gear/bandage", bandage), ("gear/medkit", medkit), ("gear/shield_small", shield_small), ("gear/shield_big", shield_big), ("gear/build_plan", build_plan),
-    ("gear/ammo_light", ammo_light), ("gear/ammo_medium", ammo_medium), ("gear/ammo_heavy", ammo_heavy), ("gear/ammo_shells", ammo_shells), ("gear/ammo_rockets", ammo_rockets),
+    ("gear/ammo_light", || smaller(ammo_light())), ("gear/ammo_medium", || smaller(ammo_medium())), ("gear/ammo_heavy", || smaller(ammo_heavy())), ("gear/ammo_shells", || smaller(ammo_shells())), ("gear/ammo_rockets", || smaller(ammo_rockets())),
     ("gear/res_wood", res_wood), ("gear/res_brick", res_brick), ("gear/res_metal", res_metal), ("gear/rocket", rocket),
     ("gear/backpack_a", backpack_a), ("gear/backpack_b", backpack_b), ("gear/backpack_c", backpack_c),
 ] }
@@ -34,8 +34,6 @@ const INK_F: Pt = pt(Mat::Fabric, 0x2A3757, 0.2);
 const WEB: Pt = pt(Mat::Fabric, 0x333C4A, 0.2);
 const ROPE: Pt = pt(Mat::Knit, 0xE8D3A4, 0.2);
 const PAPER: Pt = pt(Mat::Flat, 0xEFE6D0, 0.0);
-const BLUEPRINT: Pt = pt(Mat::Flat, 0x2C62B0, 0.0);
-const CHALKLINE: Pt = pt(Mat::Flat, 0xF7F0E1, 0.0);
 const TIMBER: Pt = pt(Mat::WoodPainted, 0xC79557, 0.3);
 const COPPER: Pt = pt(Mat::MetalPainted, 0xB9632F, 0.3);
 /// Charge glow: pale and hot when `k` = 0, deep and dim at 1.
@@ -154,8 +152,11 @@ fn shield_small() -> Built {
     for (y, s) in [(-0.045f32, -1.0f32), (0.043, 1.0)] { a.add(poly_prism(6, 0.0455, 0.020, 0.005, 0.005).at(vec3(0.0, y, 0.0)).pt(PLUM)); a.add(poly_prism(6, 0.0405, 0.006, 0.001, 0.004).at(vec3(0.0, y - s * 0.012, 0.0)).pt(ZINC)); }
     for i in 0..3 { let t = i as f32 / 3.0 * TAU + PI / 6.0 + PI / 3.0; a.add(slab(&rnd(&[(-0.008, -0.040, 0.0), (0.008, -0.040, 0.0), (0.005, -0.022, 0.004), (0.005, 0.022, 0.004), (0.008, 0.040, 0.0), (-0.008, 0.040, 0.0), (-0.005, 0.022, 0.004), (-0.005, -0.022, 0.004)], 1), &[], 0.007, 0.0018).at(vec3(0.0, 0.0, 0.0405)).ry(t).pt(ZINC)); }
     a.add(poly_prism(6, 0.0470, 0.006, 0.0012, 0.005).at(vec3(0.0, 0.043, 0.0)).pt(ACCENT));
-    a.add(turn(&[(0.0, 0.052), (0.013, 0.052), (0.013, 0.058), (0.008, 0.060), (0.008, 0.072), (0.0, 0.072)], 0.0015, 12).at(vec3(-0.017, 0.0, 0.0)).pt(BRASS)); a.add(poly_prism(6, 0.0125, 0.010, 0.0015, 0.0).at(vec3(0.017, 0.056, 0.0)).pt(STEEL)); a.add(rod(0.006, 0.006, 0.001, 10).at(vec3(0.017, 0.060, 0.0)).pt(COPPER));
+    a.add(turn(&[(0.0, 0.052), (0.013, 0.052), (0.013, 0.058), (0.008, 0.060), (0.008, 0.072), (0.0, 0.072)], 0.0015, 20).at(vec3(-0.017, 0.0, 0.0)).pt(BRASS)); a.add(poly_prism(6, 0.0125, 0.010, 0.0015, 0.0).at(vec3(0.017, 0.056, 0.0)).pt(STEEL)); a.add(rod(0.006, 0.006, 0.001, 10).at(vec3(0.017, 0.060, 0.0)).pt(COPPER));
     a.add(poly_prism(6, 0.036, 0.008, 0.002, 0.004).at(vec3(0.0, -0.058, 0.0)).pt(RUBBER));
+    // guard screws, and a short jumper between the two terminals
+    for i in 0..3 { let t = i as f32 / 3.0 * TAU + PI / 6.0 + PI / 3.0; for y in [-0.0345f32, 0.0345] { a.add(turn(&[(0.0, 0.0), (0.0040, 0.0), (0.0034, 0.0022), (0.0, 0.0022)], 0.0, 8).rx(PI * 0.5).at(vec3(0.0, y, 0.0440)).ry(t).pt(STEEL)); } }
+    a.add(tube(&[vec3(-0.017, 0.068, 0.0), vec3(-0.0158, 0.0735, 0.002), vec3(-0.012, 0.0772, 0.004), vec3(-0.005, 0.0790, 0.0055), vec3(0.002, 0.0790, 0.006), vec3(0.009, 0.0775, 0.0052), vec3(0.014, 0.0740, 0.004), vec3(0.0165, 0.0690, 0.002), vec3(0.017, 0.063, 0.0)], &[0.0026], 12).pt(RUBBER));
     (a.done(0.05, 0.035, false), vec![])
 }
 
@@ -178,36 +179,26 @@ fn shield_big() -> Built {
     (a.done(0.24, 0.045, false), vec![])
 }
 
-/// Clipboard seen from behind the hand: blueprint with a curled corner, wall-and-ramp drawing, brass clip, pencil in its loop.
+/// Survey board seen from behind the hand: a cream sheet with an inked house plan over nested ground contours, an ink clamp with a brass bar, and a
+/// coral corner stake let into the right edge. The stake is a square post with a flat sawn top and one short point at the bottom, lower than the board.
 fn build_plan() -> Built {
-    let mut a = Asm::default(); let o = vec3(-0.050, 0.085, -0.014); let zt = 0.0058; // paper top
-    a.add(slab(&clip1(0.0, 0.0, 0.236, 0.316, 0.010, 0.034), &[rrect(0.0, -0.137, 0.050, 0.014, 0.006, 2)], 0.009, 0.0025).at(o).pt(TIMBER));
-    for y in [-0.09, 0.07] { a.add(bx(0.190, 0.014, 0.006, 0.002, 0.0, y, -0.006).at(o).pt(TIMBER.hue(0x9A6B3C))); }
-    // sheet with the lower right corner rolled up
-    let (hw, y0, y1, l) = (0.101f32, -0.120f32, 0.128f32, 0.060f32); let c = vec2(hw, y0); let dn = vec2(1.0, -1.0).normalize(); let td = vec2(1.0, 1.0).normalize(); let k = l * std::f32::consts::SQRT_2;
-    a.add(slab(&[vec2(-hw, y0), vec2(hw - k, y0), vec2(hw, y0 + k), vec2(hw, y1), vec2(-hw, y1)], &[], 0.0016, 0.0).at(o + Vec3::Z * (zt - 0.0008)).pt(BLUEPRINT));
-    a.add(slab(&rrect(0.001, 0.003, 0.207, 0.256, 0.002, 1), &[], 0.0012, 0.0).rz(0.012).at(o + Vec3::Z * 0.0046).pt(PAPER));
-    for (side, p) in [(1.0f32, BLUEPRINT), (-1.0, PAPER)] { let mut m = MeshData::new(); let n = 9; let r = 0.0125;
-        for i in 0..=n { let d = l * 0.985 * i as f32 / n as f32; let t = d / r; let b = (c - dn * l).extend(zt - 0.0008) + dn.extend(0.0) * (t.sin() * r) + Vec3::Z * (r * (1.0 - t.cos())); let nn = (Vec3::Z * t.cos() - dn.extend(0.0) * t.sin()) * side; for s in [-1.0f32, 1.0] { let w = (td * (l - d) * s).extend(0.0); m.verts.push(Vertex::new(b + w + nn * 0.0008 + o, nn, vec2(s * (l - d), d))); } }
-        for i in 0..n as u32 { let q = i * 2; if side > 0.0 { m.idx.extend([q, q + 2, q + 1, q + 1, q + 2, q + 3]) } else { m.idx.extend([q, q + 1, q + 2, q + 1, q + 3, q + 2]) } } a.add(m.pt(p)); }
-    // drawing: pale module grid, then a gated wall, a stepped ramp and a small cutaway
-    let mut faint = MeshData::new(); let mut bold = MeshData::new();
-    for i in 0..6 { let x = -0.0825 + 0.033 * i as f32; let lo = (y0 + 0.006).max(y0 + (x - hw) + k + 0.004); faint.append(&line(vec2(x, lo), vec2(x, 0.092), 0.0009)); }
-    for i in 0..7 { let y = -0.106 + 0.033 * i as f32; let hi = (hw - 0.006).min(hw + (y - y0) - k - 0.004); faint.append(&line(vec2(-hw + 0.006, y), vec2(hi, y), 0.0009)); }
-    let mut path = |p: &[(f32, f32)], closed: bool, w: f32| { let q = pts(p); let n = q.len(); for i in 0..if closed { n } else { n - 1 } { bold.append(&line(q[i], q[(i + 1) % n], w)); } };
-    path(&[(-0.0825, 0.026), (-0.0165, 0.026), (-0.0165, 0.092), (-0.0825, 0.092)], true, 0.0030); path(&[(-0.0605, 0.048), (-0.0385, 0.048), (-0.0385, 0.070), (-0.0605, 0.070)], true, 0.0022);
-    path(&[(0.0165, 0.026), (0.0825, 0.026), (0.0825, 0.092)], true, 0.0030); for i in 1..4 { let t = 0.0165 * i as f32; path(&[(0.0165 + t, 0.026 + t), (0.0165 + t, 0.026)], false, 0.0018); }
-    path(&[(-0.0825, 0.012), (-0.0165, 0.012)], false, 0.0016); for x in [-0.0825, -0.0165] { path(&[(x, 0.017), (x, 0.007)], false, 0.0016); }
-    let iso = |x: f32, y: f32, z: f32| (-0.036 + (x - z) * 0.046, -0.100 + (x + z) * 0.023 + y * 0.048);
-    path(&[iso(0.0, 0.0, 1.0), iso(0.0, 0.0, 0.0), iso(1.0, 0.0, 0.0), iso(1.0, 1.0, 1.0), iso(0.0, 1.0, 1.0)], true, 0.0026); path(&[iso(0.0, 0.0, 0.0), iso(0.0, 1.0, 1.0)], false, 0.0026);
-    for i in 1..4 { let t = i as f32 * 0.25; path(&[iso(0.0, t, t), iso(1.0, t, t)], false, 0.0014); }
-    a.add(faint.at(o + Vec3::Z * zt).pt(CHALKLINE.hue(0x6F9FE0))); a.add(bold.at(o + Vec3::Z * (zt + 0.0006)).pt(CHALKLINE));
-    // spring clip
-    a.add(slab(&rnd(&[(-0.058, 0.108, 0.003), (0.058, 0.108, 0.003), (0.050, 0.140, 0.006), (0.022, 0.148, 0.008), (0.018, 0.168, 0.008), (-0.018, 0.168, 0.008), (-0.022, 0.148, 0.008), (-0.050, 0.140, 0.006)], 2), &[ngon(0.0, 0.155, 0.0065, 10, 0.0)], 0.007, 0.002).at(o + Vec3::Z * 0.0110).pt(ACCENT));
-    a.add(rod(0.0062, 0.092, 0.001, 10).right().at(o + vec3(-0.046, 0.136, 0.0150)).pt(BRASS)); a.add(bx(0.118, 0.007, 0.010, 0.0018, 0.0, 0.108, 0.0110).at(o).pt(BRASS));
-    // pencil in a canvas loop on the right edge
-    let px = 0.124; a.add(poly_prism(6, 0.0062, 0.118, 0.0, 0.0).at(o + vec3(px, 0.010, 0.004)).pt(MUSTARD)); a.add(turn(&[(0.0, 0.0), (0.0062, 0.0), (0.0018, 0.019), (0.0, 0.019)], 0.0, 6).rx(PI).at(o + vec3(px, -0.049, 0.004)).pt(PAPER.hue(0xE8C995))); a.add(turn(&[(0.0, 0.0), (0.0022, 0.0), (0.0, 0.006)], 0.0, 6).rx(PI).at(o + vec3(px, -0.0635, 0.004)).pt(CHAR));
-    a.add(rod(0.0068, 0.012, 0.001, 10).at(o + vec3(px, 0.068, 0.004)).pt(BRASS)); a.add(rod(0.0062, 0.012, 0.002, 10).at(o + vec3(px, 0.080, 0.004)).pt(CORAL)); a.add(bx(0.026, 0.026, 0.019, 0.005, px - 0.003, 0.022, 0.003).at(o).pt(WEB));
+    let mut a = Asm::default(); let o = vec3(-0.050, 0.085, -0.014); let zt = 0.0060; // paper top
+    a.add(slab(&clip1(0.0, 0.0, 0.236, 0.316, 0.010, 0.034), &[], 0.009, 0.0025).at(o).pt(pt(Mat::WoodPainted, 0xAD6E3C, 0.12)));
+    for y in [-0.09, 0.07] { a.add(bx(0.190, 0.014, 0.006, 0.002, -0.006, y, -0.006).at(o).pt(TIMBER.hue(0x7C4B2A))); }
+    a.add(slab(&rrect(-0.0110, -0.0110, 0.203, 0.264, 0.002, 1), &[], 0.0012, 0.0).rz(0.012).at(o + Vec3::Z * 0.0046).pt(PAPER.hue(0xCDB98E))); a.add(slab(&rrect(-0.0110, -0.0090, 0.200, 0.262, 0.002, 1), &[], 0.0014, 0.0).at(o + Vec3::Z * (zt - 0.0007)).pt(PAPER.hue(0xF1E6CE)));
+    // a small house in plan: outer walls with a door gap, one inner wall, a stair, then the ground it stands on
+    let ink = pt(Mat::Flat, 0x24304F, 0.0); let mut m = MeshData::new(); let mut path = |p: &[(f32, f32)], w: f32| for q in pts(p).windows(2) { let c = vec2(-0.0130, 0.0); m.append(&line(q[0] + c, q[1] + c, w)); };
+    path(&[(-0.0180, -0.0110), (-0.0660, -0.0110), (-0.0660, 0.0860), (0.0700, 0.0860), (0.0700, -0.0110), (0.0220, -0.0110)], 0.0082); path(&[(0.0090, 0.0820), (0.0090, 0.0380)], 0.0056); for i in 0..4 { let x = 0.0225 + 0.0115 * i as f32; path(&[(x, 0.0790), (x, 0.0530)], 0.0034); }
+    for k in 0..3 { let p: Vec<(f32, f32)> = (0..=14).map(|i| { let x = -0.0800 + 0.1640 * i as f32 / 14.0; (x, -0.0560 - 0.0270 * k as f32 + 0.0105 * (x * 34.0 + 0.9 + 0.35 * k as f32).sin()) }).collect(); path(&p, 0.0038); }
+    a.add(m.at(o + Vec3::Z * (zt + 0.0008)).pt(ink));
+    // clamp
+    a.add(bx(0.104, 0.028, 0.017, 0.0050, -0.006, 0.139, 0.0100).at(o).pt(INK.hue(0x33415F))); a.add(bx(0.074, 0.0085, 0.008, 0.0024, -0.006, 0.134, 0.0190).at(o).pt(BRASS));
+    // corner stake: its back is flush with the board, the lot mark is cut into the face
+    let (w, x, z, top, neck) = (0.0270f32, 0.1230f32, 0.0190f32, 0.0560f32, -0.1700f32); let coral = pt(Mat::WoodPainted, 0xE8583A, 0.14); let at = |m: MeshData, y: f32, d: f32| m.at(o + vec3(x, y, z + d));
+    a.add(at(block(w * 2.0, top - neck, w * 2.0, 0.0032), (top + neck) * 0.5, 0.0).pt(coral)); a.add(at(turn(&[(0.0, 0.0), (w * 1.36, 0.0), (w * 0.20, 0.0370), (0.0, 0.0370)], 0.0, 4).ry(PI * 0.25).rx(PI), neck + 0.0020, 0.0).pt(coral));
+    a.add(at(block(w * 1.84, 0.0024, w * 1.84, 0.0), top + 0.0004, 0.0).pt(TIMBER.hue(0xE9B98A))); for (i, h) in [0.0280f32, 0.0392, 0.0224, 0.0336].into_iter().enumerate() { a.add(at(block(0.0064, h, 0.0016, 0.0), top - 0.0660 + h * 0.5, w).at(vec3((i as f32 - 1.5) * 0.0108, 0.0, 0.0)).pt(ink)); } a.add(at(block(0.0440, 0.0046, 0.0018, 0.0), top - 0.0540, w).pt(ink));
+    // two brass bands hold the stake; each ends in a tab screwed to the board
+    for y in [-0.0400f32, -0.1300] { a.add(at(block(w * 2.0 + 0.0044, 0.0125, w * 2.0 + 0.0044, 0.0012), y, 0.0).pt(BRASS)); a.add(bx(0.024, 0.0125, 0.0034, 0.0010, x - w - 0.0110, y, zt + 0.0012).at(o).pt(BRASS)); a.add(turn(&[(0.0, 0.0), (0.0036, 0.0), (0.0030, 0.0018), (0.0, 0.0018)], 0.0, 8).rx(PI * 0.5).at(o + vec3(x - w - 0.0165, y, zt + 0.0028)).pt(STEEL)); }
     (a.done(0.12, 0.05, false), vec![])
 }
 
@@ -218,12 +209,16 @@ fn round(r: f32, hc: f32, ht: f32, blunt: f32, tip: Pt, lean: bool) -> MeshData 
     let b = neck * 0.9; turn(&c, 0.0, if lean { 7 } else { 9 }).pt(BRASS).with(turn(&[(0.0, hc - 0.002), (b, hc - 0.002), (b, hc + ht * 0.35), (b * lerp(0.62, 0.86, blunt), hc + ht * 0.72), (b * lerp(0.16, 0.50, blunt), hc + ht), (0.0, hc + ht)], 0.0, if lean { 7 } else { 9 }).pt(tip))
 }
 /// Teal flip-lid tin: neat ranks of stubby copper-nosed rounds.
+/// Ammunition lies beside 1.8 m bodies: drawn at the size of a tool box, shown at 78 % of it.
+fn smaller(b: Built) -> Built { (b.0.scaled(Vec3::splat(0.78)), b.1) }
 fn ammo_light() -> Built {
     let mut a = Asm::default(); let (w, d) = (0.210, 0.136);
     a.add(tub(w, d, 0.078, 0.007, 0.0, 0.004, 0.014).pt(TEAL)); a.add(bx(w - 0.012, 0.010, d - 0.012, 0.0, 0.0, 0.060, 0.0).pt(CHAR)); for y in [0.010, 0.074] { a.add(deck(&rrect(0.0, 0.0, w + 0.006, d + 0.006, 0.016, 2), &[rrect(0.0, 0.0, w - 0.006, d - 0.006, 0.012, 2)], 0.009, 0.0025).at(vec3(0.0, y, 0.0)).pt(TEAL_DK)); }
     for i in 0..4 { for j in 0..3 { if (i, j) == (3, 0) { continue } a.add(round(0.0172, 0.062, 0.030, 1.0, COPPER, true).at(vec3(-0.0705 + 0.047 * i as f32, 0.030, -0.040 + 0.040 * j as f32))); } }
     // lid thrown back on its hinge
     let lid = |m: MeshData| m.rx(0.30).at(vec3(0.0, 0.082, d * 0.5 + 0.006)); a.add(lid(slab(&clip1(0.0, 0.066, w + 0.004, 0.126, 0.012, 0.030), &[], 0.014, 0.004)).pt(TEAL)); a.add(lid(slab(&clip1(0.0, 0.066, w - 0.022, 0.102, 0.008, 0.026), &[], 0.004, 0.001).at(vec3(0.0, 0.0, -0.0075))).pt(ENAMEL)); a.add(lid(stakes(0.062, 0.003).ry(PI).at(vec3(0.0, 0.036, -0.0100))).pt(TEAL_DK));
+    // the outside carries the label too: a box lying with its back to the player must still read as ammunition
+    a.add(lid(slab(&clip1(0.0, 0.066, 0.150, 0.084, 0.006, 0.018), &[], 0.004, 0.001).at(vec3(0.0, 0.0, 0.0085))).pt(ENAMEL)); a.add(lid(stakes(0.046, 0.003).at(vec3(-0.034, 0.043, 0.0110))).pt(TEAL_DK)); for i in 0..3 { a.add(lid(bx(0.013, 0.044, 0.004, 0.0, 0.018 + 0.020 * i as f32, 0.066, 0.0115)).pt(CORAL_M)); }
     a.add(rod(0.0062, 0.150, 0.001, 10).right().at(vec3(-0.075, 0.080, d * 0.5 + 0.006)).pt(STEEL_LT));
     // front: enamel label and hasp
     a.add(slab(&clip1(0.0, 0.0, 0.074, 0.036, 0.003, 0.010), &[], 0.005, 0.0012).ry(PI).at(vec3(-0.048, 0.042, -d * 0.5 - 0.001)).pt(ENAMEL)); for i in 0..3 { a.add(bx(0.010, 0.020, 0.003, 0.0, -0.064 + 0.016 * i as f32, 0.042, -d * 0.5 - 0.0035).pt(CORAL_M)); }
@@ -294,7 +289,7 @@ fn rocket_body(n: u32, full: bool) -> MeshData {
     if !full { a.append(&turn(&[(0.0, -0.250), (0.036, -0.250), (0.025, -0.200), (0.0, -0.176)], 0.0, n).pt(STEEL)); return a }
     a.append(&turn(&[(0.0, -0.215), (0.018, -0.215), (0.030, -0.250), (0.037, -0.250), (0.024, -0.200), (0.032, -0.190), (0.032, -0.176), (0.0, -0.176)], b * 0.5, n).pt(STEEL)); a.append(&turn(&[(0.0, -0.2165), (0.0165, -0.2165), (0.0165, -0.214), (0.0, -0.214)], 0.0, n).pt(VOID)); a
 }
-fn rocket() -> Built { let mut a = Asm::default(); a.add(rocket_body(12, true).fwd()); (a.done(0.26, 0.06, false), vec![]) }
+fn rocket() -> Built { crate::guns::rocket_launcher::flying() }
 
 // ---------- resources ----------
 /// Salvaged boards on two bearers, rope-lashed, a coral-painted end on some.
@@ -311,12 +306,12 @@ fn res_wood() -> Built {
 }
 /// Clay and cream blocks in running bond on a steel hod with a carry hoop.
 fn res_brick() -> Built {
-    let mut a = Asm::default(); let mut rng = Rng::new(9); let clay = pt(Mat::Flat, 0xC9714F, 0.3); let hues = [0xC9714F, 0xB85F42, 0xD68560, 0xC36A4A, 0xEAD3AC];
+    let mut a = Asm::default(); let mut rng = Rng::new(9); let clay = pt(Mat::Concrete, 0xC9714F, 0.3); let hues = [0xC9714F, 0xB85F42, 0xD68560, 0xC36A4A, 0xDAB48E];
     a.add(deck(&rrect(0.0, 0.0, 0.390, 0.246, 0.012, 2), &[], 0.014, 0.004).at(vec3(0.0, 0.031, 0.0)).pt(SLATE)); for z in [-0.085, 0.085] { a.add(bx(0.420, 0.026, 0.036, 0.006, 0.0, 0.013, z).pt(TIMBER.hue(0x80573A))); }
     let (h, g) = (0.056, 0.060); let mut k = 0usize;
     for j in 0..3 { let y = 0.038 + h * 0.5 + g * j as f32; for z in [-0.057f32, 0.057] { let xs: &[(f32, f32)] = match j { 0 | 2 => &[(-0.090, 0.172), (0.090, 0.172)], _ => &[(-0.135, 0.084), (0.0, 0.172), (0.135, 0.084)] };
         for (x, l) in xs { k += 1; if j == 2 && z < 0.0 && *x > 0.0 { continue } let c = hues[if matches!(k, 2 | 8 | 13) { 4 } else { (k * 3) % 4 }]; a.add(block(*l, h, 0.106, 0.007).ry(rng.range(-0.03, 0.03)).at(vec3(*x + rng.range(-0.003, 0.003), y, z)).pt(clay.hue(c))); if j == 2 { a.add(bx(*l * 0.62, 0.003, 0.050, 0.0012, *x, y + h * 0.5, z).pt(clay.hue(0x8E4632))); } } } }
-    a.add(block(0.172, h, 0.106, 0.007).rz(0.0).ry(0.42).at(vec3(0.098, 0.038 + g * 2.0 + h * 0.5, -0.050)).pt(clay.hue(0xEAD3AC)));
+    a.add(block(0.172, h, 0.106, 0.007).rz(0.0).ry(0.42).at(vec3(0.098, 0.038 + g * 2.0 + h * 0.5, -0.050)).pt(clay.hue(0xDAB48E)));
     // mortar smears between courses
     for y in [0.096, 0.156] { a.add(bx(0.336, 0.006, 0.206, 0.0, 0.0, y, 0.0).pt(clay.hue(0xE3D6BC))); }
     for x in [-1.0f32, 1.0] { a.add(slab(&rnd(&[(-0.122, 0.021, 0.004), (0.122, 0.021, 0.004), (0.122, 0.090, 0.010), (0.096, 0.112, 0.010), (-0.096, 0.112, 0.010), (-0.122, 0.090, 0.010)], 2), &[rrect(0.0, 0.074, 0.120, 0.034, 0.010, 2)], 0.012, 0.003).ry(FRAC_PI_2).at(vec3(x * 0.194, 0.0, 0.0)).pt(SLATE)); }

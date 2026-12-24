@@ -132,6 +132,7 @@ impl Travel {
             if moved < 1.1 { self.level += 1 } else { self.level = self.level.saturating_sub(2) }
             match self.level { 0 => {}
                 1 => { self.path.clear(); self.next_ask = now }
+                2 if hop_out(sim, nav, p, h(self.goal - p)).is_some() => { self.clear(); self.detour = hop_out(sim, nav, p, h(self.goal - p)).map(|d| (d, now + 0.9)) }
                 2 => { paths.penalise(p + vec3(out.dir.x, 0.0, out.dir.y) * 0.7); self.clear(); let a = rng.range(1.4, 2.6) * if rng.chance(0.5) { 1.0 } else { -1.0 }; self.detour = Some((Vec2::from_angle(a).rotate(out.dir), now + rng.range(0.5, 0.9))) }
                 3 | 5 => { self.dig_ahead(sim, nav, a, h(self.goal - p).normalize_or_zero()); if self.dig.is_none() { self.dig_ahead(sim, nav, a, out.dir) } if self.dig.is_none() { self.ramp_t = now + 1.6 } }
                 4 => { self.clear(); self.detour = Some((Vec2::from_angle(rng.f() * 6.28), now + rng.range(0.8, 1.5))) }
@@ -147,6 +148,11 @@ fn snap4(d: Vec2) -> Vec2 { if d.x.abs() > d.y.abs() { vec2(d.x.signum(), 0.0) }
 fn blocked_low(sim: &Sim, nav: &NavGrid, p: Vec3, dir: Vec2, reach: f32) -> bool {
     let d = vec3(dir.x, 0.0, dir.y).normalize_or(Vec3::X); let r = |y: f32| sim.phys.raycast(p + Vec3::Y * y, d, reach, |o| nav.is_door(o)).is_some_and(|h| h.nrm.y < 0.6);
     (r(0.35) || r(0.6) || r(0.85)) && !r(1.4)
+}
+/// Wedged behind something low (a counter, a bench): the direction closest to the goal in which one can jump over it and stand on the other side.
+fn hop_out(sim: &Sim, nav: &NavGrid, p: Vec3, to: Vec2) -> Option<Vec2> {
+    let to = to.normalize_or(Vec2::X); let mut best: Option<(f32, Vec2)> = None;
+    for k in 0..8 { let d = Vec2::from_angle(k as f32 * 0.7854).rotate(to); let s = d.dot(to); if best.is_none_or(|b| s > b.0 + 0.01) && blocked_low(sim, nav, p, d, 0.9) && [1.4, 1.9, 2.4].iter().any(|r| nav.walkable(&sim.phys, p + vec3(d.x, 0.0, d.y) * *r)) { best = Some((s, d)) } } best.map(|b| b.1)
 }
 fn pick_side(sim: &Sim, nav: &NavGrid, p: Vec3, dir: Vec2) -> Option<f32> {
     let r = |s: f32| { let d = (dir * 0.6 + dir.perp() * s).normalize_or_zero(); sim.phys.raycast(p + Vec3::Y * 0.9, vec3(d.x, 0.0, d.y), 2.5, |o| nav.is_door(o)).map_or(2.5, |h| h.t) };

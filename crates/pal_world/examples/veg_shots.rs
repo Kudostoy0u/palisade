@@ -5,7 +5,7 @@ use pal_world::*;
 use veg::{class, Class};
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect(); let f = |i: usize| a.get(i).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0); let reg = proxy::dev_registry(); let t = std::time::Instant::now(); let (w, tm, _) = generate_timed(7, &reg);
+    let a: Vec<String> = std::env::args().skip(1).collect(); let f = |i: usize| a.get(i).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0); let reg = proxy::dev_registry(); let t = std::time::Instant::now(); let (w, tm, _) = generate_timed(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1u64), &reg);
     println!("world {:.0} ms {:?}", t.elapsed().as_secs_f32() * 1000.0, tm.0); let name = |o: &WorldObject| reg.asset(o.mesh).name.clone();
     let mut n = std::collections::BTreeMap::new(); for o in &w.objects { if let Some(c) = class(&name(o)) { *n.entry(format!("{c:?}")).or_insert(0) += 1 } } println!("nature {:?} total {}", n, n.values().sum::<i32>());
     let save = |im: Image, s: &str| { im.save_png(format!("shots/pal_world/veg_{s}.png")).unwrap(); println!("shots/pal_world/veg_{s}.png") }; let (sz, bz) = ((1280, 760), (1280, 860));

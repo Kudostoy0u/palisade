@@ -95,15 +95,14 @@ fn casting(p: V, hi: bool) -> f32 {
     } d * 0.9 }
 /// Blade centre line and half width at forward distance f.
 fn blade_y(f: f32) -> f32 { let t = saturate((f - 0.07) / (TIP - 0.07)); HEAD + 0.004 + 0.013 * (t * PI).sin() - (DROOP + 0.004) * t * t }
-fn blade_w(f: f32) -> f32 { let t = saturate((f - 0.07) / (TIP - 0.07)); lerp(0.0275, 0.0240, smoothstep(0.0, 0.30, t)) + 0.0340 * smoothstep(0.28, 1.0, t) }
+fn blade_w(f: f32) -> f32 { let t = saturate((f - 0.07) / (TIP - 0.07)); lerp(0.0275, 0.0240, smoothstep(0.0, 0.30, t)) + 0.0220 * smoothstep(0.28, 1.0, t) }
 const WELD: f32 = TIP - 0.048;
 /// Half depth: deep at the root, thin at the bit; below, a rolled heel is the fulcrum for prying.
 fn blade_h(t: f32, y: f32) -> f32 { let c = (t - 0.34) / 0.17; lerp(0.0225, 0.0056, t.powf(0.72)) + if y < 0.0 { 0.0185 * (-c * c).exp() } else { 0.0 } }
 fn blade_body(p: V) -> f32 {
     let (x, y, f) = (p.x.abs(), p.y - blade_y(p.z), p.z); let t = saturate((f - 0.07) / (TIP - 0.07)); let h = blade_h(t, y); let k = 0.0065 * (1.0 - t) + 0.0028;
     let mut d = si(x - blade_w(f), y.abs() - h - 0.0030 * (1.0 - (x / 0.05).powi(2)), k);
-    let nt = (TIP - f) / 0.062; if nt < 1.2 { d = ss(d, (x - 0.0150 * (1.0 - nt)) * 0.97, 0.002) }
-    d = ss(d, vec2(x, f - (TIP - 0.060)).length() - 0.0085, 0.002); // pry notch with a round root
+    let nt = (TIP - f) / 0.090; if nt < 1.2 { d = ss(d, (x - 0.0100 * (1.0 - nt)) * 0.99, 0.0015) } // pry notch: a long V that runs to a point
     let fu = vec2(x, (f - (0.175f32)).abs() - 0.056).max(Vec2::ZERO).length() - 0.0090; ss(d, fu.max(h - 0.0012 - y), 0.003) }
 fn blade(p: V, hi: bool) -> f32 {
     let mut d = si(blade_body(p), (p.z - WELD).max(0.0700 - p.z), 0.0015); let x = p.x.abs(); let y = p.y - blade_y(p.z);
@@ -114,8 +113,8 @@ fn blade(p: V, hi: bool) -> f32 {
 /// Tool-steel bit: same section, ground to a thin bevelled edge, rounded corners.
 fn bit(p: V, hi: bool) -> f32 {
     let (x, y, f) = (p.x.abs(), p.y - blade_y(p.z), p.z); let u = TIP - 0.055 * (x * x * 6.0).min(0.02) * 2.0 - f; let wedge = y.abs() - 0.0009 - 0.215 * u.max(0.0);
-    let mut d = si(si(blade_body(p), wedge * 0.97, 0.0010), (-u).max(WELD - 0.002 - f), 0.0010); d = si(d, (x + f - TIP) * FRAC_1_SQRT_2 - 0.0345, 0.004);
-    if hi { d = knocks(d, p, &[(vec3(0.036, blade_y(TIP) + 0.002, TIP + 0.0030), 0.0050), (vec3(-0.026, blade_y(TIP) - 0.002, TIP + 0.0026), 0.0042), (vec3(-0.049, blade_y(TIP), TIP - 0.012), 0.0050)]); }
+    let mut d = si(si(blade_body(p), wedge * 0.97, 0.0010), (-u).max(WELD - 0.002 - f), 0.0010); d = si(d, (x + f - TIP) * FRAC_1_SQRT_2 - 0.0300, 0.002);
+    if hi { d = knocks(d, p, &[(vec3(0.036, blade_y(TIP) + 0.002, TIP + 0.0030), 0.0050), (vec3(-0.026, blade_y(TIP) - 0.002, TIP + 0.0026), 0.0042), (vec3(-0.0445, blade_y(TIP), TIP - 0.012), 0.0045)]); }
     d * 0.8 }
 /// Clipped octagon block with a waist and an amber keeper band seat; the pawl stud sits on the right.
 fn octo(p: V, h: f32, cut: f32) -> f32 { let q = vec2(p.x, p.y - HEAD); let a = q.abs(); let mut d = si(a.x.max(a.y) - h, (a.x + a.y) * FRAC_1_SQRT_2 - (h * 2.0 - cut) * FRAC_1_SQRT_2, 0.004); d = si(d, (q.x + q.y) * FRAC_1_SQRT_2 - (h * 2.0 - cut * 1.9) * FRAC_1_SQRT_2, 0.004); d }

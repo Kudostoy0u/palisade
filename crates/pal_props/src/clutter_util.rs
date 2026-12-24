@@ -159,6 +159,8 @@ impl K {
     pub fn around(&mut self, n: u32, f: impl Fn(&mut K, u32)) { for i in 0..n { self.at(ry(i as f32 / n as f32 * TAU), |k| f(k, i)) } }
     /// Deterministic 0..1 value, advances each call.
     pub fn hash(&mut self) -> f32 { self.n += 1; hash2(self.n as i32, 71, 5) }
+    /// The shift in U (metres) that the next `put` will give its part: subtract it to land on a chosen board of a wood texture.
+    pub fn next_u(&self) -> f32 { hash2(self.n as i32 + 1, 71, 5) * 7.3 }
     /// Paint and append a raw mesh whose UVs are in metres. Too-small parts vanish at LOD1/2.
     pub fn put(&mut self, m: MeshData, p: S) {
         let j = self.hash(); if m.idx.is_empty() { return }

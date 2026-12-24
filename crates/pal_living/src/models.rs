@@ -83,16 +83,23 @@ fn till(open: bool) -> MeshData {
 fn fridge_open(m: &MeshData, lod: usize) -> MeshData {
     let bev = |b: f32| if lod == 0 { b } else { 0.0 };
     let front = |t: &[u32]| t.iter().all(|&i| { let p = m.verts[i as usize].p(); p.z < -0.268 && p.y > 0.1 && p.y < 1.8 }) && !t.iter().all(|&i| (m.verts[i as usize].pos[2] + 0.277).abs() < 0.0012); let mut body = MeshData { verts: m.verts.clone(), ..Default::default() }; let mut door = body.clone();
-    for t in m.idx.chunks_exact(3) { if front(t) { door.idx.extend(t) } else { body.idx.extend(t) } } let hinge = vec3(0.372, 0.0, -0.275); let mut o = B(body.compact());
+    let plate = |t: &[u32]| lod < 2 && t.iter().all(|&i| { let p = m.verts[i as usize].p(); (-0.279..-0.245).contains(&p.z) && p.x.abs() < 0.359 && (0.095..1.765).contains(&p.y) }); // the dark plate that closes the cabinet
+    for t in m.idx.chunks_exact(3) { if front(t) { door.idx.extend(t) } else if !plate(t) { body.idx.extend(t) } } let hinge = vec3(0.372, 0.0, -0.275); let mut o = B(body.compact());
     for (lo, hi, a) in [(0.0f32, 1.19f32, 1.75f32), (1.19, 2.0, 1.45)] { let mut d = MeshData { verts: door.verts.clone(), ..Default::default() }; for t in door.idx.chunks_exact(3) { let y = t.iter().map(|&i| door.verts[i as usize].pos[1]).sum::<f32>() / 3.0; if (lo..hi).contains(&y) { d.idx.extend(t) } }
         let (y0, y1) = if lo == 0.0 { (0.12, 1.17) } else { (1.21, 1.75) }; let mut q = B(d.compact()); q.b(vec3(0.0, (y0 + y1) * 0.5, -0.277), vec3(0.73, y1 - y0, 0.012), bev(0.004), Mat::Plastic, [0xE6, 0xEC, 0xE8]); for k in 0..if lod == 2 { 0 } else if lo == 0.0 { 3 } else { 1 } { let y = y0 + 0.14 + k as f32 * 0.32; q.b(vec3(0.0, y, -0.24), vec3(0.62, 0.012, 0.07), bev(0.003), Mat::Plastic, CREAM).b(vec3(0.0, y + 0.03, -0.207), vec3(0.62, 0.05, 0.006), bev(0.002), Mat::Plastic, TEAL); }
         o.put(q.0.at(-hinge).ry(-a).at(hinge)); }
-    // inside: a shallow lit box in front of the old front plate
-    let glow = |m: MeshData, e: u8| m.emissive(e); for (y0, y1) in [(0.13f32, 1.16f32), (1.22, 1.74)] { o.put(glow(bbox(vec3(0.66, y1 - y0, 0.004), 0.0, 1).paint(Mat::Plastic, [0xE9, 0xF4, 0xF2]).at(vec3(0.0, (y0 + y1) * 0.5, -0.281)), 34)); for s in [-1.0f32, 1.0] { o.b(vec3(s * 0.345, (y0 + y1) * 0.5, -0.292), vec3(0.03, y1 - y0 + 0.03, 0.03), bev(0.004), Mat::Plastic, CREAM); } for y in [y0 - 0.006, y1 + 0.006] { o.b(vec3(0.0, y, -0.292), vec3(0.71, 0.024, 0.03), bev(0.004), Mat::Plastic, CREAM); } }
-    for y in [0.42f32, 0.7, 0.95, 1.47] { o.b(vec3(0.0, y, -0.297), vec3(0.65, 0.008, 0.034), 0.0, Mat::MetalBare, STEEL); } o.put(glow(bbox(vec3(0.16, 0.02, 0.02), 0.004, 1).paint(Mat::Emissive, [0xFF, 0xF4, 0xD8]).at(vec3(0.0, 1.135, -0.292)), 90));
+    // inside: two lit compartments, 0.4 m deep. The cabinet is an open shell; at the far detail level it is a solid box and keeps a flat front
+    let depth = if lod == 2 { 0.0 } else { 0.4 }; let glow = |c: Vec3, s: Vec3, k: [u8; 3], e: u8| bbox(s, 0.0, 1).paint(Mat::Plastic, k).at(c).emissive(e);
+    for (y0, y1) in [(0.13f32, 1.16f32), (1.22, 1.74)] { let (m, h) = ((y0 + y1) * 0.5, y1 - y0); o.put(glow(vec3(0.0, m, -0.281 + depth), vec3(0.66, h, 0.004), [0xD3, 0xE2, 0xE2], 22));
+        if depth > 0.0 { let z = -0.281 + depth * 0.5; for x in [-0.335f32, 0.335] { o.put(glow(vec3(x, m, z), vec3(0.01, h, depth), [0xDC, 0xE8, 0xE6], 18)); } o.put(glow(vec3(0.0, y0 - 0.005, z), vec3(0.68, 0.01, depth), [0xC4, 0xD4, 0xD4], 12)); o.put(glow(vec3(0.0, y1 + 0.005, z), vec3(0.68, 0.01, depth), [0xE9, 0xF4, 0xF2], 30)); }
+        for s in [-1.0f32, 1.0] { o.b(vec3(s * 0.345, m, -0.292), vec3(0.03, h + 0.03, 0.03), bev(0.004), Mat::Plastic, CREAM); } for y in [y0 - 0.006, y1 + 0.006] { o.b(vec3(0.0, y, -0.292), vec3(0.71, 0.024, 0.03), bev(0.004), Mat::Plastic, CREAM); } }
+    if lod < 2 { for x in [-0.367f32, 0.367] { o.b(vec3(x, 0.935, -0.268), vec3(0.028, 1.68, 0.02), 0.0, Mat::Plastic, DARK); } for (y, h) in [(0.102f32, 0.03f32), (1.19, 0.05), (1.769, 0.03)] { o.b(vec3(0.0, y, -0.268), vec3(0.74, h, 0.02), 0.0, Mat::Plastic, DARK); } }
+    let (sz, sd) = if lod == 2 { (-0.297, 0.034) } else { (-0.095, 0.33) }; for y in [0.42f32, 0.7, 0.95, 1.47] { o.b(vec3(0.0, y, sz), vec3(0.65, 0.008, sd), 0.0, Mat::MetalBare, STEEL); if lod < 2 { o.b(vec3(0.0, y, -0.262), vec3(0.65, 0.022, 0.008), 0.0, Mat::Plastic, ICE); } }
+    o.put(bbox(vec3(0.16, 0.02, 0.05), 0.004, 1).paint(Mat::Emissive, [0xFF, 0xF4, 0xD8]).at(vec3(0.0, 1.148, -0.2)).emissive(90));
     if lod > 0 { return o.0 }
-    // one lonely jar and a lemon
-    o.put(cylinder(0.026, 0.026, 0.07, 12, 0.004).paint(Mat::Plastic, CORAL).at(vec3(-0.2, 0.704, -0.295))); o.put(cylinder(0.024, 0.024, 0.014, 12, 0.002).paint(Mat::MetalBare, BRASS).at(vec3(-0.2, 0.774, -0.295))); o.put(sphere(0.026, 10).scaled(vec3(1.25, 0.9, 0.7)).paint(Mat::Plastic, [0xF0, 0xCB, 0x3E]).at(vec3(0.12, 0.45, -0.297)));
+    // what nobody wanted: a jar, a lemon, a lone bottle on its side
+    o.put(cylinder(0.034, 0.034, 0.085, 14, 0.004).paint(Mat::Plastic, CORAL).at(vec3(-0.19, 0.704, -0.17))); o.put(cylinder(0.031, 0.031, 0.016, 14, 0.002).paint(Mat::MetalBare, BRASS).at(vec3(-0.19, 0.789, -0.17))); o.put(sphere(0.03, 12).scaled(vec3(1.25, 0.9, 0.9)).paint(Mat::Plastic, [0xF0, 0xCB, 0x3E]).at(vec3(0.13, 0.451, -0.19)));
+    o.put(cylinder(0.036, 0.034, 0.17, 14, 0.006).paint(Mat::Plastic, TEAL).rx(std::f32::consts::FRAC_PI_2).ry(0.9).at(vec3(0.08, 0.986, -0.09)));
     o.0
 }
 

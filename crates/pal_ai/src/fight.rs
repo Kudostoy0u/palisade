@@ -4,14 +4,23 @@ use pal_core::{math::*, *};
 use pal_sim::*;
 
 pub struct Fight { pub target: Option<ActorId>, /// first moment the finger may move
-    ready: f32, slot: u8, slot_t: f32, burst: i32, shots: u32, rest: f32, strafe: f32, strafe_t: f32, check_t: f32, still: bool, jump_t: f32, wall_at: f32, wall_cd: f32, legs: u8, push_cd: f32, high: bool, crouch: bool, plan_t: f32, nade: f32, nade_cd: f32, safe: Vec2 }
+    ready: f32, slot: u8, slot_t: f32, burst: i32, shots: u32, rest: f32, strafe: f32, strafe_t: f32, check_t: f32, still: bool, jump_t: f32, wall_at: f32, wall_cd: f32, legs: u8, push_cd: f32, high: bool, crouch: bool, plan_t: f32, nade: f32, nade_cd: f32, /// throw it over the top instead of straight
+    lob: bool, /// what I think of each of my guns in this fight, as a normal deviate
+    taste: [f32; 5], safe: Vec2 }
 impl Fight {
-    pub fn new() -> Self { Fight { target: None, ready: 0.0, slot: 0, slot_t: 0.0, burst: 0, shots: 0, rest: 0.0, strafe: 1.0, strafe_t: 0.0, check_t: 0.0, still: false, jump_t: 0.0, wall_at: f32::MAX, wall_cd: 0.0, legs: 0, push_cd: 0.0, high: false, crouch: false, plan_t: 0.0, nade: 0.0, nade_cd: 0.0, safe: Vec2::ZERO } }
-    pub fn engage(&mut self, id: ActorId, now: f32, react: f32, rng: &mut Rng) { self.target = Some(id); self.ready = now + react * rng.range(0.8, 1.4); self.slot_t = 0.0; self.burst = 0; self.legs = 0; self.plan_t = now + 0.4; self.high = rng.chance(0.3); self.strafe = if rng.chance(0.5) { 1.0 } else { -1.0 } }
+    pub fn new() -> Self { Fight { target: None, ready: 0.0, slot: 0, slot_t: 0.0, burst: 0, shots: 0, rest: 0.0, strafe: 1.0, strafe_t: 0.0, check_t: 0.0, still: false, jump_t: 0.0, wall_at: f32::MAX, wall_cd: 0.0, legs: 0, push_cd: 0.0, high: false, crouch: false, plan_t: 0.0, nade: 0.0, nade_cd: 0.0, lob: false, taste: [0.0; 5], safe: Vec2::ZERO } }
+    pub fn engage(&mut self, id: ActorId, now: f32, react: f32, rng: &mut Rng) { self.target = Some(id); self.ready = now + react * rng.range(0.8, 1.4); self.slot_t = 0.0; self.burst = 0; self.legs = 0; self.plan_t = now + 0.4; self.high = rng.chance(0.3); self.taste = std::array::from_fn(|_| rng.range(-1.0, 1.0) + rng.range(-1.0, 1.0)); self.strafe = if rng.chance(0.5) { 1.0 } else { -1.0 } }
     /// Took a hit: a wall may follow after the reaction time.
     pub fn stung(&mut self, now: f32, react: f32, rng: &mut Rng) { if self.wall_at == f32::MAX && now > self.wall_cd { self.wall_at = now + react * rng.range(0.9, 1.6) } }
 }
-fn ideal(k: ItemKind) -> f32 { use ItemKind::*; match k { PumpShotgun | TacShotgun => 4.5, Smg => 9.0, Pistol => 13.0, AssaultRifle => 24.0, Sniper => 75.0, Launcher => 22.0, _ => 1.4 } }
+/// Look direction for a grenade: v = 24 m/s, g = 21, thrown a little above the look direction; aim short, it rolls on. `lob` = the high arc.
+fn pitch_to(d: f32, up: f32, lob: bool) -> f32 { let r = (d * if lob { 0.98 } else { 0.92 } + up * 0.6).clamp(4.0, 26.0); let th = 0.5 * (21.0 * r / 576.0).min(1.0).asin(); if lob { std::f32::consts::FRAC_PI_2 - th - 0.155 } else { th - 0.155 } }
+/// Does a grenade thrown like that come down within reach of `at`?
+fn lands(phys: &phys::PhysWorld, from: Vec3, yaw: f32, pitch: f32, at: Vec3) -> bool {
+    let th = pitch + 0.155; let f = yaw_dir(yaw); let mut v = (f * th.cos() + Vec3::Y * th.sin()) * 24.0; let mut p = from;
+    for _ in 0..70 { let s = v * 0.05; if let Some(h) = phys.raycast(p, s.normalize_or(Vec3::Y), s.length(), |_| false) { return h.pos.distance(at) < 4.0 && phys.line_clear(h.pos + h.nrm * 0.3, at + Vec3::Y * 0.9, |_| false) } p += s; v.y -= 21.0 * 0.05 } false
+}
+fn ideal(k: ItemKind) -> f32 { k.def().bot.range }
 
 impl Bot {
     pub fn fight_tick(&mut self, w: &World, paths: &mut PathService, a: &Actor, id: ActorId, c: &mut Cmd) {
@@ -40,15 +49,19 @@ impl Bot {
         let err = self.steady() * 1.4; let cur = a.held_stack().copied();
         let nade_slot = a.slots.iter().position(|s| s.is_some_and(|s| s.item == ItemKind::Grenade)).map(|i| i as u8 + 1);
         if let (Some(ns), true) = (nade_slot, self.fight.nade > now) { self.throw(a, est, d, yaw, ns, c); return }
-        if nade_slot.is_some() && k.behind.is_some() && !k.visible && now - k.seen < 4.0 && d > 9.0 && d < 25.0 && now > self.fight.nade_cd { self.fight.nade_cd = now + self.rng.range(5.0, 9.0); if self.rng.chance(0.3 + 0.5 * self.t.skill) { self.fight.nade = now + 1.7; } }
+        if nade_slot.is_some() && (k.behind.is_some() || k.solid) && !k.visible && now - k.seen > 0.35 && now - k.seen < 4.0 && d > 9.0 && d < 25.0 && now > self.fight.nade_cd { self.fight.nade_cd = now + self.rng.range(5.0, 9.0);
+            // straight if nothing is in the way, else over the top, else keep it
+            if self.rng.chance(0.3 + 0.5 * self.t.skill) { let e = a.mv.eye(); let way = [false, true].into_iter().find(|lob| lands(&w.sim.phys, e, yaw, pitch_to(d, est.y - a.mv.pos.y, *lob), est)); if let Some(lob) = way { self.fight.lob = lob; self.fight.nade = now + 1.7 } } }
         if now > self.fight.slot_t || self.fight.slot == 0 {
             let pumped = cur.is_some_and(|s| s.item == ItemKind::PumpShotgun) && a.fire_cd > 0.3 && self.t.skill > 0.3;
-            let skip = if pumped && d < 11.0 { a.selected } else { 0 }; let b = best_gun(a, d, err, skip).filter(|b| skip == 0 || b.1 > 40.0).or_else(|| best_gun(a, d, err, 0));
+            let skip = if pumped && d < 11.0 { a.selected } else { 0 }; // how far the aim trails somebody running past, which beginners do not realise, and a judgement that gets worse with less skill
+            let (track, f) = (w.tune.track * lerp(1.15, 0.5, self.t.aim) * 0.36 / d * lerp(0.1, 1.0, saturate(self.t.skill * 1.7)), lerp(0.42, 0.06, self.t.skill)); let t = self.fight.taste; let own = |i: usize| (t[i] * f).exp();
+            let b = best_gun_for(a, d, err, track, skip, own).filter(|b| skip == 0 || b.1 > 40.0).or_else(|| best_gun_for(a, d, err, track, 0, own));
             let s = b.map_or(0, |b| b.0); if s != self.fight.slot { self.fight.slot = s; self.fight.slot_t = now + if pumped { 0.75 } else { 0.55 } } else { self.fight.slot_t = now + 0.12 }
         }
         let slot = self.fight.slot; if a.selected != slot || a.build_piece.is_some() || a.edit.is_some() { c.select = Some(slot) }
         let item = if slot == 0 { ItemKind::Pickaxe } else { a.slots[slot as usize - 1].map_or(ItemKind::Pickaxe, |s| s.item) };
-        let gun = a.gun().filter(|_| a.selected == slot); let shotgun = matches!(item, ItemKind::PumpShotgun | ItemKind::TacShotgun); let scoped = item == ItemKind::Sniper;
+        let gun = a.gun().filter(|_| a.selected == slot); let shotgun = item.is_shotgun(); let scoped = item == ItemKind::Sniper;
         // ---- aim
         let on = self.aim.on; let base = self.steady(); let mut sig = w.tune.sigma * base * (1.0 + 4.4 * (-on / lerp(1.0, 0.32, self.t.aim)).exp());
         let rel = k.vel - a.mv.vel; let side = (rel - to / d * rel.dot(to / d)).length() / d; sig *= 1.0 + (side * 1.8).min(1.4); if now - self.hit_at < 0.4 { sig *= 1.45 } if !grounded { sig *= 1.4 } if k.air { sig *= 1.25 } if a.ads > 0.7 && d > 20.0 { sig *= 0.72 }
@@ -103,6 +116,6 @@ impl Bot {
         if a.selected != slot || a.build_piece.is_some() { c.select = Some(slot); return }
         if a.action.kind == ActionKind::Throw { if a.action.t > 0.12 { self.fight.nade = 0.0 } c.look = Some((yaw, self.aim.pitch)); return }
         // v = 24 m/s, g = 21, thrown a little above the look direction; aim short, it rolls on
-        let r = (d * 0.92 - (at.y - a.mv.pos.y) * -0.6).clamp(4.0, 26.0); let th = 0.5 * (21.0 * r / 576.0).min(1.0).asin(); let p = th - 0.155; c.look = Some((yaw, p)); if self.aim.off(yaw, p) < 0.06 { c.fire = true; c.press = true }
+        let p = pitch_to(d, at.y - a.mv.pos.y, self.fight.lob); c.look = Some((yaw, p)); if self.aim.off(yaw, p) < 0.06 { c.fire = true; c.press = true }
     }
 }

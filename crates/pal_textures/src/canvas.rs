@@ -81,11 +81,12 @@ pub fn facets(x: f32, y: f32, px: i32, py: i32, tilt: f32, k: f32, flat: f32, s:
     (best.0 + lift, best.1, best.2)
 }
 
-pub struct Canvas { pub c: Vec<Vec3>, pub h: Vec<f32>, pub r: Vec<f32>, pub ao: Vec<f32>, pub a: Vec<f32>, k: usize, n: usize }
+/// `wrapx`, cutouts only: strokes that leave on the left come back on the right (strips).
+pub struct Canvas { pub c: Vec<Vec3>, pub h: Vec<f32>, pub r: Vec<f32>, pub ao: Vec<f32>, pub a: Vec<f32>, pub wrapx: bool, k: usize, n: usize }
 #[derive(Clone, Copy)] pub struct Px { pub c: Vec3, pub h: f32, pub r: f32 }
 
 impl Canvas {
-    pub fn new(c: Vec3, r: f32) -> Self { let k = scale(); let n = N * k; let m = n * n; Canvas { c: vec![c; m], h: vec![0.0; m], r: vec![r; m], ao: vec![], a: vec![], k, n } }
+    pub fn new(c: Vec3, r: f32) -> Self { let k = scale(); let n = N * k; let m = n * n; Canvas { c: vec![c; m], h: vec![0.0; m], r: vec![r; m], ao: vec![], a: vec![], wrapx: false, k, n } }
     pub fn cutout(c: Vec3, r: f32) -> Self { let mut s = Self::new(c, r); s.a = vec![0.0; s.n * s.n]; s.ao = vec![1.0; s.n * s.n]; s }
     /// Pixel index of a (wrapping) position in units.
     pub fn at(&self, p: Vec2) -> usize { let f = |v: f32| (v * self.k as f32).floor() as i32 as usize & (self.n - 1); f(p.y) * self.n + f(p.x) }
@@ -98,6 +99,7 @@ impl Canvas {
     #[inline(always)]
     fn put(&mut self, x: i32, y: i32, cov: f32, p: Px) {
         let n = self.n as i32; let i = if self.a.is_empty() { (y & (n - 1)) as usize * self.n + (x & (n - 1)) as usize }
+        else if self.wrapx { if y < 0 || y >= n { return } y as usize * self.n + (x & (n - 1)) as usize }
         else { if x < 3 || y < 3 || x > n - 4 || y > n - 1 { return } y as usize * self.n + x as usize };
         let k = if self.a.is_empty() { cov } else { let a = self.a[i]; let na = cov + a * (1.0 - cov); self.a[i] = na; cov / na.max(1e-4) };
         self.c[i] = self.c[i] + (p.c - self.c[i]) * k; self.r[i] += (p.r - self.r[i]) * k; self.h[i] += (p.h - self.h[i]) * k;
@@ -136,7 +138,7 @@ impl Canvas {
     pub fn leaf_shadow(&mut self, l: &Leaf, off: Vec2, soft: f32, k: f32, tint: Vec3) {
         let mut m = l.clone(); m.base += off; let has_a = !self.a.is_empty(); let (n, ni) = (self.n, self.n as i32);
         m.scan(soft, self.k as f32, |x, y, _, _, d| {
-            let i = if has_a { if x < 0 || y < 0 || x >= ni || y >= ni { return } y as usize * n + x as usize } else { (y & (ni - 1)) as usize * n + (x & (ni - 1)) as usize };
+            let x = if self.wrapx { x & (ni - 1) } else { x }; let i = if has_a { if x < 0 || y < 0 || x >= ni || y >= ni { return } y as usize * n + x as usize } else { (y & (ni - 1)) as usize * n + (x & (ni - 1)) as usize };
             let f = smoothstep(-soft, soft, d) * k; self.c[i] = self.c[i] * (Vec3::ONE + (tint - Vec3::ONE) * f); if !self.ao.is_empty() { self.ao[i] *= 1.0 - f * 0.45 }
         });
     }
@@ -236,6 +238,8 @@ impl Default for Fin { fn default() -> Self { Fin { edge: 0.10, cav: 0.22, light
 /// Baked level-0 texture data. rgb sRGB 0..1 + alpha; normal xy, roughness, AO.
 pub struct Baked { pub alb: Vec<[f32; 4]>, pub nrm: Vec<[f32; 4]>, pub cutout: bool }
 
+/// Cutout strips that keep the edge, cavity and AO passes of solid ground: finished as solid, coverage put back afterwards.
+pub fn finish_strip(mut cv: Canvas, f: Fin) -> Baked { let a = std::mem::take(&mut cv.a); let mut b = finish(cv, f); for (p, a) in b.alb.iter_mut().zip(a) { p[3] = a } b.cutout = true; b }
 /// `scale` = typical relief in units; edge/cavity terms are normalised by it. `er` = edge highlight radius.
 /// Alpha is height remapped so that its 0.5 % / 50 % / 99.5 % quantiles land on 0 / 0.5 / 1: every layer competes fairly in height-based blending.
 pub fn finish(mut cv: Canvas, f: Fin) -> Baked {

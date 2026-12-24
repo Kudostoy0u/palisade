@@ -9,7 +9,9 @@ icons!(Logo, Health, Shield, Wood, Brick, Metal, Wall, Floor, Ramp, Pyramid, Amm
     Bag, // refused
     Blocked, // one upright stake
     Stake, // survey pennant
-    Flag);
+    Flag, // vehicle panel
+    Wrench, Can, // finds: a buried cache, a closed locker; beside a fire
+    Dig, Locker, Flame);
 
 const TIERS: [u32; 3] = [128, 64, 32];
 #[derive(Default)]
@@ -99,6 +101,11 @@ fn draw(i: Icon, p: Vec2, k: &mut Ink) {
         Safe => { k.f(sub(circ(p, 0., 0., 0.86), circ(p, 0., 0., 0.70)), W); k.f(circ(p, 0., 0., 0.26), W); k.f(sub(circ(p, 0., 0., 0.54), circ(p, 0., 0., 0.44)), G) }
         Ruler => { let q = rot(p, -PI * 0.25); k.f(bx(q, 0., 0., 0.94, 0.32, 0.05), W); for j in -3..=3 { k.cut(bx(q, j as f32 * 0.25, -0.20, 0.035, if j % 2 == 0 { 0.20 } else { 0.13 }, 0.)) } }
         Outfit => { k.f(poly(p, &[(-0.36, -0.72), (-0.92, -0.38), (-0.70, 0.10), (-0.48, 0.00), (-0.48, 0.78), (0.48, 0.78), (0.48, 0.00), (0.70, 0.10), (0.92, -0.38), (0.36, -0.72)]) - 0.03, W); k.cut(circ(p, 0., -0.80, 0.27)); k.cut(bx(p, 0., 0.24, 0.03, 0.7, 0.)) }
+        Wrench => { let q = rot(p, PI * 0.25); k.f(bx(q, 0., 0.24, 0.17, 0.66, 0.06).min(circ(q, 0., -0.50, 0.42)).min(circ(q, 0., 0.74, 0.24)), W); k.cut(bx(q, 0., -0.80, 0.17, 0.34, 0.)); k.cut(circ(q, 0., 0.74, 0.09)) }
+        Can => { let p = p * 1.12 + vec2(0.0, 0.03); k.f(poly(p, &[(-0.66, 0.88), (-0.66, -0.36), (-0.44, -0.58), (0.34, -0.58), (0.66, -0.26), (0.66, 0.88)]) - 0.03, W); k.f(sub(bx(p, -0.20, -0.72, 0.34, 0.22, 0.05), bx(p, -0.20, -0.68, 0.19, 0.12, 0.)), W); k.f(rot(p - vec2(0.56, -0.62), PI * 0.25).abs().x.max(rot(p - vec2(0.56, -0.62), PI * 0.25).abs().y - 0.14) - 0.13, W); for s in [-1.0f32, 1.0] { k.cut(seg(p, (-0.36 * s, -0.16), (0.36 * s, 0.56), 0.055)) } }
+        Dig => { k.f(seg(p, (-0.62, -0.58), (0.62, 0.60), 0.21).min(seg(p, (0.60, -0.62), (-0.60, 0.62), 0.21)), W) }
+        Locker => { k.f(poly(p, &[(-0.54, 0.80), (-0.54, -0.90), (0.22, -0.90), (0.54, -0.58), (0.54, 0.80)]) - 0.03, W); for x in [-0.40f32, 0.40] { k.f(bx(p, x, 0.90, 0.13, 0.08, 0.), W) } for y in [-0.62f32, -0.44, -0.26] { k.cut(bx(p, -0.10, y, 0.26, 0.048, 0.)) } k.cut(bx(p, 0.30, 0.20, 0.075, 0.24, 0.03)) }
+        Flame => { let t = p - vec2(0., 0.24); let body = circ(t, 0., 0.08, 0.56).min(poly(p, &[(-0.54, 0.22), (-0.30, -0.22), (0.06, -0.94), (0.26, -0.40), (0.55, 0.20)]) - 0.03); k.f(body, W); k.cut(circ(p, 0.02, 0.50, 0.24).min(poly(p, &[(-0.21, 0.44), (0.04, 0.02), (0.25, 0.44)]))) }
         North => { k.f(poly(p, &[(0., -0.92), (0.44, 0.10), (-0.44, 0.10)]), W); k.f(poly(p, &[(0., 0.92), (0.44, 0.10), (-0.44, 0.10)]), G) }
     }
 }

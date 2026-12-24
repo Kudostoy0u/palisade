@@ -17,17 +17,26 @@ pub struct Morsel { pub food: Food, pub pos: Vec3, pub yaw: f32, pub scale: f32,
     pub gone: bool, /// lies somewhere else than where it grew
     pub moved: bool }
 
+fn at(m: &Morsel) -> Vec3 { m.pos + Vec3::Y * 0.1 }
+/// Size on the ground. Fruit is drawn larger than life: it has to be found from ten metres, in grass.
+pub fn show(f: Food) -> f32 { match f { Food::Apple => 2.1, Food::Tincap => 1.7, Food::Saltberry => 1.15, Food::Cabbage => 1.0 } }
 const CELL: f32 = 16.0;
 const N: usize = (2.0 * WORLD_HALF / CELL) as usize;
 fn cell(v: f32) -> usize { (((v + WORLD_HALF) / CELL) as i32).clamp(0, N as i32 - 1) as usize }
 /// Fixed grid over the places where food grows (`start[c]..start[c + 1]` = items of cell c), plus a short list of pieces put down elsewhere.
-pub struct Forage { pub items: Vec<Morsel>, start: Vec<u32>, loose: Vec<u32> }
+pub struct Forage { pub items: Vec<Morsel>, start: Vec<u32>, loose: Vec<u32>, /// counts up whenever something was eaten, taken or put down
+    pub version: u32 }
 impl Forage {
     pub fn new(spots: &[FoodSpot]) -> Forage {
         let mut v: Vec<&FoodSpot> = spots.iter().filter(|s| s.pos.is_finite()).collect(); let key = |s: &FoodSpot| cell(s.pos.z) * N + cell(s.pos.x);
         v.sort_by_key(|s| key(s)); let mut start = vec![0u32; N * N + 1]; for s in &v { start[key(s) + 1] += 1 } for i in 0..N * N { start[i + 1] += start[i] }
-        Forage { items: v.iter().map(|s| Morsel { food: s.food, pos: s.pos, yaw: s.yaw, scale: s.scale, gone: false, moved: false }).collect(), start, loose: Vec::with_capacity(LOOSE) }
+        Forage { items: v.iter().map(|s| Morsel { food: s.food, pos: s.pos, yaw: s.yaw, scale: s.scale, gone: false, moved: false }).collect(), start, loose: Vec::with_capacity(LOOSE), version: 0 }
     }
+    /// Everything that can be eaten now, as bots want it: (id of the use target, position, reach, health it gives, shield it gives). Pressing the key is enough.
+    /// Make the list again when `version` has changed; the bot needs `Sandbox::claim` on the tick it presses.
+    pub fn uses(&self, mut f: impl FnMut(u32, Vec3, f32, f32, f32)) { for (i, m) in self.items.iter().enumerate() { if !m.gone { let r = rule(m.food); f(i as u32, at(m), REACH, if r.shield { 0.0 } else { r.amount }, if r.shield { r.amount } else { 0.0 }) } } }
+    /// Where the mark for piece `k` is drawn: beside the fruit as the player sees it, never over it. What the key takes is still decided at the fruit itself.
+    pub(crate) fn mark(&self, k: u32, yaw: f32) -> Option<Vec3> { let m = self.items.get(k as usize)?; Some(m.pos + yaw_right(yaw) * (0.16 + show(m.food) * 0.12) + Vec3::Y * 0.34) }
     /// Visit everything within `r` of `p` (horizontally), eaten things included.
     pub fn near(&self, p: Vec3, r: f32, mut f: impl FnMut(u32, &Morsel)) {
         let hit = |m: &Morsel| xz(m.pos).distance_squared(xz(p)) < r * r;
@@ -38,7 +47,7 @@ impl Forage {
     /// Use offers for everything in reach. Food that would do nothing is offered disabled, behind anything useful.
     pub fn offers(&self, a: &Actor, out: &mut Vec<UseOffer>) {
         self.near(a.mv.pos, REACH, |id, m| if !m.gone { let ok = useful(m.food, a);
-            out.push(UseOffer { target: UseTarget { owner: UseOwner::Sandbox, id }, pos: m.pos + Vec3::Y * 0.1, reach: REACH, bias: if ok { 0.1 } else { 0.9 }, hold: 0.0, title: m.food.name(), verb: if ok { "Eat" } else if rule(m.food).shield { "Shield is full" } else { "Health is full" }, rarity: None, enabled: ok }) });
+            out.push(UseOffer { target: UseTarget { owner: UseOwner::Sandbox, id }, pos: at(m), reach: REACH, bias: if ok { 0.1 } else { 0.9 }, hold: 0.0, title: m.food.name(), verb: if ok { "Eat" } else if rule(m.food).shield { "Shield is full" } else { "Health is full" }, rarity: None, enabled: ok }) });
     }
     /// Closest food that would help: `health` / `shield` say what is missing.
     pub fn nearest(&self, p: Vec3, r: f32, health: bool, shield: bool) -> Option<(u32, Vec3)> {
@@ -46,11 +55,15 @@ impl Forage {
         self.near(p, r, |k, m| if !m.gone && (if rule(m.food).shield { shield } else { health }) { let d = m.pos.distance_squared(p); if best.map_or(true, |b| d < b.0) { best = Some((d, k, m.pos)) } });
         best.map(|b| (b.1, b.2))
     }
-    pub(crate) fn take(&mut self, k: u32) { self.items[k as usize].gone = true; self.loose.retain(|x| *x != k) }
+    pub(crate) fn take(&mut self, k: u32) { self.items[k as usize].gone = true; self.version += 1; self.loose.retain(|x| *x != k) }
+    /// Where a piece is now, as another machine says.
+    pub(crate) fn hear(&mut self, k: usize, gone: bool, to: Option<Vec3>) {
+        let Some(m) = self.items.get_mut(k) else { return }; m.gone = gone; if let Some(p) = to { m.pos = p; m.moved = true } self.version += 1; let k = k as u32; self.loose.retain(|x| *x != k); if to.is_some() && !gone && self.loose.len() < LOOSE { self.loose.push(k) }
+    }
     /// Back on the ground at the feet of whoever held it.
     pub(crate) fn put_down(&mut self, k: u32, feet: Vec3, phys: &PhysWorld) {
         let y = phys.raycast(feet + Vec3::Y * 0.6, Vec3::NEG_Y, 60.0, |o| matches!(o, Owner::Prop(_))).map_or_else(|| phys.ground(feet.x, feet.z), |h| h.pos.y);
-        let m = &mut self.items[k as usize]; m.moved = true; m.pos = vec3(feet.x, y, feet.z);
+        let m = &mut self.items[k as usize]; m.moved = true; self.version += 1; m.pos = vec3(feet.x, y, feet.z);
         if self.loose.len() < LOOSE { m.gone = false; self.loose.push(k) }
     }
 }

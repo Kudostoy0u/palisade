@@ -80,12 +80,18 @@ pub struct Plan {
     /// ground owned by a region: no random site, find, tree or bush inside unless it says so
     pub claims: Vec<Claim>, /// standing crops: painted on the ground and the map, filled with plants, block sight below their height
     pub crops: Vec<CropField>, /// look of the ground and its grass inside an area
-    pub looks: Vec<Look>,
+    pub looks: Vec<Look>, /// places where snow begins lower than elsewhere
+    pub snowlines: Vec<Snowline>,
 }
+/// Snow begins at height `line` inside the rectangle instead of 78 m, blending back to normal over `fade` metres. Ground, map, trees, rocks and bushes all follow.
+#[derive(Clone, Copy, Debug)]
+pub struct Snowline { pub lo: Vec2, pub hi: Vec2, pub fade: f32, pub line: f32 }
 
 impl Plan {
     /// Take ground for a region, in world metres. Random sites, finds, trees and bushes stay out; `wild` lets the plants back in.
     pub fn claim(&mut self, key: &'static str, lo: Vec2, hi: Vec2, wild: bool) { self.claims.push(Claim { key, lo: lo.min(hi), hi: lo.max(hi), wild }) }
+    /// Snow from height `line` up inside a rectangle in world metres. See [`Snowline`].
+    pub fn snowline(&mut self, lo: Vec2, hi: Vec2, fade: f32, line: f32) { self.snowlines.push(Snowline { lo: lo.min(hi), hi: lo.max(hi), fade, line }) }
     pub fn claimed(&self, p: Vec2) -> bool { self.claims.iter().any(|c| p.cmpge(c.lo).all() && p.cmple(c.hi).all()) }
     /// No random plant may grow here.
     pub fn tame(&self, p: Vec2) -> bool { self.claims.iter().any(|c| !c.wild && p.cmpge(c.lo).all() && p.cmple(c.hi).all()) }

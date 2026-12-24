@@ -186,6 +186,11 @@ impl BuildWorld {
     pub fn edit_cells(&self, id: u32) -> Vec<[Vec3; 4]> { let Some(p) = self.pieces.get(&id) else { return vec![] }; let m = pose(&p.key, p.rot); edit::cells(p.key.kind).into_iter().map(|q| q.map(|v| m.transform_point3(v))).collect() }
     /// Cell under a ray while editing (works through already-removed cells). Rays that narrowly miss the piece snap to the closest cell.
     pub fn edit_pick(&self, id: u32, o: Vec3, d: Vec3) -> Option<u8> { edit::pick(&self.edit_cells(id), o, d) }
+    /// Which of these pieces the player means to edit: the first one the ray goes through (open cells count), else the one nearest to the crosshair.
+    /// `limit` = distance of the first solid thing on the ray.
+    pub fn edit_aim(&self, ids: impl IntoIterator<Item = u32>, o: Vec3, d: Vec3, limit: f32) -> Option<u32> {
+        ids.into_iter().filter_map(|id| edit::aim(&self.edit_cells(id), o, d, limit).map(|(near, k)| (near, k, id))).min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))).map(|x| x.2)
+    }
     pub fn edit_legal(kind: PieceKind, mask: u16) -> bool { legal_masks(kind).contains(&mask) }
     /// Swap the piece to an edited shape, keeping its hp and construction progress. False (and no change) for shapes that do not exist.
     pub fn apply_edit(&mut self, id: u32, mask: u16, phys: &mut PhysWorld) -> bool {

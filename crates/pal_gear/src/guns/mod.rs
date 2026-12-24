@@ -10,24 +10,21 @@ use crate::{Built, Entry};
 use pal_core::math::{lerp, saturate, smoothstep};
 use pal_core::mesh::TriBvh;
 use pal_core::*;
-pub mod ar;
-pub mod launcher;
+pub mod parts;
 pub mod pickaxe;
-pub mod pistol;
-pub mod pump;
-pub mod smg;
 pub mod sniper;
-pub mod tac;
+/// The real gun types live in `parts`, because every texture pack hangs on the text of this file.
+pub use parts::*;
 
 /// Attachment points in weapon-local space, matching the geometry.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sockets { pub muzzle: Vec3, pub left_hand: Vec3, pub eject: Vec3, pub mag: Vec3, pub sight: Vec3 }
 
 pub fn sockets(k: ItemKind) -> Sockets {
-    match k { ItemKind::AssaultRifle => ar::S, ItemKind::PumpShotgun => pump::S, ItemKind::TacShotgun => tac::S, ItemKind::Smg => smg::S, ItemKind::Pistol => pistol::S, ItemKind::Sniper => sniper::S, ItemKind::Launcher => launcher::S,
-        ItemKind::Pickaxe => pickaxe::S, ItemKind::BuildPlan => Sockets { left_hand: Vec3::new(-0.215, 0.0, 0.0), ..Sockets::default() }, _ => Sockets::default() }
+    match k { ItemKind::Sniper => sniper::S,
+        ItemKind::Pickaxe => pickaxe::S, ItemKind::BuildPlan => Sockets { left_hand: Vec3::new(-0.215, 0.0, 0.0), ..Sockets::default() }, _ => parts::sockets_of(k) }
 }
-pub fn list() -> Vec<Entry> { vec![("gear/pickaxe", pickaxe::build), ("gear/ar", ar::build), ("gear/pump", pump::build), ("gear/tac", tac::build), ("gear/smg", smg::build), ("gear/pistol", pistol::build), ("gear/sniper", sniper::build), ("gear/launcher", launcher::build)] }
+pub fn list() -> Vec<Entry> { let mut v: Vec<Entry> = vec![("gear/pickaxe", pickaxe::build), ("gear/sniper", sniper::build)]; v.extend(parts::old()); for g in parts::GUNS { v.extend_from_slice(g.entries) } v }
 
 // ---------- shared weapon parts ----------
 /// Finish a weapon: 12 cm tessellation, 6 cm AO reach.
@@ -41,8 +38,8 @@ pub fn paint_parts(a: Asm) -> Vec<PaintPart> {
     let m = a.0; let bvh = TriBvh::new(&m); let mut rng = pal_core::math::Rng::new(5); let dirs: Vec<Vec3> = (0..40).map(|_| rng.on_sphere()).collect(); let v = |i: u32| &m.verts[i as usize];
     let fnrm: Vec<Vec3> = m.idx.chunks(3).map(|t| (v(t[1]).p() - v(t[0]).p()).cross(v(t[2]).p() - v(t[0]).p()).normalize_or_zero()).collect();
     let seen: Vec<bool> = m.idx.par_chunks(3).enumerate().map(|(i, t)| { let p = [v(t[0]).p(), v(t[1]).p(), v(t[2]).p()]; let c = (p[0] + p[1] + p[2]) / 3.0; let n = fnrm[i]; if n == Vec3::ZERO { return false }
-        // sample every 8 mm: a big face may be hidden except for one corner
-        let k = ((p[0].distance(p[1]).max(p[1].distance(p[2])).max(p[2].distance(p[0])) / 0.008).ceil() as usize).clamp(2, 14); let q: Vec<Vec3> = (0..=k).flat_map(|i| (0..=k - i).map(move |j| (i, j))).map(|(i, j)| { let (u, w) = (i as f32 / k as f32, j as f32 / k as f32); (p[0] * u + p[1] * w + p[2] * (1.0 - u - w)).lerp(c, 0.06) }).collect();
+        // sample every 2 mm: a big face may be hidden except for one corner or the 1 mm gaps between ribs
+        let k = ((p[0].distance(p[1]).max(p[1].distance(p[2])).max(p[2].distance(p[0])) / 0.002).ceil() as usize).clamp(2, 48); let q: Vec<Vec3> = (0..=k).flat_map(|i| (0..=k - i).map(move |j| (i, j))).map(|(i, j)| { let (u, w) = (i as f32 / k as f32, j as f32 / k as f32); (p[0] * u + p[1] * w + p[2] * (1.0 - u - w)).lerp(c, 0.06) }).collect();
         q.iter().any(|q| { let o = *q + n * 0.0001; let back = dirs.iter().filter(|d| { let d = if d.dot(n) < 0.0 { -**d } else { **d }; bvh.hit_tri(o, d, 0.5).is_some_and(|(_, k)| fnrm[k as usize].dot(d) > 0.0) }).count(); back * 2 <= dirs.len() }) }).collect();
     // cloth panels meet edge to edge in different colours, so for fabric the colour keeps pieces apart
     let mut id: HashMap<([i32; 3], u32), u32> = HashMap::new(); let key: Vec<u32> = m.verts.iter().map(|v| { let n = id.len() as u32; let c = if v.mat == Mat::Fabric as u8 { 1 + ((v.col[0] as u32) << 16 | (v.col[1] as u32) << 8 | v.col[2] as u32) } else { 0 }; *id.entry((v.pos.map(|x| (x * 65536.0).round() as i32), c)).or_insert(n) }).collect();

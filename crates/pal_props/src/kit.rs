@@ -3,6 +3,8 @@ use pal_core::*;
 use rayon::prelude::*;
 #[path = "kit_break.rs"]
 pub mod breakage;
+#[path = "kit_dress.rs"]
+pub mod dress;
 #[path = "kit_example.rs"]
 pub mod example;
 #[path = "kit_extra.rs"]
@@ -15,11 +17,18 @@ pub mod lining;
 pub mod misc;
 #[path = "kit_roof.rs"]
 pub mod roof;
+#[path = "kit_shophouse.rs"]
+pub mod shophouse;
+#[path = "kit_kiln.rs"]
+pub mod kiln;
+#[path = "kit_thatch.rs"]
+pub mod thatch;
 #[path = "kit_style.rs"]
 pub mod style;
 #[path = "kit_wall.rs"]
 pub mod wall;
 pub use breakage::{debris, Chunk};
+pub use dress::dress;
 pub use example::{example, Example};
 pub use lining::{hangs, lining, Hang};
 use style::St;
@@ -58,14 +67,18 @@ pub fn part_shapes(st: St, part: &str) -> Vec<Shape> {
     }
 }
 /// Mesh name of a part in a finish (0..[`style::FINISHES`]). Parts that do not change colour keep their plain name, so this is safe for every part.
-pub fn part_name(style: &str, part: &str, finish: u8) -> String { let f = finish % style::FINISHES; if f == 0 || !repaints(style, part) { format!("kit/{style}/{part}") } else { format!("kit/{style}/{part}.{}", [' ', 'b', 'c', 'd'][f as usize]) } }
+pub fn part_name(style: &str, part: &str, finish: u8) -> String { let f = style::pick(style == "cabin", finish); if f == 0 || !repaints(style, part) { format!("kit/{style}/{part}") } else { format!("kit/{style}/{part}.{}", [' ', 'b', 'c', 'd', 'e'][f as usize]) } }
+/// Wall panels that can stand on the foundation.
+pub const GROUND: [&str; 8] = ["wall", "wall_window", "wall_window2", "wall_door", "wall_wide", "wall_half", "wall_stub", "wall_bay"];
+/// Same as [`part_name`]: every wall panel carries the dirt at its foot itself, a separate ground-storey mesh cost too many draw calls.
+pub fn ground_name(style: &str, part: &str, finish: u8) -> String { part_name(style, part, finish) }
 /// `wall_door.c` -> `wall_door`: use before looking a part up by name.
 pub fn base_part(part: &str) -> &str { part.split('.').next().unwrap_or(part) }
 /// Does this part change colour between finishes? If not, only the plain mesh exists.
 pub fn repaints(style: &str, part: &str) -> bool {
     let trim = matches!(style, "modern" | "industrial" | "cabin"); // styles whose trim colour is part of the finish
-    match part { "awning" => style != "industrial", "awning_small" => trim || style == "brick", "foundation" | "sign_blank" | "aerial" | "ceiling_light" | "cooler" | "vent_roof" => false, "floor" => style == "brick", "stairs" | "floor_stairwell" => matches!(style, "brick" | "modern" | "cabin"), "roof_flat" => trim, "chimney" => style == "barn", "inner_wall" | "inner_door" => matches!(style, "suburb" | "brick" | "modern"),
-        "corner" | "corner_l" | "pilaster" | "parapet_corner" => trim, "corner_re" => matches!(style, "brick" | "modern" | "industrial"), "balcony" | "landing" | "stairs_ext" => matches!(style, "brick" | "modern" | "cabin"), "vent_wall" => style == "cabin", "hood" => style != "industrial", "roof_ridge" | "door_panel" => style != "modern", p if p.starts_with("downpipe") => style == "brick", _ => true }
+    match part { "awning" | "awning_small" => false, "foundation" | "sign_blank" | "aerial" | "ceiling_light" | "cooler" | "vent_roof" => false, "floor" => style == "brick", "stairs" | "floor_stairwell" => matches!(style, "brick" | "modern" | "cabin"), "roof_flat" => trim || style == "brick", "chimney" => style == "barn", "inner_wall" | "inner_door" => matches!(style, "suburb" | "brick" | "modern"),
+        "corner" | "corner_l" | "pilaster" | "parapet_corner" => trim || style == "brick", "corner_re" => matches!(style, "brick" | "modern" | "industrial"), "balcony" | "landing" | "stairs_ext" => matches!(style, "brick" | "modern" | "cabin"), "vent_wall" => matches!(style, "cabin" | "brick"), "hood" => style != "industrial", "roof_ridge" | "door_panel" => style != "modern", p if p.starts_with("downpipe") => style == "brick", _ => true }
 }
 /// Look of one building. Tints only add a little age on top of the finish.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,8 +92,12 @@ pub fn register(reg: &mut MeshRegistry) {
     let jobs: Vec<(St, &str, &str)> = style::STYLES.iter().flat_map(|(s, n)| PARTS.iter().chain(&EXTRAS).chain(&breakage::CHUNKS).map(move |p| (*s, *n, *p))).collect();
     let built: Vec<_> = jobs.par_iter().map(|&(s, n, p)| {
         let debris = p.starts_with("chunk"); let l: Vec<MeshData> = if debris { vec![breakage::chunk(s, p)] } else { (0..3).filter_map(|l| part_mesh(s, p, l)).collect() }; let r = l.first().map_or(1.0, |m| { let (a, b) = m.bounds(); (b - a).length() * 0.5 }); let d = if debris { [70.0; 3] } else if r > 2.0 { [32.0, 95.0, 1600.0] } else { [18.0, 60.0, 500.0] }; let sh = part_shapes(s, p);
-        (0..style::FINISHES).filter(|f| *f == 0 || repaints(n, p)).map(|f| { let v = l.iter().zip(d).map(|(m, d)| { let mut m = if f == 0 { m.clone() } else { style::repaint(m, s, f).unwrap_or_else(|| m.clone()) }; style::strip_roles(&mut m); (m, d) }).collect::<Vec<_>>(); (part_name(n, p, f), v, sh.clone()) }).collect::<Vec<_>>() }).collect();
+        (0..style::FINISHES).chain((n == "cabin").then_some(style::RIVER)).filter(|f| *f == 0 || repaints(n, p)).map(|f| { let v = l.iter().zip(d).map(|(m, d)| { let mut m = if f == 0 { m.clone() } else { style::repaint(m, s, f).unwrap_or_else(|| m.clone()) }; style::strip_roles(&mut m); (m, d) }).collect::<Vec<_>>(); (part_name(n, p, f), v, sh.clone()) }).collect::<Vec<_>>() }).collect();
     for (name, l, sh) in built.into_iter().flatten() { reg.add_lods(&name, l, sh); }
+    dress::register(reg);
+    shophouse::register(reg);
+    kiln::register(reg);
+    thatch::register(reg);
     let jobs: Vec<(St, &str, &str, &str)> = style::STYLES.iter().filter(|s| lining::LINED.contains(&s.1)).flat_map(|(s, n)| lining::LINED_PARTS.iter().flat_map(move |p| lining::ROOMS.iter().map(move |r| (*s, *n, *p, *r)))).collect();
     let built: Vec<_> = jobs.par_iter().map(|&(s, n, p, r)| { let l: Vec<(MeshData, f32)> = [(0u8, 32.0), (1, 95.0)].into_iter().filter_map(|(k, d)| lining::mesh(s, k, p, r).map(|mut m| { style::strip_roles(&mut m); (m, d) })).collect(); (format!("kit/{n}/lining_{r}_{p}"), l) }).collect();
     for (name, l) in built { if !l.is_empty() { reg.add_lods(&name, l, vec![]); } }
@@ -150,6 +167,9 @@ pub fn tints(style: &str) -> &'static [[u8; 4]] { match style {
 /// **Lamps**: `ceiling_light` hangs from the ceiling underside (floor + 3.75, or + 3.98 below `roof_flat`); the mesh only glows, so add a PointLight 0.6 m lower.
 ///
 /// **Parapets** now carry a cornice 0.16 to 0.34 m deep; `parapet_corner` is as deep, so keep it at every free corner.
+///
+/// **Windows**: [`dress()`] names what stands in or in front of a window (`curtain`, `blind`, `plant`, `lit`, `boarded`); same position and yaw as the panel, tint from
+/// [`dress::CLOTH`], choice from [`dress::pick`]. All are `solid: false` except `boarded`, which has colliders. Remove them with their panel.
 ///
 /// **Room finishes**: [`lining()`] names a thin wall finish by room type (`bed`, `study`, `kitchen`, `hall`, `store`) for suburb, brick and modern panels; place it with the
 /// panel's position and yaw (on the far face of `inner_wall` / `inner_door` add PI), `solid: false`, no harvest, tint from [`lining::tints`]. It must be removed with its panel.

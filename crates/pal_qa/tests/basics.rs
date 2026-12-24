@@ -1,5 +1,6 @@
 //! What a stranger would notice in five seconds (qa/BASICS.md), measured instead of looked for.
 use pal_character::Animator;
+use pal_core::phys::{HeightField, Owner, PhysWorld};
 use pal_core::skeleton::J;
 use pal_core::*;
 use pal_qa::*;
@@ -21,15 +22,22 @@ fn near_place(p: Vec2) -> String { let (w, _) = real_world(); w.pois.iter().map(
     println!("  {n} trees and bushes, {} crop fields, {} field paves, {} roads", plan.crops.len(), plan.paves.iter().filter(|q| q.cover == Cover::Field).count(), roads.len());
     for k in ["in a crop field", "in a ploughed field", "on a road"] { let v = bad.get(k).cloned().unwrap_or_default(); c.ok("BAS-01", &format!("trees and bushes {k}"), v.is_empty(), format!("{} {:?}", v.len(), &v[..v.len().min(8)])) } c.done() }
 
-/// BAS-02: an asphalt road ends at asphalt, a bridge, an asphalt yard, or under a piece whose mesh name contains `road_fade`; not
-/// bluntly on gravel, dirt or grass. No such piece exists on 23 Dec.
-#[test] #[ignore] fn road_ends() { let mut c = Checks::new(); let plan = real_plan(); let (w, reg) = real_world(); let lines: Vec<Vec<Vec2>> = plan.roads.iter().map(road_line).collect(); let (mut ends, mut bad) = (0, vec![]);
-    for (i, r) in plan.roads.iter().enumerate().filter(|(_, r)| r.cover == Cover::Asphalt) { let l = &lines[i]; if l.len() < 2 { continue } for p in [l[0], l[l.len() - 1]] { ends += 1;
-        let met = |hard: bool| plan.roads.iter().enumerate().any(|(k, q)| k != i && (q.cover == Cover::Asphalt) == hard && off(p, &lines[k]) < q.half + 1.0); let road = met(true); let bridge = plan.roads.iter().flat_map(|q| &q.bridges).any(|b| seg_dist(p, b.0, b.1).0 < 6.0);
-        let yard = plan.paves.iter().any(|q| q.cover == Cover::Asphalt && p.cmpgt(q.lo - 1.0).all() && p.cmplt(q.hi + 1.0).all());
-        let faded = w.objects.iter().any(|o| reg.asset(o.mesh).name.contains("road_fade") && vec2(o.pos.x, o.pos.z).distance(p) < 8.0);
-        if !(road || bridge || yard || faded) { bad.push(format!("{}: {} at ({:.0}, {:.0}), {}", if met(false) { "blunt end on gravel or dirt" } else { "on nothing" }, if r.name.is_empty() { "unnamed" } else { &r.name }, p.x, p.y, near_place(p))) } } }
-    c.ok("BAS-02", &format!("{ends} ends of asphalt roads lead somewhere"), bad.is_empty(), format!("{} do not: {bad:?}", bad.len())); c.done() }
+/// BAS-02: an asphalt road ends at asphalt, a bridge or an asphalt yard, or its surface fades out. Fading is read from the painted ground itself: half
+/// tar or less within 3 m of the end and at least 6 m of mixed surface, a third of the length on short roads. Only tar counts as tar: what the gravel roads
+/// themselves show of the tar layer per part of dirt layer is measured and taken off (promotion 3 painted gravel 46 % with the tar layer, so gravel passed for fading tar).
+/// A faded end 15 m or less from another asphalt road is still a gap.
+#[test] #[ignore] fn road_ends() { let mut c = Checks::new(); let plan = real_plan(); let (w, _) = real_world(); let lines: Vec<Vec<Vec2>> = plan.roads.iter().map(road_line).collect(); let (mut ends, mut faded, mut bad) = (0, 0, vec![]); let n = w.terrain.hf.n;
+    let paint = |q: Vec2| { let (x, z) = ((q.x + WORLD_HALF).round().max(0.0) as usize, (q.y + WORLD_HALF).round().max(0.0) as usize); let k = z.min(n - 1) * n + x.min(n - 1); (w.terrain.splat_b[k][2] as f32 / 255.0, w.terrain.splat_a[k][2] as f32 / 255.0) };
+    // gravel roads away from asphalt: tar layer over dirt layer, the middle value
+    let mut g: Vec<f32> = plan.roads.iter().enumerate().filter(|(_, r)| r.cover == Cover::Gravel).flat_map(|(i, _)| lines[i].clone()).filter(|p| plan.roads.iter().enumerate().all(|(k, r)| r.cover != Cover::Asphalt || off(*p, &lines[k]) > r.half + 6.0)).map(paint).filter(|v| v.1 > 0.2).map(|v| v.0 / v.1).collect();
+    g.sort_by(f32::total_cmp); let share = g.get(g.len() / 2).copied().unwrap_or(0.0); c.ok("BAS-02", "gravel roads were found to read the ground paint from", g.len() >= 20, format!("{} points, tar layer {share:.2} per part of dirt layer", g.len()));
+    let hard = |q: Vec2| { let (tar, dirt) = paint(q); (tar - share * dirt).max(0.0) };
+    for (i, r) in plan.roads.iter().enumerate().filter(|(_, r)| r.cover == Cover::Asphalt) { if lines[i].len() < 2 { continue } for start in [true, false] { let mut l = lines[i].clone(); if !start { l.reverse() } let p = l[0]; ends += 1;
+        let gap = plan.roads.iter().enumerate().filter(|(k, q)| *k != i && q.cover == Cover::Asphalt).map(|(k, q)| off(p, &lines[k]) - q.half).fold(f32::MAX, f32::min);
+        let bridge = plan.roads.iter().flat_map(|q| &q.bridges).any(|b| seg_dist(p, b.0, b.1).0 < 6.0); let yard = plan.paves.iter().any(|q| q.cover == Cover::Asphalt && p.cmpgt(q.lo - 1.0).all() && p.cmplt(q.hi + 1.0).all()); if gap < 1.0 || bridge || yard { continue }
+        let (mut s, mut end, mut mixed) = (0.0f32, 0.0f32, 0.0f32); for q in l.windows(2) { let (d, v) = (q[0].distance(q[1]), hard(q[0])); if s < 3.0 { end = end.max(v) } if s < 26.0 && (0.03..0.93).contains(&v) { mixed += d } s += d }
+        let ok = end <= 0.5 && mixed >= (s / 3.0).min(6.0); if ok && gap > 15.0 { faded += 1 } else { bad.push(format!("{} at ({:.0}, {:.0}), {}: {}", if r.name.is_empty() { "unnamed" } else { &r.name }, p.x, p.y, near_place(p), if ok { format!("fades out {gap:.0} m short of the next asphalt") } else { format!("asphalt {end:.2} at the end, {mixed:.0} m mixed, road {s:.0} m") })) } } }
+    c.ok("BAS-02", &format!("{ends} ends of asphalt roads, {faded} fade out, the others join something"), bad.is_empty(), format!("{} stop bluntly: {bad:?}", bad.len())); c.done() }
 
 /// BAS-03: the striking face of the pickaxe looks away from the body at rest and at contact, and no part of the real mesh comes within 10 cm of
 /// the head or the legs. Head: 11 cm ball. Thigh and shin: bones 8 and 6 cm thick.
@@ -58,3 +66,14 @@ fn rad(k: ItemKind) -> f32 { let reg = small_registry(); reg.get(k.mesh_name()).
 /// BAS-04 for the loot that lies about when a match starts on the real island: a gun and its ammo are two things, not one.
 #[test] #[ignore] fn floor_loot_apart() { let mut c = Checks::new(); let (w, reg) = real_world(); let g = Rig::on(w.clone(), reg, 1, 1); let v = &g.sim.pickups; let mut bad = vec![]; for a in 0..v.len() { for b in 0..a { let d = v[a].pos.distance(v[b].pos); let need = rad(v[a].stack.item) + rad(v[b].stack.item); if d < need { bad.push((d, format!("{:?} and {:?} {d:.2} m apart (need {need:.2}) at {:.0}", v[a].stack.item, v[b].stack.item, v[a].pos))) } } }
     let same = bad.iter().filter(|x| x.0 < 0.02).count(); c.ok("BAS-04", &format!("{} floor items of a new match do not overlap", v.len()), bad.is_empty(), format!("{} pairs, {same} of them on the same spot: {:?}", bad.len(), bad.iter().take(5).map(|x| &x.1).collect::<Vec<_>>())); c.done() }
+fn island() -> PhysWorld { let (w, reg) = real_world(); let hf = HeightField { n: w.terrain.hf.n, spacing: w.terrain.hf.spacing, origin: w.terrain.hf.origin, h: w.terrain.hf.h.clone() }; let mut p = PhysWorld::new(hf); for (i, o) in w.objects.iter().enumerate().filter(|o| o.1.solid) { p.add_all(&reg.asset(o.mesh).shapes, o.pos, o.rot, o.scale, Owner::Object(i as u32)); } p }
+/// BLD-21, a number and not a verdict: on how much of the island does ONE wall in front of the player end lower than 2.1 m above his feet (pal_build's COVER)?
+#[test] #[ignore] fn one_wall_covers() { let p = island(); let (w, _) = real_world(); let mut r = math::Rng::new(5); let short = |q: Vec2| { let f = p.ground(q.x, q.y); let top = (((f + 0.35) / GRID_H).floor() + 1.0) * GRID_H; (f > 0.3).then_some(top < f + 2.1) };
+    let share = |v: Vec<Vec2>| { let s: Vec<bool> = v.into_iter().filter_map(short).collect(); format!("{:.0} % of {}", s.iter().filter(|x| **x).count() as f32 * 100.0 / s.len().max(1) as f32, s.len()) };
+    let open: Vec<Vec2> = (0..20000).map(|_| vec2(r.range(-900.0, 900.0), r.range(-900.0, 900.0))).collect(); let town: Vec<Vec2> = w.pois.iter().filter(|q| q.named).flat_map(|q| (0..400).map(|_| q.pos + r.in_disc() * q.radius * 0.6).collect::<Vec<_>>()).collect();
+    println!("NOTE BLD-21  one wall is too low to hide a standing player: whole island {}, inside named places {}", share(open), share(town)); }
+/// BAS-04 where fights end: five loaded players go down on the same square metre, one after the other. At rest nothing may lie in anything else.
+#[test] fn five_deaths_on_one_spot() { let mut c = Checks::new(); let r = seeds(0..24, |k| { let mut g = Rig::flat(9); let mut r = math::Rng::new(k + 900); for i in 0..5usize { g.give(i, 1, ItemKind::AssaultRifle, Rarity::Common, 1); g.give(i, 2, ItemKind::PumpShotgun, Rarity::Rare, 1); g.give(i, 3, ItemKind::Medkit, Rarity::Common, 1); g.stock(i, 60, 200) }
+    for i in 0..5usize { let o = r.in_disc() * 0.5; g.put(i, vec3(o.x, GROUND + 60.0, o.y), 0.0); let a = &mut g.sim.actors[i]; a.mv.grounded = false; a.health = 1.0; a.shield = 0.0; g.run(150 + r.below(120) as usize) } g.run(900);
+    let v: Vec<(ItemKind, Vec3)> = g.sim.pickups.iter().map(|p| (p.stack.item, p.pos)).collect(); let dead = g.sim.actors[..5].iter().filter(|a| !a.alive).count(); let mut bad = vec![]; for a in 0..v.len() { for b in 0..a { let d = v[a].1.distance(v[b].1); if d < rad(v[a].0) + rad(v[b].0) { bad.push(format!("seed {k}: {:?} and {:?} {d:.2} m apart", v[a].0, v[b].0)) } } } (dead, v.len(), bad, v.iter().map(|x| x.1.with_y(0.0).length()).fold(0.0, f32::max)) });
+    let bad: Vec<&String> = r.iter().flat_map(|x| &x.2).collect(); assert!(r.iter().all(|x| x.0 == 5), "not everybody went down: {:?}", r.iter().map(|x| x.0).collect::<Vec<_>>()); c.ok("BAS-04", "five eliminations on one square metre, 24 times: nothing overlaps at rest", bad.is_empty(), format!("{} overlapping pairs among {} items, spread up to {:.1} m; {:?}", bad.len(), r.iter().map(|x| x.1).sum::<usize>(), r.iter().map(|x| x.3).fold(0.0, f32::max), bad.iter().take(4).collect::<Vec<_>>())); c.done() }

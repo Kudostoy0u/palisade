@@ -13,7 +13,7 @@ pub fn fixture(m: &str) -> bool { crate::places::regional(m) || matches!(m.rspli
 fn fence_half(m: &str) -> Option<f32> { Some(match m.rsplit('/').next().unwrap_or(m) { "fence_wood" | "fence_chain" | "hedge" | "wall_stone" => 2.5, "fence_picket" => 1.25, _ => return None }) }
 fn in_rect(p: Vec2, r: (Vec2, Vec2), grow: f32) -> bool { p.cmpgt(r.0 - grow).all() && p.cmplt(r.1 + grow).all() }
 impl Prop { /// > 0 for things a player cannot walk through
-    pub fn solid_radius(&self) -> f32 { if self.mesh.starts_with("nature/") && !self.mesh.contains("rock") && !self.mesh.contains("log") { 0.0 } else if self.r > 0.0 { self.r * self.scale } else { radius(&self.mesh) * self.scale } } }
+    pub fn solid_radius(&self) -> f32 { if crate::veg::class(&self.mesh) == Some(crate::veg::Class::Tree) && self.mesh.starts_with("nature/") { 0.7 * self.scale } else if self.mesh.starts_with("nature/") && !self.mesh.contains("rock") && !self.mesh.contains("log") { 0.0 } else if self.r > 0.0 { self.r * self.scale } else { radius(&self.mesh) * self.scale } } }
 
 struct D { discs: Vec<(Vec2, f32)>, keep: Vec<(Vec2, Vec2, f32)>, rects: Vec<(Vec2, Vec2)> }
 impl D {
@@ -32,7 +32,7 @@ pub fn dress(plan: &mut Plan, infos: &[BldInfo], seed: u64) -> Vec<(Vec2, Vec2, 
     let decked = |plan: &Plan, r: (Vec2, Vec2)| plan.decks.iter().any(|q| in_rect((r.0 + r.1) * 0.5, *q, 8.0));
     let fixed: Vec<(Vec2, f32)> = plan.props.iter().filter(|q| fixture(&q.mesh)).map(|q| (q.p, if q.mesh.ends_with("canopy") { 0.0 } else { q.solid_radius() * 0.8 })).collect();
     // ---- doors: apron and a path to the nearest street
-    for (i, f) in infos.iter().enumerate() { let b = plan.blds[i]; let deck = decked(plan, d.rects[i]); let reach = if matches!(b.usage, Use::House | Use::Cabin | Use::Inn | Use::Lab) { 32.0 } else { 20.0 }; let cover = if matches!(b.style, "barn" | "cabin") { Cover::Dirt } else { Cover::Gravel };
+    for (i, f) in infos.iter().enumerate() { let b = plan.blds[i]; let deck = b.piles || decked(plan, d.rects[i]); let reach = if matches!(b.usage, Use::House | Use::Cabin | Use::Inn | Use::Lab) { 32.0 } else { 20.0 }; let cover = if matches!(b.style, "barn" | "cabin") { Cover::Dirt } else { Cover::Gravel };
         for q in f.doors.iter().filter(|q| q.exterior && (q.pos.y - b.y).abs() < 1.0) { let p = vec2(q.pos.x, q.pos.z); let v = math::yaw_dir(q.yaw); let mut o = vec2(v.x, v.z); if (p - (d.rects[i].0 + d.rects[i].1) * 0.5).dot(o) < 0.0 { o = -o }
             d.keep.push((p, p + o * 5.5, q.half.max(0.8) + 0.5)); if deck { continue } let step = p + o * if b.porch { 4.2 } else { 2.2 }; let half = q.half.max(0.75) + 0.15; plan.paths.push(way(vec![p + o * 0.2, step], half, cover, "doorstep"));
             let (dist, t) = near_road(step); if dist < 0.5 || dist > reach { continue } let along = o * (t - step).dot(o);
@@ -61,7 +61,7 @@ pub fn dress(plan: &mut Plan, infos: &[BldInfo], seed: u64) -> Vec<(Vec2, Vec2, 
                 if plan.roads[ri].bridges.iter().any(|b| seg_dist(p, b.0, b.1).0 < 14.0) || near_road(p).0 < 0.5 || !d.free(p, 0.6, if *street { 0.9 } else { 5.0 }) || (!*street && plan.pads.iter().any(|q| in_rect(p, (q.c - q.half, q.c + q.half), 0.0))) { continue }
                 let f = -u.perp() * side; if *street { d.add(plan, "clutter/lamp_post", p, (-f.x).atan2(-f.y), 1.0, WHITE) } else { d.add(plan, "clutter/power_pole", p, (-u.x).atan2(-u.y), 1.0, WHITE) } } s -= len } }
     // ---- foot of walls: planting for homes, working clutter for works
-    for i in 0..plan.blds.len() { let b = plan.blds[i]; let (lo, hi) = d.rects[i]; if decked(plan, (lo, hi)) { continue } let homely = matches!(b.usage, Use::House | Use::Cabin | Use::Inn | Use::Shop); let snow = b.y > 80.0; let flower = *rng.pick(&[[255, 150, 120], [255, 240, 215], [255, 214, 110], [196, 170, 240]]);
+    for i in 0..plan.blds.len() { let b = plan.blds[i]; let (lo, hi) = d.rects[i]; if b.piles || decked(plan, (lo, hi)) { continue } let homely = matches!(b.usage, Use::House | Use::Cabin | Use::Inn | Use::Shop); let snow = b.y > 80.0; let flower = *rng.pick(&[[255, 150, 120], [255, 240, 215], [255, 214, 110], [196, 170, 240]]);
         for side in 0..4 { let (a, u, o) = match side { 0 => (lo, Vec2::X, -Vec2::Y), 1 => (vec2(hi.x, lo.y), Vec2::Y, Vec2::X), 2 => (vec2(lo.x, hi.y), Vec2::X, Vec2::Y), _ => (lo, Vec2::Y, -Vec2::X) }; let len = if side % 2 == 0 { hi.x - lo.x } else { hi.y - lo.y }; let mut t = 1.0 + rng.f() * 1.5; let bed = rng.chance(0.65);
             while t < len - 0.6 { let r = rng.f(); let p = a + u * t + o * rng.range(0.8, 1.2); t += rng.range(1.1, 2.6); if near_road(p).0 < 0.4 { continue } let paved = plan.paves.iter().any(|q| in_rect(p, (q.lo, q.hi), 0.0) && matches!(q.cover, Cover::Asphalt | Cover::Gravel));
                 let (m, s, tint): (&str, f32, [u8; 3]) = if homely && !paved { if !bed || snow { if r < 0.25 { (if snow { "nature/bush_snow" } else { "nature/bush_b" }, 0.6, WHITE) } else { continue } } else if r < 0.42 { (*rng.pick(&["nature/bush_a", "nature/bush_b"]), rng.range(0.42, 0.62), WHITE) } else if r < 0.78 { ("nature/flowers_b", rng.range(0.9, 1.25), flower) } else { ("nature/fern_a", rng.range(0.7, 1.0), WHITE) } }

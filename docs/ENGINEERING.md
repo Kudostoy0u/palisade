@@ -1,6 +1,6 @@
 # Engineering guide
 
-Rules live in [CLAUDE.md](../CLAUDE.md), targets in [DESIGN.md](DESIGN.md). This file explains how the pieces fit, how to add content, and how to
+Targets are in [DESIGN.md](DESIGN.md), the code standard in [CODE.md](CODE.md). This file explains how the pieces fit, how to add content, and how to
 find out why something is slow or different. Doc comments in `pal_core` are the reference for every type named here.
 
 ## Architecture
@@ -45,7 +45,7 @@ The same seed and the same inputs must give a bit-identical sim; replays, QA (FL
 - To find a divergence: hash the state per tick in two runs, bisect to the first different tick, then hash per subsystem.
 
 ## Adding content
-Order: DESIGN.md name (through the Director) -> code -> example PNG -> `tools/asset_audit.sh --only ...` -> `tools/check.sh --crate ...`. A new mesh name also goes
+Order: DESIGN.md name -> code -> example PNG -> `tools/asset_audit.sh --only ...` -> `tools/check.sh --crate ...`. A new mesh name also goes
 into `tools/mesh_manifest.txt` with its budget; the audit reports drift between that file and DESIGN.md. A new `GameEvent` or enum variant is a contract
 addition in pal_core: announce it, then let the compiler list the `match`es to extend.
 
@@ -89,17 +89,21 @@ addition in pal_core: announce it, then let the compiler list the `match`es to e
 - Sounds are synthesised in pal_audio from the event; vary pitch slightly per instance and keep simultaneous voices bounded.
 - Screens: pal_ui draws from `HudState` only and answers with `UiAction`. It never keeps game state of its own.
 
+### Switches of the living world
+Falling trees and their stumps: `TREES_FALL` in `crates/pal_living/src/lib.rs`. `false` and a new build turn them off everywhere: a tree then vanishes at the
+last blow. Nothing else needs changing, and wood is credited the same either way. Machines that move by themselves: `RUNNING` in `src/movers.rs`, empty = all parked.
+Gulls: `ANIMALS` in `src/lib.rs`, off until pal_app draws them.
+
 ## Tooling reference
 | Tool | Reads | Writes | Notes |
 |---|---|---|---|
-| `status.sh` | sources, stamps, BUGS.md | nothing | "stale" = the code or a dependency changed after the last check |
 | `check.sh` | sources | `target/tools/check/*.json` | skips crates whose content hash already passed; stubs fail only for named crates or `--strict` |
 | `static_checks.py` | sources, `api_baseline.json`, `ownership.txt` | `target/tools/ownership.json` | there is no git here, so changes are grouped by owner since the last full run, not by author |
 | `asset_audit.sh` | `register()` of each crate, on the build box | `target/tools/assets.jsonl` | the probe (`tools/asset_audit/`) measures, `asset_audit.py` judges, `mesh_manifest.txt` holds budgets, allowed copies and switches |
 | `manifest_check.py` | every Cargo.toml | nothing | runs in `check.sh` and, on the files being sent, in `remote.sh` |
 | `sheet.sh`, `stamp.py` | the stamp inside each PNG | the sheet | refuses captures whose visible crates changed since the build |
+| `crate_tests.sh` | tests of the verified copy | `~/Library/Caches/Palisade-dev/tests.json` | without pal_qa and pal_render |
 | `picture.sh` | three game views and their masks | `~/Library/Caches/Palisade-dev/picture*` | exit 1 and 2 both stop a promotion |
-| `inbox.py` | session transcripts | `target/tools/inbox.json` | unread messages per agent; shown by `status.sh` |
 | `sync.py` | live tree, verified copy | `target/tools/stage/<lane>/` | called by `remote.sh`; decides which version of each crate is sent |
 | `bench.sh`, `perf_compare.py` | pal_app `--bench` JSON | `qa/perf/baseline/`, `history.jsonl` | median of 3; >8% worse and above a noise floor fails; max values are shown, not judged |
 | `shots.sh`, `image_diff.py` | pal_app `--headless-shot` | `shots/regression/`, `qa/golden/` | limits per scene in `shots.txt`; mean, changed area and worst tile in OKLab |
@@ -107,21 +111,29 @@ addition in pal_core: announce it, then let the compiler list the `match`es to e
 
 **Hero meshes.** Rows marked `hero` in `mesh_manifest.txt` (held items, packs, glider, outfits) FAIL below the minimum triangle count and when they have the shape of another
 required mesh. A deliberate copy needs `alias <copy> = <original> owner=<department> until=<date>` and fails again after that date. `rule textures on` and `rule gate on` add: own
-texture set, and a PASS in `qa/gate/records.jsonl` (format in `asset_audit.py::gate_records`). Both are off until the Director switches them on; `textures` also needs the probe to report
+texture set, and a PASS in `qa/gate/records.jsonl` (format in `asset_audit.py::gate_records`). Both are off for now; `textures` also needs the probe to report
 `texset`, which waits for pal_bake's API. A group nobody measured prints NOT MEASURED. A count only finds placeholders: the art gate judges quality.
 
 **Capture stamps.** pal_app is to write a PNG text chunk `palisade-stamp` with build time and a source hash per crate, taken from the tree the binary was built from (contract in `stamp.py`). A
 sheet needs the stamp of every picture to match the live source of all visible crates; `--visible pal_ui,pal_fx` narrows that when only those are judged. pal_app itself is not compared.
 
-**Picture check.** `picture.sh` runs Rendering's `tests/draws.rs`, then captures town, forest and lineup with the renderer's class mask (what every pixel is) and compares class areas with
-the last passing build. It stops a promotion when a view is under its floor, when a class nearly vanishes, or when it shrinks by a quarter with a large connected gap. Colours and light do
+**Picture check.** `picture.sh` runs Rendering's `tests/draws.rs`, then captures town, world_quillhaven (trees) and lineup with the renderer's class mask (what every pixel is) and compares class areas with
+the last passing build. It stops a promotion when a view is under its floor, when one class fills over 70 % of it (camera inside something), when a class nearly vanishes, or when it shrinks by a quarter with a large connected gap. Colours and light do
 not matter. Tried on real renders of four views, good and with the APP-001 line removed: all four broken ones fail, a 60 px shift passes. For an intended rebuild, look at the sheet, then
 `--accept "<reason>"`; a view under its floor cannot be accepted. Reference: `~/Library/Caches/Palisade-dev/picture`.
 
-**GPU slot.** One lock for the whole Mac (`pallib.gpu_slot`, `gpu.sh`, and pal_app's `shots.sh` use the same one). A holder that died is noticed by its pid; nested use is allowed.
+**GPU slot.** One lock for the whole Mac (`pallib.gpu_slot`, `gpu.sh`, and pal_app's `shots.sh` use the same one): one program at a time draws. A holder that died is noticed by its pid.
 
-**Unread messages.** `status.sh` lists leads with a message unread for more than 5 minutes and the call they sit in. `inbox.py --minutes 0 --all` shows everybody. It reads Claude Code's
-transcripts on this Mac and stores only ids, times and hashes.
+**Limits in tests.** Whoever widens a number a test checks against needs QA's yes and a line beside it: `// limit: why it had to change, QA yes`. `check.sh` names every change since the last promoted copy that lacks one,
+also constants outside the test, tests that are gone and tests newly ignored; `python3 tools/test_limits.py` lists all.
+
+**What `remote.sh` brings back.** Only what the job itself wrote: pictures, sound, video, and text up to 1 MB. Caches and .bin files stay on the box and are listed as "STAYED ON THE BOX".
+`tools/remote.sh --back all ...` or `--back shots/x,shots/y ...` brings them too; later: `PAL_LANE=<lane> tools/remote.sh get shots/x`. A pal_app `--bake` brings its cache by itself.
+
+Long jobs run at nice 10 on the box, so short checks go first.
+
+**`mac.sh`** keeps one program per set of arguments in `target/mac/<id>/`, so different features do not replace each other. `target/mac/<name>` is the newest build of that name, whoever made it:
+in scripts, use the path that `mac.sh build` prints.
 
 **What `remote.sh` sends.** Your crates (`-p`, else the lane name) always come from the live tree. A crate whose manifest would stop cargo for everybody is replaced by its verified version
 for the other teams, with a note. With `PAL_BASE=green` every crate except yours comes from the verified copy (`crates/pal_app/scripts/green.sh`), so half-finished edits elsewhere cannot
@@ -130,10 +142,10 @@ new time on the box, so changing between the two can never leave cargo with an o
 
 **Named cameras.** `crates/pal_app/scripts/shots.sh <group or names>` captures fixed views in the real game: `world` (12 approaches to places), `drop` (4), `combat` (4),
 `builds` (4), `rooms` (4), `menus` (8), `all`. Each is a one-line script in `crates/pal_app/src/autorun.rs` (`SCENARIOS`), so adding a camera is adding a line:
-`view PLACE BEARING DIST HEIGHT [FOV]` for a fixed viewpoint, `orbit YAW PITCH DIST` around the player, `hud off`, `storm off`. See docs/HANDOFFS.md, "From Integration".
+`view PLACE BEARING DIST HEIGHT [FOV]` for a fixed viewpoint, `orbit YAW PITCH DIST` around the player, `hud off`, `storm off`.
 
 pal_app flags used by the tools are kept in `tools/app_cli.json`; if the command line changes, change it there. The tools give the app its own settings folder
-(`PALISADE_HOME`), so a player's settings never influence a measurement. After changing a tool run `python3 tools/tests/test_tools.py`.
+(`PALISADE_HOME`), so a player's settings never influence a measurement.
 
 **Accepting a new baseline or golden** is a decision, not a fix: say in the report what changed, why, and by how much.
 

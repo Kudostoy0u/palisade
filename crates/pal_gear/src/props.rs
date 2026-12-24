@@ -284,7 +284,8 @@ pub fn sail(u: f32, c: f32) -> Vec3 {
     let y = 0.86 - 0.36 * s * s + ch * 0.17 * (c.powf(0.62) * PI).sin().max(0.0) + 0.060 * b * arc.powf(0.6) + 0.009 * c * c * b * (c * 11.0 + u * 13.0).sin();
     g(1.86 * (u - 0.05 * u * u * u), y, le - ch * c)
 }
-const SAIL_CL: Pt = pt(Mat::Fabric, 0xF2E6CC, 0.0); const SAIL_CO: Pt = pt(Mat::Fabric, 0xEE6345, 0.0); const SAIL_IN: Pt = pt(Mat::Fabric, 0x26345A, 0.0);
+/// Authored white: `Instance.tint` gives the canvas its colour, `tint2` the odd cell and the trim. Two whites, so that pal_bake can tell them apart.
+const SAIL_CL: Pt = pt(Mat::Fabric, 0xFFFFFF, 0.0).tint(); const SAIL_CO: Pt = Pt { flag: 2, ..pt(Mat::Fabric, 0xFDFDFD, 0.0) }; const SAIL_IN: Pt = pt(Mat::Fabric, 0x26345A, 0.0);
 const CORD: Pt = pt(Mat::Fabric, 0xE3D4B0, 0.0);
 fn glider() -> Built { (finish(glider_asm(), 1.0, 0.4, false), vec![]) }
 /// Unfinished parts, for pal_bake.

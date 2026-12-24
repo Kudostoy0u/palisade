@@ -1,0 +1,12 @@
+//! The body itself: getting down and up, a gun coming to the eye, sliding, leaves.
+use super::*;
+/// Cloth folds, then the boot takes the weight; standing up is the same without the weight
+pub fn crouch(r: &mut Rng, down: bool) -> S { let f = r.range(1900.0, 2500.0); let s = S::zero(0.34).mix(cloth(r, if down { 0.20 } else { 0.24 }, f), 1.0, 0.0).mix(cloth(r, 0.10, f * 1.4), 0.4, 0.06); if down { s.mix(thud(120.0, 0.024, 0.12), 0.85, 0.13).mix(S::noise(0.06, r).bp(900.0, 0.8).dec(0.002, 0.014), 0.4, 0.13) } else { s.mix(thud(165.0, 0.016, 0.08), 0.35, 0.02) }.finish(0.08) }
+/// Sleeve, then the stock meets the shoulder. Down again: the sleeve alone
+pub fn aim(r: &mut Rng, on: bool) -> S { let f = r.range(2600.0, 3300.0); let s = S::zero(0.24).mix(cloth(r, 0.13, f), 1.0, 0.0); if on { s.mix(thud(185.0, 0.014, 0.07), 0.8, 0.085).mix(S::noise(0.03, r).bp(1700.0, 0.8).dec(0.0008, 0.005), 0.30, 0.085) } else { s }.finish(0.06) }
+/// Trouser leg and boot over ground at 8 m/s: a hiss with grit in it, no two moments alike
+pub fn skid(r: &mut Rng) -> S { let l = 1.8; let rub = looped(S::pink(l + X, r).hp(220.0).lp(2600.0), X).norm(); let slow = looped(S::noise(l + X, r).lp4(14.0), X).norm(); let rub = rub.map(|t, x| x * (0.75 + 0.35 * slow.0[((t * SR) as usize).min(slow.0.len().saturating_sub(1))])); let mut ev = vec![]; for _ in 0..70 { let (t, f, g) = (r.range(0.0, l), r.range(1500.0, 4800.0), r.range(0.15, 0.6)); ev.push((t, click(r, f, 1.2), g)) } rub.mix(wraps(r, l, ev), 0.55, 0.0) }
+/// Leaves and twigs along the legs at 5 m/s
+pub fn brush(r: &mut Rng) -> S { let l = 2.2; let mut ev = vec![]; for i in 0..9 { let n = 5 + r.below(5); let s = rustle(r, 0.34, n); ev.push((i as f32 * l / 9.0 + r.range(0.0, 0.12), s, r.range(0.5, 1.0))) } wraps(r, l, ev).mix(looped(S::noise(l + X, r).bp(3600.0, 0.5), X).norm(), 0.12, 0.0) }
+/// Dry stalks bend, slap together behind the knee and spring back; ears rattle. Made for a run at 5.6 m/s
+pub fn crop(r: &mut Rng) -> S { let l = 2.4; let mut ev = vec![]; for k in 0..14 { let t = k as f32 * l / 14.0 + r.range(0.0, 0.03); let f = r.range(1500.0, 2300.0); let sweep = S::noise(0.17, r).vbp(0.8, move |x| f + 9000.0 * x).swell(0.05, 0.022, 0.045).norm(); ev.push((t, sweep, r.range(0.7, 1.0))); let n = 7 + r.below(6); ev.push((t + 0.03, bits(r, 0.14, n, 1300.0, 5200.0, 4.0), r.range(0.35, 0.6))); if k % 3 == 1 { let f = r.range(620.0, 900.0); ev.push((t + 0.02, wood(r, f, 0.05, 0.35), 0.28)) } } wraps(r, l, ev).norm().mix(looped(S::noise(l + X, r).bp(2700.0, 0.6), X).norm(), 0.14, 0.0) }

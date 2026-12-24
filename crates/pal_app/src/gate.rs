@@ -1,7 +1,7 @@
 //! Fixed pictures for the art gate (docs/ART_REVIEW.md): one item name in, the same twelve cameras every round, plus a motion strip.
 //! `--headless-shot gate:<item>`; normally through crates/pal_app/scripts/gate.sh, which numbers rounds and stamps the pictures.
 use crate::{autorun::Args, cheats::{put, spot}, game::Game, play::*, scene::SUN};
-use pal_core::{phys::*, scene::Camera, *};
+use pal_core::{scene::Camera, *};
 use pal_character::body::{OUTFITS_READY, OUTFIT_NAMES};
 use pal_move::MoveState;
 use pal_sim::Stack;

@@ -84,7 +84,7 @@ impl Rig {
         if self.steer.is_some() { f("steer", self.steer_xf(p.steer)) }
         if self.doors.is_some() { if p.stage < 2 { f("door_l", self.door_xf(0, p.doors[0])); f("door_r", self.door_xf(1, p.doors[1])) } else { f("door_l_worn", self.door_xf(0, p.doors[0])) } }
         if self.tail.is_some() { f(if p.stage < 2 { "tailgate" } else { "tailgate_worn" }, self.tail_xf(p.tail)) }
-        if self.motor.is_some() { f("motor", self.motor_xf(p.steer)); f("screw", self.screw_xf(p.steer, p.screw)) }
+        if self.motor.is_some() { f(if p.stage < 2 { "motor" } else { "motor_worn" }, self.motor_xf(p.steer)); f("screw", self.screw_xf(p.steer, p.screw)) }
         if p.lights { f("lights", Mat4::IDENTITY) } if p.brake { f("brake", Mat4::IDENTITY) }
         if p.stage < 2 && self.kind != VehicleKind::Skiff { f("glass", Mat4::IDENTITY) }
     }
@@ -95,22 +95,53 @@ const CREAM: [f32; 3] = [1.0, 1.0, 1.0];
 pub static TRUCK: Rig = Rig { kind: VehicleKind::Truck, name: "truck", hubs: &[v(-0.93, 0.48, -1.78), v(0.93, 0.48, -1.78), v(-0.93, 0.48, 1.72), v(0.93, 0.48, 1.72)],
     steer: Some((v(-0.47, 1.56, -1.42), 0.62, 0.20, 2.6)), doors: Some(([v(-1.055, 1.10, -1.60), v(1.055, 1.10, -1.60)], 1.15)), tail: Some((v(0.0, 1.03, 2.83), 1.5708)),
     arms: &[], springs: &[], spring_len: [1.0; 2], motor: None, screw: None,
-    paints: &[([0.030, 0.330, 0.320], CREAM), ([0.860, 0.125, 0.058], CREAM), ([0.700, 0.330, 0.045], CREAM), ([0.130, 0.260, 0.420], CREAM)] };
+    paints: &[([0.700, 0.330, 0.045], CREAM), ([0.130, 0.260, 0.420], CREAM), ([0.860, 0.125, 0.058], CREAM), ([0.030, 0.330, 0.320], CREAM)] };
 pub static BUGGY: Rig = Rig { kind: VehicleKind::Buggy, name: "buggy", hubs: &[v(-0.82, 0.40, -1.28), v(0.82, 0.40, -1.28), v(-0.83, 0.46, 1.14), v(0.83, 0.46, 1.14)],
     steer: Some((v(-0.35, 0.98, -0.30), 1.05, 0.165, 2.2)), doors: None, tail: None,
     arms: &[v(-0.27, 0.42, -1.28), v(0.27, 0.42, -1.28), v(-0.30, 0.48, 1.14), v(0.30, 0.48, 1.14)],
     springs: &[(v(-0.36, 0.90, -1.20), v(0.30, 0.03, 0.08)), (v(0.36, 0.90, -1.20), v(0.30, 0.03, -0.08)), (v(-0.42, 1.06, 1.00), v(0.27, 0.03, 0.14)), (v(0.42, 1.06, 1.00), v(0.27, 0.03, -0.14))], spring_len: [0.50, 0.60],
-    motor: None, screw: None, paints: &[([0.880, 0.130, 0.055], CREAM), ([0.030, 0.330, 0.320], CREAM), ([0.720, 0.360, 0.040], CREAM), ([0.420, 0.560, 0.500], CREAM)] };
+    motor: None, screw: None, paints: &[([0.880, 0.130, 0.055], CREAM), ([0.270, 0.370, 0.160], CREAM), ([0.720, 0.360, 0.040], CREAM), ([0.130, 0.240, 0.460], CREAM)] };
 pub static SKIFF: Rig = Rig { kind: VehicleKind::Skiff, name: "skiff", hubs: &[], steer: None, doors: None, tail: None, arms: &[], springs: &[], spring_len: [1.0; 2],
     motor: Some((v(0.0, 0.80, 2.56), 0.62)), screw: Some(v(0.0, -0.70, 0.24)),
-    paints: &[([0.030, 0.330, 0.320], CREAM), ([0.110, 0.200, 0.420], CREAM), ([0.860, 0.125, 0.058], CREAM), ([0.330, 0.420, 0.170], CREAM)] };
+    paints: &[([0.110, 0.200, 0.420], CREAM), ([0.700, 0.360, 0.045], CREAM), ([0.330, 0.420, 0.170], CREAM), ([0.030, 0.330, 0.320], CREAM)] };
 /// Layout of the loose parts of one kind.
 pub fn rig(k: VehicleKind) -> &'static Rig { match k { VehicleKind::Truck => &TRUCK, VehicleKind::Buggy => &BUGGY, VehicleKind::Skiff => &SKIFF } }
 
-/// All vehicle meshes, built in parallel, registered in a fixed order.
+/// All vehicle meshes, built in parallel, registered in a fixed order. From LOD2 on a vehicle is one single mesh: see [`join_far`].
 pub fn register(reg: &mut MeshRegistry) {
     use rayon::prelude::*;
     let jobs: Vec<kit::Part> = truck::PARTS.iter().chain(buggy::PARTS).chain(skiff::PARTS).copied().collect();
-    let done: Vec<Vec<(MeshData, f32)>> = jobs.par_iter().map(kit::build).collect();
+    let mut done: Vec<Vec<(MeshData, f32)>> = jobs.par_iter().map(kit::build).collect(); for k in VehicleKind::ALL { join_far(rig(k), &jobs, &mut done) }
     for (j, l) in jobs.iter().zip(done) { reg.add_lods(j.name, l, vec![]); }
+}
+/// Third version of each body = the whole parked vehicle in one mesh. The loose parts keep an empty third version, so that their shadow comes from the whole one too, and end a little behind the
+/// body's switch: a part's own centre may be nearer to the camera or farther away than the body's, and while both fade there must never be a hole. The steering wheel ends before that, `lights` and `brake` stay apart.
+fn join_far(r: &Rig, jobs: &[kit::Part], done: &mut [Vec<(MeshData, f32)>]) {
+    let find = |n: &str| { let n = r.mesh(n); jobs.iter().position(|j| j.name == n) }; let mid = |l: &[(MeshData, f32)]| l.first().map_or(Vec3::ZERO, |m| { let (a, b) = m.0.bounds(); (a + b) * 0.5 });
+    let mut loose: Vec<(usize, f32)> = vec![]; let mut whole = vec![];
+    for stage in 0..3u8 {
+        let Some(b) = find(Rig::body(stage)) else { continue }; let Some((body, _)) = done[b].get(2) else { continue }; let mut m = body.clone(); let c = mid(&done[b]);
+        r.parts(&Pose { stage, ..Default::default() }, |n, x| { if n == Rig::body(stage) || n == "steer" { return } let Some(i) = find(n) else { return }; let Some((p, _)) = done[i].get(2) else { return };
+            let mut p = p.clone(); p.idx = p.idx.chunks_exact(3).filter(|t| t[0] != t[1] || t[1] != t[2]).flatten().copied().collect(); m.append(&p.compact().transform(x));
+            let far = done[b][1].1 + ((x.transform_point3(mid(&done[i])).distance(c) + 0.5) / 0.9).ceil(); match loose.iter_mut().find(|q| q.0 == i) { Some(q) => q.1 = q.1.max(far), None => loose.push((i, far)) } });
+        whole.push((b, m));
+    }
+    for (b, m) in whole { done[b][2].0 = m } for (i, far) in loose { let l = &mut done[i]; if l.len() > 2 { l[1].1 = far; l[2] = (MeshData::new(), far) } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The far mesh reaches as far as the assembled vehicle in every direction, and stays inside the sphere the renderer culls the body by, give or take 20 cm (the outboard motor: three pixels at the switch).
+    #[test]
+    fn far_mesh_reaches_as_far_as_the_parts() {
+        let mut reg = MeshRegistry::new(); register(&mut reg); let mut short = vec![];
+        for k in VehicleKind::ALL { let r = rig(k); for stage in 0..3u8 {
+            let lod = |n: &str, l: usize| reg.get(&r.mesh(n)).map(|i| &reg.asset(i).lods[l]).expect("mesh"); let mut near = MeshData::new(); r.parts(&Pose { stage, ..Default::default() }, |n, x| { near.append(&lod(n, 1).clone().transform(x)); }); let far = lod(Rig::body(stage), 2);
+            let reach = |m: &MeshData, d: Vec3| m.idx.iter().map(|i| m.verts[*i as usize].p().dot(d)).fold(f32::MIN, f32::max);
+            for y in -4..=4 { for a in 0..if i32::abs(y) == 4 { 1 } else { 24 } { let (e, a) = (y as f32 / 8.0 * std::f32::consts::PI, a as f32 / 24.0 * std::f32::consts::TAU); let d = vec3(e.cos() * a.cos(), e.sin(), e.cos() * a.sin()); let gap = reach(&near, d) - reach(far, d); if gap.abs() >= 0.05 { short.push(format!("{} stage {stage} toward {d:.2}: {:.1} cm", r.name, gap * 100.0)) } } }
+            let a = reg.asset(reg.get(&r.mesh(Rig::body(stage))).expect("body")); let (c, q) = ((a.min + a.max) * 0.5, (a.max - a.min).length() * 0.5); let out = far.verts.iter().map(|v| v.p().distance(c)).fold(0.0, f32::max); assert!(out < q + 0.20, "{} stage {stage}: {out:.2} m of {q:.2} m", r.name);
+        } }
+        assert!(short.is_empty(), "{}", short.join("\n"));
+    }
 }

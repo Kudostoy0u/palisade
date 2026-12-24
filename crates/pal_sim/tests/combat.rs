@@ -25,7 +25,8 @@ fn duel(k: ItemKind, dist: f32) -> Sim { let mut s = arena(&[Vec3::ZERO, vec3(0.
 #[test] fn crouching_moves_the_head() {
     let mut s = duel(ItemKind::AssaultRifle, 15.0); let up = hit_shapes(&s.actors[1]).head;
     run(&mut s, 20, |_, t, i| i[1].crouch_pressed = t == 0);
-    assert!(s.actors[1].mv.crouch && hit_shapes(&s.actors[1]).head.y < up.y - 0.4);
+    // limit: 0.3 m, was 0.4: the drawn head drops 1.68 to 1.33 m = 0.35 m (measured, ANI-101), and the head that can be hit is where it is drawn, QA yes
+    assert!(s.actors[1].mv.crouch && hit_shapes(&s.actors[1]).head.y < up.y - 0.3);
     let ev = run(&mut s, 1, |s, _, i| { look_at(s, 0, up + Vec3::Y * 0.02, &mut i[0]); i[0].fire = true; }); assert_eq!(dealt(&ev, 1), 0.0);
 }
 #[test] fn fire_rate_and_magazine_are_exact() {
@@ -183,4 +184,96 @@ fn duel(k: ItemKind, dist: f32) -> Sim { let mut s = arena(&[Vec3::ZERO, vec3(0.
     for mesh in ["tree", "block"] { let (mut lucky, mut hits) = (0, 0); for hp in [100.0, 160.0, 200.0, 260.0, 400.0] { let (mut a, mut b) = (0, 0); for seed in 0..12 { let c = fell(mesh, hp, seed, true); let d = fell(mesh, hp, seed, false); a += c.0; b += d.0; lucky += d.1; hits += d.0; }
         println!("{mesh} {hp} HP: {:.2} swings chasing, {:.2} standing still", a as f32 / 12.0, b as f32 / 12.0); assert!(hp < 160.0 || a as f32 <= b as f32 * 0.6, "{mesh} {hp}: {a} against {b}"); }
         println!("{mesh}: lucky crits {lucky} of {hits}"); assert!(lucky * 20 <= hits, "{mesh}: {lucky} of {hits}"); }
+}
+/// The mark is a flat X about 0.46 m wide: it has to fit on the bark, also when the trunk is thin.
+#[test] fn the_weak_point_mark_fits_on_the_trunk() {
+    for (rad, least) in [(0.4f32, 0.95), (0.28, 0.9), (0.12, 0.0)] {
+        let mut r = reg(); r.add("trunk", pal_core::mesh::bbox(vec3(rad * 2.0, 6.0, rad * 2.0), 0.0, 1).at(Vec3::Y * 3.0), vec![Shape::Cyl { c: Vec3::ZERO, r: rad, h: 6.0 }]);
+        let (mut n, mut fit, mut far, mut near) = (0, 0, 0.0f32, 0);
+        for seed in 0..40 { let mut w = world(&r, false); w.objects.push(WorldObject { mesh: r.id("trunk"), pos: vec3(0., Y, 0.), rot: Quat::IDENTITY, scale: 1.0, tint: [255; 4], harvest: Some(Harvest { res: Resource::Wood, hp: 4000.0, yield_: 40 }), surface: Surface::Wood, solid: true });
+            let mut s = Sim::new(std::sync::Arc::new(w), &r, &SimConfig { seed, bots: 1, ground_start: true }); s.storm.active = false; s.actors[1].mv.pos = vec3(200., Y, 0.); let an = seed as f32 * 0.7; let d = 1.3 + rad + 0.3 * (seed % 3) as f32;
+            s.actors[0].mv = pal_move::MoveState::spawn(vec3(an.sin() * d, Y, an.cos() * d), an, MoveMode::Ground); s.actors[0].selected = 0; let mut last = None;
+            for _ in 0..400 { let mut i = idle(&s); let p = s.actors[0].weak_point.map_or(vec3(0., Y + 1.3, 0.), |w| w.1); look_at(&s, 0, p, &mut i[0]); i[0].fire = true; s.step(&i);
+                let Some((_, p)) = s.actors[0].weak_point else { continue }; if last == Some(p) { continue } last = Some(p); n += 1;
+                let eye = pal_move::ideal_camera(&s.actors[0].mv, 0.0, 80.0, &s.phys).pos; let side = (p - eye).cross(Vec3::Y).normalize(); let ray = |q: Vec3| s.phys.raycast(eye, (q - eye).normalize(), 12.0, |_| false).filter(|h| matches!(h.owner, pal_core::phys::Owner::Object(0))).map(|h| h.t);
+                let mid = ray(p - (p - eye).normalize() * 1e-3); let ok = [-0.2, 0.2].into_iter().all(|m| match (ray(p + side * m), mid) { (Some(a), Some(b)) => (a - b).abs() < 0.3, _ => false }); fit += ok as i32;
+                let off = (vec3(0., p.y, 0.) - p).dot(side).abs(); far = far.max(off); near += (off < 0.06) as i32; } }
+        println!("weak mark, trunk {rad}: {fit} of {n} fit, {near} within 6 cm of the middle, farthest {far:.2} m"); assert!(n > 200, "{n}"); assert!(fit as f32 >= least * n as f32, "trunk {rad}: {fit} of {n}"); if rad < 0.2 { assert!(near as f32 >= 0.9 * n as f32, "{near} of {n}"); }
+    }
+}
+/// Felled by the player, by somebody else or by a blast: the mark is gone in the same tick, for everybody.
+#[test] fn a_felled_tree_has_no_weak_point() {
+    let r = reg(); let tree = |hp| { let mut w = world(&r, false); for x in [0.0, 40.0] { w.objects.push(WorldObject { mesh: r.id("tree"), pos: vec3(x, Y, 0.), rot: Quat::IDENTITY, scale: 1.0, tint: [255; 4], harvest: Some(Harvest { res: Resource::Wood, hp, yield_: 40 }), surface: Surface::Wood, solid: true }) }
+        let mut s = Sim::new(std::sync::Arc::new(w), &r, &SimConfig { seed: 4, bots: 2, ground_start: true }); s.storm.active = false; s.actors[1].mv.pos = vec3(200., Y, 0.); s.actors[2].mv.pos = vec3(-200., Y, 0.); s.actors[0].mv = pal_move::MoveState::spawn(vec3(0., Y, 1.6), 0.0, MoveMode::Ground); s.actors[0].selected = 0; s };
+    let chop = |s: &mut Sim, n: usize| run(s, n, |s, _, i| { look_at(s, 0, vec3(0., Y + 1.3, 0.), &mut i[0]); i[0].fire = s.objects[0].alive; });
+    let mut s = tree(150.0); let mut seen = false; for _ in 0..200 { chop(&mut s, 1); seen |= s.actors[0].weak_point.is_some(); assert!(s.objects[0].alive || s.actors[0].weak_point.is_none()); } assert!(seen && !s.objects[0].alive);
+    let mut s = tree(5000.0); chop(&mut s, 30); assert_eq!(s.actors[0].weak_point.map(|w| w.0), Some(0)); s.actors[1].weak_point = s.actors[0].weak_point; let far = (1, vec3(40., Y + 1., 0.)); s.actors[2].weak_point = Some(far);
+    s.harm_solid(pal_core::phys::Owner::Object(0), 9999.0, vec3(0., Y + 1., 0.)); assert!(!s.objects[0].alive); assert!(s.actors[0].weak_point.is_none() && s.actors[1].weak_point.is_none()); assert_eq!(s.actors[2].weak_point, Some(far), "a mark on another tree stays");
+}
+fn lumber(r: &MeshRegistry, mesh: &str, from: Vec3) -> Sim {
+    let mut w = world(r, false); w.objects.push(WorldObject { mesh: r.id(mesh), pos: vec3(0., Y, 0.), rot: Quat::IDENTITY, scale: 1.0, tint: [255; 4], harvest: Some(Harvest { res: Resource::Wood, hp: 9000.0, yield_: 40 }), surface: Surface::Wood, solid: true });
+    let mut s = Sim::new(std::sync::Arc::new(w), r, &SimConfig { seed: 4, bots: 1, ground_start: true }); s.storm.active = false; s.actors[1].mv.pos = vec3(200., Y, 0.); s.actors[0].mv = pal_move::MoveState::spawn(from, 0.0, MoveMode::Ground); s.actors[0].selected = 0; s
+}
+/// The pose aims at `strike` while it swings, so it has to be there from the first tick and be the place that is hit.
+#[test] fn a_swing_knows_where_it_lands() {
+    let r = reg(); let mut s = lumber(&r, "tree", vec3(0., Y, 1.6)); let mut said: Option<(Vec3, Vec3)> = None; let (mut hits, mut ticks) = (0, 0);
+    for _ in 0..200 { let mut i = idle(&s); look_at(&s, 0, vec3(0., Y + 1.3, 0.), &mut i[0]); i[0].fire = true; s.events.clear(); s.step(&i); let a = &s.actors[0]; let now = a.strike; if a.action.kind == ActionKind::Swing { assert!(now.is_some()); ticks += 1; } else { assert!(now.is_none()) }
+        for e in &s.events { if let E::HarvestHit { pos, nrm, .. } = e { hits += 1; assert_eq!(now, Some((*pos, *nrm))); assert!(said.unwrap().0.distance(*pos) < 0.02, "it moved at the last moment"); } } said = now; }
+    assert!(hits >= 6 && ticks > 180, "{hits} {ticks}");
+    // the tree is gone, or the player has turned away, before the pickaxe lands: nothing is hit
+    for gone in [true, false] { let mut s = lumber(&r, "tree", vec3(0., Y, 1.6)); s.events.clear(); for t in 0..25 { let mut i = idle(&s); look_at(&s, 0, vec3(0., Y + 1.3, 0.), &mut i[0]); if !gone && t > 3 { i[0].yaw += 2.0 } i[0].fire = t == 0; if gone && t == 4 { s.harm_solid(pal_core::phys::Owner::Object(0), 1e6, Vec3::ZERO) } s.step(&i); if t == 6 { assert!(s.actors[0].strike.is_none()) } }
+        assert_eq!(count(&s.events, |e| matches!(e, E::HarvestHit { .. })), 0); assert!(s.actors[0].res[0] == 0); }
+}
+#[test] fn reach_ends_where_the_pose_ends() {
+    let mut r = reg(); for (n, rad) in [("oak", 1.0f32), ("birch", 0.25)] { r.add(n, pal_core::mesh::bbox(vec3(rad * 2.0, 6.0, rad * 2.0), 0.0, 1).at(Vec3::Y * 3.0), vec![Shape::Cyl { c: Vec3::ZERO, r: rad, h: 6.0 }]); }
+    let mut bad = vec![];
+    for (mesh, face) in [("block", 0.5f32), ("tree", 0.4), ("oak", 1.0), ("birch", 0.25)] { for gap in [0.4f32, 0.6, 0.9, 1.2, 1.5, 1.8, 2.2] { let mut row = String::new();
+        for deg in [-60i32, -45, -30, -15, 0, 15, 30, 45, 60] { let mut s = lumber(&r, mesh, vec3(0., Y, face + gap)); let (pitch, yaw) = ((deg as f32).to_radians(), look_yaw(&s)); let mut far = 0.0f32; s.events.clear();
+            for _ in 0..14 { let mut i = idle(&s); i[0].yaw = yaw; i[0].pitch = pitch; i[0].fire = true; s.step(&i); if let Some((p, _)) = s.actors[0].strike { let a = &s.actors[0]; far = p.distance(a.mv.pos + Vec3::Y * 1.45 + math::yaw_right(a.mv.yaw) * 0.2); } }
+            let hit = count(&s.events, |e| matches!(e, E::HarvestHit { .. })) > 0; row += &if hit { format!("{far:5.2}") } else { "    -".into() }; assert!(far <= PICK_REACH + 1e-3); if gap <= 0.6 && deg.abs() <= 45 && !hit { bad.push((mesh, gap, deg)) } }
+        println!("reach {mesh:5} gap {gap:.1}: {row}"); } }
+    assert!(bad.is_empty(), "standing right against it and missing: {bad:?}");
+}
+/// Facing the middle of the object at chest height over the shoulder.
+fn look_yaw(s: &Sim) -> f32 { let mut i = InputFrame::default(); look_at(s, 0, vec3(0., Y + 1.3, 0.), &mut i); i.yaw }
+#[test] fn players_are_hit_from_as_far_as_before() {
+    let hit = |d: f32| { let mut s = arena(&[Vec3::ZERO, vec3(0., 0., -d)]); s.actors[0].selected = 0; let hp = s.actors[1].health; run(&mut s, 14, |s, _, i| { let c = s.actors[1].center(); look_at(s, 0, c, &mut i[0]); i[0].fire = true; }); s.actors[1].health < hp };
+    assert!(hit(1.0) && hit(1.8) && hit(2.5)); assert!(!hit(3.2));
+}
+/// Running past a trunk with the view on it, and a click at some moment: for how long does the click hit?
+#[test] fn running_past_a_tree_and_swinging() {
+    let r = reg(); let mut row = String::new();
+    for gap in [0.5f32, 0.8, 1.1, 1.4, 1.7] { let (mut hits, mut speed) = (0, 0.0f32);
+        for start in 0..60 { let mut s = lumber(&r, "tree", vec3(0.4 + gap, Y, 5.0)); s.events.clear(); // runs along -Z, one tick later each time
+            for t in 0..start + 14 { let mut i = idle(&s); look_at(&s, 0, vec3(0., Y + 1.3, 0.), &mut i[0]); let y = i[0].yaw; i[0].mv = vec2(y.sin(), y.cos()); i[0].sprint = t < start; i[0].fire = t >= start; s.step(&i); }
+            speed = speed.max(vec2(s.actors[0].mv.vel.x, s.actors[0].mv.vel.z).length()); hits += (count(&s.events, |e| matches!(e, E::HarvestHit { .. })) > 0) as i32; }
+        row += &format!("  {gap:.1} m: {:.2} s", hits as f32 / 60.0); if gap <= 0.8 { assert!(hits >= 12, "{gap}: {hits} ticks") } let _ = speed; }
+    println!("passing a trunk, reach {PICK_REACH}, distance to its surface and time in which a click hits:{row}");
+}
+/// Seen from above, the mark lies within 25 degrees of the direction from the trunk to the camera, from every side.
+#[test] fn the_mark_faces_the_camera() {
+    for rad in [0.28f32, 0.4, 0.8] { let mut r = reg(); r.add("trunk", pal_core::mesh::bbox(vec3(rad * 2.0, 6.0, rad * 2.0), 0.0, 1).at(Vec3::Y * 3.0), vec![Shape::Cyl { c: Vec3::ZERO, r: rad, h: 6.0 }]); let (mut n, mut ok, mut most, mut spread, mut bad) = (0, 0, 0.0f32, vec![], 0);
+        for seed in 0..40 { let mut w = world(&r, false); w.objects.push(WorldObject { mesh: r.id("trunk"), pos: vec3(0., Y, 0.), rot: Quat::IDENTITY, scale: 1.0, tint: [255; 4], harvest: Some(Harvest { res: Resource::Wood, hp: 4000.0, yield_: 40 }), surface: Surface::Wood, solid: true });
+            let mut s = Sim::new(std::sync::Arc::new(w), &r, &SimConfig { seed, bots: 1, ground_start: true }); s.storm.active = false; s.actors[1].mv.pos = vec3(200., Y, 0.); let an = seed as f32 * 0.7; let d = 0.9 + rad + 0.3 * (seed % 3) as f32;
+            s.actors[0].mv = pal_move::MoveState::spawn(vec3(an.sin() * d, Y, an.cos() * d), an, MoveMode::Ground); s.actors[0].selected = 0; let mut last = None;
+            for _ in 0..400 { let mut i = idle(&s); let p = s.actors[0].weak_point.map_or(vec3(0., Y + 1.3, 0.), |w| w.1); look_at(&s, 0, p, &mut i[0]); i[0].fire = true; s.step(&i);
+                let Some((_, p)) = s.actors[0].weak_point else { continue }; if last == Some(p) { continue } if let Some(l) = last { spread.push(p.distance(l)) } last = Some(p); n += 1;
+                let cam = pal_move::ideal_camera(&s.actors[0].mv, 0.0, 80.0, &s.phys).pos; let deg = vec2(p.x, p.z).angle_to(vec2(cam.x, cam.z)).abs().to_degrees(); most = most.max(deg); ok += (deg <= 26.0) as i32; if deg > 40.0 && bad < 6 { bad += 1; let m = &s.actors[0].mv; let at = vec2(p.x, p.z); println!("markdbg {rad} seed {seed}: {deg:.0} deg, eye {:.0} deg, height {:.2}, radius {:.2}, player at {:.2}, camera at {:.2} height {:.2}, pitch {:.2}", at.angle_to(vec2(m.pos.x, m.pos.z)).to_degrees(), p.y - Y, at.length(), vec2(m.pos.x, m.pos.z).length(), vec2(cam.x, cam.z).length(), cam.y - Y, m.pitch); } } }
+        println!("weak mark, trunk {rad}: {ok} of {n} face the camera, {most:.0} degrees at most, moves {:.2} m on average", spread.iter().sum::<f32>() / spread.len().max(1) as f32); assert!(n > 200 && ok as f32 >= n as f32 * 0.97, "trunk {rad}: {ok} of {n}"); }
+}
+/// A fight as a player sees it, tick by tick (docs/FEEL.md, Combat): the click, hits, the shield, the elimination and the loot.
+#[test] fn a_fight_tick_by_tick() {
+    let mut s = arena(&[Vec3::ZERO, vec3(0., 0., -15.), vec3(200., 0., 0.)]); s.pickups.clear(); arm(&mut s, 0, ItemKind::AssaultRifle); arm(&mut s, 1, ItemKind::Smg); s.actors[1].shield = 50.0; s.actors[1].ammo = [40, 0, 0, 0, 0]; s.actors[1].res = [60, 0, 0]; run(&mut s, 60, |s, _, i| aim_at(s, 0, 1, &mut i[0])); s.events.clear();
+    let mut log: Vec<(usize, &str)> = vec![]; let mut dead = None;
+    for t in 0..240 { let firing = dead.is_none(); let ev = run(&mut s, 1, |s, _, i| { aim_at(s, 0, 1, &mut i[0]); i[0].fire = firing; i[0].fire_pressed = firing && t == 0; });
+        for e in &ev { match e { E::Shot { actor: 0, .. } => log.push((t, "shot")), E::Damage { target: 1, shield: true, .. } => log.push((t, "damage to the shield")), E::ShieldBreak { actor: 1, .. } => log.push((t, "shield breaks")), E::Damage { target: 1, .. } => log.push((t, "damage to health")), E::Eliminated { actor: 1, .. } => { dead = Some(t); log.push((t, "eliminated")) } E::Dropped { .. } => log.push((t, "loot leaves the hands")), E::ItemLanded { .. } => log.push((t, "loot touches the ground")), _ => {} } }
+        if dead.is_some() && s.pickups.iter().all(|p| p.resting) { log.push((t, "all loot lies")); break } }
+    let at = |n: &str| log.iter().find(|l| l.1 == n).unwrap_or_else(|| panic!("no {n}: {log:?}")).0; let mut line = String::new(); let mut last = None; for (t, n) in &log { if last != Some(*t) { line += &format!("\nfightline tick {t:>3} {:>5.0} ms:", *t as f32 / 0.06); last = Some(*t) } else { line += "," } line += &format!(" {n}"); } println!("{line}");
+    assert_eq!(at("shot"), 0, "the click and the shot share a tick"); assert_eq!(at("damage to the shield"), 0); assert!(log.windows(2).any(|w| w[0].1 == "damage to the shield" && w[1] == (w[0].0, "shield breaks")), "in the same tick, after the damage");
+    let d = dead.unwrap(); let k = log.iter().position(|l| l.1 == "eliminated").unwrap(); assert_eq!(log[k - 1], (d, "damage to health")); assert_eq!(log[k + 1], (d, "loot leaves the hands")); assert!(at("loot touches the ground") - d <= 30 && at("all loot lies") - d <= 60, "{log:?}");
+}
+/// One stroke of the pump, and one hull, for each shot of a gun that is worked by hand; the ones that load themselves have none.
+#[test] fn guns_worked_by_hand_pump_once_per_shot() {
+    for (k, n) in [(ItemKind::PumpShotgun, 1), (ItemKind::HeavyShotgun, 1), (ItemKind::Sniper, 1), (ItemKind::CombatShotgun, 0), (ItemKind::TacShotgun, 0)] { let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -300.0)]); arm(&mut s, 0, k); run(&mut s, 60, |_, _, _| {});
+        let ev = run(&mut s, 100, |_, t, i| { i[0].fire = t == 0; i[0].fire_pressed = t == 0; }); assert_eq!(count(&ev, |e| matches!(e, E::Shot { actor: 0, .. })), 1, "{k:?}"); assert_eq!(count(&ev, |e| matches!(e, E::PumpAction { actor: 0, .. })), n, "{k:?}"); }
 }

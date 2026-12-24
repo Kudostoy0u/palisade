@@ -1,7 +1,7 @@
 //! Authoring aid: proposes small-site positions on the finished terrain (even spacing, gentle ground, off the roads) as rows for `places/sites_data.rs`.
 use pal_core::*;
 use pal_world::*;
-fn main() { let mut plan = pois::author(7); let g = terrain::build(7, &plan); plan.docks.clear(); let mut pts: Vec<(Vec2, f32)> = plan.pois.iter().filter(|p| p.named || p.name == "Cape Light").map(|p| (p.pos, p.radius * 0.85)).collect(); let gap = 128.0; let mut out = vec![];
+fn main() { let mut plan = pois::author(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1u64)); let g = terrain::build(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1u64), &plan); plan.docks.clear(); let mut pts: Vec<(Vec2, f32)> = plan.pois.iter().filter(|p| p.named || p.name == "Cape Light").map(|p| (p.pos, p.radius * 0.85)).collect(); let gap = 128.0; let mut out = vec![];
     let slope = |p: Vec2, r: f32| { let mut a = (f32::MAX, f32::MIN); for k in 0..12 { let t = k as f32 * 0.5236; for q in [r * 0.5, r] { let h = g.h(p + vec2(t.sin(), t.cos()) * q); a = (a.0.min(h), a.1.max(h)) } } a.1 - a.0 };
     let mut cand = vec![]; for j in -95..96 { for i in -95..96 { let p = vec2(i as f32, j as f32) * 10.0; let h = g.h(p); if !(1.0..125.0).contains(&h) { continue } let k = ((p + WORLD_HALF).y as usize) * terrain::NV + (p + WORLD_HALF).x as usize; let s = slope(p, 13.0); if s > 8.5 || (h < 1.6 && s > 3.0) { continue } if g.water.iter().any(|w| (p - w.center).abs().cmplt(w.half + 12.0).all()) { continue } cand.push((p, h, s, g.coast[k])) } }
     let segs: Vec<(Vec2, Vec2, f32)> = plan.roads.iter().filter(|r| !r.street).flat_map(|r| terrain::road_line(r).windows(2).map(|w| (w[0], w[1], r.half)).collect::<Vec<_>>()).collect();

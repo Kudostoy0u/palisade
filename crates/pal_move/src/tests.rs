@@ -154,12 +154,13 @@ fn crossed(w: &PhysWorld, a: Vec3, b: Vec3, height: f32) -> bool { let d = b - a
 
 // ---------------- camera ----------------
 fn cam_in(s: &MoveState, ads: f32) -> CamInput { CamInput { pos: s.pos, yaw: s.yaw, pitch: s.pitch, mode: s.mode, crouch: s.crouch, sprint: s.sprinting, ads, scoped: false, building: false, fov_deg: 80., kick: Vec2::ZERO, vel: s.vel } }
-fn clear_of(w: &PhysWorld, p: Vec3) -> f32 { let mut n = vec![]; w.gather(p - 1.0, p + 1.0, &mut n); n.iter().map(|c| probe::sdf(&c.shape, p)).fold(p.y - w.ground(p.x, p.z), f32::min) }
+/// Distance to anything but the one wall the view may pass through.
+fn clear_of(w: &PhysWorld, p: Vec3, rig: &CameraRig) -> f32 { let mut n = vec![]; w.gather(p - 1.0, p + 1.0, &mut n); n.iter().filter(|c| rig.through.map_or(true, |t| c.owner != Owner::Piece(t.piece))).map(|c| probe::sdf(&c.shape, p)).fold(p.y - w.ground(p.x, p.z), f32::min) }
 #[test] fn camera_never_in_geometry() {
     let (mut min, mut jump) = (9f32, 0f32);
     for seed in 0..6u64 { let w = arena(seed); let mut r = Rng::new(seed + 50); let mut t = T::new(Vec3::ZERO); t.s = spawn_in(&w, &mut r); let mut rig = CameraRig::default(); let mut ads = 0.0; let mut d0 = 0.0;
         for k in 0..6000 { if k % 40 == 0 { let a = r.range(-3.14, 3.14); t.i.mv = vec2(a.sin(), a.cos()); ads = if r.chance(0.3) { 1.0 } else { 0.0 } } t.i.yaw = wrap_angle(t.i.yaw + r.range(-0.12, 0.12)); t.i.pitch = (t.i.pitch + r.range(-0.08, 0.08)).clamp(-1.5, 1.5); t.i.jump_pressed = r.chance(0.02); t.i.crouch_pressed = r.chance(0.01); t.tick(&w); if r.chance(0.003) { rig.add_trauma(1.0) } if t.ev.iter().any(|e| matches!(e, MoveEvent::Landed { .. })) { rig.land(10.) } t.ev.clear();
-            let c = rig.update(&cam_in(&t.s, ads), &w, DT); assert!(c.pos.is_finite() && c.rot.is_finite() && c.fov_y > 0.2); min = min.min(clear_of(&w, c.pos)); if k > 0 { jump = jump.max(rig.back - d0) } d0 = rig.back } }
+            let c = rig.update(&cam_in(&t.s, ads), &w, DT); assert!(c.pos.is_finite() && c.rot.is_finite() && c.fov_y > 0.2); min = min.min(clear_of(&w, c.pos, &rig)); if k > 0 { jump = jump.max(rig.back - d0) } d0 = rig.back } }
     println!("camera clearance min {min:.3} m; fastest release {jump:.2} m/frame"); assert!(min > 0.05);
 }
 #[test] fn aim_is_screen_centre() {
@@ -176,9 +177,9 @@ fn clear_of(w: &PhysWorld, p: Vec3) -> f32 { let mut n = vec![]; w.gather(p - 1.
     let mut t = T::go(Vec2::Y, vec3(0., 0., 4.)); let mut rig = CameraRig::default(); t.run(&w, 10); let mut c0 = rig.update(&cam_in(&t.s, 0.), &w, DT).pos; let (mut v0, mut acc, mut lag) = (0f32, 0f32, 0f32); for k in 0..90 { t.tick(&w); let c = rig.update(&cam_in(&t.s, 0.), &w, DT).pos; let v = (c.y - c0.y) / DT; if k > 1 { acc = acc.max((v - v0).abs() / DT) } v0 = v; c0 = c; lag = lag.max((c.y - t.s.pos.y - 1.62).abs()) } println!("camera on stairs: accel {acc:.0} m/s2, lag {lag:.2} m"); assert!(acc < 260. && lag < 0.55);
     // strafing with the back to a wall: distance must stay steady
     let mut w = flat(); boxy(&mut w, vec3(0., 2., 1.5), vec3(80., 4., 0.2), 1); let mut t = T::go(Vec2::X, vec3(-20., 0., 0.)); let mut rig = CameraRig::default(); t.run(&w, 20); rig.update(&cam_in(&t.s, 0.), &w, DT); let mut j = 0f32; let mut p = rig.update(&cam_in(&t.s, 0.), &w, DT).pos.z; for _ in 0..200 { t.tick(&w); let c = rig.update(&cam_in(&t.s, 0.), &w, DT); j = j.max((c.pos.z - p).abs()); p = c.pos.z } println!("wall-hug jitter {j:.5} m"); assert!(j < 0.002);
-    // tight 1x1 cell, spinning: bounded frame-to-frame movement
-    let mut w = flat(); for (k, (p, s)) in [(vec3(0., 2., 0.7), vec3(1.6, 4., 0.2)), (vec3(0., 2., -0.7), vec3(1.6, 4., 0.2)), (vec3(0.7, 2., 0.), vec3(0.2, 4., 1.6)), (vec3(-0.7, 2., 0.), vec3(0.2, 4., 1.6)), (vec3(0., 2.2, 0.), vec3(1.6, 0.2, 1.6))].into_iter().enumerate() { boxy(&mut w, p, s, k as u32); }
-    let mut t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); let (mut j, mut m, mut p) = (0f32, 9f32, Vec3::ZERO); for k in 0..720 { t.i.yaw = wrap_angle(k as f32 * 0.01); t.i.pitch = (k as f32 * 0.013).sin() * 0.8; t.tick(&w); let c = rig.update(&cam_in(&t.s, 0.), &w, DT); if k > 1 { let l = (c.pos - p).length(); j = j.max(l) } p = c.pos; m = m.min(clear_of(&w, c.pos)) } println!("tight cell: max move {j:.3} m/frame, clearance {m:.3}"); assert!(m > 0.1 && j < 0.1);
+    // a cell far smaller than any 1x1, part of the world, spinning: bounded frame-to-frame movement
+    let mut w = flat(); for (k, (p, s)) in [(vec3(0., 2., 0.7), vec3(1.6, 4., 0.2)), (vec3(0., 2., -0.7), vec3(1.6, 4., 0.2)), (vec3(0.7, 2., 0.), vec3(0.2, 4., 1.6)), (vec3(-0.7, 2., 0.), vec3(0.2, 4., 1.6)), (vec3(0., 2.2, 0.), vec3(1.6, 0.2, 1.6))].into_iter().enumerate() { w.add(&Shape::boxy(Vec3::ZERO, s), p, Quat::IDENTITY, 1.0, Owner::Object(k as u32)); }
+    let mut t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); let (mut j, mut m, mut p) = (0f32, 9f32, Vec3::ZERO); for k in 0..720 { t.i.yaw = wrap_angle(k as f32 * 0.01); t.i.pitch = (k as f32 * 0.013).sin() * 0.8; t.tick(&w); let c = rig.update(&cam_in(&t.s, 0.), &w, DT); if k > 1 { let l = (c.pos - p).length(); j = j.max(l) } p = c.pos; m = m.min(clear_of(&w, c.pos, &rig)) } println!("tight cell: max move {j:.3} m/frame, clearance {m:.3}"); assert!(m > 0.1 && j < 0.1);
 }
 #[test] fn ads_and_fov_timing() {
     let w = flat(); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); let hip = rig.update(&cam_in(&t.s, 0.), &w, DT).fov_y; let mut n = 0; while rig.ads < 0.999 { rig.update(&cam_in(&t.s, 1.), &w, DT); n += 1 } let c = rig.update(&cam_in(&t.s, 1.), &w, DT); assert!((n as f32 * DT - 0.12).abs() < 0.02 && (c.fov_y / hip - 0.78).abs() < 0.001); let b = (c.pos - vec3(0.72, 1.76, 0.)).length(); assert!((b - 1.7).abs() < 0.02, "{b}");
@@ -280,4 +281,167 @@ fn off_centre(c: &pal_core::scene::Camera, p: Vec3) -> f32 { let q = c.rot.inver
 #[test] fn the_camera_is_never_inside_a_drawn_body() {
     let w = flat(); let mut worst = 9.0f32; for crouch in [false, true] { for ads in [0.0, 1.0] { for p in -15..=15 { let mut t = T::new(Vec3::ZERO); t.s.crouch = crouch; t.s.pitch = p as f32 * 0.1; let mut rig = CameraRig::default(); for _ in 0..90 { let c = rig.update(&cam_in(&t.s, ads), &w, DT); let d = c.pos - t.s.pos; let axis = (d - Vec3::Y * d.y.clamp(0.3, t.s.height() - 0.2)).length(); if rig.char_alpha > 0.05 { worst = worst.min(axis) } } } } }
     println!("closest camera to the axis of a body that is drawn: {worst:.2} m"); assert!(worst > 0.32);
+}
+
+fn boxed() -> PhysWorld { let mut w = flat(); for (k, (c, h)) in [(vec3(0.0, 2.0, 2.5), vec3(5.0, 4.0, 0.2)), (vec3(0.0, 2.0, -2.5), vec3(5.0, 4.0, 0.2)), (vec3(2.5, 2.0, 0.0), vec3(0.2, 4.0, 5.0)), (vec3(-2.5, 2.0, 0.0), vec3(0.2, 4.0, 5.0))].into_iter().enumerate() { w.add(&Shape::boxy(Vec3::ZERO, h), c, Quat::IDENTITY, 1.0, Owner::Piece(k as u32 + 1)); } w }
+/// The view through the wall behind a boxed-in player: one piece, that piece only, and rivals outside stay as hidden as they were.
+#[test] fn the_view_through_the_wall_behind_shows_no_rivals() {
+    let w = boxed(); let mut r = pal_core::math::Rng::new(5); let (mut n, mut open, mut fail, mut far, mut leaks, mut looks, mut worst) = (0, 0, 0, 0.0f32, 0, 0, 0.0f32);
+    for k in 0..6000 { let m = 2.4 - RADIUS - 0.01; let mut t = T::new(vec3(r.range(-m, m), 0.0, r.range(-m, m))); t.s.yaw = r.range(-3.14, 3.14); t.s.pitch = r.range(-0.4, 0.2); t.s.crouch = k % 5 == 0; let ads = if k % 4 == 0 { 1.0 } else { 0.0 }; let mut rig = CameraRig::default(); rig.see_through = true; let c = rig.update_with(&cam_in(&t.s, ads), &w, &|_| true, DT); n += 1;
+        let side = yaw_right(t.s.yaw); let ty = (c.fov_y * 0.5).tan(); let sees = |q: Vec3, wide: f32| { let v = c.rot.inverse() * (q - c.pos); v.z < -c.near && (v.x / -v.z).abs() < ty * 1.6 * wide && (v.y / -v.z).abs() < ty * wide };
+        let top = t.s.height(); if ads == 0.0 && ![t.s.pos + Vec3::Y * (top - 0.16), t.s.pos + Vec3::Y * (top - 0.4) + side * 0.22, t.s.pos + Vec3::Y * (top - 0.4) - side * 0.22].iter().all(|q| sees(*q, 1.0)) || rig.char_alpha < 0.5 { fail += 1 }
+        let (o, d, _) = aim(&t.s, ads, &w, 100.0); let q = c.rot.inverse() * (o + d * 2.0 - c.pos); assert!((q.x / -q.z).abs() < 1e-3 && (q.y / -q.z).abs() < 1e-3, "crosshair and aim differ");
+        // nothing but that one piece between the camera and the eye inside
+        let Some(x) = rig.through else { assert!(w.line_clear(t.s.pos + Vec3::Y * 1.2, c.pos, |_| false)); continue }; open += 1; far = far.max(c.pos.distance(x.eye)); assert!(w.line_clear(x.eye, c.pos, |o| o == Owner::Piece(x.piece))); assert!(w.line_clear(t.s.pos + Vec3::Y * 1.2, x.eye, |_| false));
+        for _ in 0..20 { let a = r.range(-3.14, 3.14); let e = T::new(vec3(a.sin(), 0.0, a.cos()) * r.range(3.0, 9.0)); if e.s.pos.x.abs() < 2.98 && e.s.pos.z.abs() < 2.98 { continue } looks += 1;
+            // would this picture show any of the rival, with the wall gone?
+            let pts = [1.7f32, 1.3, 0.9, 0.5, 0.1].iter().flat_map(|y| [-0.35f32, 0.0, 0.35].map(|x| e.s.pos + Vec3::Y * *y + side * x)); if pts.into_iter().any(|q| sees(q, 1.0) && w.line_clear(c.pos, q, |o| o == Owner::Piece(x.piece))) { leaks += 1; worst = worst.max(e.s.pos.length()); assert!(!seen_from(&w, x.eye, &e.s), "a boxed-in eye cannot see out") } } }
+    println!("1x1: {n} views, through the wall {open}, camera at most {far:.2} m further out, own head or shoulders missing {:.1} %; rivals outside the picture would have shown: {leaks} of {looks}, all left out by seen_from", 100.0 * fail as f32 / n as f32); assert!(fail * 100 < n && open > 500);
+}
+
+/// Turning and strafing with the back to walls and corners of a real 1x1: the camera must not snap when the wall behind changes.
+#[test] fn turning_in_a_corner_is_smooth() {
+    let w = boxed(); let (mut worst, mut at, mut over, mut n) = (0.0f32, String::new(), 0, 0);
+    for (x, z) in [(1.95, 1.95), (1.95, 1.5), (1.95, 0.0), (1.7, 1.9), (1.4, 1.4), (1.99, 1.0), (0.0, 0.0)] { for rate in [0.6f32, 1.5, 3.0] { let mut t = T::new(vec3(x, 0.0, z)); let mut rig = CameraRig::default(); rig.see_through = true; let mut p: Option<(Vec3, Vec3)> = None;
+        for k in 0..900 { t.s.yaw = wrap_angle(k as f32 * rate * DT); let c = rig.update_with(&cam_in(&t.s, 0.), &w, &|_| true, DT); let rel = c.rot.inverse() * (c.pos - t.s.pos); if let Some((q, _)) = p { let l = (rel - q).length(); n += 1; if l > 0.06 { over += 1 } if l > worst { worst = l; at = format!("at ({x}, {z}) turning {rate} rad/s, yaw {:.2}, wall {:?}", t.s.yaw, rig.through.map(|t| t.piece)) } } p = Some((rel, c.pos)) } } }
+    println!("1x1 turning: largest camera step in view space {worst:.3} m {at}; over 6 cm in {over} of {n} frames"); assert!(worst < 0.6);
+}
+
+/// At a locker beside a window: a wall behind, another at the right shoulder. The head must not stand in front of what is looked at.
+#[test] fn the_head_never_covers_what_is_looked_at() {
+    for (right, behind) in [(0.42f32, 0.5f32), (0.45, 0.8), (0.5, 1.0), (0.42, 1.2)] { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.2, 4.0, 8.0)), vec3(right + 0.1, 2.0, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0)); w.add(&Shape::boxy(Vec3::ZERO, vec3(8.0, 4.0, 0.2)), vec3(0.0, 2.0, behind + 0.1), Quat::IDENTITY, 1.0, Owner::Object(1));
+        for p in [-0.6f32, -0.4, -0.2, 0.0] { let mut t = T::new(Vec3::ZERO); t.s.pitch = p; let mut rig = CameraRig::default(); let mut c = rig.update(&cam_in(&t.s, 0.0), &w, DT); for _ in 0..90 { c = rig.update(&cam_in(&t.s, 0.0), &w, DT) }
+            let v = c.rot.inverse() * (t.s.pos + Vec3::Y * 1.64 - c.pos); let off = if v.z < -0.05 { (v.truncate().length() / -v.z).atan().to_degrees() - (0.15 / v.length()).min(1.0).asin().to_degrees() } else { 90.0 };
+            println!("right {right} behind {behind} pitch {p}: camera {:.2} m away, edge of the head {off:.0} deg from the crosshair, opacity {:.2}", v.length(), rig.char_alpha); if v.length() < 1.2 && right < 0.5 { assert!(rig.char_alpha < 0.05, "covered") }; } }
+    let w = flat(); let mut t = T::new(Vec3::ZERO); for p in -14..=14 { t.s.pitch = p as f32 * 0.1; let mut rig = CameraRig::default(); for _ in 0..90 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } assert!(rig.char_alpha > 0.99, "in the open at {p}: {}", rig.char_alpha) }
+}
+/// Under a ramp, in a corner, in a box: the watched person is in the picture, unblocked, and the camera never flies through a wall.
+#[test] fn watching_somebody_keeps_them_in_view() {
+    use pal_core::math::Rng; let wall = |w: &mut PhysWorld, k: u32, p: Vec3, s: Vec3, q: Quat| { w.add(&Shape::boxy(Vec3::ZERO, s), p, q, 1.0, Owner::Piece(k)); };
+    for case in 0..5 { let mut w = flat(); match case { 0 => wall(&mut w, 0, vec3(0.0, 2.0, 0.8), vec3(5.0, 0.2, 6.4), Quat::from_rotation_x(0.675)), 1 => wall(&mut w, 0, vec3(0.0, 2.0, -0.8), vec3(5.0, 0.2, 6.4), Quat::from_rotation_x(-0.675)),
+            2 => { wall(&mut w, 0, vec3(0.0, 2.0, 0.6), vec3(5.0, 4.0, 0.2), Quat::IDENTITY); wall(&mut w, 1, vec3(0.6, 2.0, 0.0), vec3(0.2, 4.0, 5.0), Quat::IDENTITY) } _ => { for (k, (p, s)) in [(vec3(0.0, 2.0, 2.5), vec3(5.0, 4.0, 0.2)), (vec3(0.0, 2.0, -2.5), vec3(5.0, 4.0, 0.2)), (vec3(2.5, 2.0, 0.0), vec3(0.2, 4.0, 5.0)), (vec3(-2.5, 2.0, 0.0), vec3(0.2, 4.0, 5.0))].into_iter().enumerate() { wall(&mut w, k as u32, p, s, Quat::IDENTITY) } if case == 4 { wall(&mut w, 9, vec3(0.0, 4.0, 0.0), vec3(5.0, 0.2, 5.0), Quat::IDENTITY) } } }
+        let mut r = Rng::new(5); let mut t = T::new(Vec3::ZERO); let mut cam = Watch::default(); let (mut last, mut step, mut near, mut cuts, mut out) = (None::<Vec3>, 0.0f32, 9.0f32, 0, 0);
+        for f in 0..1200 { if f % 40 == 0 { t.s.yaw += r.range(-1.2, 1.2); t.s.pitch = r.range(-0.6, 0.9) } let c = cam.update(&cam_in(&t.s, 0.0), &w, &|_, _| true, DT); let head = t.s.pos + Vec3::Y * 1.5;
+            let v = c.rot.inverse() * (head - c.pos); if !(v.z < -0.3 && (v.x / v.z).abs() < 0.3 && (v.y / v.z).abs() < 0.3 && w.line_clear(c.pos, head, |_| false)) { out += 1 } near = near.min(c.pos.distance(head));
+            if let Some(l) = last { if cam.cut { cuts += 1 } else { step = step.max(c.pos.distance(l)) } } last = Some(c.pos); }
+        println!("watch case {case}: nearest {near:.2} m, largest step {step:.2} m, cuts {cuts}, frames without a clear view {out} of 1200"); assert!(out == 0 && near > 1.2 && step < 0.6 && cuts < 12, "case {case}"); }
+}
+
+/// Shins look at the height where the person stands, not at the far edge of a big slab; boxes on their side or upside down still stop people.
+#[test] fn leaning_floors_are_floors() {
+    let mut late = vec![]; for deg in [3.0f32, 6.0, 10.0] { for way in [0.0f32, 0.7, 1.57, 2.4, 3.14, 4.7] { for size in [4.0f32, 8.0, 14.0] {
+        let mut w = flat(); let q = Quat::from_rotation_y(0.3) * Quat::from_rotation_x(deg.to_radians()); let c = vec3(0.0, size * 0.15 + 0.3, 0.0); w.add(&Shape::boxy(Vec3::ZERO, vec3(size, 0.4, size)), c, q, 1.0, Owner::Object(0));
+        let top = |x: f32, z: f32| w.raycast(vec3(x, 20.0, z), -Vec3::Y, 40.0, |_| false).map_or(0.0, |h| h.pos.y); let far = size * 0.42; let from = -yaw_dir(way) * far; let mut t = T::go(Vec2::Y, from.with_y(top(from.x, from.z) + 0.02)); t.i.yaw = way; t.s.yaw = way;
+        let mut n = 0; while t.s.pos.dot(yaw_dir(way)) < far && n < 900 { t.tick(&w); n += 1 } let (secs, want) = (n as f32 * DT, 2.0 * far / RUN + 0.15); if secs > want * 1.05 { late.push(format!("{deg} deg, {size} m, way {way}: {secs:.2} s instead of {want:.2}")) } } } }
+    assert!(late.is_empty(), "slow on {} slabs: {late:?}", late.len());
+    for flip in [Quat::from_rotation_x(1.5708), Quat::from_rotation_z(1.5708), Quat::from_rotation_x(3.1416)] {
+        let size = if flip.angle_between(Quat::from_rotation_x(3.1416)) < 0.1 { vec3(3.0, 0.7, 3.0) } else if (flip * Vec3::X).y.abs() > 0.9 { vec3(0.7, 3.0, 3.0) } else { vec3(3.0, 3.0, 0.7) };
+        let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, size), vec3(0.0, 0.35, -5.0), flip, 1.0, Owner::Object(0)); let mut t = T::go(Vec2::Y, Vec3::ZERO); t.run(&w, 240);
+        println!("box lying {:?}: stopped at z {:.2}, height {:.2}", flip.to_array(), t.s.pos.z, t.s.pos.y); assert!(t.s.pos.z > -3.5 + 0.2 && t.s.pos.y < 0.05, "walked into it: {}", t.s.pos); }
+}
+
+/// Driving: smooth over bumps, never inside a wall, never pushed in by the vehicle itself; a passenger aims past his own vehicle.
+#[test] fn the_view_behind_the_wheel() {
+    let mut w = flat(); let own = Owner::Prop((1 << 21) + 3); for k in 0..40 { w.add(&Shape::boxy(Vec3::ZERO, vec3(6.0, 9.0, 6.0)), vec3(if k % 2 == 0 { 7.5 } else { -7.5 }, 4.5, -(k as f32) * 7.0), Quat::IDENTITY, 1.0, Owner::Object(k)); }
+    w.add(&Shape::boxy(Vec3::ZERO, vec3(16.0, 0.6, 8.0)), vec3(0.0, 4.2, -90.0), Quat::IDENTITY, 1.0, Owner::Object(99)); // a bridge
+    let (mut rig, mut worst, mut clear, mut short, mut jerk) = (DriveRig::default(), 0.0f32, 99.0f32, 99.0f32, 0.0f32); let mut last: Option<(Vec3, f32)> = None; let mut body = None;
+    for k in 0..900 { let t = k as f32 * DT; let v = 18.0; let bump = if (k / 20) % 2 == 0 { 0.12 } else { 0.0 }; let pos = vec3((t * 0.9).sin() * 2.0, bump, 10.0 - v * t); if let Some(b) = body.take() { w.remove(b) } body = Some(w.add(&Shape::boxy(Vec3::ZERO, vec3(2.2, 2.0, 5.8)), pos + Vec3::Y * 1.1, Quat::IDENTITY, 1.0, own));
+        let i = DriveInput { pos, vel: vec3((t * 0.9).cos() * 1.8, 0.0, -v), yaw: (t * 0.7).sin() * 0.9, pitch: -0.18, up: 2.5, back: 7.4, own, fov_deg: 80.0 }; let c = rig.update(&i, &w, DT); let d = rig.reach();
+        short = short.min(d); for q in w.overlap_owners(c.pos - 0.5, c.pos + 0.5) { if q != own { let _ = q; } } let mut cs = vec![]; w.capsule_contacts(c.pos, c.pos, 0.1, &mut cs, |o| o == own); if !cs.is_empty() { clear = 0.0 }
+        if let Some((p, e)) = last { worst = worst.max((d - e).abs()); jerk = jerk.max(((c.pos.y - p.y) - 0.0).abs()) } last = Some((c.pos, d)) }
+    println!("driving: nearest {short:.2} m, largest change of distance {worst:.2} m per frame, of height {jerk:.3} m, inside something: {}", clear == 0.0); assert!(clear > 0.0 && worst < 0.45 && short > 1.0);
+    // a passenger in a closed box of a car
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(2.2, 2.4, 5.0)), vec3(0.0, 1.2, 0.0), Quat::IDENTITY, 1.0, own); let mut s = MoveState::spawn(vec3(0.0, 0.4, 0.0), 0.3, MoveMode::Vehicle); s.crouch = true; s.aboard = Some(own); let (o, d, hit) = aim(&s, 1.0, &w, 100.0);
+    println!("passenger: aim starts at {o:.2}, reaches {:.1} m", o.distance(hit)); assert!((o - s.pos).length() > 1.2 && o.distance(hit) > 20.0 && d.is_finite());
+    let mut rig = CameraRig::default(); rig.aboard = Some(own); let mut c = pal_core::scene::Camera::default(); for _ in 0..90 { c = rig.update(&cam_in(&s, 0.0), &w, DT) } let to = (c.pos - o).length(); assert!(rig.reach() > 4.0 && (to - rig.reach()).abs() < 0.2, "camera {to:.2} m from the aim point, reach {:.2}", rig.reach());
+}
+
+/// Nobody touches the mouse: the view comes round behind the way the vehicle takes, never jumps, and leaves the player's hand alone.
+#[test] fn the_view_swings_behind_the_vehicle() {
+    let mut r = DriveRig::default(); let (mut yaw, mut pitch, mut step) = (2.4f32, -0.5f32, 0.0f32); let nose = 0.3; let go = yaw_dir(nose + 0.4) * 15.0; for k in 0..60 { let (y, p) = r.follow(yaw, pitch, nose, go, -0.09, k < 5, DT); assert!(y == yaw && p == pitch); }
+    for _ in 0..300 { let (y, p) = r.follow(yaw, pitch, nose, go, -0.09, false, DT); step = step.max(wrap_angle(y - yaw).abs()); (yaw, pitch) = (y, p) } println!("view {:.2} rad off the way, {step:.3} rad per frame at most, pitch {pitch:.2}", wrap_angle(yaw - nose - 0.4)); assert!(wrap_angle(yaw - nose - 0.4).abs() < 0.05 && step < 0.12 && (pitch + 0.09).abs() < 0.05);
+    let still = yaw; for _ in 0..240 { yaw = r.follow(yaw, pitch, nose, -yaw_dir(nose) * 6.0, -0.09, false, DT).0 } assert!(wrap_angle(yaw - nose).abs() < 0.05 && wrap_angle(still - yaw).abs() > 0.3); assert_eq!(r.follow(1.0, 0.0, nose, Vec3::ZERO, -0.09, false, DT), (1.0, 0.0));
+}
+
+/// A machine that drives, turns and rocks: whoever stands on it stays on his place, a wall stops him, a jump keeps the speed.
+#[test] fn a_moving_floor_takes_people_along() {
+    let mut w = flat(); let place = |t: f32| { let a = t * 0.12; (vec3((a * 1.0).sin() * 9.0, 1.2 + (t * 2.0).sin() * 0.06, (a * 1.0).cos() * 9.0), Quat::from_rotation_y(a)) }; let me = vec3(0.6, 0.2, -0.9);
+    let (p0, q0) = place(0.0); let mut id = w.add(&Shape::boxy(Vec3::ZERO, vec3(3.0, 0.4, 4.0)), p0, q0, 1.0, Owner::Object(7)); let mut t = T::new(p0 + q0 * me); t.s.grounded = true; let (mut off, mut fell, mut fast) = (0.0f32, 0, 0.0f32);
+    for k in 1..=1800 { let (a, b) = (place((k - 1) as f32 * DT), place(k as f32 * DT)); w.remove(id); id = w.add(&Shape::boxy(Vec3::ZERO, vec3(3.0, 0.4, 4.0)), b.0, b.1, 1.0, Owner::Object(7)); let l = a.1.inverse() * (t.s.pos - a.0); t.s.floor_by += b.0 + b.1 * l - t.s.pos; t.s.floor_turn += 0.12 * DT; t.tick(&w); off = off.max((b.1.inverse() * (t.s.pos - b.0) - me).length()); if !t.s.grounded { fell += 1 } fast = fast.max(t.hs()); assert!(t.s.floor_by == Vec3::ZERO && t.s.floor_turn == 0.0) }
+    println!("riding 30 s: at most {:.1} mm from his place, in the air {fell} ticks, own speed {fast:.3} m/s", off * 1000.0); assert!(off < 0.05 && fell == 0 && fast < 0.05);
+    // a wall across the way holds him back
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(6.0, 4.0, 0.4)), vec3(0.0, 2.0, -3.0), Quat::IDENTITY, 1.0, Owner::Object(1)); let mut t = T::new(Vec3::ZERO); t.run(&w, 5); for _ in 0..240 { t.s.floor_by += vec3(0.0, 0.0, -0.02); t.tick(&w) } println!("held by a wall at z {:.2}", t.s.pos.z); assert!((-2.8 + RADIUS - 0.03..-2.3).contains(&t.s.pos.z));
+    // jumping keeps the way of the floor
+    let w = flat(); let mut t = T::new(Vec3::ZERO); t.run(&w, 5); t.s.floor_by = vec3(0.05, 0.0, 0.0); t.i.jump_pressed = true; t.tick(&w); println!("jumped off with {:.2} m/s", t.s.vel.x); assert!(t.s.vel.x > 2.4 && t.s.vel.x < 3.1);
+}
+
+/// A box on a slope: the walls stand low, the view passes over the own back wall, and that wall must not hide the body. Other people's walls stay solid.
+#[test] fn own_low_walls_do_not_hide_the_body() {
+    let mut w = flat(); for (k, (c, s)) in [(vec3(0.0, -0.4, 2.5), vec3(5.0, 4.0, 0.2)), (vec3(0.0, -0.4, -2.5), vec3(5.0, 4.0, 0.2)), (vec3(2.5, -0.4, 0.0), vec3(0.2, 4.0, 5.0)), (vec3(-2.5, -0.4, 0.0), vec3(0.2, 4.0, 5.0))].into_iter().enumerate() { boxy(&mut w, c, s, k as u32); }
+    let t = T::new(vec3(0.0, 0.0, 0.5)); for own in [true, false] { let mut rig = CameraRig::default(); rig.see_through = true; for _ in 0..40 { rig.update_with(&cam_in(&t.s, 0.0), &w, &|_| own, DT); } println!("low wall, own {own}: lens {:.2} m back, veil behind {:.2}, in front {:.2}", rig.reach(), rig.veil(0), rig.veil(1)); assert!(if own { rig.veil(0) > 0.8 } else { rig.veil(0) == 0.0 } && rig.veil(1) == 0.0);
+        // crouching behind the front wall: hidden for the lens and for the player, so not drawn while anything is faded. Between the lens and the back wall, or far off in the open: in sight with solid walls too
+        let mut a = MoveState::spawn(vec3(0.0, 0.0, -3.0), 0.0, MoveMode::Ground); a.crouch = true; let mut near = MoveState::spawn(vec3(0.0, 0.0, 3.1), 0.0, MoveMode::Ground); near.crouch = true; let b = MoveState::spawn(vec3(0.0, 0.0, -20.0), 0.0, MoveMode::Ground); if own { assert!(!rig.shows(&w, &a), "seen through the own wall") } assert!(rig.shows(&w, &b) && rig.shows(&w, &near)); }
+    // it comes and goes softly
+    let mut rig = CameraRig::default(); rig.see_through = true; let mut t = T::new(vec3(0.0, 0.0, 0.5)); let (mut last, mut worst) = (None::<f32>, 0.0f32); for k in 0..240 { t.s.yaw = k as f32 * 0.03; rig.update_with(&cam_in(&t.s, 0.0), &w, &|_| true, DT); let v = rig.veil(0); if let Some(l) = last { worst = worst.max((v - l).abs()) } last = Some(v) } println!("veil changes by at most {worst:.2} per frame"); assert!(worst < 0.15);
+}
+/// Posts and rails do not push the camera in; the cone that may fade never holds anything solid.
+#[test] fn posts_pass_and_walls_stay() {
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.12, 3.0, 0.12)), vec3(0.72, 1.5, 2.0), Quat::IDENTITY, 1.0, Owner::Object(0)); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); }
+    println!("post behind: {:.2} m back, open {:.2}", rig.reach(), rig.open()); assert!(rig.reach() > 4.4 && rig.open() > 0.9);
+    // the same post built by a player stops the view like any wall
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.12, 3.0, 0.12)), vec3(0.72, 1.5, 2.0), Quat::IDENTITY, 1.0, Owner::Piece(0)); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } assert!(rig.reach() < 2.0);
+    // a 32 cm upright post passes too; the same thing lying behind him (a floor strip beside a stairwell) holds the lens
+    let back = |size: Vec3, at: Vec3| { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, size), at, Quat::IDENTITY, 1.0, Owner::Object(0)); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } rig.reach() };
+    let (up, lying) = (back(vec3(0.31, 3.0, 0.31), vec3(0.72, 1.5, 2.0)), back(vec3(5.0, 0.25, 0.3), vec3(0.72, 1.7, 2.0))); println!("thick post: {up:.2} m back, floor strip: {lying:.2} m"); assert!(up > 4.4 && lying < 2.0);
+    // rooms with walls all around: every point of the cone is outside every wall
+    let mut r = Rng::new(77); let (mut n, mut used, mut bad) = (0, 0, 0); let mut sum = 0.0;
+    for _ in 0..400 { let mut w = flat(); let mut walls = vec![]; for i in 0..5 { let s = vec3(r.range(1.5, 5.0), 3.0, 0.3); let p = vec3(r.range(-4.0, 4.0), 1.5, r.range(-4.0, 4.0)); let q = Quat::from_rotation_y(r.range(0.0, 3.1)); let near = q.inverse() * -p; if near.x.abs() < s.x * 0.5 + 0.5 && near.z.abs() < 0.65 { continue } w.add(&Shape::boxy(Vec3::ZERO, s), p, q, 1.0, Owner::Object(i)); walls.push((p, q, s * 0.5)) }
+        let mut t = T::new(Vec3::ZERO); t.s.yaw = r.range(-3.1, 3.1); t.s.pitch = r.range(-0.7, 0.5); let mut rig = CameraRig::default(); rig.indoor = true; let mut c = rig.update(&cam_in(&t.s, 0.0), &w, DT); for _ in 0..40 { c = rig.update(&cam_in(&t.s, 0.0), &w, DT) }
+        n += 1; let (d, o) = (rig.reach(), rig.open()); if o <= 0.0 { continue } used += 1; sum += o; let (f, x, y) = (c.rot * -Vec3::Z, c.rot * Vec3::X, c.rot * Vec3::Y);
+        for _ in 0..300 { let z = r.range(0.0, 1.0) * (d - 0.35); let k = z / d; let a = r.range(0.0, 6.28); let q = c.pos + f * z - x * (0.34 * k) + (x * a.cos() + y * a.sin()) * (lerp(0.15, o, k) * r.range(0.0, 1.0).sqrt()); if walls.iter().any(|(p, r, h)| { let l = (r.inverse() * (q - *p)).abs(); l.cmplt(*h).all() }) { bad += 1 } } }
+    println!("rooms: cone in {used} of {n} views, mean radius {:.2}, points inside a wall {bad} of {}", sum / used as f32, used * 300); assert!(used > n / 2 && bad == 0);
+}
+/// A door frame that brushes the right shoulder while the room behind is free does not hold the camera; an edge that comes in between brings it in fast, but not at once.
+#[test] fn frames_do_not_hold_the_camera() {
+    let post = |w: &mut PhysWorld, x: f32| { w.add(&Shape::boxy(Vec3::ZERO, vec3(1.0, 3.0, 0.3)), vec3(x + 0.5, 1.5, 0.45), Quat::IDENTITY, 1.0, Owner::Object(0)) };
+    // walking through a door, its right edge anywhere between the body and well clear of the shoulder: [as before, now]
+    let mut drop = [0.0f32; 2]; let mut jumps = [0; 2]; for (k, on) in [false, true].into_iter().enumerate() { for gap in 0..36 { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(3.0, 3.0, 0.3)), vec3(0.42 + gap as f32 * 0.02 + 1.5, 1.5, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0));
+        let mut t = T::go(Vec2::Y, vec3(0.0, 0.0, 6.0)); let mut rig = CameraRig::default(); rig.indoor = on; let mut last = None::<f32>; for _ in 0..150 { t.tick(&w); rig.update(&cam_in(&t.s, 0.0), &w, DT); let d = rig.reach(); if let Some(l) = last { drop[k] = drop[k].max(l - d); if l - d > 1.0 { jumps[k] += 1 } } last = Some(d) } } }
+    // the edge of an upper floor slides into the view while he climbs and looks down: the lens is never on the other side of it
+    let (mut n, mut lost) = (0, 0); for k in 0..60 { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(5.0, 0.25, 5.0)), vec3(0.0, 2.6, 2.6 + k as f32 * 0.02), Quat::IDENTITY, 1.0, Owner::Object(0)); let mut t = T::new(vec3(0.0, 0.0, -1.0)); t.s.pitch = -1.1; let mut rig = CameraRig::default(); rig.indoor = true;
+        for f in 0..90 { t.s.pitch = -1.1 + f as f32 * 0.012; let c = rig.update(&cam_in(&t.s, 0.0), &w, DT); n += 1; let q = t.s.pos + Vec3::Y * t.s.height(); if [0.06, 0.36, 0.7, 1.1].iter().all(|d| !w.line_clear(q - Vec3::Y * *d, c.pos, |_| false)) { lost += 1 } } }
+    println!("floor edge: lens behind it in {lost} of {n} frames"); assert_eq!(lost, 0);
+    println!("36 doors: jumps over 1 m {} before, {} now; largest {:.2} m before, {:.2} m now", jumps[0], jumps[1], drop[0], drop[1]); assert!(jumps[0] > 0 && jumps[1] * 3 <= jumps[0]);
+    let mut w = flat(); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } let mut last = rig.reach(); let far = last; post(&mut w, 0.3); let (mut worst, mut n) = (0.0f32, 0); while rig.reach() > 0.6 && n < 60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); worst = worst.max(last - rig.reach()); last = rig.reach(); n += 1 }
+    println!("edge in between: from {far:.2} m in {n} frames, {worst:.2} m in one frame at most"); assert!(n >= 4 && n <= 12 && worst < far * 0.5);
+}
+
+/// Crouched in wheat the view rises softly over the ears; what the crosshair shows is what gets shot, at every distance and at every moment of the rise.
+#[test] fn the_view_rises_over_a_crop_and_the_aim_with_it() {
+    let w = flat(); let mut worst = 0.0f32;
+    for (crop, crouch, want) in [(0.0f32, true, 1.24f32), (1.2, true, 1.45), (1.4, true, 1.65), (1.85, true, 2.10), (1.85, false, 2.10), (1.2, false, 1.76), (2.4, true, 1.24), (2.4, false, 1.76)] {
+        let mut t = T::new(vec3(3.0, 0.0, 2.0)); t.i.yaw = 0.7; t.i.pitch = -0.1; t.s.crouch = crouch; t.s.see_over = true; let mut rig = CameraRig::default(); t.run(&w, 20); let (h0, mut last, mut step_max, mut slow) = (t.s.height(), None::<f32>, 0.0f32, 0);
+        for k in 0..240 { if k == 30 { t.s.crop = crop } if k == 200 { t.s.crop = 0.0 } let ads = if (100..150).contains(&k) { 1.0 } else { 0.0 }; t.tick(&w); rig.raised = t.s.raised; let c = rig.update(&cam_in(&t.s, ads), &w, DT);
+            let (o, d, _) = aim(&t.s, ads, &w, 300.0); let up = o.y - t.s.pos.y; if let Some(l) = last { if ads == 0.0 && !(100..=151).contains(&k) { step_max = step_max.max((up - l).abs()) } } last = Some(up); assert_eq!(t.s.height(), h0, "the body does not change");
+            if k > 30 && k < 100 && (up - want).abs() > 0.05 { slow = k - 30 }
+            if k == 99 || k == 199 { assert!((up - want).abs() < 0.01, "crop {crop}: {up:.2} instead of {want:.2}"); assert!((shoulder_of(&t.s, ads).1 - up).abs() < 1e-3) } if k == 149 { assert!((up - if crouch { 1.24 } else { 1.76 }).abs() < 1e-3, "aiming down sights stays as it is") }
+            let m = t.s.pos + vec3(0.2, 1.0, -0.3); let mr = muzzle_ray(&t.s, m, o, d, o + d * 40.0, &w, 300.0); assert!(mr.origin.distance(m) < 1e-4, "the shot leaves from the muzzle as before");
+            // the easing into and out of the sights is judged by `ads_and_fov_timing`; everywhere else the two lines are one
+            if !(100..125).contains(&k) && !(150..175).contains(&k) { for far in [2.0f32, 5.0, 10.0, 40.0] { let q = c.rot.inverse() * (o + d * far - c.pos); let off = (vec2(q.x, q.y) / -q.z).length(); worst = worst.max(off); assert!(off < 1e-3, "crop {crop} tick {k}: crosshair beside the aim by {off:.4} at {far} m") } } }
+        println!("crop {crop:.2} crouched {crouch}: view at {want:.2} m, within 5 cm after {slow} ticks, largest step {:.1} cm", step_max * 100.0); assert!(slow <= 24 && step_max < 0.06) }
+    println!("crosshair against aim: {worst:.6}");
+}
+/// QA-019: legs in furniture. A seat (0.46 m high, 0.5 m deep) with a backrest, a small chair, a log and a boulder, approached from everywhere at a run, with and without a jump.
+#[test] fn legs_stay_out_of_furniture() {
+    let bx = |w: &mut PhysWorld, c: Vec3, size: Vec3| { w.add(&Shape::boxy(Vec3::ZERO, size), c, Quat::IDENTITY, 1.0, Owner::Object(0)); };
+    let bench = |depth: f32, wide: f32, high: f32| { let mut w = flat(); bx(&mut w, vec3(0.0, high * 0.5, 0.0), vec3(wide, high, depth)); w.add(&Shape::Box { c: Vec3::ZERO, h: vec3(wide * 0.5, 0.23, 0.03), rot: Quat::IDENTITY }, vec3(0.0, high + 0.21, depth * 0.5 - 0.02), Quat::from_rotation_x(0.14), 1.0, Owner::Object(0)); w };
+    let mut log = flat(); log.add(&Shape::Cyl { c: Vec3::ZERO, r: 0.3, h: 3.0 }, vec3(-1.5, 0.3, 0.0), Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2), 1.0, Owner::Object(0)); let mut rock = flat(); rock.add(&Shape::Sphere { c: Vec3::ZERO, r: 1.1 }, vec3(0.0, 0.1, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0));
+    for (name, w) in [("bench", bench(0.5, 1.8, 0.46)), ("chair", bench(0.45, 0.45, 0.46)), ("tall bench", bench(0.5, 1.8, 0.62)), ("log", log), ("rock", rock)] {
+        let mut onto = 0u32;
+        let (mut air, mut ground, mut worst, mut longest, mut runs) = (0u32, 0u32, 0.0f32, 0u32, 0u32); let mut show = String::new();
+        for k in 0..6000u64 { let mut r = pal_core::math::Rng::new(k ^ 0x51); let a = r.range(-3.14, 3.14); let mut t = T::go(Vec2::Y, vec3(a.sin(), 0.0, a.cos()) * r.range(1.6, 3.0)); t.run(&w, 1); let d = vec3(r.range(-0.7, 0.7), 0.0, r.range(-0.5, 0.5)) - t.s.pos; t.i.yaw = (-d.x).atan2(-d.z); t.i.sprint = r.chance(0.7); let jump = if r.chance(0.6) { r.below(60) as i32 } else { -1 }; let turn = r.range(-1.5, 1.5); let mut n = 0u32; let mut bad = (false, false);
+            for tick in 0..150 { if tick == jump { t.i.jump_pressed = true } t.i.yaw += turn / 60.0; t.tick(&w); let mut c = vec![]; w.capsule_contacts(t.s.pos + Vec3::Y * (RADIUS + 0.12), t.s.pos + Vec3::Y * (t.s.height() - RADIUS), RADIUS * 0.8, &mut c, |_| false); let deep = c.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)).map_or((0.0, Vec3::ZERO), |c| (c.depth, c.nrm));
+                if deep.0 > 0.12 { n += 1; if t.s.grounded { bad.1 = true } else { bad.0 = true } if deep.0 > worst { worst = deep.0; show = format!("run {k} tick {tick} jump {jump} at {:.2} v {:.1} grounded {} normal {:.2}", t.s.pos, t.s.vel, t.s.grounded, deep.1) } } }
+            onto += (t.s.pos.y > 0.3) as u32; longest = longest.max(n); runs += (n > 0) as u32; air += bad.0 as u32; ground += bad.1 as u32 }
+        println!("LEGS {name}: {onto} end on top of it, {runs} of 6000 runs deeper than 12 cm ({air} in the air, {ground} on the ground), deepest {worst:.2} m, longest {longest} ticks | {show}") }
 }

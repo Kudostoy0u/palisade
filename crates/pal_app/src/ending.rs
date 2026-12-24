@@ -2,11 +2,13 @@
 //! (pal_profile) that pays for it. `Game` calls the methods of [`Endings`] in the order they are written here; drawing is `pal_ui::ending`.
 //!
 //! The log is always kept, so scripted pictures show real numbers, but only a human's own matches are ever written to disk.
-use crate::{cli::Start, play::*};
-use pal_core::{math::*, phys::PhysWorld, scene::Camera, *};
+use crate::{assets::Assets, cli::Start, play::*};
+use pal_audio::UiSound;
+use pal_core::{math::*, phys::PhysWorld, scene::{Camera, FrameScene, Instance, PointLight}, *};
 use pal_input::{Act, Input};
 use pal_profile::{Ledger, LocalTick, MatchEnd, MatchInfo, Opened, Profile, Store};
 use pal_sim::item_name;
+use pal_ui::{Beats, Show};
 use std::path::Path;
 
 /// The fall is left alone this long; then the view turns to whoever did it.
@@ -20,7 +22,15 @@ const CONTINUE: f32 = 1.2;
 const HOLD: f32 = 3.5;
 /// Autoplay and scripts that press nothing still reach the recap.
 const AUTO_PAGE: f32 = 6.0;
-const VICTORY_PAGE: f32 = 6.0;
+/// The winner stands alone in the picture until here; from `WIN_SKIP` on one key goes on.
+const VICTORY_PAGE: f32 = 7.2;
+const WIN_SKIP: f32 = 3.0;
+/// Real seconds the world holds its breath after the last hit, and the pace it does it at.
+const BREATH: f32 = 0.55;
+const PACE: f32 = 0.30;
+/// The camera leaves the winner's shoulder for the staged picture.
+const WIN_OUT: f32 = 0.75;
+const WIN_ASIDE: f32 = 0.23;
 /// Beyond this the camera leans in and cuts: a flight would be a blur.
 const FAR: f32 = 170.0;
 /// Free space kept around a moving camera.
@@ -36,12 +46,23 @@ pub struct Endings {
     stale: bool, notice: &'static str, route: RouteView, route_t: f32, landed: bool,
     blow: Option<Blow>, age: f32, turn: Option<(f32, f32)>, sent: bool, travel: Option<Travel>, last: Camera, cut: bool,
     asked: bool, /// the page is open, and how far the view has turned to make room for it
-    open: bool, page_k: f32, still: bool,
+    open: bool, page_k: f32, still: bool, leaves: Leaves, sounds: Vec<UiSound>, show: Option<Show>, shown: Option<Mat4>, finishes: Vec<FinishView>, record: Option<(String, u32)>, stand: Option<Stand>, pace: Option<f32>, hidden: Vec<u32>, stood: f32, search: Option<Search>, held: Vec3, flags: Option<(Vec3, Vec3)>, lasted: Option<f32>, cheered: bool, /// survives the change of match: it times that too
+    meter: Meter,
+}
+/// Longest time between two pictures in each part of an ending (ms); one line in the log when the next match runs.
+#[derive(Default)]
+struct Meter { prev: Option<std::time::Instant>, worst: [f32; 4], n: [u32; 4], after: f32 }
+impl Meter {
+    fn tick(&mut self, part: Option<usize>, dt: f32) {
+        let now = std::time::Instant::now(); let Some(p) = self.prev.replace(now) else { return }; let part = if self.after > 0.0 { Some(3) } else { part }; let Some(i) = part else { return };
+        let ms = now.duration_since(p).as_secs_f32() * 1e3; if ms < 5000.0 { self.worst[i] = self.worst[i].max(ms); self.n[i] += (ms > 20.0) as u32 }
+        if self.after > 0.0 { self.after -= dt; if self.after <= 0.0 { let (w, n) = (self.worst, self.n); crate::info!("ending", "longest frame ms (frames over 20): last hit {:.1} ({}), picture {:.1} ({}), page {:.1} ({}), next match {:.1} ({})", w[0], n[0], w[1], n[1], w[2], n[2], w[3], n[3]); *self = Meter { prev: self.prev, ..Default::default() } } }
+    }
 }
 fn unix_now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 
 /// How far the view turns aside for the page (radians).
-const ASIDE: f32 = 0.30;
+const ASIDE: f32 = 0.36;
 impl Endings {
     /// Once, after the world is loaded. `keep` = a human is playing: read and write the file in `support`.
     pub fn new(support: &Path, keep: bool, pois: &[Poi]) -> Endings {
@@ -51,15 +72,20 @@ impl Endings {
             (Some(store), profile, note.message().unwrap_or(""))
         } else { (None, Profile::new(1), "") };
         profile.set_places(pois);
-        Endings { store, profile, ledger: None, stale: true, notice, route: RouteView::default(), route_t: 0.0, landed: false, blow: None, age: 0.0, turn: None, sent: false, travel: None, last: Camera::default(), cut: false, asked: false, open: false, page_k: 0.0, still: false }
+        Endings { store, profile, ledger: None, stale: true, notice, route: RouteView::default(), route_t: 0.0, landed: false, blow: None, age: 0.0, turn: None, sent: false, travel: None, last: Camera::default(), cut: false, asked: false, open: false, page_k: 0.0, still: false, leaves: Leaves::default(), sounds: vec![], show: None, shown: None, finishes: vec![], record: None, stand: None, pace: None, hidden: vec![], stood: 0.0, search: None, held: Vec3::ZERO, flags: None, lasted: None, cheered: false, meter: Meter::default() }
     }
     /// A match is about to be shown.
     pub fn begin(&mut self, m: &Match) {
-        self.clear(); self.ledger = None; self.stale = true;
+        self.wipe(); self.ledger = None; self.stale = true;
         self.profile.begin(MatchInfo { local: ME, players: m.sim.actors.len() as u32, outfit: m.me().outfit, when: unix_now() as _, ground_start: m.cfg.start != Start::Transport });
     }
-    fn clear(&mut self) {
-        self.route = RouteView::default(); self.route_t = 0.0; self.landed = false; self.blow = None; self.age = 0.0; self.turn = None; self.sent = false; self.travel = None; self.cut = false; self.asked = false;
+    /// Clicks in the survey log.
+    pub fn log_action(&mut self, a: UiAction) {
+        let new = match a { UiAction::SwapCommission(i) => self.profile.set_aside(i as usize), UiAction::ToggleFinish(i) => self.profile.toggle_finish(i as usize), UiAction::FinishesSeen => { self.profile.mark_seen(); true } _ => false };
+        if new { self.stale = true; self.save() }
+    }
+    fn wipe(&mut self) {
+        self.route = RouteView::default(); self.route_t = 0.0; self.landed = false; self.blow = None; self.age = 0.0; self.turn = None; self.sent = false; self.travel = None; self.cut = false; self.asked = false; self.leaves.reset(); self.record = None; self.stand = None; self.pace = None; self.hidden.clear(); self.stood = 0.0; self.search = None; self.held = Vec3::ZERO; self.flags = None; self.lasted = None; self.cheered = false; self.show = None; self.shown = None; self.sounds.clear();
     }
     /// Cheats were used: this match earns nothing. Scripts keep their (never saved) numbers.
     pub fn abandon(&mut self) { if self.store.is_some() { self.profile.abandon() } }
@@ -86,7 +112,7 @@ impl Endings {
         let a = m.me(); let (pos, mode, alive) = (a.mv.pos, a.mv.mode, a.alive); let secs = dt * m.cfg.time_scale.clamp(0.0, 64.0);
         self.profile.tick(&LocalTick { dt: secs, pos, mode, circle: m.sim.storm.phase as _ });
         if alive { self.follow(pos, mode, secs) }
-        if m.won_for.is_some() { self.age += dt; if self.ledger.is_none() && self.profile.watching() { self.stop(RouteStop::Won, xz(pos)); self.pay(m) } return }
+        if m.won_for.is_some() { self.lasted.get_or_insert(m.sim.time); self.age += dt; if self.ledger.is_none() && self.profile.watching() { self.stop(RouteStop::Won, xz(pos)); self.pay(m) } self.win(m, dt); return }
         if m.dead_for.is_none() { return } self.age += dt;
         // A rocket already in the air may still count: pay after the fall, long before anything shows the sum.
         if self.age >= TURN { self.pay(m) }
@@ -100,6 +126,30 @@ impl Endings {
         let to = if !self.sent { match killer { Some(k) => (self.age >= LEAVE).then_some(k), None => want.filter(|_| self.age >= HOLD) } } else { want };
         if let Some(id) = to.filter(|id| *id != m.view_of) { self.sent = true; m.set_view(id); if still { self.cut = true } else { self.travel = Some(Travel::new(self.last)) } }
     }
+    /// The last hit has landed: a held breath, then the camera goes to a place from which the whole winner can be seen, and the winner turns to it.
+    fn win(&mut self, m: &mut Match, dt: f32) {
+        let base = *self.pace.get_or_insert(m.cfg.time_scale); m.cfg.time_scale = if self.still || self.age > BREATH + 0.35 { base } else { base * lerp(PACE, 1.0, smoothstep(BREATH, BREATH + 0.35, self.age)) };
+        // the match starts the victory movement with the hit itself; it waits here until somebody can see it
+        if !self.cheered { let a = &mut m.sim.actors[ME as usize].action; if a.kind == ActionKind::Celebrate { a.kind = ActionKind::None; a.t = 0.0 } }
+        if self.age < WIN_OUT { return } if m.view_of != ME { m.set_view(ME) } m.staged = true; let feet = m.pose(ME as usize).pos;
+        if self.stand.is_none() {
+            // On their feet and standing still first (a win in the air lands before it is photographed), but never wait for ever.
+            let still = feet.distance(self.held) < 0.004; self.held = feet; let ground = m.me().mv.mode == MoveMode::Ground; if self.search.is_none() && !(ground && still) && self.age < WIN_OUT + 4.0 { return }
+            let s = self.search.get_or_insert_with(|| Search::new(feet, self.last.pos, &m.sim.phys, self.leaves.crowns.as_deref().unwrap_or(&[]), self.leaves.sheer(feet))); let Some(st) = s.step(&m.sim.phys, 1.5) else { return };
+            crate::info!("ending", "winner's picture: {} after {} places, {} plants hidden, longest slice {:.2} ms", if st.clear { "clear" } else { "NOT clear" }, st.tried, st.hide.len(), s.slowest); self.search = None;
+            self.flags = Some((feet, st.pos)); self.hidden.extend(&st.hide); if self.still || !st.hide.is_empty() { self.cut = true } else { self.travel = Some(Travel::new(self.last)) } self.stand = Some(st);
+        }
+        let Some(st) = &self.stand else { return }; self.stood += dt; let d = st.pos - feet; let want = dir_to_yaw_pitch(vec3(d.x, 0.0, d.z).normalize_or(Vec3::NEG_Z)).0 + 0.22; let k = if self.still { 1.0 } else { 1.0 - (-6.0 * dt).exp() };
+        m.yaw = wrap_angle(m.yaw + wrap_angle(want - m.yaw) * k); m.pitch += (0.0 - m.pitch) * k;
+        // gun down, turned to the camera, camera nearly there: one round of the victory movement, then a calm stance
+        if !self.cheered && self.stood > 0.85 && (wrap_angle(want - m.yaw).abs() < 0.25 || self.stood > 1.6) { self.cheered = true; let a = &mut m.sim.actors[ME as usize].action; a.kind = ActionKind::Celebrate; a.t = 0.0; a.dur = 3.15; a.seq = a.seq.wrapping_add(1) }
+    }
+    /// Once per win: the winner's feet and the place where the camera comes to rest, for `Fx::victory`.
+    pub fn victory(&mut self) -> Option<(Vec3, Vec3)> { self.flags.take() }
+    /// Plants that stand in front of the winner from everywhere; the app takes them out of the picture. The next match shows them again.
+    pub fn hide(&mut self) -> std::vec::Drain<'_, u32> { self.hidden.drain(..) }
+    /// Is the line free of tree crowns and bushes? (They have no colliders; walls and trunks are the caller's business.)
+    pub fn clear(&self, eye: Vec3, head: Vec3) -> bool { self.leaves.crowns.as_ref().is_none_or(|c| { let i = c.partition_point(|k| k.0.x < head.x - 20.0); !c[i..].iter().take_while(|k| k.0.x < head.x + 20.0).any(|k| (k.0.z - head.z).abs() < 20.0 && k.blocks(head, eye)) }) }
     /// Remember the way: a point every few metres, thinned out when it gets long.
     fn follow(&mut self, pos: Vec3, mode: MoveMode, dt: f32) {
         if mode == MoveMode::Transport { return } let p = xz(pos); self.route_t -= dt;
@@ -113,54 +163,204 @@ impl Endings {
     fn pay(&mut self, m: &Match) {
         if !self.profile.watching() { return } let a = m.me(); let b = self.blow.clone().unwrap_or_default();
         let place = if m.won_for.is_some() { 1 } else if a.place > 0 { a.place } else { m.sim.alive() as u32 };
+        let old = self.profile.bests().clone(); let first = self.profile.matches() == 0;
         self.ledger = self.profile.finish(&MatchEnd { place, shots: a.shots as _, hits: a.hits as _, by: &b.name, with: b.item.map_or("", item_name) }); self.stale = true;
+        // One thing worth a second line under the place, the rarest first. Nothing on a first match: everything would be a record.
+        self.record = if first || self.ledger.is_none() { None } else if place > 1 && old.streak > 1 { Some(("Wins in a row before this".into(), old.streak)) } else if place == 1 && old.streak > 0 { Some(("Wins in a row".into(), old.streak + 1)) } else if place < old.place && place > 1 { Some(("Best place yet, up from".into(), old.place)) } else if a.kills as u32 > old.elims && a.kills > 1 { Some(("Your most eliminations yet".into(), a.kills as u32)) } else { None };
         if let Some(l) = &self.ledger { crate::info!("log", "place {place}: {} marks, rank {} -> {}", l.earned, l.before.rank, l.after.rank) } self.save();
     }
     fn save(&mut self) { if let Some(s) = &mut self.store { if let Err(e) = s.save_in_background(&self.profile) { crate::warn!("log", "cannot save the survey log: {e}") } } }
     /// The one key that belongs to the ending while the match is on screen, once per frame after the hotkeys. On the pages the UI's focus answers.
     pub fn keys(&mut self, input: &Input, screen: Screen) -> Option<UiAction> {
         self.open = matches!(screen, Screen::Defeat | Screen::Victory);
-        if screen != Screen::Playing || self.blow.is_none() || self.age < CONTINUE || !input.hit(Act::Jump) { return None } self.asked = true; Some(UiAction::Click)
+        let from = if self.stand.is_some() { WIN_SKIP } else if self.blow.is_some() { CONTINUE } else { return None }; if screen != Screen::Playing || self.age < from || !input.hit(Act::Jump) { return None } self.asked = true; Some(UiAction::Click)
     }
     /// The page that is due now, if any. `auto` = nobody is at the keys; `dismissed` = the player went back to watching.
     pub fn page(&mut self, screen: Screen, won: bool, auto: bool, dismissed: bool) -> Option<Screen> {
         let live = matches!(screen, Screen::Playing | Screen::Map | Screen::Inventory); if !live { return None }
-        if won { return (self.age > VICTORY_PAGE && !dismissed).then_some(Screen::Victory) }
+        if won { return (std::mem::take(&mut self.asked) || self.age > VICTORY_PAGE && !dismissed).then_some(Screen::Victory) }
         if self.blow.is_none() { return None } let due = std::mem::take(&mut self.asked) || (auto && !dismissed && self.age > AUTO_PAGE); due.then_some(Screen::Defeat)
     }
     /// The picture's camera, given the one the match would use.
     pub fn camera(&mut self, live: Camera, m: &Match, dt: f32) -> Camera {
-        let mut c = live;
+        self.meter.tick(if self.open { Some(2) } else if self.age > 1.0 { Some(1) } else if self.age > 0.0 { Some(0) } else { None }, dt);
+        let mut c = live; let head = m.pose(m.view_of as usize).pos + Vec3::Y * 1.4;
+        if let Some(s) = &self.stand { let at = m.pose(ME as usize).pos + Vec3::Y * 1.12; let near = if self.still { 0.0 } else { (self.stood * 0.012).min(0.10) }; let pos = s.pos.lerp(at, near); /* a little above the middle of the body: the raised hand stays under the title */ let (y, p) = dir_to_yaw_pitch((at + Vec3::Y * 0.10 - pos).normalize_or(live.fwd())); c = Camera { pos, rot: look_rot(y, p), fov_y: live.fov_y.min(0.97), near: live.near } }
+        else if m.view_of != ME || self.open { let still = self.still; c = self.leaves.clear_view(live, head, m.view_of, &m.sim.phys, if still { 0.0 } else { dt }) } let live = c;
         if let Some(t) = &mut self.travel {
-            let p = m.pose(m.view_of as usize); let head = p.pos + Vec3::Y * 1.4;
             match t.step(&m.sim.phys, live, head, dt) { Some(q) => c = q, None => { self.cut |= t.cuts; self.travel = None } }
         }
         self.last = c;
         // The page fills the left: turn away so that the person in the picture stands clear on the right. A turn on the spot cannot meet a wall.
         let to = if self.open { 1.0 } else { 0.0 }; self.page_k = if self.still { to } else { let d = dt / 0.6; self.page_k + (to - self.page_k).clamp(-d, d) };
-        if self.page_k > 0.0 { let k = smoothstep(0.0, 1.0, self.page_k); c.rot = (Quat::from_rotation_y(ASIDE * k) * c.rot).normalize() } c
+        if self.page_k > 0.0 { let k = smoothstep(0.0, 1.0, self.page_k); c.rot = (Quat::from_rotation_y(if self.stand.is_some() { WIN_ASIDE } else { ASIDE } * k) * c.rot).normalize() } c
     }
     pub fn travelling(&self) -> bool { self.travel.is_some() }
     /// True once after a jump of the camera (no motion blur across it). Ask after `camera`.
     pub fn take_cut(&mut self) -> bool { std::mem::take(&mut self.cut) }
+    /// After the scene is built: the thing the recap shows, turning close to the lens so that nothing of the world stands in front of it.
+    pub fn dress(&mut self, a: &Assets, aspect: f32, s: &mut FrameScene) {
+        self.leaves.learn(a);
+        // The sun is behind the winner's shoulder: a warm reflector beside the camera brings the face up without taking the edge away.
+        if let Some(st) = &self.stand { let k = (self.stood / 0.8).min(1.0); let head = self.held + Vec3::Y * 1.5; let d = (st.pos - head).normalize_or(Vec3::Y); let side = d.cross(Vec3::Y).normalize_or_zero(); s.lights.push(PointLight { pos: head + d * 1.9 + side * 0.7 + Vec3::Y * 0.5, radius: 4.2, color: vec3(1.0, 0.90, 0.76) * 1.5 * k }) }
+        let (Some(w), Some(id)) = (self.show.filter(|_| self.open), a.ids.glider) else { self.shown = None; return }; let Some(f) = self.finishes.get(w.item) else { return };
+        let b = a.reg.asset(id); let size = b.max - b.min; let cam = s.cam; let half = (cam.fov_y * 0.5).tan(); const D: f32 = 1.5;
+        let k = if self.still { 1.0 } else { let t = (w.age / 0.35).clamp(0.0, 1.0); 1.0 - (1.0 - t).powi(3) }; let scale = w.size * 2.0 * D * half / (size.x.max(size.z) * 0.80).max(size.y).max(0.01) * k.max(0.01);
+        let at = cam.pos + cam.rot * vec3((w.at.x * 2.0 - 1.0) * half * aspect * D, (1.0 - w.at.y * 2.0) * half * D, -D); let spin = if self.still { 0.6 } else { 0.6 + w.age * 0.9 };
+        let x = Mat4::from_scale_rotation_translation(Vec3::splat(scale), cam.rot * Quat::from_rotation_x(0.42) * Quat::from_rotation_y(spin), at) * Mat4::from_translation(-(b.max + b.min) * 0.5);
+        let mut i = Instance::new(x); i.prev = self.shown.unwrap_or(x); i.tint = lin(f.main).extend(1.0); i.tint2 = lin(f.accent).extend(1.0); s.instances.push((id, i)); self.shown = Some(x);
+        s.lights.push(PointLight { pos: cam.pos + cam.rot * vec3(0.5, 0.9, -0.5), radius: 3.2, color: vec3(1.0, 0.93, 0.82) * 2.2 });
+    }
+    /// What the page asked for while it was drawn.
+    pub fn beats(&mut self, b: Beats) {
+        self.show = b.show; if b.place { self.sounds.push(UiSound::RecapPlace) } if b.tag { self.sounds.push(UiSound::RecapTag) } if let Some(n) = b.line { self.sounds.push(UiSound::RecapLine(n.min(255) as u8)) } if let Some(n) = b.rank_up { self.sounds.push(UiSound::RankUp(n.min(255) as u8)) } if b.done { self.sounds.push(UiSound::RecapDone) }
+        if let Some(i) = b.wear { if self.profile.toggle_finish(i) { self.sounds.push(UiSound::Confirm); self.stale = true; self.save() } }
+    }
+    pub fn sounds(&mut self) -> std::vec::Drain<'_, UiSound> { self.sounds.drain(..) }
+    /// Linear colours of the player's own glider: canvas, then the odd cell and the trim. The stock one is cream and coral.
+    pub fn glider(&self) -> [Vec4; 2] { let (a, b) = self.profile.loadout().glider.map_or(([0xF2, 0xE6, 0xCC], [0xEE, 0x63, 0x45]), |u| (u.main, u.accent)); [lin(a).extend(1.0), lin(b).extend(1.0)] }
     /// Once per frame before the UI is drawn, with or without a match.
     pub fn fill(&mut self, h: &mut HudState, m: Option<&Match>) {
         self.profile.fill_earned(&mut h.earned);
-        if std::mem::take(&mut self.stale) { h.log.notice = self.notice.into(); self.profile.fill_log(self.ledger.as_ref(), &mut h.log); h.route.clone_from(&self.route) }
+        if std::mem::take(&mut self.stale) { h.log.notice = self.notice.into(); self.profile.fill_log(self.ledger.as_ref(), &mut h.log);
+            // Only what can be seen in the game counts as a reward: today that is the glider's colour.
+            for s in &mut h.log.steps { if !h.log.finishes.iter().any(|f| f.rank == s.rank + 1 && f.kind == GLIDER) { s.unlock.clear() } } self.finishes.clone_from(&h.log.finishes); h.route.clone_from(&self.route) }
         if self.profile.take_dirty() { self.save() }
         let Some(m) = m else { h.ending = None; return }; let won = m.won_for.is_some(); if !won && self.blow.is_none() { h.ending = None; return }
         let e = h.ending.get_or_insert_with(|| { let b = self.blow.clone().unwrap_or_default(); Ending { won, by: b.name, item: b.item, distance: b.distance, health: b.health, shield: b.shield, cause: b.cause, rarity: b.rarity, players: m.sim.actors.len() as u32, ..Default::default() } });
-        // The arc that says where the hit came from has done its work once the view starts to turn there.
-        if !won && self.age > TURN { let t = self.age - 0.1; h.damage_dirs.retain(|d| d.1 < t) }
-        e.age = self.age; e.can_continue = !won && self.age >= CONTINUE; e.watch_kills = m.viewed().kills;
+        // The arc that says where the hit came from belongs to a fight that is over: it goes with the knockout itself.
+        if !won { let t = self.age - 0.1; h.damage_dirs.retain(|d| d.1 < t); h.blows.retain(|b| b.age < t) }
+        if e.record != self.record { e.record.clone_from(&self.record) } e.age = self.age; if let (true, Some(t)) = (won, self.lasted) { h.survived = t } e.can_continue = if won { self.stand.is_some() && self.age >= WIN_SKIP } else { self.age >= CONTINUE }; e.watch_kills = m.viewed().kills;
         e.by_kills = self.blow.as_ref().and_then(|b| b.by).and_then(|b| m.sim.actors.get(b as usize)).map_or(0, |a| a.kills);
     }
     /// The match is being torn down, finished or not. Afterwards the log shows where things stand.
-    pub fn leave(&mut self, m: &Match) { self.pay(m); self.clear(); self.ledger = None; self.stale = true }
+    pub fn leave(&mut self, m: &Match) { if self.age > 0.0 { self.meter.after = 2.0 } self.pay(m); self.wipe(); self.ledger = None; self.stale = true }
     /// The game quits: wait until everything is on disk.
     pub fn close(&mut self, m: Option<&Match>) { if let Some(m) = m { self.pay(m) } if let Some(s) = &mut self.store { if let Err(e) = s.save(&self.profile) { crate::warn!("log", "cannot save the survey log: {e}") } } }
 }
 fn xz(p: Vec3) -> Vec2 { vec2(p.x, p.z) }
+
+const GLIDER: &str = "Glider canvas";
+fn lin(c: [u8; 3]) -> Vec3 { Vec3::from(c.map(|v| (v as f32 / 255.0).powf(2.2))) }
+
+/// Tree crowns have no colliders, so the camera rig cannot know them. While somebody else is watched, or the page is open, this swings the view
+/// round them or closer to them until no crown is in between. (Leaves behind the person do no harm.)
+#[derive(Default)]
+struct Leaves { /// middle, radius, half height; None = not collected yet
+    crowns: Option<Vec<Crown>>, loose: Vec<Loose>, panes: std::sync::Arc<Panes>, who: Option<ActorId>, next: f32, free: f32, want: (f32, f32), now: (f32, f32) }
+/// A tree crown or a bush: middle, radius, half height, and which world object it belongs to.
+#[derive(Clone, Copy, Debug)]
+struct Crown(Vec3, f32, f32, u32);
+impl Crown { fn blocks(&self, a: Vec3, b: Vec3) -> bool { let k = vec3(self.1 + 0.12, self.2 + 0.12, self.1 + 0.12); let (a, b) = ((a - self.0) / k, (b - self.0) / k); let d = b - a; let t = (-a.dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0); (a + d * t).length_squared() < 1.0 } }
+
+/// Where the camera stands for the winner's picture.
+#[derive(Clone, Debug)]
+struct Stand { pos: Vec3, /// nothing at all between it and any part of the winner
+    clear: bool, /// plants to take out of the picture because no place was free of them
+    hide: Vec<u32>, tried: u32 }
+/// Parts of a person that must be seen: sideways, up.
+const PARTS: [(f32, f32); 10] = [(0.0, 1.78), (0.0, 1.62), (0.34, 1.38), (-0.34, 1.38), (0.0, 1.2), (0.0, 0.9), (0.24, 0.8), (-0.24, 0.8), (0.17, 0.12), (-0.17, 0.12)];
+impl Stand {
+    fn eye(feet: Vec3, az: f32, d: f32, h: f32) -> Vec3 { feet + vec3(az.sin() * d, h, az.cos() * d) }
+    fn parts(feet: Vec3, eye: Vec3) -> impl Iterator<Item = Vec3> { let side = (eye - feet).cross(Vec3::Y).normalize_or(Vec3::X); PARTS.into_iter().map(move |(x, y)| feet + side * x + Vec3::Y * y) }
+    /// The whole figure, close enough together that no post or railing slips between: asked only of a place that is about to be taken.
+    fn figure(feet: Vec3, eye: Vec3) -> impl Iterator<Item = Vec3> { let side = (eye - feet).cross(Vec3::Y).normalize_or(Vec3::X); (0..29).flat_map(move |j| (0..11).map(move |i| { let y = 0.09 + j as f32 * 0.061; feet + side * (i as f32 - 5.0) * 0.066 * if y > 1.5 { 0.45 } else { 1.0 } + Vec3::Y * y })) }
+    /// Free of ground, walls, trunks and built pieces, with room for the lens.
+    fn solid_free(phys: &PhysWorld, feet: Vec3, eye: Vec3) -> usize {
+        if eye.y < phys.ground(eye.x, eye.z) + 0.35 || eye.y < 0.35 { return 0 } let see = Self::parts(feet, eye).filter(|p| { let d = eye - *p; let l = d.length().max(1e-3); phys.raycast(*p, d / l, l + ROOM, |_| false).is_none() }).count();
+        if see == PARTS.len() { let q = (eye - feet).cross(Vec3::Y).normalize_or(Vec3::X); if [q, -q, Vec3::Y, Vec3::NEG_Y].into_iter().any(|d| phys.raycast(eye, d, ROOM, |_| false).is_some()) { return see - 1 } } see
+    }
+    #[cfg(test)] fn find(feet: Vec3, from: Vec3, phys: &PhysWorld, crowns: &[Crown]) -> Stand { let mut s = Search::new(feet, from, phys, crowns, Sheer::default()); loop { if let Some(st) = s.step(phys, f32::MAX) { return st } } }
+}
+/// Glass of a mesh, as triangles. Taken while the meshes are still in memory: after the upload only names, bounds and collision shapes stay.
+pub type Panes = Vec<(MeshId, Vec<[Vec3; 3]>)>;
+pub fn panes(reg: &MeshRegistry) -> Panes {
+    let glass = Mat::Glass as u8;
+    reg.meshes.iter().enumerate().filter_map(|(i, m)| { let l = m.lods.first()?; if !l.verts.iter().any(|v| v.mat == glass) { return None }
+        let t: Vec<[Vec3; 3]> = l.idx.chunks_exact(3).filter_map(|t| { let v = [l.verts.get(t[0] as usize)?, l.verts.get(t[1] as usize)?, l.verts.get(t[2] as usize)?]; v.iter().all(|v| v.mat == glass).then(|| v.map(|v| Vec3::from(v.pos))) }).collect();
+        let (a, b) = t.iter().flatten().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p))); ((b - a).length() > 0.6).then_some((MeshId(i as u32), t)) }).collect()
+}
+/// What is drawn but stops nobody: panes, curtains, lamps, signs. Collision cannot tell that it stands in the picture.
+#[derive(Clone, Copy)]
+struct Loose { pos: Vec3, rot: Quat, scale: f32, min: Vec3, max: Vec3, /// place in the list of panes; `u32::MAX` = the whole box counts
+    pane: u32 }
+#[derive(Default)]
+struct Sheer { tris: Vec<[Vec3; 3]>, boxes: Vec<Loose> }
+impl Sheer {
+    fn blocks(&self, a: Vec3, b: Vec3) -> bool {
+        let d = b - a;
+        self.tris.iter().any(|t| { let (e, f) = (t[1] - t[0], t[2] - t[0]); let p = d.cross(f); let det = e.dot(p); if det.abs() < 1e-9 { return false } let s = a - t[0]; let u = s.dot(p) / det; let q = s.cross(e); let (v, w) = (d.dot(q) / det, f.dot(q) / det); u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&w) })
+            || self.boxes.iter().any(|o| { let i = o.rot.inverse(); let (p, q) = (i * (a - o.pos) / o.scale, i * d / o.scale); let (mut lo, mut hi) = (0.0f32, 1.0f32); (0..3).all(|k| { if q[k].abs() < 1e-7 { return p[k] >= o.min[k] && p[k] <= o.max[k] } let (x, y) = ((o.min[k] - p[k]) / q[k], (o.max[k] - p[k]) / q[k]); lo = lo.max(x.min(y)); hi = hi.min(x.max(y)); lo <= hi }) })
+    }
+}
+/// The hunt for that place, a slice of it per frame so that nobody feels it.
+struct Search { feet: Vec3, sheer: Sheer, /// the best place that only looks through glass
+    dim: Option<Vec3>, near: Vec<Crown>, all: Vec<(f32, Vec3)>, tried: usize, green: Option<(Vec<u32>, Vec3)>, best: (usize, Vec3), slowest: f32 }
+impl Search {
+    fn new(feet: Vec3, from: Vec3, phys: &PhysWorld, crowns: &[Crown], sheer: Sheer) -> Search {
+        let near: Vec<Crown> = crowns.iter().copied().filter(|c| xz(c.0 - feet).length() < c.1 + 6.0).collect(); let sun = xz(crate::scene::SUN).normalize_or_zero(); let home = xz(from - feet).normalize_or_zero(); let mut all = Vec::with_capacity(24 * 24);
+        for i in 0..24 { let az = i as f32 * std::f32::consts::TAU / 24.0; let dir = vec2(az.sin(), az.cos()); // open country behind the winner, the sun behind a shoulder, not too far from where the camera was
+            let back = phys.raycast(feet + Vec3::Y * 1.3, vec3(-dir.x, 0.0, -dir.y), 9.0, |_| false).map_or(9.0, |h| h.t); let face = (dir.dot(sun) + 0.35).abs() * 0.7 + (1.0 - back / 9.0) * 0.6 + (1.0 - dir.dot(home)) * 0.12 + Self::crowded(phys, feet, dir) * 0.9;
+            for d in [3.3f32, 4.0, 4.8, 2.7, 2.2, 1.75] { for h in [1.15f32, 1.75, 2.6, 3.5] { all.push((face + (d - 3.3).abs() * 0.45 + (h - 1.15) * 0.42, Stand::eye(feet, az, d, h))) } } }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0)); let best = (0, all[0].1); Search { feet, sheer, dim: None, near, all, tried: 0, green: None, best, slowest: 0.0 }
+    }
+    /// How much of the picture's edges a near wall or door frame would fill, 0..1. The right edge counts double: the page leaves that side open.
+    fn crowded(phys: &PhysWorld, feet: Vec3, dir: Vec2) -> f32 {
+        let (f, eye) = (-dir, feet + vec3(dir.x * 3.3, 1.5, dir.y * 3.3)); let right = vec2(-f.y, f.x);
+        [(0.22f32, 2.0f32), (0.40, 2.0), (0.58, 2.0), (-0.25, 1.0), (-0.45, 1.0), (-0.62, 1.0)].iter().map(|&(a, w)| { let d = f * a.cos() + right * a.sin(); phys.raycast(eye, vec3(d.x, 0.0, d.y), 4.5, |_| false).map_or(0.0, |h| w * (1.0 - h.t / 4.5)) }).sum::<f32>() / 9.0
+    }
+    /// Look for at most `ms` milliseconds; None = not finished.
+    fn step(&mut self, phys: &PhysWorld, ms: f32) -> Option<Stand> {
+        let (t, feet) = (std::time::Instant::now(), self.feet); let mut found = None;
+        while let Some(&(_, eye)) = self.all.get(self.tried) { if t.elapsed().as_secs_f32() * 1e3 > ms { self.slowest = self.slowest.max(t.elapsed().as_secs_f32() * 1e3); return None }
+            self.tried += 1; let n = Stand::solid_free(phys, feet, eye); if n > self.best.0 { self.best = (n, eye) } if n < PARTS.len() { continue }
+            if Stand::parts(feet, eye).any(|p| self.sheer.blocks(p, eye)) { if self.dim.is_none() { self.dim = Some(eye) } continue }
+            // Plants first: they are cheap once those beside the line are left out; the dense look at walls only for a place that would be taken.
+            let (a, d) = (feet + Vec3::Y * 0.9, eye - feet - Vec3::Y * 0.9); let beside = |c: &Crown| { let t = ((c.0 - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0); (a + d * t).distance(c.0) > c.1.max(c.2) + 1.2 };
+            let hide: Vec<u32> = self.near.iter().filter(|c| !beside(c) && Stand::figure(feet, eye).any(|p| c.blocks(p, eye))).map(|c| c.3).collect();
+            if self.green.as_ref().is_some_and(|g| hide.len() >= g.0.len()) || Stand::figure(feet, eye).any(|p| !phys.line_clear(p, eye, |_| false)) { continue }
+            if hide.is_empty() { found = Some(eye); break } self.green = Some((hide, eye)) }
+        self.slowest = self.slowest.max(t.elapsed().as_secs_f32() * 1e3); let tried = self.tried as u32;
+        Some(match (found, self.green.take()) { (Some(pos), _) => Stand { pos, clear: true, hide: vec![], tried }, (_, Some((hide, pos))) => Stand { pos, clear: true, hide, tried }, _ => Stand { pos: self.dim.unwrap_or(self.best.1), clear: false, hide: vec![], tried } })
+    }
+}
+/// Swing (radians) and closeness, mildest first.
+const VIEWS: [(f32, f32); 15] = [(0.0, 1.0), (0.0, 0.62), (0.6, 1.0), (-0.6, 1.0), (0.6, 0.62), (-0.6, 0.62), (1.2, 1.0), (-1.2, 1.0), (1.2, 0.62), (-1.2, 0.62), (1.9, 0.9), (-1.9, 0.9), (2.6, 0.9), (-2.6, 0.9), (0.0, 0.42)];
+impl Leaves {
+    fn reset(&mut self) { self.who = None; self.crowns = None }
+    fn learn(&mut self, a: &Assets) {
+        if self.crowns.is_some() { return }
+        let mut all: Vec<Crown> = a.world.objects.iter().enumerate().filter_map(|(i, o)| { let b = a.reg.asset(o.mesh); let n = b.name.as_str(); let h = (b.max.y - b.min.y) * o.scale; let low = h < 3.0; if !n.starts_with("nature/") || h < 0.7 || low && !["bush", "shrub", "hedge", "fern", "crop"].iter().any(|x| n.contains(x)) || ["rock", "cliff", "boulder", "stone", "log", "stump"].iter().any(|x| n.contains(x)) { return None }
+            let r = 0.5 * (b.max.x - b.min.x).max(b.max.z - b.min.z) * o.scale; let (mid, half) = if low || n.contains("pine") { (0.5, 0.5) } else { (0.64, 0.38) }; Some(Crown(o.pos + Vec3::Y * (b.min.y * o.scale + h * mid), r, h * half, i as u32)) }).collect(); all.sort_by(|a, b| a.0.x.total_cmp(&b.0.x)); self.crowns = Some(all);
+        let glass: std::collections::HashMap<MeshId, u32> = a.panes.iter().enumerate().map(|(i, p)| (p.0, i as u32)).collect(); self.panes = a.panes.clone();
+        self.loose = a.world.objects.iter().filter_map(|o| { let pane = glass.get(&o.mesh).copied(); if pane.is_none() && o.solid { return None } let b = a.reg.asset(o.mesh); let size = (b.max - b.min) * o.scale; if pane.is_none() && (b.name.starts_with("nature/") || size.max_element() < 0.35 || size.y < 0.12) { return None } Some(Loose { pos: o.pos, rot: o.rot, scale: o.scale.max(1e-3), min: b.min, max: b.max, pane: pane.unwrap_or(u32::MAX) }) }).collect(); self.loose.sort_by(|a, b| a.pos.x.total_cmp(&b.pos.x));
+    }
+    /// Panes and hanging things near enough to come between the winner and a camera.
+    fn sheer(&self, feet: Vec3) -> Sheer {
+        const R: f32 = 11.0; let v = &self.loose; let (a, b) = (v.partition_point(|o| o.pos.x < feet.x - R), v.partition_point(|o| o.pos.x <= feet.x + R)); let mut s = Sheer::default();
+        for o in v[a..b].iter().filter(|o| o.pos.distance_squared(feet) < R * R) { match self.panes.get(o.pane as usize) { Some((_, t)) => s.tris.extend(t.iter().map(|t| t.map(|p| o.pos + o.rot * (p * o.scale)))), None => s.boxes.push(*o) } }
+        s.tris.retain(|t| t.iter().any(|p| p.distance_squared(feet) < 64.0)); s
+    }
+    fn view(live: Camera, head: Vec3, (yaw, near): (f32, f32)) -> Camera { let q = Quat::from_rotation_y(yaw); Camera { pos: head + q * ((live.pos - head) * near), rot: (q * live.rot).normalize(), ..live } }
+    /// Does a crown stand between the two, or round the camera?
+    fn hidden(crowns: &[Crown], head: Vec3, pos: Vec3) -> bool {
+        crowns.iter().any(|&Crown(c, r, h, _)| { let k = vec3(r + 0.5, h + 0.5, r + 0.5); let (a, b) = ((head - c) / k, (pos - c) / k); let d = b - a; let t = (-a.dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0); (a + d * t.max(0.25)).length_squared() < 1.0 || (a + d * t).length_squared() < 1.0 && t > 0.25 })
+    }
+    fn clear_view(&mut self, live: Camera, head: Vec3, who: ActorId, phys: &PhysWorld, dt: f32) -> Camera {
+        let Some(all) = &self.crowns else { return live }; self.next -= dt; let fresh = self.who != Some(who); let snap = fresh || dt <= 0.0;
+        if self.next <= 0.0 || snap {
+            self.who = Some(who); self.next = 0.25; let near: Vec<_> = all.iter().copied().filter(|c| c.0.distance_squared(head) < (c.1 + 9.0) * (c.1 + 9.0)).collect();
+            let ok = |v: (f32, f32)| { let p = Self::view(live, head, v).pos; (v == VIEWS[0] || Travel::open(phys, head, p)) && !Self::hidden(&near, head, p) };
+            self.free = if ok(VIEWS[0]) { self.free + 0.25 } else { 0.0 };
+            // Stay with a view that works; go home only when home has been clear for a while, so the picture does not swing to and fro.
+            if fresh || self.free >= 1.0 || self.want == VIEWS[0] && self.free == 0.0 || self.want != VIEWS[0] && !ok(self.want) { self.want = if self.free > 0.0 { VIEWS[0] } else { VIEWS.into_iter().find(|v| ok(*v)).unwrap_or(VIEWS[14]) } }
+        }
+        if snap { self.now = self.want } else { let k = 1.0 - (-4.0 * dt).exp(); self.now.0 += (self.want.0 - self.now.0) * k; self.now.1 += (self.want.1 - self.now.1) * k }
+        if self.now.0.abs() < 1e-3 && (self.now.1 - 1.0).abs() < 1e-3 { return live }
+        // On the way round something solid may stand there: come closer instead of passing through it.
+        let mut c = Self::view(live, head, self.now); let d = c.pos - head; let l = d.length().max(1e-3); if let Some(h) = phys.raycast(head, d / l, l + ROOM, |_| false) { c.pos = head + d / l * (h.t - ROOM).max(0.4) } c
+    }
+}
 
 /// The camera's way from one subject to the next: straight at them, slower the nearer it gets, then round to behind their shoulder, looking at them
 /// all the way. If no way is free of walls it leans towards them and cuts.
@@ -219,6 +419,38 @@ mod t { use super::*; use pal_core::{asset::Shape, phys::{HeightField, Owner}};
         let mut w = PhysWorld::new(HeightField::flat(129, 4.0, 0.0)); w.add(&Shape::boxy(vec3(0., 2., 0.), vec3(40., 4., 0.3)), vec3(0., 0., -10.), Quat::IDENTITY, 1.0, Owner::Piece(1));
         let (a, b, h) = duel(vec3(0.0, 0.0, -20.0)); let (_, _, hit, cut) = run(&w, a, b, h); assert!(!hit && !cut, "a low wall is flown over");
         w.add(&Shape::boxy(vec3(0., 30., 0.), vec3(200., 60., 0.3)), vec3(0., 0., -12.), Quat::IDENTITY, 1.0, Owner::Piece(2)); let (_, _, hit, cut) = run(&w, a, b, h); assert!(!hit && cut, "a tower is cut around")
+    }
+    #[test] fn never_inside_foliage() {
+        let mut w = PhysWorld::new(HeightField::flat(129, 4.0, 0.0)); w.add(&Shape::boxy(vec3(0., 2., 0.), vec3(0.3, 4., 12.)), vec3(2.2, 0., 0.), Quat::IDENTITY, 1.0, Owner::Piece(1));
+        let head = vec3(0.0, 1.4, 0.0); let live = cam(vec3(0.0, 2.4, 3.4), head); let tree = Crown(vec3(0.0, 3.4, 4.2), 2.6, 2.2, 0);
+        let mut l = Leaves { crowns: Some(vec![tree]), ..Default::default() }; assert!(Leaves::hidden(&[tree], head, live.pos)); let mut c = live; for _ in 0..180 { c = l.clear_view(live, head, 3, &w, 1.0 / 60.0); assert!(w.line_clear(head, c.pos, |_| false), "through the wall") } assert!(!Leaves::hidden(&[tree], head, c.pos), "{:?}", l.now);
+        // The tree is gone: the view comes home, without a jump.
+        l.crowns = Some(vec![]); for _ in 0..360 { let n = l.clear_view(live, head, 3, &w, 1.0 / 60.0); assert!(n.pos.distance(c.pos) < 0.25); c = n } assert!(c.pos.distance(live.pos) < 0.02);
+    }
+    /// Denser than the search itself: 7 x 19 lines over the whole figure, none may meet anything.
+    fn seen(w: &PhysWorld, crowns: &[Crown], sheer: &Sheer, feet: Vec3, st: &Stand) -> f32 {
+        let q = (st.pos - feet).cross(Vec3::Y).normalize(); let mut ok = 0; for i in 0..7 { for j in 0..19 { let (x, y) = ((i as f32 - 3.0) * 0.1, 0.12 + j as f32 * 0.092); let p = feet + q * x * if y > 1.5 { 0.4 } else { 1.0 } + Vec3::Y * y;
+            if w.line_clear(p, st.pos, |_| false) && !sheer.blocks(p, st.pos) && !crowns.iter().any(|c| !st.hide.contains(&c.3) && c.blocks(p, st.pos)) { ok += 1 } } } ok as f32 / 133.0
+    }
+    #[test] fn winner_is_seen_in_a_box_and_in_a_thicket() {
+        let mut w = PhysWorld::new(HeightField::flat(129, 4.0, 0.0)); for (x, z, sx, sz) in [(0.0, 2.5, 5.0, 0.2), (0.0, -2.5, 5.0, 0.2), (2.5, 0.0, 0.2, 5.0), (-2.5, 0.0, 0.2, 5.0)] { w.add(&Shape::boxy(vec3(0., 2., 0.), vec3(sx, 4., sz)), vec3(x, 0., z), Quat::IDENTITY, 1.0, Owner::Piece(1)); } w.add(&Shape::boxy(vec3(0., 4., 0.), vec3(5., 0.2, 5.)), Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Piece(2));
+        for feet in [Vec3::ZERO, vec3(1.6, 0.0, 1.6), vec3(-2.0, 0.0, 0.0)] { let st = Stand::find(feet, vec3(0.5, 2.0, 1.0), &w, &[]); assert!(st.clear && seen(&w, &[], &Sheer::default(), feet, &st) == 1.0, "{feet} {st:?}"); assert!(st.pos.x.abs() < 2.4 && st.pos.z.abs() < 2.4) }
+        let open = PhysWorld::new(HeightField::flat(129, 4.0, 0.0)); let ring: Vec<Crown> = (0..12).map(|i| { let a = i as f32 * 0.5236; Crown(vec3(a.sin() * 2.2, 0.9, a.cos() * 2.2), 0.8, 0.9, i) }).collect(); let st = Stand::find(Vec3::ZERO, vec3(0.0, 2.0, 3.0), &open, &ring); assert!(st.clear && seen(&open, &ring, &Sheer::default(), Vec3::ZERO, &st) == 1.0, "{st:?}");
+    }
+    /// The real island: woods, houses, built walls and anywhere. Slow (it loads the world), so: `cargo test -p pal_app -- --ignored hundred`
+    #[test] #[ignore] fn winner_is_seen_in_a_hundred_places() {
+        let (a, _) = crate::assets::load(&crate::cli::Opts::default(), &crate::paths::Paths::resolve(), &Default::default()).expect("assets"); let mut sim = pal_sim::Sim::new(a.world.clone(), &a.reg, &pal_sim::SimConfig { seed: 11, bots: 1, ground_start: true }); let mut l = Leaves::default(); l.learn(&a); let crowns = l.crowns.take().unwrap(); println!("{} meshes with glass, {} things without collision", l.panes.len(), l.loose.len()); let mut rng = Rng::new(77);
+        let trees: Vec<&Crown> = crowns.iter().filter(|c| c.2 > 1.2).collect(); let mut n = [0usize; 4]; let (mut full, mut plants, mut worst, mut slow) = ([0usize; 4], 0, 1.0f32, 0.0f32); let quota = [30, 30, 20, 20]; let (mut guard, mut most) = (0, 0);
+        while n != quota && guard < 400_000 { guard += 1; let kind = (0..4).find(|k| n[*k] < quota[*k]).unwrap(); let g = |r: &mut Rng, h: f32| r.f() * 2.0 * h - h;
+            let q = match kind { 0 => { let c = trees[(rng.f() * trees.len() as f32) as usize % trees.len()].0; let a = rng.f() * 6.283; let d = 1.0 + rng.f() * 2.0; vec2(c.x + a.sin() * d, c.z + a.cos() * d) } 1 => { let p = &a.world.pois[(rng.f() * a.world.pois.len() as f32) as usize % a.world.pois.len()]; p.pos + vec2(g(&mut rng, p.radius), g(&mut rng, p.radius)) } _ => vec2(g(&mut rng, 700.0), g(&mut rng, 700.0)) };
+            let y = sim.phys.ground(q.x, q.y); if y < 0.6 { continue } let top = vec3(q.x, y + 1.3, q.y); let floor = sim.phys.raycast(top, Vec3::NEG_Y, 3.0, |_| false).map_or(y, |h| top.y - h.t); let feet = vec3(q.x, floor + 0.01, q.y);
+            let mut hit = vec![]; sim.phys.capsule_contacts(feet + Vec3::Y * 0.45, feet + Vec3::Y * 1.45, 0.34, &mut hit, |_| false); if !hit.is_empty() { continue }
+            let roof = sim.phys.raycast(feet + Vec3::Y * 1.7, Vec3::Y, 6.0, |_| false).is_some(); if kind == 1 && !roof || kind > 1 && roof { continue }
+            let mut own = vec![]; if kind == 2 { let sides = 1 + n[2] % 4; for i in 0..sides { let (o, z) = ([vec3(0., 0., 2.4), vec3(2.4, 0., 0.), vec3(0., 0., -2.4), vec3(-2.4, 0., 0.)][i], if i % 2 == 0 { vec3(5., 4., 0.2) } else { vec3(0.2, 4., 5.) }); own.push(sim.phys.add(&Shape::boxy(vec3(0., 1.5, 0.), z), feet + o, Quat::IDENTITY, 1.0, Owner::Piece(9000 + i as u32))); } if sides == 4 { own.push(sim.phys.add(&Shape::boxy(vec3(0., 3.6, 0.), vec3(5., 0.2, 5.)), feet, Quat::IDENTITY, 1.0, Owner::Piece(9009))) } }
+            let t = std::time::Instant::now(); let mut s = Search::new(feet, feet + vec3(0.4, 2.2, 3.4), &sim.phys, &crowns, l.sheer(feet)); slow = slow.max(t.elapsed().as_secs_f32() * 1e3); let mut frames = 1; let st = loop { if let Some(st) = s.step(&sim.phys, 1.5) { break st } frames += 1 }; slow = slow.max(s.slowest); most = most.max(frames); let near: Vec<Crown> = crowns.iter().copied().filter(|c| xz(c.0 - feet).length() < 14.0).collect(); let s = seen(&sim.phys, &near, &l.sheer(feet), feet, &st);
+            if s == 1.0 { full[kind] += 1 } else { println!("{} at {feet}: {:.0} % seen from {:.1} m, clear {}", ["wood", "house", "built", "open"][kind], s * 100.0, st.pos.distance(feet), st.clear) } worst = worst.min(s); plants += !st.hide.is_empty() as usize; n[kind] += 1; for id in own { sim.phys.remove(id) }
+        }
+        println!("fully seen: wood {}/{}, house {}/{}, built {}/{}, open {}/{}; plants taken out in {plants}; worst {:.0} %; longest slice {slow:.1} ms, at most {most} frames", full[0], n[0], full[1], n[1], full[2], n[2], full[3], n[3], worst * 100.0); assert_eq!(n, quota); assert_eq!(full.iter().sum::<usize>(), 100);
     }
     #[test] fn very_far_cuts() { let w = PhysWorld::new(HeightField::flat(257, 4.0, 0.0)); let (a, b, h) = duel(vec3(0.0, 0.0, -300.0)); assert!(run(&w, a, b, h).3) }
 }

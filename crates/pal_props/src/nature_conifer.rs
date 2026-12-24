@@ -11,8 +11,8 @@ use std::f32::consts::TAU;
 const DIST: [f32; 4] = [32.0, 85.0, 240.0, 1100.0];
 /// Centre of the part of the Leaves card that is opaque in every direction for ~0.1 uv: solid shapes sample here to get foliage lighting without holes.
 const SOLID: Vec2 = Vec2::new(0.49, 0.45);
-const SNOW: Rgb = [240, 246, 252];
-const SNOW_SHADE: Rgb = [176, 200, 230];
+const SNOW: Rgb = [250, 252, 255];
+const SNOW_SHADE: Rgb = [204, 220, 242];
 
 // ---------------------------------------------------------------- conifers
 
@@ -62,18 +62,42 @@ impl Pine {
     fn needles(&self, b: &Bough, path: &[Vec3], side: Vec3, hw: f32, s0: f32, s1: f32, cols: u32) -> MeshData {
         strip(path, side, cols, |t| hw * (0.90 - 0.46 * t.powf(1.5)), |t| hw * (0.52 + 0.16 * t), Mat::Needles, |t, e, p, nn, v| {
             let s = saturate(lerp(s0, s1, t) + e.abs() * 0.16 * (1.0 - t)); let k = saturate(0.04 + 0.80 * s.powf(1.25) + 0.13 * b.tier + b.jit * 0.22); let c = self.tint(k);
-            let c = if self.snow { mix_rgb(c, SNOW, 0.16 * smoothstep(0.35, 1.0, s)) } else { c }; let ao = lerp(0.52, 1.0, s.powf(0.8)) * (0.90 + 0.10 * b.tier);
+            let c = if self.snow { mix_rgb(c, SNOW, (0.05 + 0.24 * self.load(b)) * smoothstep(0.35, 1.0, s)) } else { c }; let ao = lerp(0.52, 1.0, s.powf(0.8)) * (0.90 + 0.10 * b.tier);
             v.col = [c[0], c[1], c[2], (255.0 * ao) as u8]; v.set_n(b.d * 0.60 + Vec3::Y * 0.62 + nn * 0.75); v.wind = self.wind(p, s); })
     }
-    /// Soft snow lying on a bough from `a` to `b` (fractions of its length): a rounded opaque pillow whose edges tuck down into the needles.
-    /// `ts` are the ring positions, `ss` the cross-section positions (-1..1).
-    fn pillow(&self, b: &Bough, a: f32, e: f32, hw: f32, ts: &[f32], ss: &[f32]) -> MeshData {
-        let mut m = MeshData::new(); let sd = b.side(); let th = (0.07 + hw * 0.34).min(0.24); let w = ss.len() as u32;
-        for &t in ts { let s = lerp(a, e, t); let c = b.at(s); let tan = (b.at(s + 0.05) - b.at(s - 0.05)).normalize(); let up = sd.cross(tan); let x = t * 2.0 - 1.0; let round = (1.0 - 0.90 * x.powi(4)).sqrt(); let wob = 0.84 + 0.36 * noise3(c * 2.3 + b.jit * 9.0, self.seed as u32);
-            for &q in ss { let dome = 1.0 - q * q; let lump = 1.0 + 0.35 * (noise3(c * 3.1 + sd * q, 5) - 0.5); let p = c + tan * x * 0.10 * hw * dome + sd * q * hw * round * wob + up * (th * round * lump * (0.12 + dome) - hw * 0.62 * q * q * round);
-                let nn = up * (0.55 + 0.6 * dome) + sd * q * 0.95 + tan * x.powi(3) * 0.8; let k = saturate(0.42 + 0.50 * s + 0.12 * b.tier - 0.34 * q * q - 0.12 * x.max(0.0)); let col = mix_rgb(SNOW_SHADE, SNOW, k);
-                let mut v = Vertex::new(p, nn, vec2(p.x, p.z) / 5.0); v.mat = Mat::Snow as u8; v.col = [col[0], col[1], col[2], (255.0 * lerp(0.62, 1.0, s) * lerp(1.0, 0.8, q * q)) as u8]; v.wind = self.wind(p, s); m.verts.push(v) } }
-        for i in 0..ts.len() as u32 - 1 { for c in 0..w - 1 { let a = i * w + c; m.idx.extend([a, a + 1, a + w, a + 1, a + w + 1, a + w]) } } m
+    /// How much snow a bough holds, 0 bare .. 1 laden: the wind comes from -X, so that side and the upper tiers carry more, and every bough has its own luck.
+    fn load(&self, b: &Bough) -> f32 { saturate(0.54 - 0.30 * b.d.x + 0.24 * (b.tier - 0.35) + 0.66 * b.jit) }
+    /// One soft mound of snow on the needles of `b` (strip half width `hw`): centre at fraction `s` of the length and `u` (-1..1) across, half axes `r` along and across, height `th`.
+    /// `rings` = (radius, height) from the crest outwards; the rim is scalloped and dips in and out of the needles, so that they poke through its lower edge.
+    /// `ragged` doubles the points of the rim and cuts a notch at every third: blunt lobes, no straight edges on the boughs a player stands next to.
+    fn lump(&self, b: &Bough, hw: f32, s: f32, u: f32, r: Vec2, th: f32, n: u32, rings: &[(f32, f32)], ragged: bool) -> MeshData {
+        let mut m = MeshData::new(); let sd = b.side(); let id = (b.jit * 9000.0 + s * 700.0) as i32; let w = |t: f32| hw * (0.90 - 0.46 * t.clamp(0.0, 1.0).powf(1.5)); let cu = u * w(s); let ph = hash2(id, 7, 3) * TAU;
+        let count = |k: usize| if k == 0 { 1 } else if ragged && k == rings.len() { 2 * n } else { n };
+        for (k, &(rho, h)) in [(0.0, 1.0)].iter().chain(rings).enumerate() { let rim = k == rings.len(); let cnt = count(k); for i in 0..cnt {
+            let a = i as f32 / cnt as f32 * TAU; let (sa, ca) = a.sin_cos(); let j = hash2(id, i as i32, 11); let notch = rim && cnt > n && i % 3 == 2;
+            let lobe = 1.0 + rho * (0.13 * (a * 3.0 + ph).sin() + if rim { 0.08 } else { 0.16 } * (j - 0.5)) - if notch { 0.16 + 0.16 * j } else { 0.0 }; let rr = rho * lobe;
+            let q = (s + ca * r.x * rr / b.len).min(0.96); let x = (cu + sa * r.y * rr).clamp(-0.90 * w(q), 0.90 * w(q)); let tan = (b.at(q + 0.03) - b.at(q - 0.03)).normalize_or(b.d); let up = sd.cross(tan); let out = (up * 0.70 + Vec3::Y * 0.30).normalize();
+            // the strip falls away on both sides of its stem; the crest of the mound bridges that, its rim lies on it
+            let fall = hw * (0.52 + 0.16 * q.clamp(0.0, 1.0)) * x.abs() / w(q); let e = rho.min(1.0); let lift = if notch { 0.16 * th } else if rim { lerp(-0.60, -0.05, hash2(id, i as i32, 5)) * th } else { th * h * (0.90 + 0.20 * hash2(id, i as i32, 5 + k as u32)) };
+            let p = b.at(q) + sd * x - up * fall * lerp(0.60, 1.0, e * e) + out * lift; let c = mix_rgb(SNOW_SHADE, SNOW, saturate(1.04 - 0.62 * e.powi(3) - 0.10 * ca * e + 0.08 * b.tier));
+            let mut v = Vertex::new(p, out * (1.0 - 0.80 * e * e) + (tan * ca + sd * sa) * e, vec2(p.x, p.z) / 5.0); v.mat = Mat::Snow as u8; v.col = [c[0], c[1], c[2], (255.0 * (1.0 - 0.24 * e.powi(3)) * lerp(0.80, 1.0, saturate(q))) as u8];
+            v.wind = self.wind(p, saturate(q)); m.verts.push(v) } }
+        for i in 0..count(1) { m.idx.extend([0, 1 + (i + 1) % count(1), 1 + i]) }
+        let mut a = 1; for k in 1..rings.len() { let b = a + n; for i in 0..n { let j = (i + 1) % n;
+            if count(k + 1) > n { let (o, mid, p) = (b + 2 * i, b + 2 * i + 1, b + 2 * j); m.idx.extend([a + i, mid, o, a + i, a + j, mid, a + j, p, mid]) } else { m.idx.extend([a + i, a + j, b + i, a + j, b + j, b + i]) } } a = b } m
+    }
+    /// The snow of one bough: two or three sizes of flat mounds that run into each other and make one lobed drift, thin towards the trunk; `fine` = the near LOD.
+    fn snowfall(&self, b: &Bough, hw: f32, fine: bool) -> MeshData {
+        const DOME: &[(f32, f32)] = &[(0.66, 0.78), (1.05, 0.0)];
+        let mut m = MeshData::new(); let l = self.load(b); let h = |k: u32| hash2((b.jit * 9000.0) as i32, (b.len * 700.0) as i32, k); let sg = if h(1) < 0.5 { -1.0 } else { 1.0 }; let small = b.len < 0.8; let e = if self.tiers < 8 { 1 } else { 0 };
+        let near = fine && (b.tier < 0.55 || self.tiers < 8); let long = b.len > 1.75 || self.tiers < 8; let r = vec2(0.10 + 0.150 * b.len, self.hw(b) * 0.45); let th = 0.07 + 0.046 * b.len;
+        let mut put = |s: f32, u: f32, k: f32, n: u32, ragged: bool| { m.append(&self.lump(b, hw, s, u * sg, r * k, th * (0.4 + 0.6 * k), n, if fine { DOME } else { &DOME[1..] }, ragged)); };
+        if l < 0.16 { return m }
+        if l < 0.34 { put(0.52 + 0.28 * h(2), 0.12, 0.52 + 0.18 * h(3), if fine { 5 + e } else { 4 }, false); return m }
+        if small { put(0.60, 0.05, 1.05 + 0.2 * h(3), if fine { 6 } else { 5 }, false); return m }
+        if l < 0.60 { put(0.66 + 0.08 * h(2), 0.12, 0.86 + 0.14 * h(3) + if fine { 0.0 } else { 0.18 }, if fine { 7 } else { 6 }, near); if fine && (e > 0 || b.tier < 0.30) { put(0.42, -0.22, 0.62, 5 + e, false) } return m }
+        if !fine { put(0.48, 0.06, 1.25, 7, false); put(0.76, -0.12, 1.0, 6, false); return m }
+        put(0.58 + 0.06 * h(2), 0.12, 1.02 + 0.14 * h(3), 7 + 2 * e, near); put(0.82, -0.24, 0.76, 5 + 2 * e, near && (e > 0 || long)); if long { put(0.36 + 0.04 * h(4), -0.20, 0.66, 5 + e, false) } m
     }
     fn trunk(&self, segs: u32, rings: usize) -> MeshData {
         let ph = self.seed as f32; let y = |t: f32| lerp(if self.foot > 0.0 { self.foot } else { -0.45 }, self.h * 0.985 * self.cut, t.powf(1.35)); let path: Vec<Vec3> = (0..rings).map(|i| { let q = y(i as f32 / (rings - 1) as f32); self.axis(q).with_y(q) }).collect(); let col = bark_col(self.bark, if self.snow { 0.0 } else { 0.55 }, ph); let y0 = self.y0;
@@ -87,14 +111,14 @@ impl Pine {
         for i in 0..n { let y = lerp(self.y0 * 0.42, self.y0 + 0.5, (i as f32 + r.f()) / n as f32); let a = i as f32 * 2.4 + r.f(); let l = if self.snag > 0.0 { self.snag * r.range(0.45, 1.1) } else { r.range(0.25, 0.7) }; let o = self.axis(y); let d = hdir(a); let rr = self.radius(y); m.append(&limb(&[o + d * rr * 0.6, o + d * (rr + l * 0.5) + Vec3::Y * l * 0.06, o + d * (rr + l) - Vec3::Y * l * 0.10], 4, |t, _| (0.026 + 0.022 * l) * (1.0 - 0.55 * t), &col, |_| self.wind(o, 0.0) as f32)); } m
     }
     /// Distant skirts: every bough becomes one solid tooth (2 tris) of a star-shaped cone, dark in the notches and light at the points.
-    /// Snowy trees use Mat::Snow for them. `reach` = tooth length relative to the bough, `lite` = tone of the points.
+    /// Laden teeth of snowy trees use Mat::Snow, bare ones stay green. `reach` = tooth length relative to the bough, `lite` = tone of the points.
     fn skirts(&self, bs: &[Bough], lift: f32, reach: f32, lite: f32) -> MeshData {
         let mut m = MeshData::new(); let mut i = 0;
         while i < bs.len() { let n = bs[i..].iter().take_while(|b| b.tier == bs[i].tier).count(); let half = TAU / n as f32 * 0.5;
             for b in &bs[i..i + n] { if b.len < BARE { continue } let k = m.verts.len() as u32; let top = self.axis(b.o.y + b.len * lift);
-                let notch = |sg: f32| { let d = Quat::from_rotation_y(-sg * half) * b.d; Bough { d, ..*b }.at(0.62 * reach) - Vec3::Y * b.len * 0.12 }; let tip = b.at(1.03 * reach) - Vec3::Y * b.len * 0.05; let green = if reach < 1.0 { 0.0 } else { 1.0 };
+                let notch = |sg: f32| { let d = Quat::from_rotation_y(-sg * half) * b.d; Bough { d, ..*b }.at(0.62 * reach) - Vec3::Y * b.len * 0.12 }; let tip = b.at(1.03 * reach) - Vec3::Y * b.len * 0.05; let green = if reach < 1.0 { 0.0 } else { 1.0 }; let ld = smoothstep(0.22, 0.72, self.load(b));
                 for (p, c, sn, s, ao, w) in [(top, self.tint(lite * (0.32 + 0.2 * b.tier)), 1.0, 0.35, 0.80, 0.2), (notch(1.0), self.tint(0.20), 1.0 - green, 0.6, 0.62, 0.5), (tip, self.tint(saturate(lite + 0.12 * b.tier + 0.2 * b.jit)), 1.0 - 0.80 * green, 1.0, 1.0, 0.9), (notch(-1.0), self.tint(0.20), 1.0 - green, 0.6, 0.62, 0.5)] {
-                    let d = (p - self.axis(p.y)).with_y(0.0).normalize_or(b.d); let mut v = Vertex::new(p, d * 0.75 + b.d * 0.35 + Vec3::Y * 0.62, SOLID + vec2(s - 0.5, w - 0.5) * 0.03); let c = if self.snow { mix_rgb(c, SNOW, if reach < 1.0 { sn * 0.80 } else { 0.30 + 0.62 * sn }) } else { c }; v.mat = if self.snow { v.uv = [p.x / 5.0, p.z / 5.0]; Mat::Snow } else { Mat::Leaves } as u8; v.col = [c[0], c[1], c[2], (255.0 * ao) as u8]; v.wind = self.wind(p, s); m.verts.push(v) }
+                    let d = (p - self.axis(p.y)).with_y(0.0).normalize_or(b.d); let mut v = Vertex::new(p, d * 0.75 + b.d * 0.35 + Vec3::Y * 0.62, SOLID + vec2(s - 0.5, w - 0.5) * 0.03); let c = if self.snow { mix_rgb(c, SNOW, if reach < 1.0 { sn * lerp(0.10, 1.0, ld) } else { lerp(0.05, 0.50, ld) + lerp(0.10, 0.46, ld) * sn }) } else { c }; v.mat = if self.snow && ld > 0.40 { v.uv = [p.x / 5.0, p.z / 5.0]; Mat::Snow } else { Mat::Leaves } as u8; v.col = [c[0], c[1], c[2], (255.0 * ao) as u8]; v.wind = self.wind(p, s); m.verts.push(v) }
                 m.idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]); }
             i += n; }
         m
@@ -118,14 +142,14 @@ impl Pine {
         let mut m = self.trunk(12, 15); m.append(&self.stubs(if self.foot > 0.0 || self.y0 < 0.6 { 0 } else if self.y0 > 2.4 { 9 } else { 5 })).append(&self.leader(4, 4, 2)); let bark = bark_col(mul_rgb(self.bark, 0.8), 0.0, 1.0); let ns = self.sides;
         for b in self.boughs(1.0, self.tiers) { if b.len < BARE { continue } let hw = self.hw(&b); m.append(&self.needles(&b, &b.path(0.03, 1.0, 5), b.side(), hw, 0.0, 1.0, 2)); let u = self.under(&b); m.append(&self.needles(&u, &u.path(0.05, 1.0, 3), u.side(), hw * 0.95, 0.0, 0.85, 2));
             if b.tier < 0.3 { m.append(&limb(&b.path(0.0, 0.62, 3).iter().map(|p| *p - Vec3::Y * 0.02).collect::<Vec<_>>(), 3, |t, _| self.r * 0.17 * (1.0 - 0.8 * t), &bark, |t| self.wind(b.o, t * 0.6) as f32)); }
-            if self.snow { m.append(&self.pillow(&b, 0.06, 0.72 + 0.34 * b.jit, (hw * 0.58).min(0.46), &[0.0, 0.16, 0.5, 0.84, 1.0], &[-1.0, -0.5, 0.5, 1.0])); }
+            if self.snow { m.append(&self.snowfall(&b, hw, true)); }
             if b.len < 0.5 { continue }
             for i in 0..ns { let sg = if (i % 2 == 0) == (b.jit > 0.0) { 1.0 } else { -1.0 }; let s = 0.26 + 0.42 * (i as f32 + r.f() * 0.6) / ns as f32; let a = sg * r.range(0.62, 0.95); let d = Quat::from_rotation_y(a) * b.d; let o = b.at(s); let l = b.len * (1.02 - s) * r.range(0.68, 0.86);
                 let c = Bough { o: o - Vec3::Y * 0.03 * b.len, d, len: l, slope: b.slope - b.droop * s * 1.5 + 0.05, droop: b.droop * 0.75, tier: b.tier, jit: b.jit + r.range(-0.3, 0.3) }; let e = s + (1.0 - s) * 0.95; m.append(&self.needles(&c, &c.path(0.0, 1.0, 3), c.side(), l * 0.34 * self.wide, s * 0.8, e, 2)); } }
         lods.push(m);
         // mid: same boughs, wider, one or two side boughs as short 2-point strips
         let mut m = self.trunk(7, 8); m.append(&self.leader(3, 3, 1)); if self.snag > 0.0 { m.append(&self.stubs(5)); }
-        for (i, b) in self.boughs(0.92, self.tiers).iter().enumerate() { if b.len < BARE { continue } let hw = self.hw(b) * 1.3; m.append(&self.needles(b, &b.path(0.02, 1.02, 3), b.side(), hw, 0.0, 1.0, 2)); let u = self.under(b); m.append(&self.needles(&u, &u.path(0.05, 1.0, 2), u.side(), hw, 0.0, 0.85, 2)); if self.snow { m.append(&self.pillow(b, 0.05, 0.74 + 0.34 * b.jit, (hw * 0.50).min(0.50), &[0.0, 0.5, 1.0], &[-1.0, 0.0, 1.0])); }
+        for (i, b) in self.boughs(0.92, self.tiers).iter().enumerate() { if b.len < BARE { continue } let hw = self.hw(b) * 1.3; m.append(&self.needles(b, &b.path(0.02, 1.02, 3), b.side(), hw, 0.0, 1.0, 2)); let u = self.under(b); m.append(&self.needles(&u, &u.path(0.05, 1.0, 2), u.side(), hw, 0.0, 0.85, 2)); if self.snow { m.append(&self.snowfall(b, hw, false)); }
             if b.len > 0.8 && !self.snow { let sg = if i % 2 == 0 { 1.0 } else { -1.0 }; let c = Bough { o: b.at(0.34), d: Quat::from_rotation_y(sg * 0.72) * b.d, len: b.len * 0.56, slope: b.slope - b.droop * 0.5, ..*b }; m.append(&self.needles(&c, &c.path(0.0, 1.0, 2), c.side(), c.len * 0.42 * self.wide, 0.3, 0.92, 2)); } }
         lods.push(m);
         // far: solid skirts carry the mass, one bent strip per bough feathers the edge

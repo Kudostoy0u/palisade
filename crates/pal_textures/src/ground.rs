@@ -108,22 +108,34 @@ pub fn rock() -> Baked {
     finish(cv, Fin { edge: 0.05, cav: 0.07, light: 0.05, ns: 0.7, scale: 5.0, er: 5, soft: true, ..Default::default() })
 }
 
+/// Wind-packed snow: long soft ripples a few centimetres high that come and go, calm snow between them, now and then a crusted patch that shines. 5 m tile.
 pub fn snow() -> Baked {
-    let sf = Strokes::get(); let mut cv = Canvas::new(hex(0xEEF4FA), 0.72);
+    let sf = Strokes::get(); let mut cv = Canvas::new(hex(0xEEF4FA), 0.76);
     cv.each(|x, y, u, v, p| {
-        let b = tn(u + tn(u, v, 2, 2, 81) * 0.08, v, 2, 4, 82); let w = tn(u, v, 3, 2, 83); let ph = (v * 6.0 + u + b * 0.9).fract(); let rip = if ph < 0.75 { smoothstep(0.0, 0.75, ph) } else { 1.0 - smoothstep(0.75, 1.0, ph) } * smoothstep(-0.05, 0.4, w);
-        p.h = b * 26.0 + w * 10.0 + rip * 6.0 + tn(u, v, 18, 2, 84) * 1.2; let k = 0.62 + b * 0.40 + (rip - 0.4) * 0.22 + sf.broad(x, y) * 0.07 + sf.fine(x, y) * 0.04;
-        p.c = ramp(&[hex(0xC3D5EC), hex(0xD9E6F4), hex(0xEAF1F8), hex(0xF8FAFB), hex(0xFDFBF6)], k); p.r = 0.76 - 0.1 * k; if hf(x as i32, y as i32, 85) > 0.9975 { p.c = grey(0.985); p.r = 0.25 }
+        let b = tn(u + tn(u, v, 2, 2, 81) * 0.08, v, 2, 4, 82); let calm = smoothstep(-0.12, 0.20, tn(u, v, 4, 3, 83) + b * 0.25);
+        // crests run along U, bend, fork and die out: long gentle windward side, short steep lee side
+        let ph = (v * 13.0 + tn(u, v, 3, 2, 86) * 2.1 + tn(u, v, 8, 2, 87) * 0.42).rem_euclid(1.0); let rip = if ph < 0.70 { smoothstep(0.0, 0.70, ph) } else { 1.0 - smoothstep(0.70, 1.0, ph) }; let amp = calm * (0.60 + 0.55 * tn(u, v, 7, 2, 88)).max(0.0); let lee = smoothstep(0.70, 0.86, ph) * smoothstep(1.0, 0.86, ph) * amp;
+        let cn = tn(u + tn(u, v, 5, 2, 90) * 0.10, v + tn(u, v, 5, 2, 91) * 0.10, 4, 3, 89) + tn(u, v, 17, 3, 92) * 0.10; let crust = smoothstep(0.16, 0.40, cn) * (1.0 - calm * 0.7);
+        p.h = b * 12.0 + rip * amp * 7.5 + tn(u, v, 34, 3, 84) * 0.9 * (1.0 - crust * 0.8) + crust * 0.6; let k = 0.66 + b * 0.22 + (rip - 0.45) * amp * 0.24 + sf.broad(x, y) * 0.05 + sf.fine(x, y) * 0.02;
+        p.c = mix(ramp(&[hex(0xC9D9ED), hex(0xDCE8F5), hex(0xEBF2F9), hex(0xF8FAFB), hex(0xFDFBF6)], k), hex(0xC4D4EC), lee * 0.42); p.c = mix(p.c, hex(0xE2EDF5), crust * 0.35); p.r = 0.78 - 0.06 * k - crust * 0.40;
     });
-    finish(cv, Fin { edge: 0.05, cav: 0.10, light: 0.07, ns: 0.8, scale: 8.0, er: 6, ..Default::default() })
+    finish(cv, Fin { edge: 0.04, cav: 0.08, light: 0.07, ns: 0.9, scale: 8.0, er: 6, ..Default::default() })
 }
 
+/// Road and roof gravel: crushed stone of 1-3 cm packed flat, close in tone, fines filling patches, a few larger pieces. 2.5 m tile.
 pub fn gravel() -> Baked {
-    let mut cv = Canvas::new(hex(0x6E6258), 0.92); cv.each(|x, y, u, v, p| { p.c = mix(hex(0x5E544C), hex(0x7C6E60), 0.5 + tn(u, v, 6, 3, 91)) * (0.95 + 0.1 * hf(x as i32, y as i32, 90)); p.h = tn(u, v, 12, 2, 92) * 2.0; });
-    let mut r = Rng::new(93); let pal = [hex(0x8F8580), hex(0xA89C90), hex(0xBDB0A0), hex(0x9C9AA2), hex(0xC9BCA8), hex(0xA98E78), hex(0x867E86)];
-    for (cnt, lo, hi, z) in [(2600, 6.0, 11.0, 0.0), (1100, 11.0, 19.0, 2.0), (300, 19.0, 32.0, 4.0)] { let g = (cnt as f32).sqrt().ceil() as usize; let mut ord: Vec<usize> = (0..g * g).collect(); for i in (1..ord.len()).rev() { let j = r.below(i + 1); ord.swap(i, j) }
-        for &o in ord.iter().take(cnt) { let c = vec2((o % g) as f32 + r.f(), (o / g) as f32 + r.f()) / g as f32 * NF; if lo > 10.0 && tn(c.x / NF, c.y / NF, 3, 2, 94) < -0.28 { continue } let s = r.range(lo, hi); let col = warm(*r.pick(&pal) * r.range(0.88, 1.08), r.range(-0.03, 0.04)); pebble(&mut cv, &mut r, c, s, z, col, 0.34) } }
-    finish(cv, Fin { edge: 0.09, cav: 0.18, light: 0.09, ns: 0.75, scale: 6.0, ..Default::default() })
+    let sf = Strokes::get(); let mut cv = Canvas::new(hex(0x8A7F75), 0.92); let pal = [hex(0x857B74), hex(0x938A80), hex(0xA0968A), hex(0x8E8B90), hex(0xA89E90), hex(0x978675)];
+    cv.each(|x, y, u, v, p| {
+        let w = tn(u, v, 5, 3, 91); let fines = smoothstep(-0.02, 0.38, w + tn(u, v, 18, 2, 92) * 0.35); let dust = mix(hex(0x7C7067), hex(0x988B7E), 0.5 + tn(u, v, 34, 3, 93) * 0.7 + sf.dab(x, y) * 0.10); let (mut c, mut h, mut r) = (dust, tn(u, v, 60, 2, 94) * 1.0, 0.94);
+        // two sizes of crushed stone: the cell is the stone, its own tilt gives each one a lit side
+        for (f, s, chance, high, a) in [(104i32, 95u32, 0.94f32, 2.6f32, 0.075f32), (54, 96, 0.26, 4.6, 0.085)] {
+            let k = f as f32; let q = vor(u * k + tn(u, v, f, 1, s + 10) * 0.30, v * k + tn(u, v, f, 1, s + 20) * 0.30, f, f, 0.92, s); let i = |n: u32| idf(q.id, n); if i(1) > chance { continue }
+            let sink = fines * (0.55 + i(2) * 0.6) * if f > 60 { 1.0 } else { 0.35 }; let body = smoothstep(a * 0.7, a * 0.7 + 0.03, q.edge - i(3) * 0.06); let dome = smoothstep(a * 0.6, 0.36, q.edge); let tilt = q.d.dot(vec2(i(4) - 0.5, i(5) - 0.5)) * 2.4;
+            let m = body * smoothstep(0.75, 0.25, sink); let col = warm(ramp(&pal, i(6)) * (0.94 + i(7) * 0.13 + tilt * 0.05), (i(8) - 0.5) * 0.05); c = mix(c * (1.0 - 0.20 * smoothstep(0.0, a, q.edge) * (1.0 - body)), col, m); h = lerp(h, high * (0.45 + 0.55 * dome) + tilt * 1.1 - sink * 1.2, m); r = lerp(r, 0.86, m); }
+        p.c = c * (1.0 + w * 0.06); p.h = h + w * 1.6; p.r = r;
+    });
+    let mut r = Rng::new(97); for _ in 0..70 { let c = vec2(r.f(), r.f()) * NF; let s = r.range(7.0, 12.0); let col = warm(*r.pick(&pal) * r.range(0.98, 1.10), r.range(-0.03, 0.03)); pebble(&mut cv, &mut r, c, s, 2.5, col, 0.22) }
+    finish(cv, Fin { edge: 0.05, cav: 0.13, light: 0.06, ns: 0.7, scale: 4.0, ..Default::default() })
 }
 
 pub fn asphalt() -> Baked {

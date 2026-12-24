@@ -5,7 +5,8 @@ use pal_core::math::{saturate, smoothstep};
 use std::f32::consts::TAU;
 
 /// One vehicle between frames: emission debts, last positions, distance since the last tyre stamp, age of the current stage.
-pub(crate) struct Car { s: VehicleSnapshot, seen: bool, fresh: bool, prev: [Vec3; 4], stamp: [f32; 4], acc: [f32; 16], engine: bool, stage: u8, stage_age: f32 }
+pub(crate) struct Car { s: VehicleSnapshot, seen: bool, fresh: bool, prev: [Vec3; 4], stamp: [f32; 4], acc: [f32; 16], engine: bool, stage: u8, stage_age: f32, /// where the boat was: place on the water, right-hand side, age, strength
+    trail: std::collections::VecDeque<(Vec3, Vec3, f32, f32)> }
 const MAX_CARS: usize = 32;
 /// How much dust a rolling wheel raises, and how much a sliding one.
 fn loose(s: Surface) -> (f32, f32) { use Surface::*; match s { Sand | Snow => (1.0, 1.2), Dirt => (0.9, 1.2), Grass | Foliage => (0.3, 0.9), Water => (0.0, 0.0), _ => (0.04, 0.8) } }
@@ -20,7 +21,7 @@ pub(crate) fn sane(e: &VehicleEvent) -> bool {
     }
 }
 impl Car {
-    fn new(s: &VehicleSnapshot) -> Car { Car { s: *s, seen: true, fresh: true, prev: s.wheels.map(|w| w.contact), stamp: [0.0; 4], acc: [0.0; 16], engine: s.engine, stage: s.stage, stage_age: 0.0 } }
+    fn new(s: &VehicleSnapshot) -> Car { Car { s: *s, seen: true, fresh: true, prev: s.wheels.map(|w| w.contact), stamp: [0.0; 4], acc: [0.0; 16], engine: s.engine, stage: s.stage, stage_age: 0.0, trail: Default::default() } }
     fn tick(&mut self, i: usize, n: f32) -> usize { self.acc[i] = (self.acc[i] + n.max(0.0)).min(20.0); let k = self.acc[i] as usize; self.acc[i] -= k as f32; k }
 }
 
@@ -68,8 +69,11 @@ impl Fx {
     }
     fn exhaust(&mut self, c: &mut Car, e: f32) {
         let s = c.s; let back = s.rot * Vec3::Z; let start = s.engine && !c.engine; if !s.engine { return } let work = s.load.max(0.0); let hot = work * s.rpm;
-        let grey = hex(0xCFCBC8, 1.0).lerp(hex(0x6E686A, 1.0), saturate(hot * 0.7 + if s.stage >= 1 { 0.25 } else { 0.0 })); let n = c.tick(12, e * (3.0 + 5.0 * s.rpm + 12.0 * work)) + if start { 6 } else { 0 };
-        for _ in 0..n { let k = if start { 1.6 } else { 0.7 + 0.6 * work }; let v = s.vel * 0.6 + back * self.r(0.8, 1.6) + Vec3::Y * 0.4 + self.sph() * 0.2; let l = self.r(0.4, 0.75) * k.max(0.8); let p = Spawn { ..self.puff(s.exhaust, v, (0.07, 0.38 * k), l, (grey, grey), 0.2 + 0.22 * work + if start { 0.2 } else { 0.0 }) }; self.pool.add(&p) }
+        // almost nothing at a steady speed, a short thicker burst when she pulls away; a damaged engine smokes darker and all the time, so it can be told from behind
+        let sp = s.vel.length(); let pull = work * (1.0 - smoothstep(2.0, 11.0, sp)); let hurt = if s.stage >= 1 { 1.0 } else { 0.0 }; let burst = if start { 1.0 } else { pull };
+        let grey = hex(0xA8A3A0, 1.0).lerp(hex(0x575154, 1.0), saturate(0.3 * hot + 0.6 * hurt)); let n = c.tick(12, e * (5.0 + 14.0 * pull + 16.0 * hurt)) + if start { 6 } else { 0 };
+        for _ in 0..n { let t = self.rng.f() * e; let k = 0.7 + 0.7 * burst + 0.4 * hurt; let v = s.vel * 0.82 + back * self.r(0.5, 1.4) + Vec3::Y * self.r(0.15, 0.5) + self.sph() * 0.2; let l = self.r(0.22, 0.4) * (1.0 + 0.7 * burst + 0.7 * hurt); let a = 0.09 + 0.26 * burst + 0.34 * hurt; let z = self.r(0.2, 0.34) * k;
+            let q = Spawn { drag: 1.6, fade: (0.12, 0.1), sprite: if self.rng.chance(0.6) { spr::WISP } else { self.smoke_sprite() }, stretch: Stretch::Fixed(back * (z * 1.4 + 0.02 * sp)), ..self.puff(s.exhaust - s.vel * t, v, (0.06, z), l, (grey, grey), a) }; self.pool.add(&q) }
     }
     /// Smoke, fire and the smouldering wreck. The fire grows as the fuse runs down, so the danger can be read from a distance.
     fn trouble(&mut self, c: &mut Car, e: f32, d: f32) {
@@ -89,17 +93,36 @@ impl Fx {
         let at = |c: &Car, i: usize, t: f32| { let w = c.s.wheels[i].contact; let p = w - c.prev[i]; if c.fresh || p.length() > 4.0 { w } else { c.prev[i] + p * t } };
         if k > 0.01 && !s.airborne {
             for i in 0..2 { if !s.wheels[i].grounded && pl < 0.3 { continue } let side = if i == 0 { -1.0 } else { 1.0 };
-                // bow wave: a curl that is thrown out sideways, lower and wider once she planes
-                for _ in 0..c.tick(i, e * 26.0 * k) { let u = self.r(0.0, 1.0); let out = right * side * self.r(1.4, 3.0) * (0.5 + k) + dir * sp * 0.35; let z = self.r(0.4, 0.75) * (0.6 + 0.5 * k); let out = out + up * self.r(0.7, 1.7) * (1.0 - 0.4 * pl); let q = Spawn { accel: -3.4, fade: (0.08, 0.3), ..self.puff(at(c, i, u) + up * 0.08, out, (z * 0.45, z * 1.5), 0.75, (col, col), 0.5) }; self.pool.add(&q) }
-                for _ in 0..c.tick(4 + i, e * 44.0 * k) { let u = self.r(0.0, 1.0); let vel = right * side * self.r(1.5, 5.0) * k + dir * sp * self.r(0.2, 0.6) + up * self.r(1.0, 3.4) * k; let z = self.r(0.035, 0.085); let q = Spawn { pos: at(c, i, u) + up * 0.1, vel, size: (z, z * 0.7), life: 0.75, col: (col, col), sprite: spr::DROPLET, lit: 1.0, soft: 0.0, accel: -10.0, stretch: Stretch::Vel(0.035, z, z * 4.0), hit: Hit::Die, ..Default::default() }; self.pool.add(&q) }
-                // the two arms of the V: flat foam that drifts apart behind the boat
-                for _ in 0..c.tick(8 + i, e * 1.5 * sp.min(20.0)) { let u = self.r(0.0, 1.0); let arm = (dir + right * side * 0.35).normalize_or(dir); let l = self.r(1.8, 3.4); let z = self.r(0.2, 0.42); let soft = self.rng.chance(0.45); let q = Spawn { pos: at(c, i, u) + right * side * 0.4 + vec3(0.0, 0.04, 0.0), vel: right * side * self.r(0.9, 1.3), size: (z, z * 2.0), life: self.rng.clone().range(1.8, 2.8), col: (col, col), alpha: 0.16 + 0.2 * k, sprite: if soft { spr::GLOW } else { spr::DUST }, lit: 1.0, drag: 0.3, fade: (0.12, 0.3), soft: 0.1, stretch: Stretch::Fixed(arm * l), ..Default::default() }; self.pool.add(&q) }
+                // at the bow: a low lip of torn water and clear drops, nothing that stands higher than the lower half of the hull
+                for _ in 0..c.tick(i, e * 30.0 * k) { let u = self.r(0.0, 1.0); let out = right * side * self.r(1.8, 3.6) * (0.4 + 0.6 * k) + dir * sp * 0.45 + up * self.r(0.4, 1.1); let z = self.r(0.07, 0.13); let l = self.r(0.22, 0.4); let q = Spawn { accel: -5.0, fade: (0.05, 0.3), sprite: spr::WISP, stretch: Stretch::Fixed(dir * self.r(0.3, 0.7) + right * side * 0.25), ..self.puff(at(c, i, u) + up * 0.05, out, (z, z * 2.2), l, (col, col), 0.5) }; self.pool.add(&q) }
+                for _ in 0..c.tick(4 + i, e * 60.0 * k) { let u = self.r(0.0, 1.0); let vel = right * side * self.r(1.5, 5.0) * k + dir * sp * self.r(0.2, 0.6) + up * self.r(1.0, 3.2) * k; let z = self.r(0.03, 0.08); let q = Spawn { pos: at(c, i, u) + up * 0.1, vel, size: (z, z * 0.7), life: 0.75, col: (col, col), sprite: spr::DROPLET, lit: 1.0, soft: 0.0, accel: -10.0, stretch: Stretch::Vel(0.035, z, z * 4.0), hit: Hit::Die, ..Default::default() }; self.pool.add(&q) }
             }
-            // the white road behind the stern
-            for _ in 0..c.tick(2, e * 1.8 * sp.min(20.0)) { let u = self.r(0.0, 1.0); let z = self.r(0.7, 1.2); let o = right * self.r(-0.45, 0.45); let life = self.r(1.8, 3.2); let q = Spawn { pos: at(c, 2, u) + o + up * 0.03, vel: o * 0.35, size: (z * 0.7, z * 1.7), life, col: (col, col), alpha: 0.18 + 0.2 * k, sprite: spr::DUST, lit: 1.0, drag: 0.4, fade: (0.1, 0.25), soft: 0.12, stretch: Stretch::Fixed(dir * z * 2.4), ..Default::default() }; self.pool.add(&q) }
         }
+        self.boat_trail(c, e, k);
         // screw: boils at standstill, throws a tail when she planes
-        let work = if s.engine { s.load.abs().max(0.25 * s.rpm) } else { 0.0 }; if work > 0.05 { for _ in 0..c.tick(3, e * 22.0 * work) { let u = self.r(0.0, 1.0); let back = -dir * if sp < 1.0 && s.gear < 0 { -1.6 } else { 1.6 }; let tail = pl * k; let z = self.r(0.25, 0.5); let vel = back * work + dir * sp * 0.5 * tail + up * (0.5 + 3.2 * tail) + self.sph() * 0.5; let q = Spawn { accel: -4.5, fade: (0.06, 0.35), ..self.puff(at(c, 3, u) + up * 0.06, vel, (z * 0.5, z * (1.6 + tail)), 0.7, (col, col), 0.5) }; self.pool.add(&q) } }
+        let work = if s.engine { s.load.abs().max(0.25 * s.rpm) } else { 0.0 }; if work > 0.05 { for _ in 0..c.tick(3, e * 40.0 * work) { let u = self.r(0.0, 1.0); let back = -dir * if sp < 1.0 && s.gear < 0 { -1.6 } else { 1.6 }; let tail = pl * k; let q0 = at(c, 3, u); let o = right * self.r(-0.25, 0.25);
+            if self.rng.chance(0.55) { let vel = back * self.r(0.4, 1.6) * work + dir * sp * 0.4 * tail + up * (0.8 + self.r(0.4, 2.0) * tail) + o * 2.0; let z = self.r(0.03, 0.07); let q = Spawn { pos: q0 + o + up * 0.08, vel, size: (z, z * 0.7), life: 0.6, col: (col, col), sprite: spr::DROPLET, lit: 1.0, soft: 0.0, accel: -10.0, stretch: Stretch::Vel(0.035, z, z * 4.0), hit: Hit::Die, ..Default::default() }; self.pool.add(&q) }
+            else { let z = self.r(0.1, 0.2); let vel = back * work + dir * sp * 0.3 * tail + up * (0.3 + 0.9 * tail) + o; let q = Spawn { accel: -5.0, fade: (0.06, 0.3), ..self.puff(q0 + o + up * 0.04, vel, (z * 0.6, z * 2.0), 0.36, (col, col), 0.42) }; self.pool.add(&q) } } }
+    }
+
+    /// Foam that lies flat behind the boat: the two arms of the V, and between them the churned road of the screw, which is dense at the stern and opens into holes.
+    fn boat_trail(&mut self, c: &mut Car, dt: f32, k: f32) {
+        const SECS: f32 = 2.8; for q in &mut c.trail { q.2 += dt } while c.trail.front().is_some_and(|q| q.2 > SECS) { c.trail.pop_front(); }
+        let s = c.s; let stern = (s.wheels[2].contact + s.wheels[3].contact) * 0.5; let y = s.wheels[0].contact.y.max(stern.y) + 0.02; let head = vec3(stern.x, y, stern.z); let r = s.rot * Vec3::X; let r = vec3(r.x, 0.0, r.z).normalize_or(Vec3::X);
+        if c.trail.back().is_some_and(|q| q.0.distance(head) > 6.0) { c.trail.clear() }
+        if k > 0.02 && !s.airborne && dt > 0.0 && c.trail.back().is_none_or(|q| q.0.distance(head) > 0.5) { c.trail.push_back((head, r, 0.0, k)); if c.trail.len() > 110 { c.trail.pop_front(); } }
+        let cam = self.cam.pos; let near = |p: Vec3| smoothstep(2.0, 5.0, p.distance(cam)); let far = self.dist(s.pos) > 70.0;
+        for m in [1.0f32, -1.0] { let mut a: Option<(Vec3, f32, f32)> = None;
+            for q in c.trail.iter().rev() { let t = q.2 / SECS; let u = q.0.x * 1.3 + q.0.z * 1.7 + m * 5.1; let wob = (u * 1.9).sin() * 0.6 + (u * 4.3 + 1.0).sin() * 0.4; let clump = 0.5 + 0.5 * ((u * 1.6 + 0.7).sin() * 0.55 + (u * 3.9).sin() * 0.45);
+                let out = m * (0.75 + 1.5 * q.2 * (1.0 - 0.18 * q.2)) + m * wob * (0.07 + 0.34 * t); let b = q.0 + q.1 * out; let hole = smoothstep(0.05 + 0.5 * t, 0.4 + 0.5 * t, clump); let g = hole * q.3;
+                if let Some((p, pt, pg)) = a { if p.distance(b) < 3.0 { let (t, g) = ((t + pt) * 0.5, (g + pg) * 0.5); let fade = smoothstep(0.0, 0.03, t) * (1.0 - t).powf(1.4) * near(b); let w = (0.1 + 0.18 * t) * (0.6 + 0.8 * clump); self.crest(p, b, w, 0.6 * g * fade); let i = q.1 * m * -(0.16 + 0.35 * t); self.crest(p + i, b + i * (1.0 + 0.5 * wob), w * 0.6, 0.45 * g * (1.0 - clump * 0.7) * fade) } }
+                a = Some((b, t, g)) } }
+        // the road: patches of all lengths that lie across and along, each with its own end; what a patch is hangs on its place, so it stays the same patch until it is gone
+        let h = |n: f32| (n.sin() * 43758.547).fract().abs(); let each = if far { 4 } else if self.dist(s.pos) > 28.0 { 8 } else { 15 };
+        for q in &c.trail { let t = q.2 / SECS; let n = q.0.x * 12.9898 + q.0.z * 78.233; let ahead = q.1.cross(Vec3::Y);
+            for j in 0..each { let n = n + j as f32 * 37.719; let (a, b, g, l, m) = (h(n), h(n + 1.7), h(n + 3.1), h(n + 4.9), h(n + 6.3)); let end = 0.3 + 0.7 * a; if t >= end { continue } let age = t / end;
+                let side = (b * 2.0 - 1.0) * (0.5 + 0.75 * t); let turn = (g - 0.5) * 0.9; let dir = ahead * turn.cos() + q.1 * turn.sin(); let half = dir * (0.05 + 0.2 * l * l) * (1.0 + 0.6 * t); let m0 = q.0 + q.1 * side + ahead * (m - 0.5) * 0.7;
+                let al = (0.22 + 0.4 * m) * q.3 * smoothstep(0.0, 0.05, age) * (1.0 - age).powf(0.8) * near(m0); self.crest(m0 - half, m0 + half, 0.07 + 0.13 * m + 0.08 * t, al) } }
     }
 
     pub(crate) fn vehicle_event(&mut self, e: &VehicleEvent) {
@@ -108,10 +131,10 @@ impl Fx {
             V::Impact { pos, nrm, speed, surface, .. } => {
                 let k = saturate((speed - 2.0) / 16.0); if k <= 0.0 || self.dist(pos) > 200.0 { return } let n = nrm.normalize_or(up); let h = hitting(surface); let soft = matches!(surface, Surface::Grass | Surface::Dirt | Surface::Sand | Surface::Snow | Surface::Foliage | Surface::Water);
                 if !soft { for _ in 0..self.n(5.0 + 24.0 * k, pos) { let v = cone(&mut self.rng, n, 1.1) * self.r(2.0, 5.0 + 7.0 * k); self.spark(pos + n * 0.05, v, 0.04, 0.5, hex(0xFFC46A, 8.0), -12.0) } if k > 0.35 { self.flash(spr::STAR_B, pos + n * 0.15, (0.5 + 0.6 * k, 0.3), 0.06, hex(0xFFE2B0, 6.0), 0.9) } }
-                for _ in 0..self.n(3.0 + 8.0 * k, pos) { let v = cone(&mut self.rng, n, 0.9) * self.r(1.0, 3.5); let z = 0.5 + 1.1 * k; self.dust(pos + n * 0.1, v, (0.2, z), 0.7, h.dust, 0.3 + 0.25 * k) } if !h.chips.is_empty() { for _ in 0..self.n(3.0 + 9.0 * k, pos) { let sp = *self.rng.pick(h.chips); let v = cone(&mut self.rng, n, 0.9) * self.r(1.5, 3.0 + 4.0 * k) + up * 1.2; self.chip(sp, pos + n * 0.08, v, h.chip_size * 1.3, 1.0, h.chip_col) } }
+                for _ in 0..self.n(3.0 + 8.0 * k, pos) { let v = cone(&mut self.rng, n, 0.9) * self.r(1.0, 3.5); let z = 0.5 + 1.1 * k; self.dust(pos + n * 0.1, v, (0.2, z), 0.7, h.dust, 0.3 + 0.25 * k) } if !h.chips.is_empty() { for _ in 0..self.n(3.0 + 9.0 * k, pos) { let sp = *self.rng.pick(h.chips); let v = cone(&mut self.rng, n, 0.9) * self.r(1.5, 3.0 + 4.0 * k) + up * 1.2; self.chip(sp, pos + n * 0.08, v, h.torn() * 1.3, 1.0, h.chip_col) } }
                 if k > 0.45 { for _ in 0..self.n(10.0 * k, pos) { let v = cone(&mut self.rng, n + up * 0.6, 0.8) * self.r(1.5, 5.0); let z = self.r(0.05, 0.12); self.chip(spr::GLASS_SHARD, pos + up * 0.5, v, z, 1.0, Vec3::ONE) } for _ in 0..self.n(3.0 * k, pos) { let v = cone(&mut self.rng, n + up, 0.8) * self.r(1.5, 4.0); self.chip(spr::METAL_SHARD_B, pos, v, 0.24, 1.5, hex(0xC9C6BE, 1.2)) } }
             }
-            V::Smash { pos, dir, speed, surface, .. } => { let k = saturate(speed / 18.0); let h = hitting(surface); let d = dir.normalize_or(up); for _ in 0..self.n(4.0 + 7.0 * k, pos) { let v = (d + self.sph() * 0.6) * self.r(1.0, 5.0) * (0.4 + k) + up; let o = self.sph() * 0.5; self.dust(pos + o, v, (0.3, 1.5), 0.8, h.dust, 0.45) } if !h.chips.is_empty() { for _ in 0..self.n(5.0 + 9.0 * k, pos) { let sp = *self.rng.pick(h.chips); let v = (d + self.sph() * 0.5) * self.r(2.0, 5.0 + 7.0 * k) + up * 2.0; let o = self.sph() * 0.5; self.chip(sp, pos + o, v, h.chip_size * 1.5, 1.2, h.chip_col) } } }
+            V::Smash { pos, dir, speed, surface, .. } => { let k = saturate(speed / 18.0); let h = hitting(surface); let d = dir.normalize_or(up); for _ in 0..self.n(4.0 + 7.0 * k, pos) { let v = (d + self.sph() * 0.6) * self.r(1.0, 5.0) * (0.4 + k) + up; let o = self.sph() * 0.5; self.dust(pos + o, v, (0.3, 1.5), 0.8, h.dust, 0.45) } if !h.chips.is_empty() { for _ in 0..self.n(5.0 + 9.0 * k, pos) { let sp = *self.rng.pick(h.chips); let v = (d + self.sph() * 0.5) * self.r(2.0, 5.0 + 7.0 * k) + up * 2.0; let o = self.sph() * 0.5; self.chip(sp, pos + o, v, h.torn() * 1.5, 1.2, h.chip_col) } } }
             V::Land { pos, speed, air, surface, .. } => { let hit = speed.max(air * 9.0); if hit < 1.5 { return } if surface == Surface::Water { return self.splash(pos, (0.8 + hit * 0.12).min(2.4)) } let c = ground_dust(surface); let k = saturate(hit / 14.0); for i in 0..self.n(8.0 + 20.0 * k, pos) { let a = i as f32 * 2.4; let d = vec3(a.cos(), 0.0, a.sin()); let v = d * self.r(0.6, 2.5 + 4.0 * k) + up * self.r(0.2, 1.4); let o = d * self.r(0.5, 1.8); let z = self.r(0.6, 1.0 + 1.2 * k); let l = self.r(0.6, 1.1); self.dust(pos + o + up * 0.1, v, (0.3, z), l, c, 0.3 + 0.25 * k) } let h = hitting(surface); if k > 0.35 && !h.chips.is_empty() { for _ in 0..self.n(12.0 * k, pos) { let sp = *self.rng.pick(h.chips); let o = self.sph() * vec3(1.2, 0.0, 1.2); let v = o * 1.2 + up * self.r(2.0, 4.5); self.chip(sp, pos + o + up * 0.1, v, h.chip_size * 1.2, 1.0, h.chip_col) } } }
             V::Splash { pos, speed, .. } => { let k = (0.9 + speed.abs() * 0.12).min(3.2); self.splash(pos, k); for i in 0..self.n(6.0 + 5.0 * k, pos) { let a = i as f32 * 2.4; let d = vec3(a.cos(), 0.0, a.sin()); let c = hex(0xE9F5F4, 1.1); let v = d * self.r(1.5, 2.6) * k.sqrt() + up * self.r(1.0, 2.6) * k.sqrt(); let q = Spawn { accel: -4.0, ..self.puff(pos + d * 0.5, v, (0.3 * k, 0.9 * k), 0.8, (c, c), 0.45) }; self.pool.add(&q) } }
             // a bump, not a wound: dust and a hard white blink

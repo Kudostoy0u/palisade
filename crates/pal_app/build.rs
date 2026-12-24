@@ -36,11 +36,12 @@ fn main() {
     println!("cargo:rerun-if-changed=../pal_props/src");
     let root = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
     const CORE: [&str; 5] = ["pal_core/src/mesh.rs", "pal_core/src/asset.rs", "pal_core/src/math.rs", "pal_core/src/material.rs", "pal_core/src/skeleton.rs"];
-    let groups: [(&str, &[&str]); 9] = [
+    let groups: [(&str, &[&str]); 11] = [
         ("GEAR", &["pal_gear/src"]), ("NATURE", &["pal_props/src/nature"]), ("KIT", &["pal_props/src/kit"]),
-        ("CLUTTER", &["pal_props/src/clutter"]), ("BUILD", &["pal_build/src"]), ("CHARACTER", &["pal_character/src"]),
-        ("WORLD", &["pal_world/src", "pal_core/src/world.rs", "pal_core/src/phys.rs", "pal_props/src/nature", "pal_props/src/kit", "pal_props/src/clutter", "pal_app/src/world_cache.rs", "pal_living/src/furnish.rs", "pal_living/src/leaf.rs"]), ("TEXTURES", &["pal_textures/src"]),
-        ("SANDBOX", &["pal_sandbox/src/models.rs", "pal_sandbox/src/pool.rs"]),
+        ("CLUTTER", &["pal_props/src/clutter"]), ("REGIONS", &["pal_props/src/region", "pal_props/src/clutter"]), ("BUILD", &["pal_build/src"]), ("CHARACTER", &["pal_character/src"]),
+        ("WORLD", &["pal_world/src", "pal_core/src/world.rs", "pal_core/src/phys.rs", "pal_props/src/nature", "pal_props/src/kit", "pal_props/src/clutter", "pal_props/src/region", "pal_app/src/world_cache.rs", "pal_living/src/furnish.rs", "pal_living/src/leaf.rs", "pal_living/src/stock.rs", "pal_living/src/models.rs"]), ("TEXTURES", &["pal_textures/src"]),
+        ("VEHICLE", &["pal_vehicle/src/models"]),
+        ("SANDBOX", &["pal_sandbox/src/models.rs", "pal_sandbox/src/pool.rs", "pal_sandbox/src/catch.rs", "pal_sandbox/src/fire.rs"]),
     ];
     println!("cargo:rerun-if-changed=../pal_bake/src/key.rs");
     let packs: Vec<String> = key::PACKS.iter().map(|(a, _)| { for f in key::files(&root, a) { println!("cargo:rerun-if-changed={}", f.display()) } format!("{a}:{:016x}", key::key(&root, a)) }).collect();

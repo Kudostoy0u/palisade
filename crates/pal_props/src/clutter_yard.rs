@@ -129,7 +129,10 @@ fn container_open(k: &mut K) {
 fn pile(k: &mut K, x: f32, z: f32, y0: f32, y1: f32, r: f32, head: bool) {
     let id = (x * 7.0 + z * 13.0) as i32; let ln = vec3(j2(id, 1) * 0.012, 0.0, j2(id, 2) * 0.012); let at = |y: f32| vec3(x, y, z) + ln * (y - y1); let w = -0.9; let g = s(Mat::WoodRough, 0x9A7B5C); k.cone(at(y0), at(w), r * 1.08, r * 1.02, 9, s(Mat::WoodRough, 0x55584A)); k.cone(at(w), at(if head { y1 - 0.14 } else { y1 }), r * 1.02, r, 9, g); if head { k.cone(at(y1 - 0.14), at(y1), r * 1.03, r * 0.94, 9, CREAM_W) }
 }
-fn dock(k: &mut K) {
+fn dock(k: &mut K) { dock_tile(k, true) }
+/// Same tile for the middle of a wide deck, where no boat ties up: no fender, cleats or line. Size, piles and colliders are those of `dock`.
+fn dock_inner(k: &mut K) { dock_tile(k, false) }
+fn dock_tile(k: &mut K, edge: bool) {
     k.jit = 0.07; let lo = k.lod == 2; let hi = k.hi(); let n = match k.lod { 0 => 20, 1 => 10, _ => 5 }; let w = 5.0 / n as f32;
     if lo { k.b(vec3(0.0, -0.13, 0.0), vec3(5.0, 0.26, 5.0), 0.0, DECK); for x in [-2.3f32, 2.3] { for z in [-1.25f32, 1.25] { let up = z < 0.0; k.c(vec3(x, -4.6, z), 0.16, 0.15, if up { 4.86 } else { 4.4 }, 9, 0.0, s(Mat::WoodRough, 0x7A6A54)); if up { k.c(vec3(x, 0.26, z), 0.155, 0.14, 0.14, 9, 0.0, CREAM_W) } } } return }
     for i in 0..n { let z = -2.5 + (i as f32 + 0.5) * w; let id = i + 7; let dy = -0.006 * h2(id, 1); let c = if h2(id, 2) > 0.84 { s(Mat::WoodRough, 0xC3A174) } else { DECK.k(0.96 + 0.1 * h2(id, 3)) }; let g = 0.016; let split = hi && i % 4 == 1; let e = |x: f32| if hi { x + x.signum() * (-0.025 * h2(id, 5)) } else { x };
@@ -138,11 +141,11 @@ fn dock(k: &mut K) {
     for x in [-2.05f32, 0.0, 2.05] { k.b(vec3(x, -0.16, 0.0), vec3(0.16, 0.2, 5.0), 0.0, BEAM) } for x in [-2.47f32, 2.47] { brd(k, vec3(x, -0.15, -2.5), vec3(x, -0.15, 2.5), Vec3::X * x.signum(), 0.17, 0.05, 0.012, 0.0, BEAM.k(1.12)) }
     for z in [-1.25f32, 1.25] { if !lo { k.b(vec3(0.0, -0.36, z), vec3(4.9, 0.2, 0.2), 0.02, BEAM) } for x in [-2.3f32, 2.3] { let up = z < 0.0; pile(k, x, z, -4.6, if up { 0.4 } else { -0.27 }, 0.15, up); k.sc(vec3(x, -4.6, z), 0.16, if up { 5.0 } else { 4.33 }) }
         if !lo { k.beam(vec3(-2.2, -0.5, z + 0.12), vec3(2.2, -2.3, z + 0.12), 0.05, 0.16, 0.0, BEAM.k(0.92)); k.beam(vec3(2.2, -0.5, z - 0.12), vec3(-2.2, -2.3, z - 0.12), 0.05, 0.16, 0.0, BEAM.k(0.92)) } }
-    for x in [-2.3f32, 2.3] { turns(k, vec3(x, 0.06, -1.25), 0.152, 3.3, 0.02) }
+    if edge { for x in [-2.3f32, 2.3] { turns(k, vec3(x, 0.06, -1.25), 0.152, 3.3, 0.02) } }
     // mooring cleat, coil of line and a tyre fender
-    if !lo { for x in [-2.2f32, 2.2] { k.at(t(x, 0.0, 1.3) * ry(PI * 0.5), |k| { k.b(vec3(0.0, 0.03, 0.0), vec3(0.2, 0.03, 0.09), 0.008, INK); k.cone(vec3(-0.05, 0.03, 0.0), vec3(-0.06, 0.1, 0.0), 0.028, 0.024, 6, INK); k.cone(vec3(0.05, 0.03, 0.0), vec3(0.06, 0.1, 0.0), 0.028, 0.024, 6, INK); k.tube(&[vec3(-0.2, 0.135, 0.0), vec3(-0.07, 0.115, 0.0), vec3(0.07, 0.115, 0.0), vec3(0.2, 0.135, 0.0)], &[0.014, 0.028, 0.028, 0.014], 6, INK) }) }
+    if edge && !lo { for x in [-2.2f32, 2.2] { k.at(t(x, 0.0, 1.3) * ry(PI * 0.5), |k| { k.b(vec3(0.0, 0.03, 0.0), vec3(0.2, 0.03, 0.09), 0.008, INK); k.cone(vec3(-0.05, 0.03, 0.0), vec3(-0.06, 0.1, 0.0), 0.028, 0.024, 6, INK); k.cone(vec3(0.05, 0.03, 0.0), vec3(0.06, 0.1, 0.0), 0.028, 0.024, 6, INK); k.tube(&[vec3(-0.2, 0.135, 0.0), vec3(-0.07, 0.115, 0.0), vec3(0.07, 0.115, 0.0), vec3(0.2, 0.135, 0.0)], &[0.014, 0.028, 0.028, 0.014], 6, INK) }) }
         k.at(t(2.56, -0.42, 1.3) * rz(PI * 0.5), |k| k.lathe(Vec3::ZERO, &[(0.13, -0.07), (0.2, -0.085), (0.28, -0.06), (0.3, 0.0), (0.28, 0.06), (0.2, 0.085), (0.13, 0.07), (0.13, -0.07)], 12, BLACK.k(1.15))); k.rod(vec3(2.52, -0.05, 1.3), vec3(2.56, -0.25, 1.3), 0.014, 5, ROPE) }
-    if hi { turns(k, vec3(-1.75, 0.02, 1.75), 0.18, 3.2, 0.021); k.pipe(&[vec3(-1.98, 0.02, 1.7), vec3(-2.12, 0.02, 1.5), vec3(-2.2, 0.1, 1.36)], 0.06, 0.017, 5, ROPE) }
+    if edge && hi { turns(k, vec3(-1.75, 0.02, 1.75), 0.18, 3.2, 0.021); k.pipe(&[vec3(-1.98, 0.02, 1.7), vec3(-2.12, 0.02, 1.5), vec3(-2.2, 0.1, 1.36)], 0.06, 0.017, 5, ROPE) }
     k.sb(vec3(0.0, -0.13, 0.0), vec3(5.0, 0.26, 5.0)); k.sb(vec3(0.0, -0.36, -1.25), vec3(4.9, 0.2, 0.2)); k.sb(vec3(0.0, -0.36, 1.25), vec3(4.9, 0.2, 0.2));
 }
 fn dock_post(k: &mut K) {
@@ -223,7 +226,7 @@ fn solar_panel(k: &mut K) {
 }
 
 pub static PROPS: &[Prop] = &[
-    px("shipping_container", shipping_container, 3.5, 6.2, true, false), px("container_open", container_open, 3.5, 6.2, true, false), px("dock", dock, 3.6, 5.2, false, false), px("dock_post", dock_post, 2.2, 2.0, false, false), px("bridge_segment", bridge_segment, 6.0, 5.2, false, false),
+    px("shipping_container", shipping_container, 3.5, 6.2, true, false), px("container_open", container_open, 3.5, 6.2, true, false), px("dock", dock, 3.6, 5.2, false, false), px("dock_inner", dock_inner, 3.6, 5.2, false, false), px("dock_post", dock_post, 2.2, 2.0, false, false), px("bridge_segment", bridge_segment, 6.0, 5.2, false, false),
     px("crate_wood", crate_wood, 0.8, 1.1, true, false), px("crate_stack", crate_stack, 1.6, 1.1, true, false), px("pallet", pallet, 0.8, 0.8, true, false), px("barrel", barrel, 0.6, 0.6, true, false), px("hay_bale", hay_bale, 0.8, 0.6, true, false), px("hay_round", hay_round, 1.0, 0.8, true, false),
     px("tent", tent, 1.9, 1.0, true, false), px("campfire", campfire, 0.7, 0.6, true, false), px("antenna_dish", antenna_dish, 2.0, 1.2, true, false), px("solar_panel", solar_panel, 1.6, 1.3, true, false),
 ];
@@ -233,11 +236,11 @@ mod tests {
     use super::*;
     fn all() -> impl Iterator<Item = &'static Prop> { super::super::street::PROPS.iter().chain(PROPS) }
     /// The renderer culls back faces and the preview does not: rays from outside must meet front faces.
-    #[test] fn faces_point_outward() { let mut fails = vec![]; for q in all() { let under = matches!(q.name, "gas_canopy" | "bridge_segment" | "dock" | "slide" | "billboard" | "market_stall" | "swing_set" | "antenna_dish" | "solar_panel" | "basketball_hoop" | "container_open"); for (lod, (m, _)) in super::super::build(q).0.iter().enumerate() { let bvh = TriBvh::new(m); let (a, b) = m.bounds(); let c = (a + b) * 0.5; let mut g = Rng::new(5); let (mut hit, mut bad) = (0usize, vec![]);
+    #[test] fn faces_point_outward() { let mut fails = vec![]; for q in all() { let under = matches!(q.name, "gas_canopy" | "bridge_segment" | "dock" | "dock_inner" | "slide" | "billboard" | "market_stall" | "swing_set" | "antenna_dish" | "solar_panel" | "basketball_hoop" | "container_open"); for (lod, (m, _)) in super::super::build(q).0.iter().enumerate() { let bvh = TriBvh::new(m); let (a, b) = m.bounds(); let c = (a + b) * 0.5; let mut g = Rng::new(5); let (mut hit, mut bad) = (0usize, vec![]);
         for _ in 0..6000 { let mut d = g.on_sphere(); if !under { d.y = -d.y.abs() } let p = c + (b - a) * 0.5 * vec3(g.range(-1., 1.), g.range(-1., 1.), g.range(-1., 1.)); if let Some((dist, i)) = bvh.hit_tri(p - d * 20.0, d, 60.0) { let t = &m.idx[i as usize * 3..][..3]; if Mat::from_u8(m.verts[t[0] as usize].mat).info().flags & material::M_CUTOUT != 0 { continue } hit += 1; let w = [0, 1, 2].map(|k| m.verts[t[k] as usize].p()); if (w[1] - w[0]).cross(w[2] - w[0]).dot(d) > 0.0 { bad.push((p - d * 20.0 + d * dist, m.verts[t[0] as usize].col)) } } }
         let sheet = matches!(q.name, "fence_chain" | "slide" | "swing_set"); // thin two-sided sheets show their open edge to grazing rays
         if bad.len() > 9 && bad.len() * if sheet { 9 } else if lod == 2 { 100 } else { 200 } > hit { fails.push(format!("{} lod{lod}: {} of {hit}, e.g. {:?}", q.name, bad.len(), &bad[..bad.len().min(4)])) } } } assert!(fails.is_empty(), "back faces visible:\n{}", fails.join("\n")) }
     /// Walking surfaces at y = 0 and pieces that repeat along their length without a gap.
-    #[test] fn tiles_and_decks() { for q in all() { let (l, _) = super::super::build(q); let (a, b) = l[0].0.bounds(); let e = b - a; let want = match q.name { "fence_wood" | "wall_stone" => Some((e.x, 5.0)), "fence_picket" => Some((e.x, 2.5)), "dock" => Some((e.z, 5.0)), "bridge_segment" => Some((e.z, 10.0)), _ => None }; if let Some((x, w)) = want { assert!((x - w).abs() < 0.012, "{} is {x} m, tiles at {w}", q.name) }
-        if matches!(q.name, "dock" | "bridge_segment") { let bvh = TriBvh::new(&l[0].0); for i in 0..40 { let p = vec3(-1.4 + 0.07 * i as f32, 1.0, -0.9 + 0.043 * i as f32); let y = bvh.hit_tri(p, -Vec3::Y, 9.0).map_or(-9.0, |h| 1.0 - h.0); assert!((-0.03..=0.006).contains(&y) || y < -0.05 && q.name == "dock", "{} deck at {y} below {p}", q.name) } } } }
+    #[test] fn tiles_and_decks() { for q in all() { let (l, _) = super::super::build(q); let (a, b) = l[0].0.bounds(); let e = b - a; let want = match q.name { "fence_wood" | "wall_stone" => Some((e.x, 5.0)), "fence_picket" => Some((e.x, 2.5)), "dock" | "dock_inner" => Some((e.z, 5.0)), "bridge_segment" => Some((e.z, 10.0)), _ => None }; if let Some((x, w)) = want { assert!((x - w).abs() < 0.012, "{} is {x} m, tiles at {w}", q.name) }
+        if matches!(q.name, "dock" | "dock_inner" | "bridge_segment") { let bvh = TriBvh::new(&l[0].0); for i in 0..40 { let p = vec3(-1.4 + 0.07 * i as f32, 1.0, -0.9 + 0.043 * i as f32); let y = bvh.hit_tri(p, -Vec3::Y, 9.0).map_or(-9.0, |h| 1.0 - h.0); assert!((-0.03..=0.006).contains(&y) || y < -0.05 && q.name.starts_with("dock"), "{} deck at {y} below {p}", q.name) } } } }
 }

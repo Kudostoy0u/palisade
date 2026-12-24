@@ -69,10 +69,11 @@ impl Head {
     }
     pub fn neck(&self, p: Vec3) -> f32 {
         let k = self.f.neck; let a = ax(p);
-        let mut d = cone(p, vec3(0.0, 1.655, 0.026), vec3(0.0, 1.47, 0.016), 0.049 * k, 0.055 * k);
-        d = su(d, cone(a, vec3(0.055, 1.655, 0.012), vec3(0.014, 1.475, -0.026), 0.010, 0.0085), 0.018); // sternomastoid
-        d = su(d, cone(a, vec3(0.018, 1.625, 0.050), vec3(0.060, 1.475, 0.034), 0.022 * k, 0.030 * k), 0.034); // trapezius
-        if k > 0.95 { d = su(d, ellipsoid(p, vec3(0.0, 1.545, -0.028), vec3(0.008, 0.012, 0.009)), 0.016) } // larynx
+        let mut d = cone(p, vec3(0.0, 1.655, 0.018), vec3(0.0, 1.47, 0.026), 0.0455 * k, 0.0590 * k); // widens downwards, leans forward
+        d = su(d, cone(a, vec3(0.056, 1.650, 0.012), vec3(0.013, 1.478, -0.030), 0.0125, 0.0100), 0.011); // sternomastoid, a clear cord from the ear to the pit of the throat
+        d = su(d, cone(a, vec3(0.020, 1.630, 0.046), vec3(0.062, 1.475, 0.034), 0.022 * k, 0.030 * k), 0.034); // trapezius
+        if k > 0.95 { d = su(d, ellipsoid(p, vec3(0.0, 1.552, -0.030), vec3(0.0085, 0.0135, 0.0100)), 0.012) } // larynx
+        d += 0.0030 * bump(a.x - 0.017, 0.010) * bump(p.y - 1.525, 0.040) * smoothstep(0.0, -0.02, p.z); // hollows beside the windpipe
         d
     }
     pub fn sdf(&self, p: Vec3) -> f32 {
@@ -81,9 +82,9 @@ impl Head {
         let nl = f.nose_len; let nb = -0.040 * nl; // nose base height
         // --- masses
         d = su(d, cone(a, vec3(0.008, 0.0185, 0.0905), vec3(0.047, 0.0235, 0.0690), 0.0052 + 0.0066 * f.brow, 0.0066 + 0.0058 * f.brow), 0.010 + 0.004 * f.brow) - 0.0012 * f.brow * bump(q.y - 0.021, 0.010) * bump(a.x - 0.026, 0.022) * (q.z > 0.0) as i32 as f32;
-        d = su(d, ellipsoid(a, vec3(0.0490 * f.width, -0.0190, 0.0560), vec3(0.0215, 0.0125, 0.0245) * (0.97 + 0.07 * f.bone)), 0.020); // zygoma: wide blend, a tight one leaves a dark line under the cheekbone
+        d = su(d, ellipsoid(a, vec3(0.0490 * f.width, -0.0190, 0.0560), vec3(0.0215, 0.0125, 0.0245) * (0.97 + 0.07 * f.bone)), 0.028); // zygoma: wide blend, a tight one leaves a dark line under the cheekbone
         d = su(d, ellipsoid(a, vec3(0.0385, -0.0420, 0.0600), vec3(0.0225, 0.0250, 0.0180) * (0.80 + 0.32 * f.cheek)), 0.022); // cheek
-        d = ss(d, ellipsoid(a, vec3(0.0745, -0.0540, 0.0640), vec3(0.0115, 0.0250, 0.0280)), 0.036); // plane under the cheekbone
+        d = ss(d, ellipsoid(a, vec3(0.0950, -0.0560, 0.0660), vec3(0.0275, 0.0400, 0.0440)), 0.030); // plane under the cheekbone: wide and shallow, a tight cut leaves a dark crease
         d = su(d, ellipsoid(q, vec3(0.0, -0.0660, 0.0690), vec3(0.0270, 0.0230, 0.0195)), 0.020); // muzzle
         d = su(d, ellipsoid(q, vec3(0.0, -0.1085 - f.chin_y, 0.0745 + f.chin_f), vec3(0.0165 * f.chin, 0.0125, 0.0115)), 0.014); // chin ball
         // --- sockets
@@ -134,7 +135,7 @@ impl Head {
         ear = su(ear, cone(b, vec3(0.0058, 0.015, -0.0125), vec3(0.0058, -0.012, -0.0175), 0.0026, 0.0026), 0.003); // antihelix
         ear = ss(ear, sphere(b, vec3(0.0110, -0.003, -0.007), 0.0066), 0.004);
         ear = su(ear, ellipsoid(b, vec3(0.0045, -0.003, 0.0035), vec3(0.0042, 0.0060, 0.0035)), 0.003); // tragus
-        d = su(d, ear, 0.006);
+        d = su(d, ear, 0.006); d = su(d, ellipsoid(a, vec3(0.0715, -0.0240, -0.0130), vec3(0.0070, 0.0100, 0.0100)), 0.006); // closes the pinhole between lobe and jaw
         su(d * HS, self.neck(p), 0.016)
     }
     fn lip_mask(&self, q: Vec3) -> f32 {
@@ -153,12 +154,13 @@ impl Head {
         let m = paint_zones(m, Mat::Skin, f.skin, &[zone(Mat::Skin, f.lips, lz)]);
         m.map(|v| { let q = Self::local(v.p()); let a = vec3(q.x.abs(), q.y, q.z); let n = v.n(); let lip = self.lip_mask(q) <= 1e-5; let mut c = [v.col[0], v.col[1], v.col[2]];
             if !lip {
-                let warm = bump((a - vec3(0.044, -0.030, 0.070)).length(), 0.022) * 0.42 + bump((q - vec3(0.0, -0.032, 0.110)).length(), 0.014) * 0.45 + bump((a - vec3(0.080, -0.008, -0.018)).length(), 0.028) * 0.45 + bump(q.y + 0.112, 0.012) * 0.12 * (q.z > 0.06) as i32 as f32;
+                let warm = bump((a - vec3(0.044, -0.030, 0.070)).length(), 0.022) * 0.42 + bump((q - vec3(0.0, -0.032, 0.110)).length(), 0.017) * 0.78 + bump((a - vec3(0.080, -0.008, -0.018)).length(), 0.028) * 0.85 + bump(q.y + 0.112, 0.012) * 0.12 * (q.z > 0.06) as i32 as f32;
                 c = mix_rgb(c, f.blush, warm);
                 let sock = bump((a - vec3(EX, 0.003, 0.080)).length(), 0.017); c = mix_rgb(c, mix_rgb(mul_rgb(f.skin, 0.62), f.blush, 0.35), sock * 0.62); // lids a touch deeper
                 if let Some((sc, k)) = f.stubble { let jaw = ss2(-0.036, -0.060, q.y + 0.18 * (a.x - 0.03).max(0.0)) * ss2(-0.012, 0.012, q.z) * ss2(1.500 - EYE_Y, 1.555 - EYE_Y, q.y) + 0.8 * bump(q.y + 0.054, 0.006) * (a.x < 0.026 && q.z > 0.07) as i32 as f32; c = mix_rgb(c, sc, jaw.min(1.0) * k) }
                 if f.freckles { let s = noise2spots(q); c = mix_rgb(c, mul_rgb(f.blush, 0.70), s * bump((a - vec3(0.028, -0.022, 0.085)).length(), 0.026) * 0.75) }
                 c = mul_rgb(c, 1.0 - 0.10 * (n.y < -0.4) as i32 as f32);
+                let under = smoothstep(-0.112, -0.135, q.y) * smoothstep(-0.215, -0.150, q.y) * smoothstep(-0.045, 0.030, q.z); c = mix_rgb(c, mul_rgb(mix_rgb(c, f.blush, 0.35), 0.70), under * 0.62); // soft shadow under the jaw
             } else { let up = q.y > -0.0695 + f.smile * (a.x / 0.024).powi(2); if up { c = mul_rgb(c, 0.84) } if (q.y + 0.0700 - f.smile * (a.x / 0.024).powi(2)).abs() < 0.0012 { c = mul_rgb(c, 0.55) } }
             v.col[..3].copy_from_slice(&c); })
     }
@@ -189,7 +191,7 @@ impl Head {
             let cp = curve(&pts, 10); let bw = 0.0036 * f.brow_w; let mut br = MeshData::new();
             for i in 0..9 { let t = i as f32 / 8.0; let tan = (cp[i + 1] - cp[i.saturating_sub(1)]).normalize_or(Vec3::X); let dir = (tan + Vec3::Y * (0.62 - 0.74 * t + 0.07 * (i as f32 * 2.4).sin())).normalize_or(tan); let l = 0.0140 + 0.0025 * t + 0.0012 * (i as f32 * 4.1).cos(); let a = cp[i] - dir * l * 0.40 - Vec3::Y * 0.0004;
                 let q: Vec<Vec3> = (0..4).map(|k| { let u = k as f32 / 3.0; let c = a + dir * l * u; let o = Self::world(vec3(c.x * s, c.y, 0.15)); cast(&hd, o, Vec3::Z, 0.15, 0.0).unwrap_or(o) + vec3(0.0, 0.0, 0.0002 - 0.0008 * u) }).collect();
-                let w = bw * (0.92 - 0.42 * t); br.append(&lock(&q, &[w * 0.40, w, w * 0.62, w * 0.03], 0.32, |p| grad(&hd, p, 0.004).normalize_or(Vec3::NEG_Z), 4)); }
+                let w = bw * (0.92 - (0.42 + 0.26 * ss2(1.355, 1.365, f.brow_w)) * t); br.append(&lock(&q, &[w * 0.40, w, w * 0.62, w * 0.03], 0.32, |p| grad(&hd, p, 0.004).normalize_or(Vec3::NEG_Z), 4)); }
             let br = br.map(|v| { v.uv = [v.uv[0] / 0.3, v.uv[1] / 0.3] });
             kit.bone(set_paint(br, Mat::Hair, f.hair), J::Head, 2.5, 2);
         }

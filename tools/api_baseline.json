@@ -440,7 +440,7 @@
    "struct"
   ],
   "ITEM_KINDS": [
-   "const usize=22"
+   "const usize=39"
   ],
   "Image": [
    "field h:u32",

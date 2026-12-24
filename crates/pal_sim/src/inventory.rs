@@ -7,31 +7,36 @@ const AUTO_R: f32 = 1.5;
 use ItemKind::*;
 
 /// Rarity weights: floor, chest, supply.
-const RARITY: [[f32; 5]; 3] = [[40.0, 31.0, 18.0, 8.5, 2.5], [14.0, 32.0, 31.0, 17.0, 6.0], [0.0, 0.0, 15.0, 50.0, 35.0]];
+const RARITY: [[f32; 5]; 3] = [[33.0, 26.0, 33.0, 5.5, 2.5], [20.0, 32.0, 37.5, 7.5, 3.0], [0.0, 0.0, 15.0, 50.0, 35.0]];
 const RAR: [Rarity; 5] = [Rarity::Common, Rarity::Uncommon, Rarity::Rare, Rarity::Epic, Rarity::Legendary];
-const GUNS: [(ItemKind, f32); 7] = [(AssaultRifle, 27.0), (PumpShotgun, 18.0), (TacShotgun, 13.0), (Smg, 17.0), (Pistol, 14.0), (Sniper, 7.0), (Launcher, 3.0)];
-const HEALS: [(ItemKind, f32, u32); 5] = [(Bandage, 27.0, 5), (Medkit, 14.0, 1), (ShieldSmall, 28.0, 3), (ShieldBig, 17.0, 1), (Grenade, 14.0, 3)];
 
+/// Everything finished that may lie in place `tier` (0 floor, 1 locker, 2 supply crate) and passes `ok`, with its share, in table order.
+fn pool(tier: usize, classes: &[ItemClass], ok: impl Fn(&ItemDef) -> bool) -> Vec<(ItemKind, f32)> {
+    let t = tier.min(2); classes.iter().flat_map(|c| ITEMS.iter().filter(move |d| d.class == *c)).filter(|d| d.ready && d.odds[t] > 0.0 && ok(d)).map(|d| (d.kind, d.odds[t])).collect()
+}
+fn draw(rng: &mut math::Rng, p: &[(ItemKind, f32)]) -> Option<ItemKind> { if p.is_empty() { return None } p.get(rng.weighted(&p.iter().map(|x| x.1).collect::<Vec<_>>())).map(|x| x.0) }
+/// The rarity is rolled first, then a gun that exists in it, so that more high-end guns never make high rarities more common, and one that ends at Rare
+/// leaves Epic rolls to its better sister. Sniper and launcher are the exception: they take part in every roll and are lifted to Rare.
 pub fn roll_gun(rng: &mut math::Rng, tier: usize) -> Stack {
     let r = RAR[rng.weighted(&RARITY[tier.min(2)])];
-    let mut w = GUNS.map(|g| g.1); if tier == 2 { w = [30.0, 18.0, 8.0, 12.0, 0.0, 18.0, 14.0]; }
-    let k = GUNS[rng.weighted(&w)].0;
-    let r = if matches!(k, Sniper | Launcher) { r.max(Rarity::Rare) } else { r };
-    Stack::new(k, r, 1)
+    let p = pool(tier, &[ItemClass::Gun], |d| r <= d.rarity.1 && (r >= d.rarity.0 || matches!(d.kind, Sniper | Launcher)));
+    let k = draw(rng, &p).unwrap_or(AssaultRifle); Stack::new(k, r.max(k.def().rarity.0), 1)
 }
 /// One pickup worth of ammo.
 pub fn ammo_pack(i: usize) -> Stack { Stack::new(ammo_item(i), Rarity::Common, [24, 20, 6, 8, 2][i.min(4)]) }
-fn roll_heal(rng: &mut math::Rng) -> Stack {
-    let (k, _, n) = HEALS[rng.weighted(&HEALS.map(|h| h.1))];
-    Stack::new(k, match k { Medkit => Rarity::Uncommon, ShieldSmall => Rarity::Uncommon, ShieldBig => Rarity::Rare, _ => Rarity::Common }, n)
+fn roll_heal(rng: &mut math::Rng, tier: usize) -> Stack {
+    let mut p = pool(tier, &[ItemClass::Heal], |_| true); p.extend(pool(tier, &[ItemClass::Throwable, ItemClass::Gadget], |_| true));
+    let d = draw(rng, &p).unwrap_or(Bandage).def(); Stack::new(d.kind, d.rarity.0, d.found)
 }
 fn roll_ammo(rng: &mut math::Rng) -> Stack { ammo_pack(rng.weighted(&[30.0, 32.0, 9.0, 24.0, 5.0])) }
 fn roll_res(rng: &mut math::Rng, n: u32) -> Stack { Stack::new([Wood, Brick, Metal][rng.below(3)], Rarity::Common, n) }
+/// Share of lockers that hold a fishing rod on top of their normal contents.
+const ROD_SHARE: f32 = 0.04;
 fn chest_loot(rng: &mut math::Rng, tier: usize, out: &mut Vec<Stack>) {
     let guns = |rng: &mut math::Rng, out: &mut Vec<Stack>| { let g = roll_gun(rng, tier); let a = gun(g.item, g.rarity).map_or(0, |s| s.ammo); out.push(g); let mut p = ammo_pack(a); if tier == 2 { p.count *= 3 } out.push(p); };
     guns(rng, out);
     if tier == 2 { guns(rng, out); out.push(Stack::new(ShieldBig, Rarity::Rare, 2)); out.push(Stack::new(Medkit, Rarity::Uncommon, 1)); for k in [Wood, Brick, Metal] { out.push(Stack::new(k, Rarity::Common, 80)) } }
-    else { out.push(roll_heal(rng)); out.push(roll_res(rng, 30)); }
+    else { out.push(roll_heal(rng, tier)); out.push(roll_res(rng, 30)); }
 }
 
 impl Sim {
@@ -41,10 +46,9 @@ impl Sim {
             match l.kind {
                 LootKind::Floor => {
                     let mut v = vec![]; let rng = &mut self.rng;
-                    match rng.weighted(&[50.0, 24.0, 14.0, 12.0]) { 0 => { let g = roll_gun(rng, 0); let a = gun(g.item, g.rarity).map_or(0, |s| s.ammo); v.push(g); v.push(ammo_pack(a)); } 1 => v.push(roll_heal(rng)), 2 => v.push(roll_ammo(rng)), _ => v.push(roll_res(rng, 30)) }
+                    match rng.weighted(&[50.0, 24.0, 14.0, 12.0]) { 0 => { let g = roll_gun(rng, 0); let a = gun(g.item, g.rarity).map_or(0, |s| s.ammo); v.push(g); v.push(ammo_pack(a)); } 1 => v.push(roll_heal(rng, 0)), 2 => v.push(roll_ammo(rng)), _ => v.push(roll_res(rng, 30)) }
                     for (k, s) in v.into_iter().enumerate() {
-                        let off = if k == 0 { Vec3::ZERO } else { math::yaw_dir(self.rng.f() * 6.28) * 0.55 };
-                        let mut p = l.pos + off; if off != Vec3::ZERO && !self.phys.line_clear(l.pos + Vec3::Y * 0.4, p + Vec3::Y * 0.4, |_| false) { p = l.pos }
+                        let p = if k == 0 { l.pos } else { let start = self.rng.f() * 6.28; self.beside(l.pos, start, if matches!(s.item, AmmoHeavy | AmmoRockets) { 0.8 } else { 0.68 }) };
                         self.add_pickup(s, p, Vec3::ZERO, true);
                     }
                 }
@@ -57,36 +61,107 @@ impl Sim {
             }
         }
     }
+    /// A place `gap` metres from `c` on the same floor with nothing in between: the first free direction from `start` round, else a little farther, else the
+    /// longest way that is free.
+    fn beside(&self, c: Vec3, start: f32, gap: f32) -> Vec3 {
+        let up = Vec3::Y * 0.4; let floor = |p: Vec3| self.phys.raycast(p + up, -Vec3::Y, 0.9, |_| false).map(|h| h.pos.y); let here = floor(c); let mut best = (0.0f32, c);
+        for d in [gap, gap + 0.3] { for k in 0..16 {
+            let dir = math::yaw_dir(start + k as f32 * std::f32::consts::TAU / 16.0); let free = self.phys.raycast(c + up, dir, d + 0.15, |_| false).map_or(d, |h| (h.t - 0.15).max(0.0));
+            if free <= best.0 { continue } let mut p = c + dir * free;
+            match (here, floor(p)) { (Some(a), Some(b)) if (a - b).abs() < 0.3 => p.y += b - a, (None, _) => {} _ => continue }
+            if free >= d { return p } best = (free, p);
+        } }
+        best.1
+    }
     fn add_pickup(&mut self, stack: Stack, pos: Vec3, vel: Vec3, resting: bool) -> u32 {
         let id = self.next_id; self.next_id += 1; self.pickups.push(Pickup { id, stack, pos, vel, resting }); id
     }
     /// Drop an item into the world with a little pop.
     pub fn spawn_pickup(&mut self, stack: Stack, pos: Vec3, vel: Vec3) -> u32 { self.add_pickup(stack, pos, vel, false) }
-    fn burst(&mut self, items: &[Stack], pos: Vec3, yaw: Option<f32>) {
-        let n = items.len().max(1) as f32; let start = self.rng.f() * 6.28;
+    /// Throw items out so that each one gets its own free place on the ground: nearest first, in a fan in front of a locker (`yaw`), else all round.
+    /// They land one after another, 60 ms apart when there are few, and all at rest after about a second. `vel` = speed of whoever held them.
+    fn burst(&mut self, items: &[Stack], pos: Vec3, yaw: Option<f32>, vel: Vec3) {
+        let n = items.len().max(1) as f32; let start = self.rng.f() * 6.28; let mut floor = self.floor_below(pos);
+        if let Some(c) = floor { // things keep moving with the body, up to the next wall
+            let h = vec3(vel.x, 0.0, vel.z); let l = (h.length() * 0.35).min(3.0);
+            if l > 0.1 { let d = h.normalize(); let l = self.phys.raycast(c + Vec3::Y * 0.4, d, l + 0.3, loose).map_or(l, |h| (h.t - 0.3).max(0.0)); floor = self.floor_below(pos + d * l).or(floor); }
+        }
+        let mut taken = floor.map_or(vec![], |c| self.taken(c, None)); let mut from = 0.0f32; let mut free = floor.map_or([0.0; 32], |c| self.clear_ways(c));
         for (k, s) in items.iter().enumerate() {
-            // chests throw forward in a fan, everything else in a ring
-            let a = match yaw { Some(y) => y + (k as f32 + 0.5) / n * 2.2 - 1.1, None => start + k as f32 / n * 6.283 };
-            let sp = self.rng.range(1.7, 2.7); let v = math::yaw_dir(a) * sp + Vec3::Y * self.rng.range(3.4, 4.6);
-            self.add_pickup(*s, pos, v, false);
+            let (a, more) = (self.rng.range(-0.5, 0.5), self.rng.range(0.0, 0.25)); let r = footprint(s.item);
+            let to = floor.and_then(|c| match yaw { Some(y) => self.spot(c, y + a, 1.1, from.max(1.0 + more), r, &taken, &mut free), None => self.spot(c, start + k as f32 * 2.4 + a, std::f32::consts::PI, from.max(if k == 0 { 0.45 } else { 0.6 + more }), r, &taken, &mut free) });
+            // farther in it is full by now; and where one found nothing, the next will not either
+            if let (Some(c), Some(t)) = (floor, to) { from = from.max(vec2(t.x - c.x, t.z - c.z).length() - 0.6) } else { free = [0.0; 32] }
+            let Some(to) = to else { // nowhere to lie: over the edge of something, or a full room
+                let a = yaw.map_or(start + k as f32 / n * 6.283, |y| y + (k as f32 + 0.5) / n * 2.2 - 1.1); self.add_pickup(*s, pos, math::yaw_dir(a) * 2.0 + Vec3::Y * 3.0, false); continue };
+            taken.push((to, r)); let t = (((pos.y - to.y).max(0.0) / 9.0).sqrt() + 0.05).max(0.3) + k as f32 * (0.36 / n).min(0.06);
+            let mut first = to.lerp(pos, 0.18); first.y = to.y; let id = self.add_pickup(*s, pos, throw(pos, first, t), false); self.aims.push(Aim { id, to: Some(to), bounce: true, hops: 0 });
         }
     }
+    fn floor_below(&self, p: Vec3) -> Option<Vec3> { self.phys.raycast(p + Vec3::Y * 0.1, -Vec3::Y, 300.0, loose).map(|h| h.pos) }
+    /// Where items lie or are about to lie around `c`, and the room each needs.
+    fn taken(&self, c: Vec3, skip: Option<u32>) -> Vec<(Vec3, f32)> {
+        self.pickups.iter().filter(|p| Some(p.id) != skip && p.pos.distance_squared(c) < 60.0)
+            .filter_map(|p| { let at = if p.resting { p.pos } else { self.aims.iter().find(|a| a.id == p.id)?.to? }; Some((at, footprint(p.stack.item))) }).collect()
+    }
+    /// The free place nearest to `c`, from `from` metres on, up to `fan` to either side of `yaw`, that can be reached without passing through anything.
+    /// `free` from `clear_ways(c)`: a direction ends at the first place where there is no floor or no way.
+    fn spot(&self, c: Vec3, yaw: f32, fan: f32, from: f32, r: f32, taken: &[(Vec3, f32)], free: &mut [f32; 32]) -> Option<Vec3> {
+        let up = Vec3::Y * 0.4;
+        for j in 0..22 { let d = from + j as f32 * 0.28; if d > REACH { break } let n = ((2.0 * fan * d / 0.36) as i32).clamp(4, 64);
+            for k in 0..n {
+                let side = (k + 1) / 2 * if k % 2 == 0 { 1 } else { -1 }; let turn = yaw + fan * 2.0 * side as f32 / n as f32; let way = &mut free[(turn / std::f32::consts::TAU * 32.0).round().rem_euclid(32.0) as usize % 32]; if *way < d + 0.18 { continue }
+                let p = c + math::yaw_dir(turn) * d;
+                if taken.iter().any(|t| (t.0.y - p.y).abs() < 1.0 + d && vec2(t.0.x - p.x, t.0.z - p.z).length_squared() < (r + t.1) * (r + t.1)) { continue }
+                let Some(h) = self.phys.raycast(p + Vec3::Y * 1.3, -Vec3::Y, 2.0 + 0.7 * d, loose).filter(|h| h.nrm.y > 0.6 && (h.pos.y - c.y).abs() < 0.3 + 0.7 * d) else { *way = d; continue };
+                let v = h.pos - c; let l = v.length(); if self.phys.raycast(c + up, v / l, l + 0.18, loose).is_none() { return Some(h.pos) } *way = d;
+            }
+        }
+        None
+    }
+    /// How far from `c` things can go in 32 directions, following the ground when `c` is on it.
+    fn clear_ways(&self, c: Vec3) -> [f32; 32] {
+        let on_ground = (self.phys.ground(c.x, c.z) - c.y).abs() < 0.3; let o = c + Vec3::Y * 0.4;
+        std::array::from_fn(|k| { let mut p = c + math::yaw_dir(k as f32 / 32.0 * std::f32::consts::TAU) * REACH; if on_ground { p.y = self.phys.ground(p.x, p.z).clamp(c.y - 5.0, c.y + 5.0) } let v = p - c; let l = v.length(); self.phys.raycast(o, v / l, l, loose).map_or(REACH + 1.0, |h| h.t / l * REACH) })
+    }
+    /// The slope an item lies on, None while it moves. A ray each time (about a microsecond): keep the answer while `pos` stays the same.
+    pub fn rest_normal(&self, p: &Pickup) -> Option<Vec3> { if !p.resting { return None } Some(self.phys.raycast(p.pos + Vec3::Y * 0.3, -Vec3::Y, 0.6, loose).map_or(Vec3::Y, |h| h.nrm)) }
     pub(crate) fn step_pickups(&mut self) {
-        for p in self.pickups.iter_mut().filter(|p| !p.resting) {
-            p.vel.y = (p.vel.y - 18.0 * DT).max(-30.0);
+        let mut down = [usize::MAX; 32]; let mut nd = 0;
+        for k in 0..self.pickups.len() {
+            if self.pickups[k].resting { continue }
+            let p = &mut self.pickups[k]; p.vel.y = (p.vel.y - 18.0 * DT).max(-30.0);
             let mv = p.vel * DT; let len = mv.length(); if len < 1e-6 { continue }
             let d = mv / len;
             // never sink under the terrain
             let g = self.phys.ground(p.pos.x, p.pos.z); if p.pos.y < g { p.pos.y = g + 0.02 }
-            match self.phys.raycast(p.pos + Vec3::Y * 0.12, d, len + 0.12, |o| matches!(o, Owner::Prop(_))) {
-                Some(h) => {
-                    p.pos += d * (h.t - 0.12).max(0.0);
-                    let vn = p.vel.dot(h.nrm); let n = h.nrm * vn; p.vel = (p.vel - n) * 0.55 - n * 0.3;
-                    if h.nrm.y > 0.6 && p.vel.length() < 1.1 { p.resting = true; p.vel = Vec3::ZERO; p.pos.y = h.pos.y; }
+            let Some(h) = self.phys.raycast(p.pos + Vec3::Y * 0.12, d, len + 0.12, loose) else { p.pos += mv; continue };
+            let aim = self.aims.iter_mut().find(|a| a.id == p.id); let vn = p.vel.dot(h.nrm); let floor = h.nrm.y > 0.6;
+            match aim {
+                Some(Aim { to: Some(to), bounce, .. }) if floor && h.pos.distance(*to) < 1.6 => {
+                    if std::mem::take(bounce) { p.pos = h.pos + Vec3::Y * 0.02; p.vel = throw(p.pos, *to, 0.2); }
+                    else { p.pos = if h.pos.distance(*to) < 0.3 { *to } else { h.pos }; p.vel = Vec3::ZERO; p.resting = true; }
                 }
-                None => p.pos += mv,
+                a => { // something was in the way, or nobody chose a place
+                    if let Some(a) = a { a.to = None }
+                    p.pos += d * (h.t - 0.12).max(0.0); let n = h.nrm * vn; p.vel = (p.vel - n) * 0.55 - n * 0.3;
+                    if floor && p.vel.length() < 1.1 { p.resting = true; p.vel = Vec3::ZERO; p.pos.y = h.pos.y; }
+                }
             }
+            let p = self.pickups[k]; if p.resting && nd < down.len() { down[nd] = k; nd += 1; }
+            if floor { let surface = self.surface_at(h.owner, h.pos); self.events.push(GameEvent::ItemLanded { id: p.id, item: p.stack.item, pos: h.pos, nrm: h.nrm, speed: -vn, surface }) }
         }
+        for &k in &down[..nd] { self.settle(k) }
+        if !self.aims.is_empty() { let v = &self.pickups; self.aims.retain(|a| v.iter().any(|p| p.id == a.id && !p.resting)); }
+    }
+    /// An item that came to rest on another one hops to the nearest free place, three times at most.
+    fn settle(&mut self, k: usize) {
+        let me = self.pickups[k]; let r = footprint(me.stack.item); let taken = self.taken(me.pos, Some(me.id));
+        if taken.iter().all(|t| t.0.distance(me.pos) >= r + t.1 - 0.01) { return }
+        let hops = self.aims.iter().find(|a| a.id == me.id).map_or(0, |a| a.hops); if hops >= 3 { return }
+        let Some(to) = self.spot(me.pos, me.id as f32 * 2.4, std::f32::consts::PI, 0.3, r, &taken, &mut self.clear_ways(me.pos)) else { return };
+        let p = &mut self.pickups[k]; p.pos.y += 0.02; p.vel = throw(p.pos, to, 0.3); p.resting = false;
+        self.aims.retain(|a| a.id != me.id); self.aims.push(Aim { id: me.id, to: Some(to), bounce: false, hops: hops + 1 });
     }
 
     // ---------------- slots ----------------
@@ -112,8 +187,9 @@ impl Sim {
     pub(crate) fn select(&mut self, i: usize) {
         let inp = self.actors[i].input;
         if let Some(s) = self.wanted_slot(i) {
-            let a = &mut self.actors[i]; let busy = a.build_piece.is_some() || a.edit.is_some();
-            a.edit = None; a.build_piece = None; a.placement = None;
+            if self.actors[i].edit.is_some() { self.edit_over(i) } // the key of the gun that was in hand before the edit just ends the edit
+            let a = &mut self.actors[i]; let busy = a.build_piece.is_some();
+            a.build_piece = None; a.placement = None;
             if s != self.actors[i].selected { self.equip(i, s, 1.0) } else if busy { self.equip(i, s, 0.5) }
         }
         if inp.drop_pressed && self.actors[i].build_piece.is_none() { let s = self.actors[i].selected; self.drop_slot(i as u32, s); }
@@ -166,7 +242,7 @@ impl Sim {
         let a = &self.actors[i]; let inp = a.input;
         if !matches!(a.mv.mode, MoveMode::Ground) || self.phase == Phase::Over { let a = &mut self.actors[i]; a.interact = None; a.offer = None; a.stop_use(); return }
         let slot = (self.tick + i as u64) % 4 == 0;
-        if slot { self.auto_pickup(i); }
+        if slot || !self.actors[i].bot { self.auto_pickup(i); }
         // bots without a finger on the key refresh their prompt less often
         if !self.actors[i].bot || slot || inp.use_pressed || inp.use_held {
             let (t, o) = self.find_target(i).map_or((None, None), |(t, o)| (Some(t), o)); let a = &mut self.actors[i];
@@ -187,7 +263,7 @@ impl Sim {
             }
             None => { a.stop_use(); return } };
         if !inp.use_held && !inp.use_pressed || a.use_lock { a.stop_use(); return }
-        if a.interact_t == 0.0 && a.action.kind == ActionKind::None { a.begin(ActionKind::Open, hold); a.use_open = matches!(a.interact, Some(Interact::Other(_))); }
+        if a.interact_t == 0.0 && a.action.kind == ActionKind::None { a.begin(ActionKind::Open, hold); a.use_open = true; }
         a.interact_t = (a.interact_t + DT / hold).min(1.0);
         if a.interact_t >= 1.0 - 1e-4 {
             if let Some(Interact::Other(target)) = a.interact { a.stop_use(); a.use_lock = true; self.used.push(UseDone { actor: i as u32, target }); return }
@@ -196,15 +272,15 @@ impl Sim {
                 Some(Interact::Chest(c)) => {
                     let Some(ch) = self.chests.get_mut(c as usize) else { return }; if ch.opened { return }
                     ch.opened = true; let ch = *ch; self.events.push(GameEvent::ChestOpened { pos: ch.pos });
-                    if ch.ammo { for _ in 0..2 { v.push(roll_ammo(&mut self.rng)) } } else { chest_loot(&mut self.rng, 1, &mut v) }
+                    if ch.ammo { for _ in 0..2 { v.push(roll_ammo(&mut self.rng)) } } else { chest_loot(&mut self.rng, 1, &mut v); if self.fishing && self.rng.chance(ROD_SHARE) { v.push(Stack::new(ItemKind::TideRod, Rarity::Common, 1)) } }
                     let what = if ch.ammo { Container::AmmoCase } else { Container::Locker }; self.events.push(GameEvent::Opened { actor: i as u32, what, best: best_rarity(&v), pos: ch.pos });
-                    self.burst(&v, ch.pos + Vec3::Y * 0.55, Some(ch.yaw));
+                    self.burst(&v, ch.pos + Vec3::Y * 0.55, Some(ch.yaw), Vec3::ZERO);
                 }
                 Some(Interact::Supply(s)) => {
                     let Some(su) = self.supplies.get_mut(s as usize) else { return }; if su.opened { return }
                     su.opened = true; let p = su.pos; self.events.push(GameEvent::ChestOpened { pos: p });
                     for c in std::mem::take(&mut self.supply_cols[s as usize]) { self.phys.remove(c) }
-                    chest_loot(&mut self.rng, 2, &mut v); self.events.push(GameEvent::Opened { actor: i as u32, what: Container::SupplyCrate, best: best_rarity(&v), pos: p }); self.burst(&v, p + Vec3::Y * 0.7, None);
+                    chest_loot(&mut self.rng, 2, &mut v); self.events.push(GameEvent::Opened { actor: i as u32, what: Container::SupplyCrate, best: best_rarity(&v), pos: p }); self.burst(&v, p + Vec3::Y * 0.7, None, Vec3::ZERO);
                 }
                 _ => {}
             }
@@ -246,6 +322,7 @@ impl Sim {
         None
     }
     fn take_pickup(&mut self, i: usize, id: u32) {
+        let a = &self.actors[i]; if a.action.kind == ActionKind::Swap && a.action.t < 0.25 && a.slots.iter().all(|s| s.is_some()) { return } // hands are still busy with the last swap
         let Some(k) = self.pickups.iter().position(|p| p.id == id) else { return };
         let p = self.pickups.swap_remove(k); let pos = p.pos;
         let left = self.give(i as u32, p.stack);
@@ -257,24 +334,51 @@ impl Sim {
         }
         self.actors[i].interact = None;
     }
-    pub(crate) fn drop_everything(&mut self, i: usize) {
-        let a = &mut self.actors[i]; let mut v: Vec<Stack> = a.slots.iter_mut().filter_map(|s| s.take()).collect();
+    /// Everything an eliminated player carried, from the height of the hands and with the speed of the body; what was in hand goes first.
+    pub(crate) fn drop_everything(&mut self, i: usize, vel: Vec3) {
+        let a = &mut self.actors[i]; let held = (a.selected as usize).checked_sub(1).and_then(|s| a.slots.get_mut(s)?.take());
+        let mut v: Vec<Stack> = held.into_iter().chain(a.slots.iter_mut().filter_map(|s| s.take())).collect(); if held.is_none() { v.sort_by_key(|s| !s.item.is_gun()) }
         for (k, n) in std::mem::take(&mut a.ammo).into_iter().enumerate() { if n > 0 { v.push(Stack::new(ammo_item(k), Rarity::Common, n)) } }
         for (k, n) in std::mem::take(&mut a.res).into_iter().enumerate() { if n > 0 { v.push(Stack::new([Wood, Brick, Metal][k], Rarity::Common, n)) } }
-        a.selected = 0; let pos = a.mv.pos + Vec3::Y * 0.9;
-        if !v.is_empty() { self.burst(&v, pos, None); self.events.push(GameEvent::Dropped { pos }); }
+        let pos = a.mv.pos + Vec3::Y * math::lerp(1.15, 0.8, a.crouch_t); a.selected = 0;
+        if !v.is_empty() { self.burst(&v, pos, None, vel); self.events.push(GameEvent::Dropped { pos }); }
     }
 }
 
+/// Loot lies on the world and on builds, not on lockers or vehicles.
+fn loose(o: Owner) -> bool { matches!(o, Owner::Prop(_)) }
+/// Where a falling item is going, whether it still bounces once, and how often it had to move on.
+pub(crate) struct Aim { id: u32, to: Option<Vec3>, bounce: bool, hops: u8 }
+/// How far from its middle a heap of loot can spread, metres.
+const REACH: f32 = 6.8;
+/// Speed that takes an item from `a` to `b` in `t` seconds.
+fn throw(a: Vec3, b: Vec3, t: f32) -> Vec3 { let v = (b - a) / t; vec3(v.x, v.y + 9.0 * (t + DT), v.z) }
+/// Radius an item needs on the ground at the size it is drawn, metres.
+fn footprint(k: ItemKind) -> f32 { match k { Sniper | Launcher | BattleRifle | Minigun | HeavyShotgun | CombatShotgun | LaunchPad => 0.42, k if k.is_gun() => 0.38, _ => 0.31 } }
 fn best_rarity(v: &[Stack]) -> Rarity { v.iter().map(|s| s.rarity).max_by_key(|r| *r as u8).unwrap_or(Rarity::Common) }
 
 #[cfg(test)]
 mod tests {
+    #[test] fn containers_never_hold_fishing_things() {
+        let mut r = math::Rng::new(9); let mut v = vec![]; for k in 0..30_000 { chest_loot(&mut r, k % 3, &mut v) } assert!(v.len() > 50_000 && v.iter().all(|s| s.item != ItemKind::TideRod && !s.item.is_fish()));
+    }
     use super::*;
     #[test] fn loot_tables() {
         let mut rng = math::Rng::new(4); let mut n = [[0u32; 5]; 3];
         for t in 0..3 { for _ in 0..4000 { let g = roll_gun(&mut rng, t); n[t][g.rarity as usize] += 1; assert!(g.item.is_gun() && g.mag == gun(g.item, g.rarity).unwrap().mag); if matches!(g.item, Sniper | Launcher) { assert!(g.rarity >= Rarity::Rare) } } }
         assert!(n[0][0] > n[0][4] * 8 && n[1][4] > n[0][4] && n[2][0] == 0 && n[2][4] > 1000);
         let mut v = vec![]; chest_loot(&mut rng, 1, &mut v); assert_eq!(v.len(), 4); assert!(v[0].item.is_gun() && bulk_index(v[1].item).unwrap().0);
+    }
+    #[test] fn containers_hold_finished_items_only() { let mut r = math::Rng::new(8); let mut v = vec![]; for k in 0..30_000 { chest_loot(&mut r, k % 3, &mut v); v.push(roll_ammo(&mut r)); v.push(roll_heal(&mut r, k % 3)) } for s in &v { assert!(s.item.def().ready, "{:?}", s.item) } }
+    /// Same dice, same loot as the table of seven guns that was here before: sniper and launcher lifted to Rare.
+    #[test] fn loot_is_unchanged_while_no_new_gun_is_ready() {
+        if ITEMS.iter().any(|d| d.ready && d.class == ItemClass::Gun && d.kind as u8 > 7) { return } use ItemKind::*;
+        let old = [AssaultRifle, PumpShotgun, TacShotgun, Smg, Pistol, Sniper, Launcher]; let share = [[27.0, 18.0, 13.0, 17.0, 14.0, 7.0, 3.0], [27.0, 18.0, 13.0, 17.0, 14.0, 7.0, 3.0], [30.0, 18.0, 8.0, 12.0, 0.0, 18.0, 14.0]];
+        let rar = RARITY; let (mut a, mut b) = (math::Rng::new(77), math::Rng::new(77));
+        for n in 0..30_000 { let t = n % 3; let r = Rarity::ALL[a.weighted(&rar[t])]; let k = old[a.weighted(&share[t])]; let r = if matches!(k, Sniper | Launcher) { r.max(Rarity::Rare) } else { r }; let g = roll_gun(&mut b, t); assert_eq!((g.item, g.rarity), (k, r), "roll {n}") }
+    }
+    /// The unfinished stay out, and rarity is always inside the row's range.
+    #[test] fn only_finished_things_in_the_range_of_their_row() {
+        let mut r = math::Rng::new(5); for n in 0..60_000 { let s = roll_gun(&mut r, n % 3); let d = s.item.def(); assert!(d.ready && d.odds[n % 3] > 0.0 && d.rarity.0 <= s.rarity && s.rarity <= d.rarity.1) }
     }
 }

@@ -47,3 +47,12 @@ fn splash(s: &mut Sim) { let m = pal_move::MoveState::spawn(vec3(60.0, Y - 1.6, 
     assert_eq!(n(|w| matches!(w, W::Enter { actor: 0, .. })), 1); assert!(n(|w| matches!(w, W::Stroke { actor: 0, .. })) >= 4, "{}", n(|w| matches!(w, W::Stroke { .. }))); assert_eq!(n(|w| matches!(w, W::Exit { .. })), 0);
     let at = ev.iter().position(|e| matches!(e, E::Water(W::Enter { .. }))).unwrap(); assert_eq!(count(&ev[at..], |e| matches!(e, E::Footstep { actor: 0, .. })), 0, "strokes replace steps"); s.actors[0].mv.pos = vec3(0.0, Y + 0.05, 0.0); let ev = run(&mut s, 30, |_, _, _| {}); assert_eq!(count(&ev, |e| matches!(e, E::Water(W::Exit { actor: 0, .. }))), 1);
 }
+/// A shockwave makes the next landing harmless. Whoever it throws into the water has had that landing: a fall later on hurts.
+#[test] fn water_ends_the_mercy_of_a_shockwave() {
+    for wet in [false, true] {
+        let mut s = pool(); s.actors[0].health = 100.0; s.actors[0].slots[0] = Some(Stack::new(ItemKind::ShockwaveGrenade, Rarity::Epic, 1)); run(&mut s, 60, |_, _, _| {});
+        let mut hit = false; for t in 0..360 { let mut i = idle(&s); i[0].pitch = -1.4; i[0].fire = t == 0; s.step(&i); if s.events.drain(..).any(|e| matches!(e, E::Shockwave { .. })) { hit = true; break } } assert!(hit, "thrown at the own feet");
+        if wet { dive(&mut s) } let m = pal_move::MoveState::spawn(vec3(0.0, Y + 18.0, 0.0), 0.0, MoveMode::Ground); s.actors[0].mv = m; s.actors[0].mv.fall_from = Y + 18.0;
+        run(&mut s, 180, |_, _, _| {}); assert!(s.actors[0].mv.grounded); assert_eq!(s.actors[0].health < 100.0, wet, "wet {wet}: {}", s.actors[0].health);
+    }
+}

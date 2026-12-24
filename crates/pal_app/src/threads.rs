@@ -27,6 +27,8 @@ pub fn cpu_ms() -> f32 {
     // SAFETY: writes one timespec owned by this frame.
     unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) }; (t.tv_sec as f64 * 1e3 + t.tv_nsec as f64 * 1e-6) as f32
 }
+/// Load average of the last minute, all programs together.
+pub fn load() -> f32 { let mut v = [0.0f64; 3]; /* SAFETY: room for the three values asked for. */ let n = unsafe { libc::getloadavg(v.as_mut_ptr(), 3) }; if n > 0 { v[0] as f32 } else { 0.0 } }
 /// Resident memory in MB, for leak checks across matches.
 #[cfg(not(target_os = "macos"))]
 pub fn rss_mb() -> f32 { std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split(' ').nth(1)?.parse::<f32>().ok()).map_or(0.0, |p| p * 4096.0 / 1048576.0) }

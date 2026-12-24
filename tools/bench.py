@@ -6,7 +6,7 @@
   tools/bench.sh --save                  store this result as the new baseline (say why in your report)
 Options: --seconds 20, --seed 7, --threshold 8, --no-build, --force (measure or save on a noisy machine).
 Results append to qa/perf/history.jsonl. Exit: 0 pass, 1 regression or crash, 2 cannot run, 3 disk."""
-import argparse, json, os, re, sys, time
+import argparse, contextlib, json, os, re, sys, time
 import pallib as P, perf_compare as C
 
 
@@ -28,6 +28,7 @@ def main():
     for f in ("--save", "--no-build", "--force", "--headless"): ap.add_argument(f, action="store_true")
     a = ap.parse_args(); P.disk_guard()
     if (why := P.app_ready()): P.fail(f"cannot benchmark yet: {why}"); sys.exit(2)
+    if not a.headless and P.window_refused("bench.sh without --headless", use=True): sys.exit(2)
     if not a.no_build and (e := P.build_app()): P.fail(f"pal_app does not build:\n{e}"); sys.exit(2)
     n0 = noise()
     if n0: P.warn("noisy machine: " + "; ".join(n0) + ". Results are indicative only")
@@ -39,7 +40,7 @@ def main():
         P.head(f"bench {sc}: {a.runs} x {a.seconds} s"); runs = []
         for i in range(a.runs):
             cmd = P.app_args("bench", seed=a.seed, seconds=a.seconds) + known[name] + (["--headless"] if a.headless else [])
-            with P.gpu_slot(): code, log, secs, to = P.run(cmd, timeout=a.seconds * 3 + 240, env=P.app_env()); d = P.last_json(log)
+            with contextlib.nullcontext() if a.headless else P.gpu_slot(wait=7200, last=True): code, log, secs, to = P.run(cmd, timeout=a.seconds * 3 + 240, env=P.app_env()); d = P.last_json(log); P.unbaked(log)
             if to or code != 0 or d is None:
                 P.fail(f"run {i + 1}: " + ("timed out" if to else f"exit code {code}" if code else "printed no JSON")); [P.info(l) for l in log.splitlines()[-6:]]; break
             runs.append(C.canon(d.get("metrics", d)))

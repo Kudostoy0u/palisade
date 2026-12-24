@@ -69,7 +69,7 @@ pub fn gloves(kit: &mut Kit, k: f32, mat: Mat, col: Rgb, palm: Option<Rgb>, cuff
     let f = |p: Vec3| { let c = arm_co(p); let mut d = hand(p, k, 0.0016); if cuff > 0.0 { let u = (c.x - WRIST + cuff + 0.004) / cuff; let r = 0.0335 * k + 0.005 * smoothstep(1.0, 0.0, u); let rad = vec2(c.y, c.z * 0.90).length(); let band = si(rad - r - 0.0015 * bump(u - 0.12, 0.10) - 0.0015 * bump(u - 0.9, 0.08), (c.x - WRIST + cuff * 0.5 + 0.004).abs() - cuff * 0.5, 0.004); d = su(d, band, 0.004) } d.max(WRIST - cuff.max(0.03) - 0.02 - c.x) };
     let a = SH + AD * (WRIST - 0.10); let b = SH + AD * (WRIST + 0.23);
     let m = nets(vec3(a.x.min(b.x) - 0.06, b.y - 0.05, -0.105), vec3(b.x + 0.04, a.y + 0.06, 0.075), 0.0031, 0.0018, &f);
-    let m = reduce(&m, tris, &|p| if arm_co(p).x > WRIST + 0.07 { 0.60 } else { 0.16 });
+    let tip = if k > 1.23 { 0.45 } else { 0.0 }; let m = reduce(&m, tris, &|p| { let s = arm_co(p).x; if s > WRIST + 0.07 { 0.60 + tip * smoothstep(WRIST + 0.125, WRIST + 0.165, s) } else { 0.16 } });
     let cz = move |p: Vec3| arm_co(p).x - (WRIST - 0.0045); let mut z = vec![]; if let Some(pc) = palm { z.push(zone(mat, pc, move |p| { let c = arm_co(p); (c.y + 0.0045 + 0.16 * (c.x - WRIST - 0.08).max(0.0)).max(WRIST + 0.014 - c.x) })) } if cuff > 0.0 { z.push(zone(mat, cuff_col, cz)) }
     kit.cloth(both(paint_zones(m, mat, col, &z)), Mask::Hand, 1.0, 3);
 }
@@ -116,7 +116,8 @@ pub fn clip(w: f32, c: Rgb) -> MeshData { let l = w * 1.7; dye(bbox(vec3(l * 0.5
 pub fn d_ring(r: f32, c: Rgb) -> MeshData { let p: Vec<Vec3> = (0..=14).map(|i| { let a = i as f32 / 14.0 * TAU; vec3(a.cos() * r, a.sin() * r * if a.sin() < 0.0 { 1.0 } else { 0.35 }, 0.009) }).collect(); dye(cord(&p, 0.0024, 6), Mat::MetalBare, c) }
 /// Snap-link: long axis Y, hanging down from y = 0.
 pub fn snaplink(h: f32, c: Rgb) -> MeshData { let w = h * 0.52; let p = ring(&[vec3(0.0, 0.0, 0.0), vec3(w * 0.42, -h * 0.10, 0.0), vec3(w * 0.46, -h * 0.55, 0.0), vec3(w * 0.22, -h * 0.97, 0.0), vec3(-w * 0.20, -h, 0.0), vec3(-w * 0.32, -h * 0.70, 0.0), vec3(-w * 0.36, -h * 0.15, 0.0)], 22); let mut q = p.clone(); q.push(p[0]); dye(cord(&q, 0.0036, 6), Mat::MetalPainted, c).with(dye(cylinder(0.0056, 0.0056, h * 0.30, 8, 0.001).at(vec3(w * 0.45, -h * 0.55, 0.0)), Mat::MetalBare, rgb(0xC9CDD2))).at(Vec3::Z * 0.006) }
-pub fn button(r: f32, mat: Mat, c: Rgb) -> MeshData { dye(lathe(&[vec2(r, 0.0), vec2(r, 0.0016), vec2(r * 0.80, 0.0030), vec2(r * 0.60, 0.0022), vec2(0.0, 0.0024)], if r > 0.008 { 16 } else { 9 }).rx(1.5708), mat, c) }
+pub fn button(r: f32, mat: Mat, c: Rgb) -> MeshData { button_n(r, mat, c, if r > 0.008 { 16 } else { 9 }) }
+pub fn button_n(r: f32, mat: Mat, c: Rgb, segs: u32) -> MeshData { dye(lathe(&[vec2(r, 0.0), vec2(r, 0.0016), vec2(r * 0.80, 0.0030), vec2(r * 0.60, 0.0022), vec2(0.0, 0.0024)], segs).rx(1.5708), mat, c) }
 /// Soft box pouch w x h x d with a flap and snap.
 pub fn pouch(w: f32, h: f32, d: f32, mat: Mat, c: Rgb, flap: Rgb, snap: Rgb) -> MeshData {
     let body = bbox(vec3(w, h, d), d * 0.28, 1).map(|v| { let q = v.p(); let k = 1.0 - (q.x / (w * 0.5)).powi(2) * 0.10; v.pos = [q.x * (1.0 - 0.05 * (q.y / h)), q.y, if q.z > 0.0 { q.z * k + 0.05 * d * (1.0 - (q.y / (h * 0.5)).powi(2)) } else { q.z }] }).at(vec3(0.0, 0.0, d * 0.5));
@@ -166,12 +167,17 @@ pub fn mark(h: f32, c: Rgb) -> MeshData {
     m.append(&extrude(&[vec2(-w * 3.1, h * 0.36), vec2(w * 3.1, h * 0.36), vec2(w * 3.1, h * 0.46), vec2(-w * 3.1, h * 0.46)], 0.0042, 0.0)); dye(m.at(vec3(0.0, -h * 0.45, 0.0018)), Mat::Flat, c)
 }
 /// Pole or slat from a to b painted in unequal ranging bands (coral / cream / ink, 3:1:1). `unit` = short band length, w x d section with cut corners.
-pub fn ranging_pole(a: Vec3, b: Vec3, up: Vec3, w: f32, d: f32, unit: f32, mat: Mat, cols: [Rgb; 3]) -> MeshData {
+pub fn ranging_pole(a: Vec3, b: Vec3, up: Vec3, w: f32, d: f32, unit: f32, mat: Mat, cols: [Rgb; 3]) -> MeshData { ranging_pole_n(a, b, up, w, d, unit, mat, cols, 40.0) }
+/// The same with the angle (deg) below which neighbouring sides are shaded as one round surface.
+pub fn ranging_pole_n(a: Vec3, b: Vec3, up: Vec3, w: f32, d: f32, unit: f32, mat: Mat, cols: [Rgb; 3], round: f32) -> MeshData { ranging_pole_sided(a, b, up, w, d, unit, mat, cols, round, 6) }
+/// The same with any number of sides; more than six make an oval section.
+#[allow(clippy::too_many_arguments)]
+pub fn ranging_pole_sided(a: Vec3, b: Vec3, up: Vec3, w: f32, d: f32, unit: f32, mat: Mat, cols: [Rgb; 3], round: f32, sides: usize) -> MeshData {
     let l = a.distance(b); let t = (b - a) / l; let x = up.cross(t).normalize_or(Vec3::X); let y = t.cross(x); let c = w.min(d) * 0.30; let (hw, hd) = (w * 0.5, d * 0.5);
-    let sec = [vec2(hw, 0.0), vec2(hw - c, hd), vec2(-hw + c, hd), vec2(-hw, 0.0), vec2(-hw + c, -hd), vec2(hw - c, -hd)];
+    let sec: Vec<Vec2> = if sides <= 6 { vec![vec2(hw, 0.0), vec2(hw - c, hd), vec2(-hw + c, hd), vec2(-hw, 0.0), vec2(-hw + c, -hd), vec2(hw - c, -hd)] } else { (0..sides).map(|i| { let t = i as f32 / sides as f32 * TAU; vec2(t.cos() * hw, t.sin() * hd) }).collect() }; let n = sec.len(); let g = n as u32 + 1;
     let mut m = MeshData::new(); let mut s = 0.0; let mut i = 0; while s < l - 1e-4 { let e = (s + unit * [3.0, 1.0, 1.0][i % 3]).min(l); let mut q = MeshData::new();
-        for z in [s, e] { for k in 0..7 { let v = sec[k % 6]; q.verts.push(Vertex::new(a + t * z + x * v.x + y * v.y, x * v.x + y * v.y, vec2(k as f32 * w * 0.4, z))) } } for k in 0..6u32 { q.idx.extend([k, k + 1, k + 7, k + 1, k + 8, k + 7]) }
-        if s == 0.0 { for k in 1..5u32 { q.idx.extend([0, k + 1, k]) } } if e >= l - 1e-4 { for k in 1..5u32 { q.idx.extend([7, 7 + k, 8 + k]) } } m.append(&dye(q.smooth_normals(40.0), mat, cols[i % 3])); s = e; i += 1; } m
+        for z in [s, e] { for k in 0..=n { let v = sec[k % n]; q.verts.push(Vertex::new(a + t * z + x * v.x + y * v.y, x * v.x + y * v.y, vec2(k as f32 * w * 2.4 / n as f32, z))) } } for k in 0..n as u32 { q.idx.extend([k, k + 1, k + g, k + 1, k + g + 1, k + g]) }
+        if s == 0.0 { for k in 1..n as u32 - 1 { q.idx.extend([0, k + 1, k]) } } if e >= l - 1e-4 { for k in 1..n as u32 - 1 { q.idx.extend([g, g + k, g + 1 + k]) } } m.append(&dye(q.smooth_normals(round), mat, cols[i % 3])); s = e; i += 1; } m
 }
 /// Rounded beam from a to b with square-ish section (w across, d deep), subdivided so bands can be cut.
 pub fn beam(a: Vec3, b: Vec3, up: Vec3, w: f32, d: f32) -> MeshData { let l = a.distance(b); let q = facez(b - a, up); bbox(vec3(w, d, l), w.min(d) * 0.25, 1).rot(q).at((a + b) * 0.5) }

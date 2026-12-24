@@ -46,8 +46,6 @@ const FACES: [(&[&str], f32, f32); 3] = [
     (&["DINCondensed-Bold", "AvenirNextCondensed-Bold", "HelveticaNeue-CondensedBold"], 56.0, 9.0),
     (&["DINAlternate-Bold", "AvenirNext-DemiBold", "HelveticaNeue-Medium"], 50.0, 8.0),
 ];
-/// em size and spread of the sign face (it is used very large)
-const SIGN: (f32, f32) = (132.0, 14.0);
 
 #[derive(Default)] struct Flat { segs: Vec<[f32; 4]>, cur: Pt, start: Pt }
 impl Flat { fn to(&mut self, p: Pt) { self.segs.push([self.cur.x as f32, self.cur.y as f32, p.x as f32, p.y as f32]); self.cur = p } }
@@ -64,7 +62,6 @@ extern "C" fn walk(info: *mut c_void, e: *const PathEl) {
 }
 
 struct Raw { adv: f32, segs: Vec<[f32; 4]>, em: f32, spread: f32 }
-struct Bmp { w: usize, h: usize, off: [f32; 2], px: Vec<u8> }
 
 fn sdf(r: &Raw) -> Option<Bmp> {
     if r.segs.is_empty() { return None }
@@ -103,19 +100,5 @@ pub fn build() -> (Font, Vec<u8>) {
             faces.push(FaceData { glyphs: vec![], kern, cap: CTFontGetCapHeight(font) as f32 / em, xh: CTFontGetXHeight(font) as f32 / em, range: 2.0 * spread / em, name: got }); CFRelease(dict); CFRelease(num); CFRelease(font);
         }
     }
-    let mut bmps: Vec<Option<Bmp>> = raws.par_iter().map(sdf).collect();
-    { let (em, spread) = SIGN; let cs: Vec<char> = (32u8..127).map(|c| c as char).chain(EXTRA.iter().copied()).collect(); let out: Vec<_> = cs.par_iter().map(|&c| crate::sign::raster(if c.is_ascii_lowercase() { ' ' } else { c }, em, spread)).collect();
-        for (adv, g) in out { raws.push(Raw { adv, segs: vec![], em, spread }); bmps.push(g.map(|(w, h, off, px)| Bmp { w, h, off, px })) }
-        faces.push(FaceData { glyphs: vec![], kern: vec![0.0; 95 * 95], cap: crate::sign::CAP, xh: crate::sign::CAP, range: 2.0 * spread / em, name: "Shoals Sign".into() }) }
-    // shelf packing, tallest first
-    let w = 1024usize; let mut order: Vec<usize> = (0..bmps.len()).filter(|&i| bmps[i].is_some()).collect(); order.sort_by_key(|&i| std::cmp::Reverse(bmps[i].as_ref().map_or(0, |b| b.h)));
-    let (mut x, mut y, mut row) = (1usize, 1usize, 0usize); let mut at = vec![(0usize, 0usize); bmps.len()];
-    for &i in &order { if let Some(b) = &bmps[i] { if x + b.w + 1 > w { x = 1; y += row + 1; row = 0 } at[i] = (x, y); x += b.w + 1; row = row.max(b.h) } }
-    let h = (y + row + 1).next_multiple_of(64); let mut px = vec![0u8; w * h];
-    for (fi, f) in faces.iter_mut().enumerate() { let dmax = (16..26).map(|d| raws[fi * NCH + d].adv).fold(0.0, f32::max);
-        for i in 0..NCH { let k = fi * NCH + i; let r = &raws[k]; let mut g = Glyph { adv: r.adv, ..Default::default() };
-            if let Some(b) = &bmps[k] { let (bx, by) = at[k]; for j in 0..b.h { px[(by + j) * w + bx..][..b.w].copy_from_slice(&b.px[j * b.w..][..b.w]) } g.off = b.off; g.size = [b.w as f32 / r.em, b.h as f32 / r.em]; g.uv = [bx as f32 / w as f32, by as f32 / h as f32, (bx + b.w) as f32 / w as f32, (by + b.h) as f32 / h as f32] }
-            if (16..26).contains(&i) { g.off[0] += (dmax - g.adv) * 0.5; g.adv = dmax } // tabular digits
-            f.glyphs.push(g) } }
-    (Font { faces, w: w as u32, h: h as u32 }, px)
+    let mut cells: Vec<Cell> = raws.par_iter().map(|r| Cell { adv: r.adv, em: r.em, bmp: sdf(r) }).collect(); sign_face(&mut faces, &mut cells); pack(faces, cells)
 }

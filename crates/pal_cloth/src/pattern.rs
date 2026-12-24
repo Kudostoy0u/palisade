@@ -6,6 +6,8 @@ use std::sync::Arc;
 /// Joints a point follows, weights summing to 1. Same rule as skinning, four at most.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Follow(pub [(u8, f32); 4]);
+/// Joint number for `Follow`: the chest without the twist of each stride. It takes over posture and turns within about half a second.
+pub const STEADY: usize = 254;
 impl Follow {
     pub fn one(j: usize) -> Follow { Follow([(j as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]) }
     pub fn mix(a: usize, b: usize, t: f32) -> Follow { let t = t.clamp(0.0, 1.0); Follow([(a as u8, 1.0 - t), (b as u8, t), (0, 0.0), (0, 0.0)]) }

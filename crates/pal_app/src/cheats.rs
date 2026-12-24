@@ -12,7 +12,7 @@ pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
             "centre" => { let p = m.me().mv.pos; m.yaw = math::dir_to_yaw_pitch(vec3(-p.x, 0.0, -p.z)).0; m.pitch = a.opt(2, 0.0)?.to_radians() }
             _ => { m.yaw = a.num(1)?.to_radians(); m.pitch = a.opt(2, 0.0)?.to_radians() }
         },
-        "god" => m.god = a.on(1), "freeze" => m.frozen_ai = a.on(1),
+        "camera" => match a.s(1) { "indoor" => m.cam_indoor = a.on(2), "walls" => m.cam_walls = a.on(2), o => return Err(format!("no camera switch {o}: indoor or walls")) }, "god" => m.god = a.on(1), "freeze" => m.frozen_ai = a.on(1),
         "auto" => return Err("choose --autoplay at start instead".into()),
         "hp" => { let me = &mut m.sim.actors[0]; me.health = a.num(1)?; me.shield = a.opt(2, 0.0)? }
         "res" => m.sim.actors[0].res = [a.num(1)? as u32; 3], "ammo" => m.sim.actors[0].ammo = [a.num(1)? as u32; 5],
@@ -43,7 +43,8 @@ pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
             s.next_center = s.center; s.next_radius = s.radius * 0.6; s.from_center = s.center; s.from_radius = s.radius }
         "supply" => { let p = m.me().mv.pos + math::yaw_dir(m.yaw) * a.num(1)?; let g = m.sim.phys.ground(p.x, p.z); let id = m.sim.spawn_supply(vec2(p.x, p.z)); if let Some(s) = m.sim.supplies.iter_mut().find(|s| s.id == id) { s.pos.y = g + 11.0 } m.settle(); aim_at(m, vec3(p.x, g + 11.5, p.z)) }
         "forts" => forts(m),
-        "wearboard" => wear_board(m),
+        "wearboard" => wear_board(m)?,
+        "wearfield" => { let r = match a.s(3) { "wood" => Resource::Wood, "metal" => Resource::Metal, _ => Resource::Brick }; let (n, hp) = (a.opt(1, 200.0)?, a.opt(2, 0.2)?); wear_field(m, n.clamp(1.0, 600.0) as usize, hp.clamp(0.05, 1.0), r)? }
         "lineup" => { let me = m.me().mv.pos; let r = math::yaw_right(m.yaw); let guns = [ItemKind::AssaultRifle, ItemKind::PumpShotgun, ItemKind::Smg, ItemKind::Sniper, ItemKind::Pistol, ItemKind::Launcher, ItemKind::TacShotgun, ItemKind::Medkit];
             let n = pal_character::OUTFITS_READY.min(m.sim.actors.len()).min(guns.len()); for i in 0..n { let p = me + r * (i as f32 - (n as f32 - 1.0) * 0.5) * 1.25; let y = floor_at(&m.sim.phys, p); put(m, i, vec3(p.x, y, p.z)); let yaw = m.yaw + std::f32::consts::PI; let b = &mut m.sim.actors[i]; b.outfit = i as u8; b.mv.yaw = yaw; b.mv.pitch = 0.0; b.slots[0] = Some(Stack::new(guns[i], Rarity::Epic, 1)); b.selected = 1 }
             m.yaw += std::f32::consts::PI; m.settle() }
@@ -89,23 +90,37 @@ pub(crate) fn spot(m: &mut Match, a: &crate::assets::Assets, kind: &str, nth: us
     }
     m.settle(); Ok(())
 }
-/// A fixed camera that looks at a place: `view NAME BEARING DIST HEIGHT [FOV]`. Bearing is where the camera stands, degrees clockwise from north.
+/// A fixed camera that looks at a place: `view NAME BEARING DIST HEIGHT [FOV]`. NAME `drops`: what was dropped last. Bearing is where the camera stands, degrees clockwise from north.
 /// It turns a little if a wall would fill the picture, so the same command survives changes to the town.
 pub fn viewpoint(m: &Match, a: &Args) -> Result<Camera, String> {
-    let ph = &m.sim.phys; let c = if a.s(1) == "island" { Vec2::ZERO } else { find_poi(&m.sim.world, &a.s(1).replace('_', " ")).ok_or(format!("no place called '{}'", a.s(1)))? }; let (b, d, h) = (a.num(2)?, a.num(3)?, a.num(4)?);
-    let t = vec3(c.x, ph.ground(c.x, c.y).max(0.0) + if d > 400.0 { 0.0 } else { 3.2 }, c.y); let fov = a.opt(5, 50.0)?.to_radians(); let mut best = (f32::MIN, Camera::default());
-    for i in 0..13 { let turn = ((i + 1) / 2) as f32 * if i % 2 == 0 { 12.0 } else { -12.0 }; let r = (b + turn).to_radians(); let q = c + vec2(r.sin(), -r.cos()) * d; let p = vec3(q.x, ph.ground(q.x, q.y).max(0.0) + h, q.y);
+    let ph = &m.sim.phys; let drop = if a.s(1) == "drops" { Some(m.sim.pickups.iter().max_by_key(|p| p.id).ok_or("nothing lies on the ground")?.pos) } else { None }; let c = if let Some(p) = drop { vec2(p.x, p.z) } else if a.s(1) == "island" { Vec2::ZERO } else { find_poi(&m.sim.world, &a.s(1).replace('_', " ")).ok_or(format!("no place called '{}'", a.s(1)))? }; let (b, d, h) = (a.num(2)?, a.num(3)?, a.num(4)?);
+    let t = drop.map_or(vec3(c.x, ph.ground(c.x, c.y).max(0.0) + if d > 400.0 { 0.0 } else { 3.2 }, c.y), |p| p + Vec3::Y * 0.2); let fov = a.opt(5, 50.0)?.to_radians(); let mut best = (f32::MIN, Camera::default());
+    for i in 0..13 { let turn = ((i + 1) / 2) as f32 * if i % 2 == 0 { 12.0 } else { -12.0 }; let r = (b + turn).to_radians(); let q = c + vec2(r.sin(), -r.cos()) * d; let p = vec3(q.x, drop.map_or_else(|| ph.ground(q.x, q.y).max(0.0), |p| p.y) + h, q.y);
         let dir = (t - p).normalize(); let free = ph.raycast(p, dir, d, |_| false).map_or(d, |r| r.t) / d; let score = free.min(0.45) - i as f32 * 0.004; if score > best.0 { let (y, x) = math::dir_to_yaw_pitch(dir); best = (score, Camera { pos: p, rot: math::look_rot(y, x), fov_y: fov, near: 0.08 }) } }
     Ok(best.1)
 }
 /// Nine finished walls 17.5 m ahead, outsides facing us: wood, brick, metal from the ground up; whole, worn, nearly gone from left to right.
-fn wear_board(m: &mut Match) {
-    use pal_build::*; let look = math::yaw_dir(m.yaw); let dir = (0..4u8).max_by(|x, y| look.dot(dir_step(*x).as_vec3()).total_cmp(&look.dot(dir_step(*y).as_vec3()))).unwrap_or(0); let right = dir_step((dir + 3) & 3);
-    let c = cell_of(m.me().mv.pos + Vec3::Y * 0.4); m.teleport(vec2((c.x as f32 + 0.5) * GRID, (c.z as f32 + 0.5) * GRID)); let c0 = cell_of(m.me().mv.pos + Vec3::Y * 0.4); let sim = &mut m.sim;
-    for (j, r) in [Resource::Wood, Resource::Brick, Resource::Metal].into_iter().enumerate() { for (i, hp) in [1.0f32, 0.5, 0.2].into_iter().enumerate() {
-        let key = SlotKey::wall(c0 + dir_step(dir) * 3 + right * (i as i32 - 1) + IVec3::Y * j as i32, dir);
-        if let Some(id) = sim.build.place(&Placement { key, rot: (dir + 2) & 3, valid: true }, r, 0, &mut sim.phys) { if let Some(p) = sim.build.pieces.get_mut(&id) { p.built = 1.0; p.hp = p.max_hp * hp } } } }
-    m.yaw = math::dir_to_yaw_pitch(dir_step(dir).as_vec3()).0; m.pitch = 0.0; m.settle()
+/// Middle column first, and a row of whole wood walls below wherever the ground falls away, so a slope cannot leave a column without support.
+fn wear_board(m: &mut Match) -> Result<(), String> {
+    use pal_build::*; let c = cell_of(m.me().mv.pos + Vec3::Y * 0.4); m.teleport(vec2((c.x as f32 + 0.5) * GRID, (c.z as f32 + 0.5) * GRID)); let me = m.me().mv.pos; let base = cell_of(me + Vec3::Y * 0.4); let side = |d: u8| dir_step((d + 3) & 3);
+    // The board stands on its own ground, not on the player's: at most a metre of the lowest row may sink into the slope.
+    let level = |d: u8| { let top = (-1..=1).flat_map(|i| [2.5, 3.5].map(|k| me + (dir_step(d).as_vec3() * k + side(d).as_vec3() * i as f32) * GRID)).map(|p| m.sim.phys.ground(p.x, p.z)).fold(f32::MIN, f32::max); let mut y = base.y; while (y as f32) * GRID_H < top - 1.0 { y += 1 } y };
+    // Of the four directions the one with the fewest things between the camera and the walls, then the most level one.
+    let hidden = |d: u8| { let (f, r) = (dir_step(d).as_vec3(), side(d).as_vec3()); let y = level(d); let mut n = 0; for o in [-5.0f32, 0.0, 5.0] { let eye = me - f * 3.5 + r * o + Vec3::Y * 5.5; for i in -1..=1 { for j in 0..3 {
+        let at = vec3(me.x, (y as f32 + j as f32 + 0.5) * GRID_H, me.z) + (f * 3.5 + r * i as f32) * GRID; let v = at - eye; let l = v.length(); n += m.sim.phys.raycast(eye, v / l, l - 1.0, |_| false).is_some() as i32 } } } n * 2 + (y - base.y) * 3 };
+    let dir = (0..4u8).min_by_key(|d| (hidden(*d), *d)).unwrap_or(0); let right = side(dir); let c0 = ivec3(base.x, level(dir), base.z); let sim = &mut m.sim; let mut n = 0;
+    for (j, r) in [(-1, Resource::Wood), (0, Resource::Wood), (1, Resource::Brick), (2, Resource::Metal)] { for (i, hp) in [(0, 0.5f32), (-1, 1.0), (1, 0.2)] {
+        let key = SlotKey::wall(c0 + dir_step(dir) * 3 + right * i + IVec3::Y * j, dir);
+        if let Some(id) = sim.build.place(&Placement { key, rot: (dir + 2) & 3, valid: true }, r, 0, &mut sim.phys) { if let Some(p) = sim.build.pieces.get_mut(&id) { p.built = 1.0; p.hp = p.max_hp * if j < 0 { 1.0 } else { hp }; n += (j >= 0) as i32 } } } }
+    m.yaw = math::dir_to_yaw_pitch(dir_step(dir).as_vec3()).0; m.pitch = 0.0; m.settle(); if n == 9 { Ok(()) } else { Err(format!("only {n} of the nine walls found a place here")) }
+}
+/// For frame times: `count` walls at `hp` of their strength in the cells ahead, nearest first, four storeys high, nearly all within 30 m and in view.
+fn wear_field(m: &mut Match, count: usize, hp: f32, r: Resource) -> Result<(), String> {
+    use pal_build::*; let look = math::yaw_dir(m.yaw); let dir = (0..4u8).max_by(|x, y| look.dot(dir_step(*x).as_vec3()).total_cmp(&look.dot(dir_step(*y).as_vec3()))).unwrap_or(0); let (step, right) = (dir_step(dir), dir_step((dir + 3) & 3));
+    let c0 = cell_of(m.me().mv.pos + Vec3::Y * 0.4); let mut cells: Vec<(i32, i32)> = (2..9).flat_map(|d| (-d / 2..=d / 2).map(move |s| (d, s))).collect(); cells.sort_by_key(|(d, s)| (d * d + s * s, *d, *s)); let sim = &mut m.sim; let mut n = 0;
+    for (d, s) in cells { for y in -1..4 { for e in [dir, (dir + 1) & 3] { if n >= count { break } let key = SlotKey::wall(c0 + step * d + right * s + IVec3::Y * y, e);
+        if let Some(id) = sim.build.place(&Placement { key, rot: e, valid: true }, r, 0, &mut sim.phys) { if let Some(p) = sim.build.pieces.get_mut(&id) { p.built = 1.0; p.hp = p.max_hp * hp; n += 1 } } } } }
+    m.yaw = math::dir_to_yaw_pitch(step.as_vec3()).0; m.pitch = 0.0; m.settle(); if n == count { Ok(()) } else { Err(format!("only {n} of {count} walls found a place here")) }
 }
 /// Two finished two-storey forts 20 m apart, one shooter on each ramp, a few pieces shot up.
 fn forts(m: &mut Match) {

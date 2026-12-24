@@ -3,13 +3,17 @@
 #   tools/mac.sh build -p pal_app                          prints the path of the program: use that path
 #   tools/mac.sh run   -p pal_app -- --help                build if anything changed, then run (nice 15) once the GPU slot is free
 #   tools/mac.sh run   -p pal_render --example view -- ... examples too, also --bin X and --test X; --features as usual. Always release.
+#   tools/mac.sh run   -p pal_render --lib            the unit tests inside a crate that is empty on Linux; they must not draw, so they take no GPU slot
 # Works in any copy of the tree. PAL_LANE=<name> picks the checkout on the box (default: one per copy).
+if [ -f "$(dirname "$0")/_loose.sh" ]; then . "$(dirname "$0")/_loose.sh"; fi
 set -euo pipefail
 cd "$(dirname "$0")/.."; W=$PWD
 [ "$(uname)" = Darwin ] || { echo "mac.sh runs on the Mac"; exit 2; }
-case "${1:-}" in build|run) MODE=$1; shift ;; *) sed -n 2,6p "$0"; exit 2 ;; esac
+case "${1:-}" in build|run) MODE=$1; shift ;; *) sed -n 2,7p "$0"; exit 2 ;; esac
+[ ! -f ~/.palisade/hold.json ] || ( . tools/_py.sh; py tools/hold.py wait local )      # tools/hold.sh quiet
 B=(); R=(); seen=0; for a in "$@"; do if [ $seen = 0 ] && [ "$a" = -- ]; then seen=1; elif [ $seen = 1 ]; then R+=("$a"); else [ "$a" = --release ] || B+=("$a"); fi; done
 name=; pkg=; p=; for a in ${B[@]+"${B[@]}"}; do case "$p" in --example|--bin|--test) name=$a ;; -p|--package) pkg=$a ;; esac; p=$a; done; name=${name:-$pkg}
+C="build"; UNIT=; case " ${B[*]-} " in *" --lib "*) C="test --no-run"; UNIT=1; name=${pkg}_unit ;; esac      # cargo build --lib makes no program
 [ -n "$name" ] || { echo "say which crate: -p pal_app"; exit 2; }
 L=${PAL_LANE:-mac_$(printf %s "$W" | shasum | cut -c1-8)}; D="$W/target/mac"; mkdir -p "$D" "shots/.mac"
 # One folder per set of build arguments: two agents in one tree with other features never swap a program under each other. target/mac/<name> is
@@ -29,7 +33,7 @@ printf '%s\n' '#!/bin/bash' 'for a in \"\$@\"; do case \$a in *.a) printf \"!<ar
 chmod +x \$S/cc \$S/ar tools/maclink.sh; rustup target add aarch64-apple-darwin >/dev/null 2>&1
 export CC_aarch64_apple_darwin=\$S/cc CXX_aarch64_apple_darwin=\$S/cc AR_aarch64_apple_darwin=\$S/ar RANLIB_aarch64_apple_darwin=/bin/true
 export CARGO_PROFILE_RELEASE_STRIP=none SDKROOT=\$S/sdk CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=\$PWD/tools/maclink.sh
-cargo build --release --target aarch64-apple-darwin --message-format=json-render-diagnostics $(printf '%q ' "${B[@]}") > \$S/out.json
+cargo $C --release --target aarch64-apple-darwin --message-format=json-render-diagnostics $(printf '%q ' "${B[@]}") > \$S/out.json
 E=\$(grep -o '\"executable\":\"[^\"]*\"' \$S/out.json | tail -1 | cut -d'\"' -f4); [ -n \"\$E\" ]
 cp \"\$E\" $T; touch $T" >&2
   [ -s "$T" ] || { echo "mac.sh: no build came back" >&2; exit 1; }
@@ -47,5 +51,5 @@ asked() { local f l q a; for f in target/tools/kept/*; do [ -f "$f" ] && l=$(cat
   for a in "shots/$pkg/cache" ${R[@]+"${R[@]}"}; do a=${a#"$W/"}; a=${a%/}; if [ "$q" = "$a" ] || [ "${q#"$a"/}" != "$q" ]; then printf '%s\t%s\n' "$l" "$q"; break; fi; done; done; }
 N=$(asked)
 for l in $(printf '%s\n' "$N" | cut -f1 | sort -u); do F=(); while IFS= read -r q; do F+=("$q"); done < <(printf '%s\n' "$N" | awk -F'\t' -v l="$l" '$1 == l { print $2 }'); PAL_LANE=$l tools/remote.sh get "${F[@]}" >&2 || exit 1; done
-G=(tools/gpu.sh); case " ${R[*]-} " in *" --help "*|*" -h "*) G=() ;; esac      # one program at a time draws on this Mac
+G=(tools/gpu.sh); [ -z "$UNIT${PAL_NO_DRAW:-}" ] || G=(); case " ${R[*]-} " in *" --help "*|*" -h "*) G=() ;; esac      # one program at a time draws on this Mac
 exec ${G[@]+"${G[@]}"} /usr/bin/nice -n 15 env RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-3}" "$BIN" ${R[@]+"${R[@]}"}

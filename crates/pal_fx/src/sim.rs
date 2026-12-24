@@ -53,7 +53,9 @@ struct Look { c0: Vec3, s0: f32, c1: Vec3, s1: f32, alpha: f32, fin: f32, fout: 
 struct Dyn { age: f32, inv_life: f32, drag: f32, accel: f32, wind: f32, swirl: f32, bounce: f32, ground: f32 }
 
 #[derive(Default)]
-pub struct Pool { pos: Vec<Vec4>, vel: Vec<Vec4>, dy: Vec<Dyn>, look: Vec<Look>, frame: u32, evict: usize }
+pub struct Pool { /// detail minus one, see [`Pool::add`], and what is left over from the last particle
+    pub extra: f32, owed: f32,
+    pos: Vec<Vec4>, vel: Vec<Vec4>, dy: Vec<Dyn>, look: Vec<Look>, frame: u32, evict: usize }
 
 /// View parameters used for culling and depth sorting.
 #[derive(Clone, Copy)]
@@ -73,7 +75,16 @@ impl Pool {
     pub fn len(&self) -> usize { self.pos.len() }
     pub fn is_empty(&self) -> bool { self.pos.is_empty() }
     pub fn clear(&mut self) { self.pos.clear(); self.vel.clear(); self.dy.clear(); self.look.clear() }
+    /// Chips, sparks, leaves and motes come in the chosen number. Everything that can hide somebody or tells the player something (smoke, dust, flashes, tracers, foam,
+    /// spent cases, whatever is `Prio::High`) is the same at every setting.
     pub fn add(&mut self, s: &Spawn) {
+        if self.extra == 0.0 || !decorates(s) { return self.put(s) }
+        self.owed += 1.0 + self.extra; if self.owed >= 1.0 { self.owed -= 1.0; self.put(s) }
+        // the additional one flies another way; only what drifts on the wind may also start elsewhere, a spark of a locker stays at the locker
+        if self.owed >= 1.0 { self.owed -= 1.0; let drifts = s.prio == Prio::Ambient && s.wind > 0.0; if !drifts && s.vel.length_squared() < 1e-4 { return } let a = Vec2::from_angle(self.pos.len() as f32 * 2.4); let (x, z) = (s.vel.x * a.x - s.vel.z * a.y, s.vel.x * a.y + s.vel.z * a.x);
+            self.put(&Spawn { pos: if drifts { s.pos + vec3(a.x, 0.3 * a.y, a.y) * 1.4 } else { s.pos }, vel: vec3(x, s.vel.y * 0.85, z), rot: s.rot + 2.1, ..*s }) }
+    }
+    fn put(&mut self, s: &Spawn) {
         let n = self.pos.len(); let cap = match s.prio { Prio::Ambient => MAX_PARTICLES * 55 / 100, Prio::Normal => MAX_PARTICLES * 9 / 10, Prio::High => MAX_PARTICLES };
         let (mode, st) = match s.stretch { Stretch::None => (0, [0.0; 3]), Stretch::Vel(k, a, b) => (1, [k, a, b]), Stretch::Fixed(v) => (2, v.to_array()), Stretch::Anchored(v, ..) => (3, v.to_array()) }; let grow = if let Stretch::Anchored(_, a, b) = s.stretch { [a, b] } else { [1.0; 2] };
         let (hit, bounce) = match s.hit { Hit::None => (0, 0.0), Hit::Bounce(b) => (1, b), Hit::Die => (2, 0.0) };
@@ -99,12 +110,17 @@ impl Pool {
             // ---- emit
             let e = if l.ease == 1.0 { t } else if l.ease == 2.0 { t * (2.0 - t) } else { let q = 1.0 - t; 1.0 - q * q * q }; let size = l.s0 + (l.s1 - l.s0) * e;
             let a = l.alpha * (t * l.fin + l.instant).min(1.0) * ((1.0 - t) * l.fout).min(1.0);
-            let mut at = p3; let (stretch, reach) = match l.mode { 0 => (Vec3::ZERO, size), 1 => { let u = vel.truncate(); let sp = u.length(); let len = (sp * l.st[0]).clamp(l.st[1], l.st[2]); (if sp > 1e-3 { u * (len / sp) } else { Vec3::Y * len }, len.max(size)) } m => { let u = Vec3::from(l.st) * (l.grow[0] + (l.grow[1] - l.grow[0]) * e); if m == 3 { at += u * 0.5 } (u, u.length().max(size)) } };
+            let mut at = p3; let (mut stretch, reach) = match l.mode { 0 => (Vec3::ZERO, size), 1 => { let u = vel.truncate(); let sp = u.length(); let len = (sp * l.st[0]).clamp(l.st[1], l.st[2]); (if sp > 1e-3 { u * (len / sp) } else { Vec3::Y * len }, len.max(size)) } m => { let u = Vec3::from(l.st) * (l.grow[0] + (l.grow[1] - l.grow[0]) * e); if m == 3 { at += u * 0.5 } (u, u.length().max(size)) } };
+            // a leaf that has come to rest lies on the ground: long side along the ground, width as much as one sees of a flat thing from here, but never a mere line, because real leaves are curled. Facing the camera it would stand on edge
+            let mut wide = size; if l.mode == 0 && l.hit == 1 && vel == Vec4::ZERO && d.accel == 0.0 && matches!(l.sprite as u32, spr::LEAF_A | spr::LEAF_B | spr::GRASS_BIT) {
+                let (sn, cs) = p.w.sin_cos(); let long = vec3(cs, 0.0, sn); let across = long.cross(at - v.pos).normalize_or(Vec3::X); wide = size * (across.x * sn - across.z * cs).abs().max(0.3); at.y -= size * 0.24; stretch = long * size; }
             if a > 0.004 { if let Some(z) = v.depth(at, reach * 0.71) { if reach > z * 0.0007 {
                 // dissolve sprites that would fill the screen; keeps readability and bounds overdraw
                 // solid chips leave earlier: one that passes the lens must never look like a plank
-                let near = if l.soft == 0.0 && l.lit > 0.0 && l.mode != 2 { let z1 = 0.45 + size * 7.0; smoothstep(z1 * 0.5, z1, z) } else { smoothstep(0.12 + size * 0.12, 0.3 + size * 0.55, z) }; let a = a * near; if a > 0.004 { let c = l.c0 + (l.c1 - l.c0) * t;
-                    out.push((z, Particle { pos: at.to_array(), size, color: [c.x, c.y, c.z, a], stretch: stretch.to_array(), rot: p.w, sprite: l.sprite as u32, additive: l.add, lit: l.lit, soft: l.soft })) } } } }
+                let near = if l.soft == 0.0 && l.lit > 0.0 && l.mode != 2 { let z1 = 0.45 + size * 7.0; smoothstep(z1 * 0.5, z1, z) } else { smoothstep(0.12 + size * 0.12, 0.3 + size * 0.55, z) }; let a = a * near
+                    // what only drifts past stays away from the lens, and leaves the crosshair alone unless it is far behind the fight
+                    * if l.prio == Prio::Ambient as u8 && l.mode == 0 && l.lit > 0.0 && l.soft == 0.0 { let d = at - v.pos; let off = (d.length_squared() - z * z).max(0.0).sqrt() / z.max(0.1); smoothstep(1.4 + size * 9.0, 2.8 + size * 18.0, z) * smoothstep(0.02, 0.055, off).max(smoothstep(14.0, 22.0, z)) } else { 1.0 }; if a > 0.004 { let c = l.c0 + (l.c1 - l.c0) * t;
+                    out.push((z, Particle { pos: at.to_array(), size: wide, color: [c.x, c.y, c.z, a], stretch: stretch.to_array(), rot: p.w, sprite: l.sprite as u32, additive: l.add, lit: l.lit, soft: l.soft })) } } } }
             // ---- integrate
             let mut target = wind * d.wind;
             if d.swirl != 0.0 { let q = p3 * 0.9; target += vec3((q.y * 1.7 + ta).sin() + (q.z * 1.1 - tb).cos(), ((q.x * 1.3 - ta).cos() + (q.z * 1.9 + tb).sin()) * 0.6, (q.x * 1.5 + tb).sin() + (q.y * 1.2 + ta).cos()) * (d.swirl * 0.7) }
@@ -197,5 +213,22 @@ impl Decals {
     }
 }
 
+/// Only decoration, so its number may follow the player's setting.
+fn decorates(s: &Spawn) -> bool {
+    let cloud = matches!(s.sprite, spr::SMOKE_A..=spr::DUST); let case = s.sprite == spr::CASING;
+    s.prio != Prio::High && !cloud && !case && (matches!(s.hit, Hit::Bounce(_)) || (s.prio == Prio::Ambient && matches!(s.stretch, Stretch::None)))
+}
+
 /// Unit vector within a cone around `n`; spread 0 = exact, 1 = about a hemisphere.
 pub fn cone(r: &mut Rng, n: Vec3, spread: f32) -> Vec3 { (n + r.on_sphere() * spread).normalize_or(n) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn count(extra: f32, s: &Spawn) -> usize { let mut p = Pool::new(); p.extra = extra; for _ in 0..1000 { p.add(s) } p.len() }
+    #[test] fn detail_changes_only_what_decorates() {
+        let d = Spawn::default; let v = Vec3::X; let decor = [Spawn { hit: Hit::Bounce(0.4), vel: v, sprite: spr::STONE_CHIP, ..d() }, Spawn { prio: Prio::Ambient, vel: v, sprite: spr::LEAF_A, ..d() }];
+        let fixed = [Spawn { sprite: spr::SMOKE_B, ..d() }, Spawn { sprite: spr::SMOKE_B, prio: Prio::Ambient, ..d() }, Spawn { sprite: spr::DUST, prio: Prio::Ambient, ..d() }, Spawn { sprite: spr::CASING, hit: Hit::Bounce(0.4), vel: v, ..d() }, Spawn { sprite: spr::EMBER, hit: Hit::Bounce(0.4), prio: Prio::High, vel: v, ..d() }];
+        for (extra, want) in [(0.0, 1000), (-0.55, 450), (-0.3, 700), (0.4, 1400)] { for s in &decor { assert!(count(extra, s).abs_diff(want) <= 1) } for s in &fixed { assert_eq!(count(extra, s), 1000) } }
+    }
+}
