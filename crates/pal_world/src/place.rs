@@ -14,7 +14,7 @@ pub fn props(plan: &Plan, g: &Ground, out: &mut Out) {
         out.put(&p.mesh, vec3(p.p.x, y, p.p.y), rot, p.scale, p.tint); }
     for d in &plan.docks { dock(d, g, out) }
     for r in &plan.roads { for b in &r.bridges { bridge(*b, g, out) } }
-    decks(plan, out); for r in &plan.ramps { ramp(*r, out) } if let Some(d) = plan.dam { dam(&d, g, out) }
+    decks(plan, out); for r in &plan.ramps { ramp(*r, out) } if let Some(d) = plan.dam { crate::dam::build(&d, g, out) }
     for l in &plan.loot { out.loot.push(LootSpot { pos: vec3(l.p.x, l.y.unwrap_or_else(|| g.h(l.p)) + 0.05, l.p.y), yaw: l.yaw, kind: l.kind }) }
 }
 fn dock(d: &Dock, g: &Ground, out: &mut Out) { let u = d.dir.normalize_or(Vec2::X); let mut s = 0.0; while s < 80.0 && g.h(d.from + u * s) > DOCK_Y - 0.12 { s += 0.5 } let yaw = (-u.x).atan2(-u.y); let at = |a: f32, b: f32| d.from + u * a + u.perp() * b;
@@ -38,9 +38,6 @@ fn decks(plan: &Plan, out: &mut Out) { let mut cells = std::collections::BTreeSe
 /// Inclined timber way: pitched deck segments, posts dropped into the bed.
 fn ramp(r: (Vec2, Vec2, f32, f32), out: &mut Out) { let (a, b, ya, yb) = r; let d = b - a; let run = d.length().max(0.1); let u = d / run; let l = run.hypot(yb - ya); let n = (l / 5.0).ceil().max(1.0) as i32; let yaw = (-u.x).atan2(-u.y); let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x((yb - ya).atan2(run));
     for i in 0..n { let t = (i as f32 + 0.5) / n as f32; let p = a.lerp(b, t); out.put("clutter/dock", vec3(p.x, ya + (yb - ya) * t, p.y), rot, 1.0, WHITE) } }
-/// Masonry skin over the downstream face, parapets on both sides of the crest road.
-fn dam(d: &Dam, g: &Ground, out: &mut Out) { let n = ((d.x1 - d.x0) / 5.0).round() as i32; for i in 0..n { let x = d.x0 + 5.0 * (i as f32 + 0.5); let lo = g.h(vec2(x - 2.4, d.z + 1.2)).min(g.h(vec2(x + 2.4, d.z + 1.2))); let mut y = d.crest - 4.0; while y + 4.0 > lo { out.yaw("kit/brick/wall", vec3(x, y, d.z + 0.15), S, WHITE); y -= 4.0 }
-        out.yaw("kit/brick/parapet", vec3(x, d.crest, d.z - 0.1), S, WHITE); if i % 4 != 1 { out.yaw("kit/brick/parapet", vec3(x, d.crest, d.z - 11.0), N, WHITE) } } }
 
 /// A ground strip of half length `e.x` and depth `e.y` (touching line z = 0, ragged side -Z) that narrows to nothing towards `to` (-1: -X, 1: +X). Texture `u` along, `v` from the touching line outwards.
 fn closing(mat: Mat, e: Vec2, u: Vec2, v: Vec2, to: f32) -> MeshData { const N: u32 = 8; let mut m = MeshData::new(); for k in 0..=N { let t = k as f32 / N as f32; let w = math::smoothstep(0.0, 1.0, if to > 0.0 { 1.0 - t } else { t }).max(0.02); for q in 0..2 { let q = q as f32; let mut x = Vertex::new(vec3((t * 2.0 - 1.0) * e.x, 0.0, -q * e.y * w), Vec3::Y, vec2(math::lerp(u.x, u.y, t), math::lerp(v.x, v.y, q))); x.mat = mat as u8; x.col = [255, 255, 255, x.col[3]]; m.verts.push(x) } }
@@ -205,15 +202,22 @@ pub fn finds(seed: u64, plan: &Plan, g: &Ground, occ: &mut Occ, out: &mut Out) {
             _ => { put(out, "clutter/bench", 0., 0., 0., 1., WHITE); put(out, "clutter/sign_road", 1.8, 0.6, 0.2, 1., WHITE); put(out, "nature/stump_a", -1.9, 0.2, 0., 0.9, WHITE) } }
         if r.chance(0.55) { let o = rot * vec3(-0.3, 0.0, -1.9); let q = p + vec2(o.x, o.z); let kind = if r.chance(0.16) { LootKind::Chest } else { LootKind::Floor }; out.loot.push(LootSpot { pos: vec3(q.x, g.h(q) + 0.05, q.y), yaw, kind }); occ.mark_disc(q, 1.2, SOLID) } for o in &out.objs[before..] { occ.mark_obj(o, out.reg, 0.4, SOLID) } } }
 
+/// Loot meant for the inside of an open container goes onto its floor, close to the doors; plans give it at ground level, which lies below that floor.
+fn into_containers(out: &mut Out) {
+    const DOOR_END: Vec3 = vec3(0.0, 0.18, -2.45); // in the container's own frame: floor 0.16 m, doors at -3 m
+    let boxes: Vec<(Vec3, Quat)> = out.objs.iter().filter(|o| out.reg.asset(o.mesh).name == "clutter/container_open").map(|o| (o.pos, o.rot)).collect();
+    for l in &mut out.loot { for (p, rot) in &boxes { let q = rot.inverse() * (l.pos - *p); if q.x.abs() < 1.1 && q.y.abs() < 0.7 && q.z.abs() < 2.9 { let d = *rot * Vec3::NEG_Z; l.pos = *p + *rot * DOOR_END; l.yaw = (-d.x).atan2(-d.z); break } } } }
+
 /// Last word on loot, after everything solid stands: a spot that overlaps a collider, or that nobody could stand beside, moves to the nearest clear place at its own level within reach of where it was meant to be. A spot with no clear place near is dropped, and `BldInfo::loot` of every building moves up with the list.
 pub fn settle_loot(g: &Ground, infos: &mut [crate::building::BldInfo], out: &mut Out) {
+    into_containers(out);
     use pal_core::phys::*; use rayon::prelude::*; let inside = infos.iter().map(|f| f.loot.end).max().unwrap_or(0); let xz = |v: Vec3| vec2(v.x, v.z);
     let mut w = PhysWorld::new(HeightField::flat(513, 4.0, -500.0)); for (i, o) in out.objs.iter().enumerate() { if o.solid { w.add_all(&out.reg.asset(o.mesh).shapes, o.pos, o.rot, o.scale, Owner::Object(i as u32)); } }
     let done: Vec<Option<LootSpot>> = out.loot.par_iter().enumerate().map(|(k, l)| {
         let mut sh: Vec<Near> = vec![]; w.gather(l.pos - vec3(4.0, 1.0, 4.0), l.pos + vec3(4.0, 2.6, 4.0), &mut sh);
         let hit = |c: Vec3, r: f32, lo: f32, hi: f32| sh.iter().any(|s| { let (a, b) = (s.lo, s.hi); a.x < c.x + r && b.x > c.x - r && a.z < c.z + r && b.z > c.z - r && b.y > c.y + lo + 0.02 && a.y < c.y + hi && capsule_shape(&s.shape, c + Vec3::Y * (lo + r), c + Vec3::Y * (hi - r).max(lo + r + 0.01), r).is_some_and(|h| h.1 > 0.0) });
-        let (half, high) = match l.kind { LootKind::Chest => (0.28, 0.80), LootKind::AmmoBox => (0.16, 0.78), _ => (0.15, 0.78) }; let room = k < inside; let level = |c: Vec3| { let h = g.h(xz(c)); if room || (l.pos.y - g.h(xz(l.pos))).abs() > 0.4 { l.pos.y.max(h) } else { h + 0.04 } };
-        let clear = |c: Vec3, yaw: f32| { let side = Quat::from_rotation_y(yaw) * Vec3::X; let ends: &[f32] = if l.kind == LootKind::Chest { &[-0.28, 0.0, 0.28] } else { &[0.0] }; if ends.iter().any(|e| hit(c + side * *e, half, 0.06, high)) { return false }
+        let (half, high) = match l.kind { LootKind::Chest | LootKind::Bonded => (0.28, 0.80), LootKind::AmmoBox => (0.16, 0.78), _ => (0.15, 0.78) }; let room = k < inside; let level = |c: Vec3| { let h = g.h(xz(c)); if room || (l.pos.y - g.h(xz(l.pos))).abs() > 0.4 { l.pos.y.max(h) } else { h + 0.04 } };
+        let clear = |c: Vec3, yaw: f32| { let side = Quat::from_rotation_y(yaw) * Vec3::X; let ends: &[f32] = if matches!(l.kind, LootKind::Chest | LootKind::Bonded) { &[-0.28, 0.0, 0.28] } else { &[0.0] }; if ends.iter().any(|e| hit(c + side * *e, half, 0.06, high)) { return false }
             // outdoors the whole body must fit on the slope, feet included
             let (turns, reach, feet) = if room { (12, 1.0, 0.3) } else { (16, 1.1, 0.08) }; (0..turns).any(|a| { let d = math::yaw_dir(a as f32 * std::f32::consts::TAU / turns as f32); let s = c + d * reach; let y = level(s); (y - c.y).abs() < 0.7 && !hit(vec3(s.x, y, s.z), 0.36, feet, 1.8) && !hit(c + d * 0.62 + Vec3::Y * 0.3, 0.12, 0.3, 0.9)
                 // the player aims from eye height: nothing may hang into that line

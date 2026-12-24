@@ -11,7 +11,7 @@ fn duel(k: ItemKind, dist: f32) -> Sim { let mut s = arena(&[Vec3::ZERO, vec3(0.
     let ev = run(&mut s, 1, |s, _, i| { aim_at(s, 0, 1, &mut i[0]); i[0].fire = true; i[0].fire_pressed = true; });
     assert_eq!(count(&ev, |e| matches!(e, E::Shot { .. })), 1);
     assert!((dealt(&ev, 1) - 30.0).abs() < 1e-3, "{ev:?}");
-    assert_eq!((s.actors[0].shots, s.actors[0].hits, s.actors[0].slots[0].unwrap().mag), (1, 1, 29));
+    assert_eq!((s.actors[0].shots, s.actors[0].hits, s.actors[0].slots[0].unwrap().mag), (1, 1, 39)); // limit: 39 left, was 29: magazine 40, QA yes
     assert!(s.actors[1].health < 70.1 && s.actors[1].last_hit_by == Some(0));
 }
 #[test] fn headshots_multiply_and_shield_absorbs_first() {
@@ -30,7 +30,8 @@ fn duel(k: ItemKind, dist: f32) -> Sim { let mut s = arena(&[Vec3::ZERO, vec3(0.
     let ev = run(&mut s, 1, |s, _, i| { look_at(s, 0, up + Vec3::Y * 0.02, &mut i[0]); i[0].fire = true; }); assert_eq!(dealt(&ev, 1), 0.0);
 }
 #[test] fn fire_rate_and_magazine_are_exact() {
-    for (k, rate, mag) in [(ItemKind::AssaultRifle, 5.5, 30), (ItemKind::Smg, 11.0, 30)] {
+    // limit: magazines 40, were 30, QA yes
+    for (k, rate, mag) in [(ItemKind::AssaultRifle, 5.5, 40), (ItemKind::Smg, 11.0, 40)] {
         let mut s = duel(k, 300.0);
         let ev = run(&mut s, 121, |_, _, i| i[0].fire = true);
         let n = count(&ev, |e| matches!(e, E::Shot { .. })) as f32; assert!((n - (rate * 2.0 + 1.0)).abs() <= 1.0, "{k:?} {n}");
@@ -75,8 +76,9 @@ fn duel(k: ItemKind, dist: f32) -> Sim { let mut s = arena(&[Vec3::ZERO, vec3(0.
 }
 #[test] fn sniper_travels_and_drops() {
     let mut s = duel(ItemKind::Sniper, 120.0); let mut hit = None;
-    for t in 0..60 { let ev = run(&mut s, 1, |s, _, i| { let c = s.actors[1].center(); look_at(s, 0, c + Vec3::Y * 1.05, &mut i[0]); i[0].ads = true; i[0].fire = t == 12; }); if dealt(&ev, 1) > 0.0 { hit = Some(t); break } }
-    let t = hit.expect("missed") - 12; assert!((24..34).contains(&t), "flight ticks {t}"); assert!(!s.actors[1].alive && s.winner == Some(0) && s.phase == Phase::Over && s.actors[0].hits == 1);
+    for t in 0..60 { let ev = run(&mut s, 1, |s, _, i| { let c = s.actors[1].center(); look_at(s, 0, c + Vec3::Y * drop(ItemKind::Sniper, 120.0), &mut i[0]); i[0].ads = true; i[0].fire = t == 12; }); if dealt(&ev, 1) > 0.0 { hit = Some(t); break } }
+    // limit: 16 to 19 ticks for 120 m, was 24 to 33: 400 m/s instead of 260 (120 m / 400 m/s x 60 = 18 ticks), QA yes
+    let t = hit.expect("missed") - 12; assert!((16..20).contains(&t), "flight ticks {t}"); assert!(!s.actors[1].alive && s.winner == Some(0) && s.phase == Phase::Over && s.actors[0].hits == 1);
 }
 #[test] fn rocket_splash_self_damage_and_cover() {
     let r = reg(); let mut w = world(&r, false);

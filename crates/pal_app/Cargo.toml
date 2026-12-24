@@ -23,6 +23,7 @@ pal_core.workspace = true
 pal_preview.workspace = true
 pal_textures.workspace = true
 pal_gear.workspace = true
+pal_cloth = { path = "../pal_cloth" }
 pal_props.workspace = true
 pal_world.workspace = true
 pal_character.workspace = true

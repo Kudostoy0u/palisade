@@ -17,7 +17,7 @@ impl Datum {
     pub fn new() -> Self {
         let face = Face { jaw: 1.13, chin: 1.20, chin_f: 0.003, chin_y: 0.002, width: 1.00, brow: 1.0, nose_w: 1.16, nose_len: 1.05, nose_f: 0.003, bridge: 1.3, lip: 0.80, mouth_w: 1.06, neck: 1.10, lash: 0.12, eye_w: 0.98, brow_w: 1.37, brow_tilt: 0.55, eye_open: 0.80, eye_tilt: -0.0006, age: 0.80, cheek: 0.42, bone: 0.55, smile: -0.0010,
             skin: rgb(0xC98F69), lips: rgb(0xA8654F), blush: rgb(0xB9684C), iris: rgb(0x55748A), hair: rgb(0x77726F), stubble: Some((rgb(0x666A70), 0.34)), ..Default::default() };
-        let sling = curve(&[vec3(0.140, 1.120, 0.16), vec3(0.182, 1.128, 0.10), vec3(0.205, 1.135, 0.0), vec3(0.125, 1.18, -0.16), vec3(0.0, 1.290, -0.18), vec3(-0.106, 1.430, -0.175), vec3(-0.150, 1.600, -0.045), vec3(-0.142, 1.600, 0.075), vec3(-0.082, 1.460, 0.205), vec3(-0.013, 1.362, 0.17)], 38);
+        let sling = curve(&[vec3(0.140, 1.120, 0.16), vec3(0.182, 1.128, 0.10), vec3(0.205, 1.135, 0.0), vec3(0.125, 1.18, -0.16), vec3(0.0, 1.290, -0.18), vec3(-0.080, 1.430, -0.178), vec3(-0.138, 1.600, -0.045), vec3(-0.136, 1.600, 0.075), vec3(-0.082, 1.460, 0.205), vec3(-0.013, 1.362, 0.17)], 38);
         let hem = Prof::new(&[(0.80, [0.238, 0.166, 0.200]), (0.86, [0.236, 0.163, 0.196]), (0.92, [0.228, 0.156, 0.186]), (0.98, [0.209, 0.143, 0.165]), (1.045, [0.173, 0.121, 0.117]), (1.10, [0.164, 0.116, 0.108])]); // half width, front, back
         Datum { fr: Form::heroic(1.24), head: Head::new(face), boot: Boot { top: 0.20, shaft: 1.10, wide: 1.28, sole: 0.048, toe: 1.26 }, sling, hem }
     }

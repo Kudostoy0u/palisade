@@ -64,7 +64,7 @@ fn hash(s: &Sim) -> u64 {
     for res in [0, 100] {
     for i in 0..100 { arm(&mut s, i, k[i % 5]); s.actors[i].res = [res; 3]; let p = Vec2::from_angle(i as f32 * 2.4) * (i as f32 / 100.0).sqrt() * 45.0; s.actors[i].mv = pal_move::MoveState::spawn(vec3(p.x, Y, p.y), 0.0, MoveMode::Ground); }
     let mut v = vec![]; let (mut shots, mut rays) = (0, 0);
-    for _ in 0..1800 { sc.think(&s, &mut inp); for a in &mut s.actors { a.health = 100.0; a.shield = 100.0; a.ammo = [200; 5]; } let t = Instant::now(); s.step(&inp); v.push(t.elapsed().as_secs_f32() * 1e3); for e in s.events.drain(..) { match e { E::Shot { .. } => shots += 1, E::Tracer { .. } => rays += 1, _ => {} } } }
+    for _ in 0..1800 { sc.think(&s, &mut inp); for a in &mut s.actors { a.health = 1e4; /* two pump hits in one tick are 200: nobody may go down here, this measures time */ a.shield = 100.0; a.ammo = [200; 5]; } let t = Instant::now(); s.step(&inp); v.push(t.elapsed().as_secs_f32() * 1e3); for e in s.events.drain(..) { match e { E::Shot { .. } => shots += 1, E::Tracer { .. } => rays += 1, _ => {} } } }
     let avg = v.iter().sum::<f32>() / v.len() as f32; v.sort_by(f32::total_cmp); println!("perf ({res} of each material): avg {avg:.3} ms, p50 {:.3}, p99 {:.3}, max {:.3}; {shots} shots {rays} pellets, {} pieces, {} alive", v[900], v[1782], v[1799], s.build.pieces.len(), s.alive());
     assert_eq!(s.alive(), 100); assert!(res > 0 || shots > 3000, "not much of a fight: {shots}"); assert!(avg < 2.0, "budget: {avg}");
     }

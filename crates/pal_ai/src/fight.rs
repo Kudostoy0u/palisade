@@ -22,12 +22,19 @@ fn lands(phys: &phys::PhysWorld, from: Vec3, yaw: f32, pitch: f32, at: Vec3) -> 
 }
 fn ideal(k: ItemKind) -> f32 { k.def().bot.range }
 
+
 impl Bot {
     pub fn fight_tick(&mut self, w: &World, paths: &mut PathService, a: &Actor, id: ActorId, c: &mut Cmd) {
         let now = w.sim.time; let Some(k) = self.senses.get(id).copied() else { self.act = Act::Hold; self.next_think = 0; return };
-        let est = k.at(now); let to = est - a.mv.pos; let flat = xz(to); let d = to.length().max(0.5); let dir = flat.normalize_or(Vec2::X); let (yaw, _) = dir_to_yaw_pitch(to); let ehp = a.health + a.shield; let m = mats(a);
+        let est = k.at(now); let to = est - a.mv.pos; let flat = xz(to); let d = to.length().max(0.5); let dir = flat.normalize_or(Vec2::X); let (yaw, _) = dir_to_yaw_pitch(to); let ehp = a.health + a.shield + a.buffer; let m = mats(a);
         c.grip = Grip { freq: lerp(1.9, 3.9, self.t.aim), damp: lerp(0.62, 0.86, self.t.aim), max: lerp(6.0, 13.0, self.t.aim) };
         if self.build.tick(w.sim, a, &self.aim, self.t.build, c) { return }
+        // who has a gun for this distance keeps the distance: close in only on somebody hurt or reloading, or with nothing that reaches
+        let reach = reach(a);
+        let soft = k.dealt > lerp(70.0, 150.0, self.t.skill); let press = reach < 8.0 || soft || k.visible && w.sim.actors.get(id as usize).is_some_and(|o| o.reloading());
+        let shelled = now - k.hurt_me < 5.0 && d > 14.0 && !soft;
+        if reach < 8.0 && k.visible && a.mv.grounded && !a.mv.swimming && d > 14.0 && d < 60.0 && k.dealt < 45.0 && walled(w.sim, a, yaw).is_none() {
+            if m >= 3 && d < 34.0 { if now > self.fight.push_cd { self.fight.push_cd = now + 6.0; self.fight.legs = 1 + (d > 22.0) as u8 } } else if now - k.hurt_me < 5.0 { self.act = Act::Flee(id); return } }
         // ---- building answers
         let shield_wall = walled(w.sim, a, yaw); let grounded = a.mv.grounded;
         if now >= self.fight.wall_at {
@@ -36,20 +43,20 @@ impl Bot {
         }
         if self.fight.legs > 0 { if m >= 2 && d > 9.0 && a.mv.pos.y - est.y < 7.0 { self.fight.legs -= 1; self.build.push_leg(yaw); return } self.fight.legs = 0 }
         if now > self.fight.plan_t && grounded {
-            self.fight.plan_t = now + self.rng.range(0.7, 1.5); let own = |p: u32| w.sim.build.pieces.get(&p).is_some_and(|p| p.owner == a.id && p.mask == 0);
+            self.fight.plan_t = now + self.rng.range(0.7, 1.5); let own = |p: u32| w.sim.build.pieces.get(&p).is_some_and(|p| w.squads.same(a.id, p.owner) && p.mask == 0);
             if let Some(p) = shield_wall.filter(|p| own(*p)) { // behind my own wall
                 if ehp < 110.0 && best_heal(a, true).is_some() && !k.visible { self.act = Act::Heal; return }
                 if boxed(w.sim, a) && self.t.build > 0.55 && m >= 6 && self.rng.chance(0.4) { self.build.tower(yaw); return }
                 if self.t.build > 0.6 && !k.visible && self.rng.chance(0.45) { self.build.open(p, false); return }
                 if self.t.build > 0.35 && m >= 2 && !k.visible && self.rng.chance(0.5) { self.build.ramp(yaw); return }
             }
-            if self.t.build > 0.42 && m >= 7 && now > self.fight.push_cd && k.visible && d > 13.0 && d < 48.0 && self.rng.chance(self.t.aggro * 0.45) { self.fight.push_cd = now + 9.0; self.fight.legs = 1 + self.rng.below(3) as u8; return }
+            if self.t.build > 0.42 && m >= 7 && now > self.fight.push_cd && k.visible && press && d > 13.0 && d < 48.0 && self.rng.chance(self.t.aggro * 0.45) { self.fight.push_cd = now + 9.0; self.fight.legs = 1 + self.rng.below(3) as u8; return }
         }
         // ---- weapon in hand
         let err = self.steady() * 1.4; let cur = a.held_stack().copied();
         let nade_slot = a.slots.iter().position(|s| s.is_some_and(|s| s.item == ItemKind::Grenade)).map(|i| i as u8 + 1);
         if let (Some(ns), true) = (nade_slot, self.fight.nade > now) { self.throw(a, est, d, yaw, ns, c); return }
-        if nade_slot.is_some() && (k.behind.is_some() || k.solid) && !k.visible && now - k.seen > 0.35 && now - k.seen < 4.0 && d > 9.0 && d < 25.0 && now > self.fight.nade_cd { self.fight.nade_cd = now + self.rng.range(5.0, 9.0);
+        if nade_slot.is_some() && (k.behind.is_some() || k.solid) && !k.visible && now - k.seen > 0.35 && now - k.seen < 4.0 && d > 9.0 && d < 25.0 && now > self.fight.nade_cd && !w.squads.close_to(w.sim, self.id, k.pos, 6.5) { self.fight.nade_cd = now + self.rng.range(5.0, 9.0);
             // straight if nothing is in the way, else over the top, else keep it
             if self.rng.chance(0.3 + 0.5 * self.t.skill) { let e = a.mv.eye(); let way = [false, true].into_iter().find(|lob| lands(&w.sim.phys, e, yaw, pitch_to(d, est.y - a.mv.pos.y, *lob), est)); if let Some(lob) = way { self.fight.lob = lob; self.fight.nade = now + 1.7 } } }
         if now > self.fight.slot_t || self.fight.slot == 0 {
@@ -74,13 +81,13 @@ impl Bot {
         c.ads = gun.is_some() && !shotgun && (d > 13.0 || scoped) && (k.visible || now - k.seen < 3.0) && !(scoped && d < 12.0);
         // ---- trigger
         let seen_enough = k.visible && now >= self.fight.ready.max(k.since + self.t.react * 0.8); let spread = a.spread; let off = self.aim.off(look.0, look.1);
-        let wall_target = !k.visible && k.behind.is_some_and(|p| w.sim.build.pieces.get(&p).is_some_and(|p| p.owner != a.id)) && d < 32.0 && now - k.seen < 7.0 && a.slots.iter().flatten().any(|s| s.mag > 0) && !scoped && (self.t.aggro > 0.35 || d < 12.0);
+        let wall_target = !k.visible && k.behind.is_some_and(|p| w.sim.build.pieces.get(&p).is_some_and(|p| !w.squads.same(a.id, p.owner))) && d < 32.0 && now - k.seen < 7.0 && a.slots.iter().flatten().any(|s| s.mag > 0) && !scoped && (self.t.aggro > 0.35 || d < 12.0);
         if let Some(g) = gun {
             if a.shots != self.fight.shots { self.fight.burst -= (a.shots - self.fight.shots) as i32; self.fight.shots = a.shots; if self.fight.burst <= 0 { self.fight.rest = now + if d > 20.0 { self.rng.range(0.16, 0.42) } else { self.rng.range(0.03, 0.12) }; self.fight.burst = if shotgun || !g.auto { 1 } else { (remap(d, 12.0, 75.0, 14.0, 3.0) * self.rng.range(0.7, 1.4)) as i32 } } }
             let tol = (if shotgun { 0.42 } else if scoped { 0.22 } else { 0.34 } / d).atan() + if scoped { 0.002 } else { spread * 0.6 + 0.006 };
             let range_ok = if shotgun { d < 20.0 } else if item == ItemKind::Launcher { d > 6.5 } else { true };
             let steady = !scoped || (a.ads > 0.97 && on > lerp(1.1, 0.45, self.t.aim));
-            let go = (seen_enough || wall_target && now > self.fight.ready) && off < if wall_target { 0.12 } else { tol } && range_ok && steady && now > self.fight.rest && !a.reloading();
+            let go = (seen_enough || wall_target && now > self.fight.ready) && off < if wall_target { 0.12 } else { tol } && range_ok && steady && now > self.fight.rest && !a.reloading() && !w.squads.in_line(w.sim, self.id, a.mv.eye(), look_dir(self.aim.yaw, self.aim.pitch), d);
             if go { if g.auto { c.fire = true; if a.reloading() { c.press = true } } else if a.fire_cd <= 0.0 { c.fire = true; c.press = true; self.fight.rest = now + if d > 25.0 { self.rng.range(0.12, 0.3) } else { self.rng.range(0.03, 0.1) } } }
             // shells go in one at a time: stop loading as soon as someone shows up
             if a.action.kind == ActionKind::ReloadShell && seen_enough && off < tol && range_ok && cur.is_some_and(|s| s.mag >= 1) && d < 14.0 { c.fire = true; c.press = true }
@@ -88,20 +95,20 @@ impl Bot {
         } else if slot == 0 && a.selected == 0 && d < 3.4 && k.visible { c.fire = off < 0.5 }
         // ---- feet
         if scoped && k.visible && d > 35.0 && now - self.hit_at > 1.2 { c.crouch = self.fight.crouch; return }
-        let want = ideal(item) * lerp(1.15, 0.7, self.t.aggro) * if ehp < 90.0 && !shotgun { 1.25 } else { 1.0 };
+        let want = ideal(item) * lerp(1.15, 0.7, self.t.aggro) * if ehp < 90.0 && !shotgun { 1.25 } else { 1.0 }; let want = if press { want } else { want.max(d.min(reach)) };
         if now > self.fight.strafe_t { let long = d > 30.0; self.fight.strafe_t = now + self.rng.range(0.32, if long { 1.5 } else { 0.95 }); self.fight.strafe = -self.fight.strafe * if self.rng.chance(0.2) { -1.0 } else { 1.0 }; self.fight.still = long && self.rng.chance(0.35); self.fight.crouch = self.fight.still && self.rng.chance(0.5); self.fight.check_t = 0.0; }
         if !k.visible && (now - k.seen > 0.9 || k.seen < 0.0) {
             // lost sight: go and look, or keep the angle
             let push = self.t.aggro > 0.42 || slot == 0 || d < 9.0; let wait = now - k.known < 1.6 && !push;
             if wall_target && d > 3.0 { c.dir = dir.perp() * self.fight.strafe * 0.5; self.guard_feet(w, a, now, c); return }
-            if !wait && !a.reloading() && ehp > 45.0 { let hurry = d > 24.0 && k.err > 2.0; let keep = c.look; if !self.walk(w, paths, a, est, 1.5, c) { if hurry { c.ads = false } else { if c.select.is_none() && c.build.is_none() && a.selected == slot { c.look = keep } c.sprint = false } } else { self.look_scan(a, now, c) } return }
+            if !wait && !a.reloading() && ehp > 45.0 { let hurry = d > 24.0 && k.err > 2.0; let keep = c.look; if !self.walk(w, paths, a, est, if press { 1.5 } else { reach * 0.85 }, c) { if hurry { c.ads = false } else { if c.select.is_none() && c.build.is_none() && a.selected == slot { c.look = keep } c.sprint = false } } else { self.look_scan(a, now, c) } return }
             c.dir = Vec2::ZERO; c.crouch = d > 15.0; return
         }
         let gap = d - want; let mut v = dir.perp() * self.fight.strafe * if self.fight.still { 0.0 } else { 0.95 };
-        if gap > want * 0.35 + 1.0 { v += dir * if d > 60.0 || shotgun || slot == 0 { 1.1 } else { 0.55 } } else if gap < -want * 0.4 { v -= dir * 0.7 }
+        if gap > want * 0.35 + 1.0 && !shelled { v += dir * if d > 60.0 || shotgun || slot == 0 { 1.1 } else { 0.55 } } else if gap < -want * 0.4 { v -= dir * 0.7 }
         if self.urgency(w, a.mv.pos) > 0.95 { let z = w.sim.storm.next_center - xz(a.mv.pos); v += z.normalize_or_zero() * 1.3 }
-        c.dir = v.normalize_or_zero() * v.length().min(1.0); c.sprint = (shotgun || slot == 0) && d > 11.0; c.crouch = self.fight.crouch;
-        if !self.guard_feet(w, a, now, c) && gap > 3.0 && (shotgun || slot == 0 || d > want * 2.0) { let keep = c.look; self.walk(w, paths, a, est, 1.2, c); if a.selected == slot && c.select.is_none() { c.look = keep; c.sprint = false } }
+        c.dir = v.normalize_or_zero() * v.length().min(1.0); c.sprint = press && (shotgun || slot == 0) && d > 11.0; c.crouch = self.fight.crouch;
+        if !self.guard_feet(w, a, now, c) && gap > 3.0 && !shelled && (shotgun || slot == 0 || d > want * 2.0) { let keep = c.look; self.walk(w, paths, a, est, 1.2, c); if a.selected == slot && c.select.is_none() { c.look = keep; c.sprint = false } }
         if now > self.fight.jump_t && grounded { self.fight.jump_t = now + self.rng.range(0.7, 2.6) / lerp(0.6, 1.3, self.t.skill); if d < 12.0 && self.rng.chance(0.6) || self.rng.chance(0.08) { c.jump = true } }
     }
     /// Replace a step that leads into a wall or off a ledge. False when no sideways step is possible.

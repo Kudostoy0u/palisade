@@ -3,6 +3,7 @@
 use crate::{assets::*, play::*, threads};
 use pal_build::BuildWorld;
 use pal_character::Animator;
+use pal_cloth::canopy::Canopy;
 use pal_fx::{Emitter, Fx};
 use pal_core::{scene::*, skeleton::*, *};
 use rayon::prelude::*;
@@ -10,10 +11,12 @@ use std::collections::HashMap;
 
 pub struct ActorVis {
     pub anim: Animator, /// reactions waiting for the next pose (feel.rs)
-    pub cue: crate::feel::Cue, lag: f32, prev_root: Option<Mat4>, pub prev_item: Option<(MeshId, Mat4)>, prev_glider: Option<Mat4>, prev_pack: Option<Mat4>, flash: f32, land: f32, dead_t: f32, fall_t: f32, glider_t: f32, fresh: bool, detail: u8, seated: bool, visible: bool, root: Mat4, /// visible and posed this frame: footsteps come from the drawn feet, not from the simulation
-    stepping: bool, step: Option<(Surface, f32)>, air: f32,
+    pub cue: crate::feel::Cue, lag: f32, prev_root: Option<Mat4>, pub prev_item: Option<(MeshId, Mat4)>, prev_parts: [Option<Mat4>; pal_character::PARTS], prev_glider: Option<Mat4>, prev_pack: Option<Mat4>, flash: f32, land: f32, dead_t: f32, fall_t: f32, /// made at the first glide
+    canopy: Option<Box<Canopy>>, fresh: bool, detail: u8, seated: bool, visible: bool, root: Mat4, /// visible and posed this frame: footsteps come from the drawn feet, not from the simulation
+    stepping: bool, step: Option<(Surface, f32)>, air: f32, /// cape and coat hem
+    cape: Option<crate::connect::cape::Worn>,
 }
-impl ActorVis { fn new() -> Self { ActorVis { anim: Animator::new(), cue: Default::default(), lag: 0.0, prev_root: None, prev_item: None, prev_glider: None, prev_pack: None, flash: 0.0, land: 0.0, dead_t: 0.0, fall_t: 0.0, glider_t: 0.0, fresh: false, detail: 0, visible: false, root: Mat4::IDENTITY, stepping: false, seated: false, step: None, air: 0.0 } } }
+impl ActorVis { fn new() -> Self { ActorVis { anim: Animator::new(), cue: Default::default(), lag: 0.0, prev_root: None, prev_item: None, prev_parts: Default::default(), prev_glider: None, prev_pack: None, flash: 0.0, land: 0.0, dead_t: 0.0, fall_t: 0.0, canopy: None, fresh: false, detail: 0, visible: false, root: Mat4::IDENTITY, stepping: false, seated: false, step: None, air: 0.0, cape: None } } }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key { Pickup(u32), Shot(u32), Supply(u32), Chute(u32), Courier, Rotor(u8) }
@@ -77,10 +80,16 @@ impl Stage {
             GameEvent::Land { actor, speed, .. } => if let Some(a) = self.actors.get_mut(actor as usize) { a.land = speed },
             GameEvent::ObjectDestroyed { object, .. } => { cmds.push((object, false)); self.shaking.retain(|s| *s != object) }
             GameEvent::HarvestHit { .. } => self.shake_scan = 0.5,
+            // the roof of a fuel stop trembles before it falls; from here on the island's own copy is hidden and the sandbox draws the pieces
+            GameEvent::Sandbox(pal_core::sandbox::SandboxEvent::RoofBreak { .. }) => self.shake_scan = 0.5,
             GameEvent::PiecePlaced { piece, .. } => { self.placed.insert(piece, 0.0); }
             GameEvent::PieceDestroyed { piece, .. } => { self.placed.remove(&piece); self.worn.remove(&piece); }
             _ => {}
         }
+    }
+    /// The Courier leaves: what was broken while everybody waited is shown again, and nothing that was built then is remembered.
+    pub fn depart(&mut self, sim: &pal_sim::Sim, cmds: &mut Vec<(u32, bool)>) {
+        cmds.extend(sim.restored.iter().map(|o| (*o, true))); self.placed.clear(); self.worn.clear();
     }
     /// True when the visible feet play this footstep instead of the simulation's event.
     pub fn owns_step(&mut self, e: &GameEvent) -> bool { let GameEvent::Footstep { actor, surface, loud, .. } = *e else { return false }; let Some(v) = self.actors.get_mut(actor as usize) else { return false }; let known = v.step.is_some(); v.step = Some((surface, loud)); v.stepping && known }
@@ -103,6 +112,8 @@ impl Stage {
             if vis.visible && a.ids.items[*item as usize] == Some(mesh) { *p = x.transform_point3(pal_gear::sockets(*item).muzzle) }
         }
     }
+    /// Where the thing in the hand of this actor was drawn this frame.
+    pub fn held_at(&self, i: usize) -> Option<Mat4> { self.actors.get(i).filter(|v| v.visible).and_then(|v| v.prev_item).map(|p| p.1) }
     pub fn build(&mut self, m: &Match, a: &Assets, cam: &Camera, aspect: f32, dt: f32, time: f32, fx: &mut Fx, out: &mut FrameScene, cmds: &mut Vec<(u32, bool)>) {
         self.falls.retain_mut(|f| { f.2 -= dt; f.2 > 0.0 }); self.frame = self.frame.wrapping_add(1); std::mem::swap(&mut self.prev, &mut self.next); self.next.clear();
         let v = View::new(cam, aspect); self.actors(m, a, cam, &v, dt, fx, out); self.pieces(m, cam, &v, dt, fx, out); self.sites.get_or_insert_with(|| Sites::find(a)).emit(m, cam, &v, fx); self.loot(m, a, cam, &v, time, fx, out); self.vehicles(m, a, time, fx, out); self.objects(m, a, dt, time, out, cmds);
@@ -118,28 +129,38 @@ impl Stage {
         let job = |(i, vis): (usize, &mut ActorVis)| {
             let ac = &sim.actors[i]; let p = m.pose(i); vis.lag += dt; vis.flash = (vis.flash - dt / HIT_FLASH_SECS).max(0.0);
             if ac.alive { vis.dead_t = 0.0; vis.fall_t = 0.0 } else { vis.fall_t += dt; if ac.mv.grounded || vis.dead_t < 0.3 || ac.mv.swim.depth > 0.0 || vis.fall_t > 6.0 { vis.dead_t += dt } } // no fading in mid-air
-            vis.glider_t = (vis.glider_t + if ac.mv.mode == MoveMode::Glide { dt } else { -dt } * 4.5).clamp(0.0, 1.0);
             let hidden = ac.mv.mode == MoveMode::Transport || vis.dead_t > 3.6; let d = p.pos.distance(cam.pos); let me = i as u32 == m.view_of;
             let zoom = (cam.fov_y / 0.95).clamp(0.12, 1.0); let dd = d * zoom; // a scope brings far actors close again
             vis.visible = !hidden && dd < 420.0 && (me || v.sees(p.pos + Vec3::Y, 2.6) || d < 30.0) && (me || !m.rig_view || m.rig.shows(&sim.phys, &ac.mv));
-            if hidden { vis.stepping = false; vis.step = None; vis.prev_root = None; vis.fresh = false; vis.lag = 0.0; return }
+            let gliding = ac.mv.mode == MoveMode::Glide; if gliding && vis.canopy.is_none() { vis.canopy = a.wing.clone().map(|w| Box::new(Canopy::new(w))) }
+            if let Some(c) = vis.canopy.as_mut().filter(|c| gliding || c.visible()) { let ai = sim.anim_input(i as u32); c.update(dt, gliding, ai.vel_local, ai.yaw_rate, !vis.visible || dd > 110.0) }
+            if hidden { crate::connect::cape::off(&mut vis.cape); vis.stepping = false; vis.step = None; vis.prev_root = None; vis.fresh = false; vis.lag = 0.0; return }
             let (detail, every) = if me { (0, 1) } else if !vis.visible { (2, 6) } else if dd < 28.0 { (0, 1) } else if dd < 55.0 { (1, 1) } else if dd < 110.0 { (1, 2) } else if dd < 220.0 { (2, 3) } else { (2, 4) };
             vis.stepping = vis.visible && every == 1; vis.air = if ac.mv.grounded && ac.mv.mode == MoveMode::Ground { vis.air + dt } else { 0.0 };
             let seat = m.extra.vehicle.as_ref().and_then(|v| v.v.seat_pose(i as u32, p.yaw, m.alpha));
             vis.root = seat.map_or_else(|| Mat4::from_translation(p.vis) * Mat4::from_rotation_y(p.yaw), |s| Mat4::from_rotation_translation(s.rot, s.pos)); vis.detail = detail; vis.seated = seat.is_some();
             // Respawn or teleport: nobody runs this fast, so no motion vectors and no blending across the gap.
             if vis.prev_root.is_some_and(|r| r.w_axis.truncate().distance(p.vis) > 8.0 + ac.mv.vel.length() * dt * 3.0) { vis.fresh = false; vis.prev_root = None; vis.prev_item = None; vis.prev_pack = None; vis.prev_glider = None }
-            if !vis.fresh { vis.anim.reset(); vis.cue = Default::default() }
+            let lag = vis.lag; if !vis.fresh { crate::connect::cape::off(&mut vis.cape); vis.anim.reset(); vis.cue = Default::default() }
             if !vis.fresh || (frame as usize + i) % every == 0 {
                 let mut ai = sim.anim_input(i as u32); ai.yaw = p.yaw; ai.aim_pitch = p.pitch + p.recoil.x;
+                // Under a cargo line the left hand holds the handle. Every frame, also with nothing, or he would hang for ever; the pickaxe is put away (`stowed` below), a gun stays in the right hand.
+                let body = m.extra.sandbox.as_ref().map(|s| s.sb.pose(i as u32, p.yaw)).filter(|b| crate::connect::RIDE || !matches!(b, pal_core::sandbox::BodyPose::Ride { .. })); if matches!(body, Some(pal_core::sandbox::BodyPose::Ride { .. })) && ai.hold == Hold::Pickaxe { ai.hold = Hold::Empty }
+                vis.anim.set_body_pose(body);
+                // The folded pad hangs from a straight arm; thrown by a pad, he falls free with both hands empty.
+                if ac.held() == Some(ItemKind::LaunchPad) { if ac.action.kind == ActionKind::None { ai.hold = Hold::Empty } if m.extra.sandbox.as_ref().is_some_and(|s| s.sb.thrown(sim, i as u32)) { ai.mode = MoveMode::Skydive } }
                 // Impacts come from the event stream, so they are seen exactly once however ticks and frames line up.
                 ai.land_impact = std::mem::take(&mut vis.land);
-                let grip = if detail < 2 && ac.build_piece.is_none() && ac.edit.is_none() { ac.held().filter(|k| k.is_gun()).map(pal_gear::sockets) } else { None };
-                vis.anim.set_left_hand(grip.map(|g| g.left_hand)); vis.anim.set_sight_height(grip.map(|g| g.sight.y)); let inv = vis.root.inverse(); let root = vis.root;
+                let gun = if detail < 2 && ac.build_piece.is_none() && ac.edit.is_none() { ac.held().filter(|k| k.is_gun() || *k == ItemKind::Grappler) } else { None };
+                vis.anim.set_gun(gun.map(|k| a.ids.guns[k as usize].as_ref().map_or_else(|| { let s = pal_gear::sockets(k); pal_character::GunRig { left: s.left_hand, sight: s.sight.y, ..Default::default() } }, |g| g.rig))); vis.anim.set_loaded(ac.held_stack().is_none_or(|s| s.mag > 0)); vis.anim.set_spin(ac.spin); let inv = vis.root.inverse(); let root = vis.root;
                 let ground = |x: f32, z: f32| { let w = root.transform_point3(vec3(x, 0.0, z)); let from = w + Vec3::Y * 0.7; let h = sim.phys.raycast(from, Vec3::NEG_Y, 1.6, |_| false).map_or(w.y, |h| h.pos.y); inv.transform_point3(vec3(w.x, h, w.z)).y };
                 vis.cue.drive(&mut vis.anim, p.yaw, ac.held()); if m.staged && me { vis.anim.at_ease() } let inv = vis.root.inverse(); vis.anim.set_strike(ac.strike.filter(|_| sim.blow_steps).map(|(p, n)| (inv.transform_point3(p), inv.transform_vector3(n)))); if sim.blow_steps { vis.anim.set_step(Some(inv.transform_vector3(ac.step))) } vis.anim.set_swim(crate::connect::swim::pose(&ac.mv)); if let Some(s) = &seat { if s.role == pal_core::vehicle::SeatRole::Driver { ai.aim_pitch = 0.05 } /* eyes on the way, not on the ground: the chase camera looks down */ vis.anim.update_seated(&ai, s, vis.lag.min(0.2), detail) } else { vis.anim.update(&ai, vis.lag.min(0.2), detail, &ground) } vis.lag = 0.0;
                 vis.fresh = true;
             } else { vis.anim.freeze() }
+            if let Some(w) = &a.cape {
+                let ground = sim.phys.raycast(p.vis + Vec3::Y * 0.7, Vec3::NEG_Y, 2.2, |_| false).map(|h| h.pos); let dist = (vis.visible && every == 1 && !vis.seated).then_some(if me { 0.0 } else { dd });
+                let wearer = crate::connect::cape::Wearer { outfit: ac.outfit, dist, bones: &vis.anim.palette, root: vis.root, ground, water: (ac.mv.swim.depth > 0.0).then_some(ac.mv.swim.level) }; crate::connect::cape::dress(&mut vis.cape, Some(w), &wearer, sim.time, lag);
+            }
         };
         if self.actors.len() > 6 { threads::frame_pool().install(|| self.actors.par_iter_mut().enumerate().with_min_len(3).for_each(job)) } else { self.actors.iter_mut().enumerate().for_each(job) }
         self.anim_ms = t.elapsed().as_secs_f32() * 1e3; self.drawn_actors = 0; self.steps.clear(); self.posed = self.actors.iter().filter(|v| v.fresh && v.lag == 0.0).count() as u32;
@@ -148,9 +169,14 @@ impl Stage {
         // 2. submit
         for (i, vis) in self.actors.iter_mut().enumerate() {
             let ac = &sim.actors[i];
+            let stowed = m.extra.sandbox.as_ref().is_some_and(|s| match ac.held() { Some(ItemKind::Pickaxe) => crate::connect::RIDE && s.sb.ride(i as u32).is_some(), Some(ItemKind::LaunchPad) => s.sb.thrown(sim, i as u32), _ => false });
             // Swimmers and people still dripping, in the picture or not: `pal_fx` keeps the wake, the ripples and the wet footprints itself, and forgets who is not sent.
             if ac.alive && ac.seat.is_none() && ac.mv.mode != MoveMode::Transport && m.viewed().mv.pos.distance_squared(ac.mv.pos) < 60.0 * 60.0 { let pos = if vis.visible { vis.root.w_axis.truncate() } else { ac.mv.pos }; fx_sys.swimmer(&pal_fx::Swimmer { actor: i as u32, pos, vel: ac.mv.vel, yaw: ac.mv.yaw, swim: ac.mv.swim, hands: None }) }
-            if vis.visible && ac.alive && ac.held() == Some(ItemKind::Pickaxe) { let h = (vis.root * vis.anim.weapon_xform()).transform_point3(vec3(0.0, 0.40, 0.0)); fx_sys.tool_head(i as u32, vis.root.w_axis.truncate(), h) }
+            // the empty magazine leaves the hand once per reload and falls as a mesh of its own
+            if let (Some(d), true) = (vis.anim.take_dropped(), vis.visible) { if let Some(id) = ac.held().and_then(|k| a.ids.guns[k as usize].as_ref()).and_then(|g| g.parts.get(d.part).copied().flatten()) {
+                let s = a.reg.asset(id); let mid = (s.min + s.max) * 0.5; let x = vis.root * d.xf; let pos = x.transform_point3(mid); let floor = sim.phys.raycast(pos, Vec3::NEG_Y, 3.0, |_| false).map(|h| h.pos.y);
+                fx_sys.drop_mesh(pal_fx::Chunk { mesh: id, pos, rot: Quat::from_mat4(&x).normalize(), half: (s.max - s.min) * 0.5, mass: 1.0, tint: Vec4::ONE, tint2: Vec4::ONE }, mid, vis.root.transform_vector3(d.vel) + ac.mv.vel, vis.root.transform_vector3(d.spin), floor) } }
+            if vis.visible && ac.alive && !stowed && ac.held() == Some(ItemKind::Pickaxe) { let h = (vis.root * vis.anim.weapon_xform()).transform_point3(vec3(0.0, 0.40, 0.0)); fx_sys.tool_head(i as u32, vis.root.w_axis.truncate(), h) }
             if vis.visible && ac.alive { if let Some(k) = ac.held().filter(|k| k.is_gun()) { let x = vis.root * vis.anim.weapon_xform(); let s = pal_gear::sockets(k); fx_sys.gun(i as u32, x.transform_point3(s.muzzle), x.transform_vector3(Vec3::NEG_Z), (k != ItemKind::Launcher).then(|| x.transform_point3(s.eject))) } }
             if !vis.visible { vis.prev_root = if vis.fresh { Some(vis.root) } else { None }; vis.prev_item = None; vis.prev_pack = None; vis.prev_glider = None; continue }
             self.drawn_actors += 1;
@@ -161,8 +187,14 @@ impl Stage {
             let alpha = if m.rig_view { m.rig.char_alpha } else { math::remap(near, 0.32, 0.50, 0.0, 1.0) };
             if me && alpha < 0.03 { vis.prev_root = Some(root); vis.prev_item = None; vis.prev_pack = None; continue }
             if me { fx.z = alpha.min(1.0) - 1.0 } // below 0 = see-through (camera close); fx.x is the dissolve of the dead and of new builds
-            submit_actor(vis, ac.outfit, held_mesh(a, ac), a, root, prev, fx, out);
-            if vis.glider_t > 0.02 { if let Some(g) = a.ids.glider { let k = math::smoothstep(0.0, 1.0, vis.glider_t); let x = root * vis.anim.glider_xform() * Mat4::from_scale(vec3(k, 0.6 + 0.4 * k, k)); let mut inst = Instance::new(x); inst.prev = vis.prev_glider.unwrap_or(x); vis.prev_glider = Some(x); (inst.tint, inst.tint2) = if i == 0 && self.canvas[0].w > 0.0 { (self.canvas[0], self.canvas[1]) } else { (tint_for(i as u32), lin(if i % 3 == 0 { [38, 52, 90] } else { [242, 230, 204] }).extend(1.0)) }; out.instances.push((g, inst)) } } else { vis.prev_glider = None }
+            let open = m.extra.sandbox.as_ref().and_then(|s| s.open_gun(ac)); let was = vis.prev_item;
+            let case = if !stowed && ac.held() == Some(ItemKind::LaunchPad) && ac.action.kind == ActionKind::None { held_mesh(a, ac) } else { None };
+            submit_actor(vis, ac.outfit, if stowed || case.is_some() { None } else { held_mesh(a, ac).map(|k| open.map_or(k, |o| o.0[0])) }, a, root, prev, fx, out);
+            // a case hangs straight down from the hand, its long side along the leg
+            if let Some(k) = case { let hand = root.transform_point3(vis.anim.weapon_xform().w_axis.truncate()) + root.x_axis.truncate() * 0.03; let (_, q, _) = root.to_scale_rotation_translation(); let x = Mat4::from_rotation_translation(q * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), hand); let mut i = Instance::new(x); i.prev = was.filter(|w| w.0 == k).map_or(x, |w| w.1); i.fx.x = fx.x; i.fx.z = fx.z; vis.prev_item = Some((k, x)); out.instances.push((k, i)) }
+            // its hook is out: the gun in its parts, and the drum turns with the line
+            if let (Some((parts, turn)), Some((_, x))) = (open, vis.prev_item) { let was = was.map_or(x, |p| p.1); for (mesh, q) in [(parts[1], Mat4::IDENTITY), (parts[2], turn)] { let mut i = Instance::new(x * q); i.prev = was * q; i.fx.x = fx.x; i.fx.z = fx.z; out.instances.push((mesh, i)) } }
+            if let (Some(c), Some(g)) = (vis.canopy.as_ref().filter(|c| c.visible()), a.ids.sail) { let x = root * vis.anim.glider_xform(); let mut inst = Instance::new(x); inst.prev = vis.prev_glider.unwrap_or(x); vis.prev_glider = Some(x); (inst.tint, inst.tint2) = if i == 0 && self.canvas[0].w > 0.0 { (self.canvas[0], self.canvas[1]) } else { (tint_for(i as u32), lin(if i % 3 == 0 { [38, 52, 90] } else { [242, 230, 204] }).extend(1.0)) }; c.submit(g, inst, out) } else { vis.prev_glider = None }
             if ac.mv.mode == MoveMode::Glide { fx_sys.emitter(key(5, i as u32), Emitter::Glider { vel: ac.mv.vel, yaw: ac.mv.yaw }, root.w_axis.truncate()) }
             if ac.alive && ac.action.kind == ActionKind::Consume { fx_sys.emitter(key(6, i as u32), Emitter::Heal(matches!(ac.held(), Some(ItemKind::ShieldSmall | ItemKind::ShieldBig))), root.w_axis.truncate()) }
             vis.prev_root = Some(root);
@@ -196,7 +228,7 @@ impl Stage {
     fn loot(&mut self, m: &Match, a: &Assets, cam: &Camera, v: &View, time: f32, fx: &mut Fx, out: &mut FrameScene) {
         self.newest = m.sim.pickups.iter().map(|p| p.id).max().unwrap_or(0).max(self.newest);
         for p in &m.sim.pickups {
-            if self.falls.iter().any(|f| p.id > f.1 && p.pos.distance_squared(f.0) < 16.0) || m.staged && p.pos.distance_squared(m.me().mv.pos) < 49.0 { continue }
+            if self.falls.iter().any(|f| p.id > f.1 && p.pos.distance_squared(f.0) < 16.0) || m.staged && p.pos.distance_squared(m.viewed().mv.pos) < 49.0 { continue }
             let pos = if p.resting { p.pos } else { m.lag(p.pos, p.vel) }; let d2 = pos.distance_squared(cam.pos); if d2 > 110.0 * 110.0 || !v.sees(pos, 1.2) { continue }
             let ph = p.id as f32 * 1.7; let bob = if p.resting { (time * 2.1 + ph).sin() * 0.06 + 0.34 } else { 0.2 }; let k = if p.stack.item.is_gun() { 1.15 } else if p.stack.item.is_ammo_or_res() { 1.3 } else { 1.4 };
             let x = trs(pos + Vec3::Y * bob, Quat::from_rotation_y(time * 0.9 + ph) * Quat::from_rotation_x(if p.stack.item.is_gun() { 0.22 } else { 0.0 }), k);
@@ -205,7 +237,7 @@ impl Stage {
         }
         for c in &m.sim.chests {
             let d2 = c.pos.distance_squared(cam.pos); if d2 > 220.0 * 220.0 || !v.sees(c.pos, 1.5) { continue }
-            let mesh = if c.ammo { a.ids.ammo_box } else if c.opened { a.ids.chest_open } else { a.ids.chest_closed }; let Some(mesh) = mesh else { continue };
+            let mesh = if c.ammo { a.ids.ammo_box } else if c.bonded { if c.opened { a.ids.bonded_open } else { a.ids.bonded_closed } } else if c.opened { a.ids.chest_open } else { a.ids.chest_closed }; let Some(mesh) = mesh else { continue };
             if c.ammo && c.opened { continue } // spent ammo boxes are cleared away
             out.instances.push((mesh, Instance::new(trs(c.pos, Quat::from_rotation_y(c.yaw), 1.0))));
             if !c.opened && !c.ammo && d2 < 40.0 * 40.0 { fx.emitter(key(2, c.id), Emitter::Chest, c.pos); }
@@ -258,8 +290,13 @@ pub fn submit_actor(vis: &mut ActorVis, outfit: u8, item: Option<MeshId>, a: &As
     let Some(mesh) = a.ids.outfits.get(outfit as usize % pal_character::OUTFITS_READY).copied().flatten() else { return };
     let mesh = if vis.seated { a.ids.seated.get(outfit as usize % pal_character::OUTFITS_READY).copied().flatten().unwrap_or(mesh) } else { mesh };
     let base = out.bones.len() as u32; out.bones.extend_from_slice(&vis.anim.palette); out.prev_bones.extend_from_slice(&vis.anim.prev_palette);
-    let mut inst = Instance::new(root); inst.prev = prev; inst.fx = fx; out.skinned.push(SkinnedInstance { mesh, inst, bone_base: base, bone_count: JN as u32 });
-    if let Some(m) = item { let x = root * vis.anim.weapon_xform(); let mut i = Instance::new(x); i.prev = vis.prev_item.filter(|p| p.0 == m).map_or(x, |p| p.1); i.fx.x = fx.x; i.fx.z = fx.z; vis.prev_item = Some((m, x)); out.instances.push((m, i)) } else { vis.prev_item = None }
+    let mut inst = Instance::new(root); inst.prev = prev; inst.fx = fx; let body = crate::connect::cape::body(&vis.cape, a.cape.as_ref()).unwrap_or(mesh); out.skinned.push(SkinnedInstance { mesh: body, inst, bone_base: base, bone_count: JN as u32 }); crate::connect::cape::submit(&vis.cape, a.cape.as_ref(), inst, out);
+    if let Some(m) = item { let x = root * vis.anim.weapon_xform(); let mut i = Instance::new(x); i.prev = vis.prev_item.filter(|p| p.0 == m).map_or(x, |p| p.1); i.fx.x = fx.x; i.fx.z = fx.z; let same = vis.prev_item.is_some_and(|p| p.0 == m); vis.prev_item = Some((m, x)); if !same { vis.prev_parts = Default::default() }
+        // while a part moves, and close up, a gun is drawn in pieces instead of whole; body and pieces together are the whole gun, so nobody sees the change
+        let gun = if vis.detail == 0 && vis.anim.gun_apart() { a.ids.guns.iter().zip(&a.ids.items).find_map(|(g, i)| g.as_ref().filter(|_| *i == Some(m))) } else { None };
+        if let Some(g) = gun { let whole = vis.prev_parts.iter().all(Option::is_none); out.instances.push((g.body, i));
+            for ((id, p), was) in g.parts.iter().zip(vis.anim.gun_parts()).zip(vis.prev_parts.iter_mut()) { let Some(id) = id else { continue }; let y = x * p.xf; let mut j = i; j.xform = y; j.prev = was.unwrap_or(if whole && same { i.prev } else { y }); *was = p.shown.then_some(y); if p.shown { out.instances.push((*id, j)) } } }
+        else { vis.prev_parts = Default::default(); out.instances.push((m, i)) } } else { vis.prev_item = None; vis.prev_parts = Default::default() }
     if vis.detail < 2 { if let Some(b) = PACKS[outfit as usize % PACKS.len()].and_then(|p| a.ids.backpacks.get(p).copied().flatten()) { let x = root * vis.anim.joints[J::Chest as usize] * Mat4::from_translation(PACK_OFFSET); let mut i = Instance::new(x); i.prev = vis.prev_pack.unwrap_or(x); i.fx.x = fx.x; i.fx.z = fx.z; vis.prev_pack = Some(x); out.instances.push((b, i)) } }
 }
 const PACK_OFFSET: Vec3 = Vec3::new(0.0, 0.05, 0.14);

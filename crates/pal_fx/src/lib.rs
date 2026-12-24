@@ -84,7 +84,8 @@ pub struct Fx {
     pub(crate) lasting: Vec<sandbox::Lasting>, pub(crate) soaked: Vec<water::Soaked>, pub(crate) ripples: Vec<water::Ripple>, /// time of the last plunge of each actor
     pub(crate) plunged: Vec<(ActorId, f32)>,
     /// wing-tip ribbons, one per glider side and in a fixed order
-    pub(crate) shots: Vec<held::Shot>, pub(crate) fires: Vec<held::Fire>, pub(crate) guns: Vec<held::GunAt>,
+    pub(crate) shots: Vec<held::Shot>, pub(crate) fires: Vec<held::Fire>, pub(crate) guns: Vec<held::GunAt>, /// which way people near by look, told by [`Fx::swimmer`]
+    pub(crate) facing: Vec<(ActorId, f32)>,
     pub(crate) ribbons: Vec<emitters::Ribbon>, pub(crate) traces: Vec<swing::Trace>, pub(crate) barrels: Vec<arms::Barrel>,
     pub(crate) emitters: HashMap<u64, emitters::State>, pub(crate) amb: ambient::Ambience, pub(crate) rng: Rng,
     /// frame scratch: immediate billboards and lights
@@ -111,7 +112,7 @@ impl Fx {
     /// For apps that cache the atlas on disk.
     pub fn without_atlas() -> Fx {
         let cam = Camera::default();
-        Fx { shots: vec![], fires: vec![], guns: vec![], pool: Pool::new(), tracers: Default::default(), lights: Default::default(), decals: Default::default(), bursts: vec![], chunks: vec![], cars: vec![], thrown: vec![], folded: None, parts: vec![], felled: vec![], flags: vec![], cloth: vec![], mark_off: None, ribbons: vec![], traces: vec![], barrels: vec![], lasting: vec![], soaked: vec![], ripples: vec![], plunged: vec![], emitters: HashMap::new(), amb: Default::default(), rng: Rng::new(0xF1A5), now: Vec::with_capacity(MAX_PARTICLES), held: vec![], sorter: Default::default(), view: View::new(&cam), cam, time: 0.0, wind: vec3(1.2, 0.0, 0.4), load: 0.0, last_gun: HashMap::new(), aim: HashMap::new(), hit_dir: HashMap::new(), biome: None, drift: None, dusk: 0.0, stats: Default::default(), snow_line: 95.0 }
+        Fx { shots: vec![], fires: vec![], guns: vec![], facing: vec![], pool: Pool::new(), tracers: Default::default(), lights: Default::default(), decals: Default::default(), bursts: vec![], chunks: vec![], cars: vec![], thrown: vec![], folded: None, parts: vec![], felled: vec![], flags: vec![], cloth: vec![], mark_off: None, ribbons: vec![], traces: vec![], barrels: vec![], lasting: vec![], soaked: vec![], ripples: vec![], plunged: vec![], emitters: HashMap::new(), amb: Default::default(), rng: Rng::new(0xF1A5), now: Vec::with_capacity(MAX_PARTICLES), held: vec![], sorter: Default::default(), view: View::new(&cam), cam, time: 0.0, wind: vec3(1.2, 0.0, 0.4), load: 0.0, last_gun: HashMap::new(), aim: HashMap::new(), hit_dir: HashMap::new(), biome: None, drift: None, dusk: 0.0, stats: Default::default(), snow_line: 95.0 }
     }
     /// How many chips, sparks, leaves and motes appear, 1 = as designed. Smoke, dust and flashes never change, so nobody sees further through them than others do.
     pub fn set_detail(&mut self, k: f32) { self.pool.extra = if k.is_finite() { k.clamp(0.1, 2.0) - 1.0 } else { 0.0 } }
@@ -131,14 +132,14 @@ impl Fx {
         let g = 0.75 + 0.35 * (time * 0.37).sin() + 0.2 * (time * 1.13 + 1.0).sin(); let a = WIND.z.atan2(WIND.x) + 0.16 * (time * 0.05).sin(); self.wind = vec3(a.cos(), 0.0, a.sin()) * 1.7 * g;
         self.load = (self.load - dt * 14.0).max(0.0); self.held.clear(); self.now.clear();
         if dt > 0.0 { self.step_bursts(dt); self.step_ambient(dt, ground, open, out.storm, out.cut) }
-        self.step_chunks(dt, ground, &mut out.instances); self.step_vehicles(dt); self.step_emitters(dt, ground); self.step_ribbons(dt); self.step_traces(dt); self.step_fuses(dt); self.step_held(dt); self.step_barrels(dt); self.step_water(dt); self.step_sandbox(dt, ground); self.step_flags(dt, ground, open, &mut out.instances); self.draw_birds(dt, ground);
+        self.step_chunks(dt, ground, &mut out.instances); self.step_vehicles(dt); self.step_emitters(dt, ground); self.step_ribbons(dt); self.step_traces(dt); self.step_fuses(dt); self.step_held(dt); self.step_barrels(dt); self.step_water(dt); self.step_sandbox(dt, ground); self.step_flags(dt, ground, open, &mut out.instances); if ambient::FLOCKS { self.draw_birds(dt, ground); }
         self.tracers.step(dt, &v, &mut self.now); self.pool.step(dt, time, self.wind, &v, ground, &mut self.now);
         let n = out.particles.len(); if self.now.len() > MAX_PARTICLES { self.now.sort_unstable_by(|a, b| a.0.total_cmp(&b.0)); self.now.truncate(MAX_PARTICLES) }
         for (_, p) in &mut self.now { to_renderer(p) }
         self.sorter.flush(&self.now, &mut out.particles); self.lights.step(dt, &v, &self.held, &mut out.lights); self.decals.step(dt, &v, &mut out.decals);
         self.stats = FxStats { alive: self.pool.len(), drawn: out.particles.len() - n, lights: out.lights.len(), decals: self.decals.len(), emitters: self.emitters.len() };
     }
-    pub fn clear(&mut self) { self.shots.clear(); self.fires.clear(); self.guns.clear(); self.pool.clear(); self.tracers.0.clear(); self.lights.v.clear(); self.decals.clear(); self.bursts.clear(); self.chunks.clear(); self.thrown.clear(); self.felled.clear(); self.parts.clear(); self.flags.clear(); self.cars.clear(); self.ribbons.clear(); self.traces.clear(); self.barrels.clear(); self.lasting.clear(); self.soaked.clear(); self.ripples.clear(); self.plunged.clear(); self.emitters.clear(); self.amb = Default::default(); self.last_gun.clear(); self.aim.clear(); self.hit_dir.clear(); self.load = 0.0 }
+    pub fn clear(&mut self) { self.shots.clear(); self.fires.clear(); self.guns.clear(); self.facing.clear(); self.pool.clear(); self.tracers.0.clear(); self.lights.v.clear(); self.decals.clear(); self.bursts.clear(); self.chunks.clear(); self.thrown.clear(); self.felled.clear(); self.parts.clear(); self.flags.clear(); self.cars.clear(); self.ribbons.clear(); self.traces.clear(); self.barrels.clear(); self.lasting.clear(); self.soaked.clear(); self.ripples.clear(); self.plunged.clear(); self.emitters.clear(); self.amb = Default::default(); self.last_gun.clear(); self.aim.clear(); self.hit_dir.clear(); self.load = 0.0 }
 
     // ---------------------------------------------------------------- shared building blocks
     pub(crate) fn dist(&self, p: Vec3) -> f32 { (p - self.cam.pos).length() }

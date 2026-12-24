@@ -2,10 +2,14 @@
 //! Order in a tick: `think` (bots that the feature borrows) -> the player's input -> `before` -> `Sim::step` -> `after`. Everything up to there is part of
 //! the simulation and must stay deterministic; `draw`, `sound` and `hud` only read.
 pub mod build; pub mod crops;
-pub mod options; pub mod living;
+pub mod options; pub mod living; pub mod cape;
+pub mod home;
+pub mod lobby;
 pub mod sandbox;
+pub mod scope;
 pub mod swim;
 pub mod tape;
+pub mod teams;
 pub mod vehicle;
 pub mod watch;
 
@@ -18,8 +22,9 @@ use pal_sim::Sim;
 /// State of all connected features for one match.
 #[derive(Default)]
 pub struct Extra { pub sandbox: Option<sandbox::Link>, pub living: Option<living::Link>, pub vehicle: Option<vehicle::Link>, pub crops: Option<pal_core::crops::CropMap> }
-/// Riders on a cargo line are still drawn upright, so they are hit upright too: `Actor.line` hangs the hit shapes. Goes away together with the drawing of the ride.
-fn upright(sim: &mut Sim) { for a in &mut sim.actors { a.line = None } }
+/// Riders on a cargo line hang from the handle: the drawn body and the hit shapes (`Actor.line`) always change together. Off = both stand upright.
+pub const RIDE: bool = true;
+fn upright(sim: &mut Sim) { if !RIDE { for a in &mut sim.actors { a.line = None } } }
 impl Extra {
     /// After `Sim::new` and before `AiDirector::new`: features add colliders the bots' map must see.
     pub fn new(sim: &mut Sim, reg: &MeshRegistry, seed: u64) -> Extra { let sandbox = Some(sandbox::Link::new(sim, reg, seed)); Extra { sandbox, living: Some(living::Link::new(sim, reg)), vehicle: Some(vehicle::Link::new(sim, reg, seed)), crops: Some(pal_core::crops::CropMap::new(&sim.world, reg)) } }
@@ -52,4 +57,4 @@ impl Extra {
     pub fn hud(&self, sim: &Sim, id: ActorId, h: &mut HudState) { h.sandbox = Default::default(); h.vehicle = self.vehicle.as_ref().and_then(|v| v.v.hud(id)); if let Some(s) = &self.sandbox { s.hud(sim, id, h) } }
 }
 /// Script commands of the features (`cheats::run` hands over what it does not know).
-pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> { match a.s(0) { "food" | "pump" | "brine" | "line" => sandbox::cheat(m, a), "door" => living::cheat(m, a), "search" => living::search(m, a), "birds" => living::birds(m, a), "swim" => swim::cheat(m, a), "car" => vehicle::cheat(m, a), "piece" => build::cheat(m, a), o => Err(format!("unknown command '{o}'")) } }
+pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> { match a.s(0) { "food" | "pump" | "brine" | "line" => sandbox::cheat(m, a), "door" => living::cheat(m, a), "search" => living::search(m, a), "birds" => living::birds(m, a), "lamp" => living::lamp(m, a), "swim" => swim::cheat(m, a), "cape" => { cape::cheat(a.s(1) != "off"); Ok(()) } "car" => vehicle::cheat(m, a), "piece" => build::cheat(m, a), o => Err(format!("unknown command '{o}'")) } }

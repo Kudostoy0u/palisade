@@ -4,6 +4,12 @@
 //! ```text
 //! play [transport|ground|air|poi NAME]   start a match and wait for it        wait S
 //! press ACT | down ACT | up ACT | hold ACT S (does not block)                 look DYAW DPITCH [S]  (degrees; + is left/up)
+//! mouse DX DY [S]   moves the mouse by DX, DY counts (right, down) within S seconds, like a hand; the whole way of a real mouse, so sensitivity, aim,
+//!                   scope and build speeds act on it. Does not block; several movements and any keys may overlap. At sensitivity 1: 1000 counts = 120 degrees
+//! track bot N S | track off   the hand follows bot N for S seconds: 0.2 to 0.3 s late, runs past him, comes back, never perfect. Does not block
+//! go X Z [S]        the hand steers towards a point on the map; walking is the script's part (`down Forward`). Blocks until 0.7 m away, fails after S (30) seconds
+//! Every press, down and hold writes a line `PRESS Wall t=24.35 effect=2`: pictures until the first change that belongs to it, `effect=none` after 30.
+//!                   The lines are in the log file, with --verbose on the terminal too. Judged is the state a picture is drawn from, not the picture; a refusal that only shows a sign is `none`. Summary: "presses", "fired", "hits".
 //! stick X Y S   left analogue stick, -1..1, +Y = forward: walking (0 0.5 3) has no key; prompts show controller labels until the next key press
 //! face YAW PITCH | face bot N | face object                                   until COND TIMEOUT | expect COND
 //! shot NAME                                                                   screen NAME (pins it) | screen auto
@@ -14,13 +20,17 @@
 //! measure NAME S (does not block: draws every frame for S seconds of play, back to back, and writes NAME.csv)   ab NAME A B [ROUNDS] | cost NAME [ROUNDS [PART..]]  (see perf.rs)   geo NAME (what a frame draws: NAME.geo.csv)
 //! Conditions compare a variable: `alive<=10`, `mode=glide`, `screen=Defeat`. See `value`.
 use pal_input::{Act, Family, Input};
-use crate::{cli::Start, game::Game, play::*};
+use crate::{cli::Start, game::Game, hand::Player, play::*};
 use pal_core::{scene::Camera, *};
 use pal_sim::Phase;
 
 /// (name, what it shows, script). The final `shot` of each is written to --out.
 pub const SCENARIOS: &[(&str, &str, &str)] = &[
     ("menu", "title screen with the live character", "wait 1.2; shot out"),
+    ("home_duo", "home screen, two places", "home duo; wait 2.5; shot out"),
+    ("home_trio", "home screen, three places", "home trio; wait 2.5; shot out"),
+    ("home_squad", "home screen, four places", "home squad; wait 2.5; shot out"),
+    ("home_gap", "home screen, squad with the third place left empty", "home squad 3; wait 2.5; shot out"),
     ("settings", "settings screen", "wait 0.6; screen Settings; wait 0.6; shot out"),
     ("settings_p1", "settings, graphics", "wait 0.6; screen Settings; ui page 0; wait 0.6; shot out"),
     ("settings_p2", "settings, display", "wait 0.6; screen Settings; ui page 1; wait 0.6; shot out"),
@@ -133,30 +143,32 @@ pub fn select(spec: &str) -> Result<Vec<&'static (&'static str, &'static str, &'
     }
     if v.is_empty() { Err("no scenario given".into()) } else { Ok(v) }
 }
-pub struct Runner { stick: Option<(Vec2, f32)>, cmds: Vec<(usize, Vec<String>)>, pc: usize, wait: f32, until: Option<(String, f32)>, turn: Option<(Vec2, f32)>, holds: Vec<(Act, f32)>, taps: Vec<Act>, orbit: Option<(f32, f32, f32, Vec3)>, view: Option<Camera>, gate: Option<crate::gate::GateCam>, mark: Vec3, t: f32, pub shot: Option<String>, /// name, next picture, pictures left
+pub struct Runner { player: Player, stick: Option<(Vec2, f32)>, cmds: Vec<(usize, Vec<String>)>, pc: usize, wait: f32, until: Option<(String, f32)>, turn: Option<(Vec2, f32)>, holds: Vec<(Act, f32)>, taps: Vec<Act>, orbit: Option<(f32, f32, f32, Vec3)>, view: Option<Camera>, gate: Option<crate::gate::GateCam>, mark: Vec3, t: f32, pub shot: Option<String>, /// name, next picture, pictures left
     film: Option<(String, u32, u32)>, /// name and seconds left
     pub measure: Option<(String, f32)>, pub job: Option<crate::perf::Job>, pub geo: Option<String>, pub failures: Vec<String>, pub done: bool, pub shots: Vec<String>, checks: u32 }
 impl Runner {
     pub fn new(src: &str) -> Runner {
         let cmds = src.lines().enumerate().flat_map(|(n, l)| l.split('#').next().unwrap_or("").split(';').map(move |c| (n + 1, c.split_whitespace().map(String::from).collect::<Vec<_>>())).collect::<Vec<_>>()).filter(|c| !c.1.is_empty()).collect();
-        Runner { stick: None, cmds, pc: 0, wait: 0.0, until: None, turn: None, holds: vec![], taps: vec![], orbit: None, view: None, gate: None, mark: Vec3::ZERO, t: 0.0, shot: None, film: None, measure: None, job: None, geo: None, failures: vec![], done: false, shots: vec![], checks: 0 }
+        Runner { player: Player::default(), stick: None, cmds, pc: 0, wait: 0.0, until: None, turn: None, holds: vec![], taps: vec![], orbit: None, view: None, gate: None, mark: Vec3::ZERO, t: 0.0, shot: None, film: None, measure: None, job: None, geo: None, failures: vec![], done: false, shots: vec![], checks: 0 }
     }
     pub fn needs_renderer(&self) -> bool { self.cmds.iter().any(|c| matches!(c.1[0].as_str(), "shot" | "film" | "measure" | "ab" | "cost" | "geo")) }
-    pub fn summary(&self) -> String { format!("{{\"commands\":{},\"checks\":{},\"failures\":[{}],\"shots\":[{}],\"seconds\":{:.2}}}", self.cmds.len(), self.checks, self.failures.iter().map(|f| format!("\"{}\"", crate::log::esc(f))).collect::<Vec<_>>().join(","), self.shots.iter().map(|f| format!("\"{}\"", crate::log::esc(f))).collect::<Vec<_>>().join(","), self.t) }
+    pub fn summary(&self) -> String { format!("{{\"commands\":{},\"checks\":{},\"failures\":[{}],\"shots\":[{}],\"seconds\":{:.2},{}}}", self.cmds.len(), self.checks, self.failures.iter().map(|f| format!("\"{}\"", crate::log::esc(f))).collect::<Vec<_>>().join(","), self.shots.iter().map(|f| format!("\"{}\"", crate::log::esc(f))).collect::<Vec<_>>().join(","), self.t, self.player.json()) }
     fn fail(&mut self, line: usize, m: String) { let s = format!("line {line}: {m}"); crate::error!("script", "{s}"); self.failures.push(s) }
 
     /// The name of the next picture while `film NAME SECONDS` runs (60 a second); the script goes on meanwhile.
     pub fn film_next(&mut self) -> Option<String> { let f = self.film.as_mut()?; let n = format!("{}_{:04}", f.0, f.1); f.1 += 1; f.2 = f.2.saturating_sub(1); if f.2 == 0 { self.film = None } Some(n) }
 
     /// Call before `Game::frame`. Runs commands until one needs time to pass.
-    pub fn step(&mut self, g: &mut Game, input: &mut Input, dt: f32) {
+    pub fn step(&mut self, g: &mut Game, input: &mut Input, dt: f32) { self.player.see(g, dt); self.advance(g, input, dt); self.player.steer(g, input, dt) }
+    fn advance(&mut self, g: &mut Game, input: &mut Input, dt: f32) {
         self.t += dt; if let Some(m) = &mut self.measure { m.1 -= dt; if m.1 <= 0.0 { self.measure = None } } for a in self.taps.drain(..) { input.release(a) }
         if let Some((v, left)) = &mut self.stick { *left -= dt; let v = if *left > 0.0 { *v } else { Vec2::ZERO }; input.sticks(v, Vec2::ZERO, Family::Letters); if v == Vec2::ZERO { self.stick = None } }
         self.holds.retain_mut(|h| { h.1 -= dt; if h.1 <= 0.0 { input.release(h.0); false } else { true } });
         if let Some((rate, left)) = &mut self.turn { let k = dt.min(*left); if let Some(m) = &mut g.m { m.yaw += rate.x * k; m.pitch = (m.pitch + rate.y * k).clamp(-1.5, 1.5) } *left -= dt; if *left <= 0.0 { self.turn = None } }
+        match self.player.arrived(g, dt) { Some(Ok(false)) => return, Some(Err(e)) => { let l = self.line(); self.fail(l, format!("go: {e}")) } _ => {} }
         if let Some((c, left)) = &mut self.until { *left -= dt; let (c, left) = (c.clone(), *left); match test(g, &c, self.mark) { Ok(true) => self.until = None, Ok(false) if left > 0.0 => return, Ok(false) => { let l = self.line(); self.fail(l, format!("timed out waiting for {c}; is {}", describe(g, &c, self.mark))); self.until = None } Err(e) => { let l = self.line(); self.fail(l, e); self.until = None } } }
         self.wait -= dt; if self.wait > 1e-4 { self.aim_camera(g); return }
-        while self.wait <= 1e-4 && self.until.is_none() && self.shot.is_none() && self.job.is_none() && self.geo.is_none() {
+        while self.wait <= 1e-4 && self.until.is_none() && !self.player.going() && self.shot.is_none() && self.job.is_none() && self.geo.is_none() {
             let Some((line, c)) = self.cmds.get(self.pc).cloned() else { self.done = true; break }; self.pc += 1; self.wait = 0.0;
             if let Err(e) = self.exec(g, input, &c) { self.fail(line, format!("{}: {e}", c.join(" "))) }
             if self.done { break }
@@ -171,8 +183,9 @@ impl Runner {
         let a = Args(c);
         match a.s(0) {
             "wait" => self.wait = a.num(1)?, "log" => crate::info!("script", "{}", c[1..].join(" ")), "quit" => self.done = true,
-            "press" => { let k = a.act(1)?; input.press(k); self.taps.push(k) } "down" => input.press(a.act(1)?), "up" => input.release(a.act(1)?),
-            "hold" => { let (k, t) = (a.act(1)?, a.num(2)?); input.press(k); self.holds.retain(|h| h.0 != k); self.holds.push((k, t)) }
+            "mouse" | "track" | "go" => self.player.command(g, &a)?,
+            "press" => { let k = a.act(1)?; self.player.press(g, k, self.t); input.press(k); self.taps.push(k) } "down" => { let k = a.act(1)?; self.player.press(g, k, self.t); input.press(k) } "up" => input.release(a.act(1)?),
+            "hold" => { let (k, t) = (a.act(1)?, a.num(2)?); self.player.press(g, k, self.t); input.press(k); self.holds.retain(|h| h.0 != k); self.holds.push((k, t)) }
             "stick" => self.stick = Some((vec2(a.num(1)?, a.num(2)?).clamp_length_max(1.0), a.num(3)?)),
             "look" => { let d = vec2(a.num(1)?.to_radians(), a.num(2)?.to_radians()); let t = a.opt(3, 0.0)?; let m = g.m.as_mut().ok_or("needs a running match")?; if t > 0.0 { self.turn = Some((d / t, t)) } else { m.yaw += d.x; m.pitch = (m.pitch + d.y).clamp(-1.5, 1.5) } }
             "until" => { let t = a.opt(2, 30.0)?; test(g, a.s(1), self.mark)?; self.until = Some((a.s(1).into(), t)) }
@@ -189,7 +202,7 @@ impl Runner {
             "geo" => self.geo = Some(a.s(1).into()),
             "ab" => self.job = Some(crate::perf::Job { name: a.s(1).into(), pairs: vec![("nothing".into(), a.num(2)? as u32, a.num(2)? as u32), (format!("{}->{}", a.s(2), a.s(3)), a.num(2)? as u32, a.num(3)? as u32)], rounds: a.opt(4, 8.0)? as usize }),
             "cost" => self.job = Some(crate::perf::Job { name: a.s(1).into(), pairs: std::iter::once(("nothing".to_string(), 0, 0)).chain(crate::gfx::PARTS.iter().enumerate().filter(|(_, p)| a.0.len() < 4 || a.0[3..].iter().any(|w| w == *p)).map(|(i, p)| (p.to_string(), 0, 1u32 << i))).collect(), rounds: a.opt(2, 4.0)? as usize }),
-            "ui" => { let u = match a.s(1) { "play" => UiAction::Play, "menu" => UiAction::QuitToMenu, "resume" => UiAction::Resume, "back" => UiAction::Back, "settings" => UiAction::OpenSettings, "outfit" => UiAction::NextOutfit(1), "page" => UiAction::Opt(OptAction::Page(a.num(2)? as u8)), "step" => UiAction::Opt(OptAction::Step(a.num(2)? as u16, a.num(3)? as i8)), "listen" => UiAction::Opt(OptAction::Listen(a.num(2)? as u16, 0)), "level" => UiAction::Opt(OptAction::Choose(0, a.num(2)? as u8)), "key" => { let b = pal_input::Btn::key(a.s(2)).ok_or("unknown key")?; input.button(b, true); input.button(b, false); return Ok(()) } "quit" => UiAction::Quit, "drop" => UiAction::DropSlot(a.num(2)? as u8), "swap" => UiAction::SwapSlots(a.num(2)? as u8, a.num(3)? as u8), o => return Err(format!("unknown ui action '{o}'")) }; g.ui_action(u, input); if a.s(1) == "play" { g.poll_start(true, input) } }
+            "ui" => { let u = match a.s(1) { "play" => UiAction::Play, "menu" => UiAction::QuitToMenu, "resume" => UiAction::Resume, "back" => UiAction::Back, "settings" => UiAction::OpenSettings, "outfit" => UiAction::NextOutfit(1), "page" => UiAction::Opt(OptAction::Page(a.num(2)? as u8)), "step" => UiAction::Opt(OptAction::Step(a.num(2)? as u16, a.num(3)? as i8)), "listen" => UiAction::Opt(OptAction::Listen(a.num(2)? as u16, 0)), "answer" => UiAction::Opt(OptAction::Answer(a.num(2)? as u8)), "level" => UiAction::Opt(OptAction::Choose(0, a.num(2)? as u8)), "key" => { let b = pal_input::Btn::key(a.s(2)).ok_or("unknown key")?; input.button(b, true); input.button(b, false); return Ok(()) } "quit" => UiAction::Quit, "drop" => UiAction::DropSlot(a.num(2)? as u8), "swap" => UiAction::SwapSlots(a.num(2)? as u8, a.num(3)? as u8), o => return Err(format!("unknown ui action '{o}'")) }; g.ui_action(u, input); if a.s(1) == "play" { g.poll_start(true, input) } }
             "play" => {
                 g.opts.start = match a.s(1) { "" | "transport" => Start::Transport, "ground" => Start::Ground, "air" => Start::Air, "poi" => Start::Poi(c[2..].join(" ")), o => return Err(format!("unknown start '{o}'")) };
                 g.start_match(input); g.poll_start(true, input); if g.m.is_none() { return Err(g.error.clone().unwrap_or("match did not start".into())) }
@@ -197,7 +210,14 @@ impl Runner {
             "screen" => if a.s(1) == "auto" { g.pinned = false } else {
                 const ALL: [Screen; 9] = [Screen::Menu, Screen::Settings, Screen::Loading, Screen::Playing, Screen::Paused, Screen::Map, Screen::Inventory, Screen::Defeat, Screen::Victory];
                 g.pinned = true; let k = ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(a.s(1))).ok_or("unknown screen")?; g.go(k, input) }
+            "home" => {
+                g.cfg.mode = MatchMode::parse(a.s(1)).ok_or("unknown mode (solo, duo, trio, squad, each also with .nobuild)")?;
+                g.cfg.fill = std::array::from_fn(|i| if c[2..].iter().any(|n| n.parse() == Ok(i + 2)) { Fill::Empty } else { Fill::Bot });
+            }
             "menugesture" => { let n = a.s(1); if !g.lobby.gesture(n) { return Err(format!("unknown gesture '{n}' (shift_weight, look_round, check_tool, straighten, react)")) } }
+            "outlook" => { let (eye, yaw) = (vec3(a.num(1)?, a.num(2)?, a.num(3)?), a.num(4)?); if let Some(hall) = &mut g.hall { hall.try_place(eye, yaw) } }
+            "backdrop" => g.front.backdrop = Some(a.num(1)? as u8),
+            "page" => { let Some(page) = LobbyPage::ALL.into_iter().find(|p| p.title().to_lowercase().ends_with(a.s(1))) else { return Err("unknown page (play, locker, shop, quests, profile)".into()) }; g.front.act(&mut g.cfg, LobbyAct::Page(page)); }
             "outfit" => { g.cfg.outfit = a.num(1)? as u8 % pal_character::OUTFITS_READY as u8; if let Some(m) = &mut g.m { m.sim.actors[0].outfit = g.cfg.outfit } }
             "lineup" => { let y = g.m.as_ref().ok_or("needs a running match")?.yaw; crate::cheats::run(g, &a)?; self.orbit = Some((y, -0.06, 8.6, Vec3::Y)) }
             _ => crate::cheats::run(g, &a)?,
@@ -223,7 +243,9 @@ fn value(g: &Game, name: &str, mark: Vec3) -> Option<Val> {
         "phase" => S(ph(m.sim.phase)), "mode" => S(format!("{:?}", a.mv.mode)), "held" => S(a.held().map_or("Nothing".into(), |k| format!("{k:?}"))), "action" => S(format!("{:?}", a.action.kind)), "piece" => S(a.build_piece.map_or("None".into(), |p| format!("{p:?}"))),
         "alive" => N(m.sim.alive() as f32), "living" => flag(a.alive), "won" => flag(m.won_for.is_some()), "kills" => N(a.kills as f32), "health" => N(a.health), "shield" => N(a.shield), "time" => N(m.sim.time), "pieces" => N(m.sim.build.pieces.len() as f32), "slot" => N(a.selected as f32),
         "wood" => N(a.res[0] as f32), "brick" => N(a.res[1] as f32), "metal" => N(a.res[2] as f32), "shots" => N(a.shots as f32), "hits" => N(a.hits as f32), "mag" => N(a.held_stack().map_or(0.0, |s| s.mag as f32)), "damage" => N(a.damage_dealt), "speed" => N(vec2(a.mv.vel.x, a.mv.vel.z).length()), "height" => N(a.mv.pos.y - m.sim.phys.ground(a.mv.pos.x, a.mv.pos.z)),
-        "moved" => N(a.mv.pos.distance(mark)), "grounded" => flag(a.mv.grounded), "crouch" => flag(a.mv.crouch), "ads" => N(a.ads), "editing" => flag(a.edit.is_some()), "items" => N(a.slots.iter().flatten().count() as f32), "dropped" => N(m.dropped_ticks as f32), "storm" => N(m.sim.storm.phase as f32), "spectating" => flag(m.view_of != ME), "opened" => N(m.sim.chests.iter().filter(|c| c.opened).count() as f32), "pickups" => N(m.sim.pickups.len() as f32), "destroyed" => N(m.sim.objects.iter().enumerate().filter(|(i, o)| !o.alive && !m.extra.sandbox.as_ref().is_some_and(|s| s.hidden.contains(&(*i as u32)))).count() as f32), /* the pumps the sandbox took over are not broken */ "seed" => N(m.cfg.seed as f32),
+        // small things of the living world: lamps shot out, birds hit
+        "dark_lamps" => N(m.extra.living.as_ref().map_or(0, |l| l.live.lamps.out.len()) as f32), "lost_birds" => N(m.extra.living.as_ref().map_or(0, |l| l.live.animals.lost()) as f32),
+        "yaw" => N(m.yaw.to_degrees()), "pitch" => N(m.pitch.to_degrees()), "moved" => N(a.mv.pos.distance(mark)), "grounded" => flag(a.mv.grounded), "crouch" => flag(a.mv.crouch), "ads" => N(a.ads), "editing" => flag(a.edit.is_some()), "items" => N(a.slots.iter().flatten().count() as f32), "dropped" => N(m.dropped_ticks as f32), "storm" => N(m.sim.storm.phase as f32), "spectating" => flag(m.view_of != ME), "opened" => N(m.sim.chests.iter().filter(|c| c.opened).count() as f32), "pickups" => N(m.sim.pickups.len() as f32), "destroyed" => N(m.sim.objects.iter().enumerate().filter(|(i, o)| !o.alive && !m.extra.sandbox.as_ref().is_some_and(|s| s.hidden.contains(&(*i as u32)))).count() as f32), /* the pumps the sandbox took over are not broken */ "seed" => N(m.cfg.seed as f32),
         _ => return None })
 }
 fn split(c: &str) -> Option<(&str, &str, &str)> { for op in ["<=", ">=", "!=", "=", "<", ">"] { if let Some(i) = c.find(op) { return Some((&c[..i], op, &c[i + op.len()..])) } } None }

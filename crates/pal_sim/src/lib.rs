@@ -4,12 +4,15 @@
 //! -> pickups/chests/supplies -> building -> storm. A click therefore acts on the tick it arrives, from the position of that same tick.
 //! `events` is append-only: the caller must drain it. Edges are also derived from held buttons, so `fire`/`use_held` alone are enough.
 use pal_build::BuildWorld;
-use pal_core::{phys::*, vehicle::{SeatPose, SeatRole, VEHICLE_PROP}, *};
+use pal_core::{mode::{MatchMode, TeamPlan}, phys::*, vehicle::{SeatPose, SeatRole, VEHICLE_PROP}, *};
 use pal_move::{MoveMods, MoveState};
 mod building;
 mod combat;
 mod inventory; pub use inventory::roll_gun;
+mod lobby;
 mod matchflow;
+mod teams;
+mod nobuild; pub use nobuild::{NoBuildRules, BUFFER, BUFFER_FILL, BUFFER_WAIT, WALL_FACTOR};
 mod strike_step; pub use strike_step::StrikeStep;
 pub mod weapons;
 pub use combat::{aim_angles, aim_angles_in, hit_shapes, HitShapes, PICK_REACH, SWING, SWING_HIT, THROW, THROW_RELEASE};
@@ -18,8 +21,12 @@ pub use weapons::*;
 pub const DT: f32 = 1.0 / 60.0;
 /// Carry cap for every ammo type and every building material.
 pub const BULK_CAP: u32 = 500;
+/// Loose rounds one bag holds, by kind (light, medium, heavy, shells, rockets): about six magazines. Without it the last circles drowned in ammunition.
+pub const AMMO_CAP: [u32; 5] = [320, 240, 40, 60, 8];
 pub const CHEST_HOLD: f32 = 0.6;
 pub const SUPPLY_HOLD: f32 = 1.2;
+/// Bonded locker: two bolts and a seal.
+pub const BONDED_HOLD: f32 = 1.6;
 /// Collider owners: chest i = Owner::Prop(i), supply i = Owner::Prop(SUPPLY_PROP + i).
 pub const SUPPLY_PROP: u32 = 1 << 20;
 
@@ -38,7 +45,9 @@ pub struct EditSession { pub piece: u32, pub mask: u16, pub drag: Option<bool>, 
 pub struct Actor {
     pub id: ActorId, pub name: String, pub bot: bool, pub outfit: u8, pub alive: bool, pub place: u32,
     pub mv: MoveState, pub mods: MoveMods, pub input: InputFrame,
-    pub health: f32, pub shield: f32, /// slots[selected - 1] is the held item
+    /// in front of the shield in a match without building, else 0; see `Sim::buffer`
+    pub buffer: f32, /// last damage that the buffer could have taken: not the Squall, not a fall
+    pub(crate) buffer_hit: f32, pub health: f32, pub shield: f32, /// slots[selected - 1] is the held item
     pub slots: [Option<Stack>; 5], /// 0 pickaxe, 1..=5
     pub selected: u8, /// light, medium, heavy, shells, rockets
     pub ammo: [u32; 5], pub res: [u32; 3],
@@ -63,8 +72,8 @@ pub struct Actor {
     pub crouch_t: f32,
     pub last_hit_time: f32,
     pub(crate) prev: InputFrame, pub(crate) slot_cd: [f32; 6], pub(crate) fire_buf: f32, pub(crate) fire_lock: bool, pub(crate) reload_want: bool, pub(crate) rest_t: f32,
-    /// seconds since the button went down in build mode, and the slot that came up by itself after the last piece
-    pub(crate) press_t: f32, pub(crate) next_slot: Option<pal_build::SlotKey>,
+    /// seconds since the button went down in build mode, the slot that came up by itself after the last piece, and the view (yaw, pitch) that piece was built with
+    pub(crate) press_t: f32, pub(crate) next_slot: Option<(pal_build::SlotKey, Vec2)>,
     pub(crate) place_cd: f32, pub(crate) swing_done: bool, pub(crate) thrown: bool, pub(crate) last_slot: u8, pub(crate) edit_look: Vec2, pub(crate) weak_age: f32,
     /// item of the heal that sent ConsumeStart and has not ended yet
     pub(crate) healing: Option<ItemKind>,
@@ -98,6 +107,14 @@ pub struct Actor {
     pub seat: Option<SeatPose>,
 }
 impl Actor {
+    /// Somebody new: full health, a pickaxe, empty pockets.
+    pub(crate) fn fresh(id: ActorId, name: String, bot: bool, outfit: u8, buffer: f32) -> Actor {
+        Actor { id, name, bot, outfit, alive: true, place: 0, mv: MoveState::default(), mods: MoveMods::default(), input: InputFrame::default(),
+            buffer, buffer_hit: -100.0, health: 100.0, shield: 0.0, slots: [None; 5], selected: 0, ammo: [0; 5], res: [0; 3], action: Action::default(), bloom: 0.0, ads: 0.0, recoil: Vec2::ZERO, fire_cd: 0.0,
+            out_by: None, build_piece: None, build_rot: 0, build_mat: Resource::Wood, placement: None, edit: None, interact: None, interact_t: 0.0, offer: None, kills: 0, damage_dealt: 0.0, shots: 0, hits: 0, last_hit_by: None,
+            last_damage_time: -100.0, in_storm: false, weak_point: None, spread: 0.0, land_impact: 0.0, yaw_rate: 0.0, crouch_t: 0.0, last_hit_time: -100.0, prev: InputFrame::default(), slot_cd: [0.0; 6], fire_buf: 0.0,
+            fire_lock: false, reload_want: false, rest_t: 10.0, press_t: 0.0, next_slot: None, place_cd: 0.0, swing_done: true, thrown: true, last_slot: 1, edit_look: Vec2::ZERO, weak_age: 0.0, healing: None, use_lock: false, use_open: false, ext_speed: 1.0, ext_storm: 1.0, shot_stopped: false, spin: 0.0, spinning: false, spin_item: None, burst: 0, soft_landing: false, stowed: false, strike: None, since_shot: 10_000, change: Default::default(), step: Vec3::ZERO, stepping: StrikeStep::default(), line: None, seat: None }
+    }
     pub fn seated(&self) -> bool { self.mv.mode == MoveMode::Vehicle }
     pub(crate) fn drives(&self) -> bool { self.seated() && self.seat.is_none_or(|s| s.role == SeatRole::Driver) }
     pub(crate) fn may_fire(&self) -> bool { !self.seated() || self.seat.is_some_and(|s| s.role != SeatRole::Driver && s.can_fire) }
@@ -109,7 +126,7 @@ impl Actor {
         let p = self.mv.pos; Some([p + s.rot * s.hip, s.rot * Vec3::Y, s.rot * Vec3::NEG_Z, p + s.rot * ((s.feet[0] + s.feet[1]) * 0.5)])
     }
     /// Crouched on foot: the steadier aim is not for passengers, whose `mv.crouch` only sets the height of the view.
-    pub(crate) fn steady(&self) -> bool { self.mv.crouch && !self.seated() }
+    pub(crate) fn steady(&self) -> bool { self.mv.crouch && self.mv.slide <= 0.0 && !self.seated() }
     /// Ground speed as far as aiming is concerned: a passenger feels only a share of the vehicle's.
     pub(crate) fn sway_speed(&self) -> f32 { vec2(self.mv.vel.x, self.mv.vel.z).length() * if self.seated() { 0.15 } else { 1.0 } }
     /// Item in hand ignoring build mode; None for an empty slot.
@@ -139,7 +156,8 @@ pub struct PropHit { /// the id in `Owner::Prop`
     pub structure: f32, /// on the surface; for explosions their centre, with `nrm` up
     pub pos: Vec3, pub nrm: Vec3 }
 #[derive(Clone, Copy, Debug)]
-pub struct Chest { pub id: u32, pub pos: Vec3, pub yaw: f32, pub ammo: bool, pub opened: bool }
+pub struct Chest { pub id: u32, pub pos: Vec3, pub yaw: f32, pub ammo: bool, pub opened: bool, /// under customs seal: better odds, takes longer to open
+    pub bonded: bool }
 /// id == index in Sim::supplies. hp is the parachute: at 0 the crate drops fast.
 #[derive(Clone, Copy, Debug)]
 pub struct Supply { pub id: u32, pub pos: Vec3, pub ground_y: f32, pub landed: bool, pub opened: bool, pub hp: f32 }
@@ -185,6 +203,11 @@ pub struct Sim {
     pub blow_steps: bool,
     /// somebody runs the fishing rules, so lockers may hold a rod. Off until pal_sandbox sets it: without the rules a rod is a dead item
     pub fishing: bool,
+    pub(crate) teams: teams::Teams,
+    /// objects broken while waiting for the Courier and whole again since `GameEvent::TransportStart`: whoever draws shows them again
+    pub restored: Vec<u32>,
+    wait: lobby::Wait,
+    pub(crate) no_build: nobuild::NoBuild,
     /// what hangs on each kit wall (object, middle), sorted by wall
     hung: Vec<(u32, Vec<(u32, Vec3)>)>,
     /// where falling items are going to lie
@@ -200,6 +223,10 @@ const NAMES: [&str; 60] = ["Marlo", "Tansy", "Brightwater", "Okoro", "Pell", "Ju
 impl Sim {
     /// Player is actor 0; bots follow.
     pub fn new(world: std::sync::Arc<WorldData>, reg: &MeshRegistry, cfg: &SimConfig) -> Sim {
+        Sim::with_mode(world, reg, cfg, &TeamPlan::solo(cfg.bots as usize + 1), MatchMode::default())
+    }
+    /// A match in teams. `cfg.bots` + 1 is the number of actors; `plan` should name exactly those, and whoever it leaves out plays alone.
+    pub fn with_mode(world: std::sync::Arc<WorldData>, reg: &MeshRegistry, cfg: &SimConfig, plan: &TeamPlan, mode: MatchMode) -> Sim {
         let mut rng = math::Rng::new(cfg.seed ^ 0x5041_4C49);
         // pal_build fills its shape and edit tables on first use: do that now, not on the tick of somebody's first wall
         for k in [PieceKind::Wall, PieceKind::Floor, PieceKind::Ramp, PieceKind::Pyramid] { for &m in pal_build::legal_masks(k) { pal_build::piece_shapes(k, m); } }
@@ -220,18 +247,17 @@ impl Sim {
         for i in 0..=cfg.bots {
             let n = NAMES[(shift + i as usize) % NAMES.len()];
             let name = if i == 0 { "Player".into() } else if i as usize > NAMES.len() { format!("{n} {}", 1 + i as usize / NAMES.len()) } else { n.to_string() };
-            actors.push(Actor { id: i, name, bot: i > 0, outfit: if i == 0 { 0 } else { rng.below(8) as u8 }, alive: true, place: 0, mv: MoveState::default(), mods: MoveMods::default(), input: InputFrame::default(),
-                health: 100.0, shield: 0.0, slots: [None; 5], selected: 0, ammo: [0; 5], res: [0; 3], action: Action::default(), bloom: 0.0, ads: 0.0, recoil: Vec2::ZERO, fire_cd: 0.0,
-                out_by: None, build_piece: None, build_rot: 0, build_mat: Resource::Wood, placement: None, edit: None, interact: None, interact_t: 0.0, offer: None, kills: 0, damage_dealt: 0.0, shots: 0, hits: 0, last_hit_by: None,
-                last_damage_time: -100.0, in_storm: false, weak_point: None, spread: 0.0, land_impact: 0.0, yaw_rate: 0.0, crouch_t: 0.0, last_hit_time: -100.0, prev: InputFrame::default(), slot_cd: [0.0; 6], fire_buf: 0.0,
-                fire_lock: false, reload_want: false, rest_t: 10.0, press_t: 0.0, next_slot: None, place_cd: 0.0, swing_done: true, thrown: true, last_slot: 1, edit_look: Vec2::ZERO, weak_age: 0.0, healing: None, use_lock: false, use_open: false, ext_speed: 1.0, ext_storm: 1.0, shot_stopped: false, spin: 0.0, spinning: false, spin_item: None, burst: 0, soft_landing: false, stowed: false, strike: None, since_shot: 10_000, change: Default::default(), step: Vec3::ZERO, stepping: StrikeStep::default(), line: None, seat: None });
+            actors.push(Actor::fresh(i, name, i > 0, if i == 0 { 0 } else { rng.below(8) as u8 }, if mode.build { 0.0 } else { BUFFER }));
         }
         let big = STORM_START_RADIUS;
         let storm = Storm { phase: 0, shrinking: false, timer: STORM_PHASES[0].wait, center: Vec2::ZERO, radius: big, next_center: Vec2::ZERO, next_radius: STORM_PHASES[0].radius, dps: STORM_PHASES[0].dps, active: false, from_center: Vec2::ZERO, from_radius: big };
-        let mut s = Sim { blow_steps: false, time: 0.0, tick: 0, phase: Phase::Lobby, actors, phys, build: BuildWorld::new(reg), objects, pickups: Vec::with_capacity(1024), chests: vec![], supplies: vec![], projectiles: Vec::with_capacity(64), storm,
+        let teams = teams::Teams::new(plan, mode, actors.len());
+        let no_build = nobuild::NoBuild::new(mode, reg);
+        let mut s = Sim { teams, no_build, blow_steps: false, time: 0.0, tick: 0, phase: Phase::Lobby, actors, phys, build: BuildWorld::new(reg), objects, pickups: Vec::with_capacity(1024), chests: vec![], supplies: vec![], projectiles: Vec::with_capacity(64), storm,
             transport: Transport { from: Vec3::ZERO, to: Vec3::X, t: 0.0, dur: 1.0, active: false }, events: Vec::with_capacity(512), winner: None, world, rng, lobby_t: LOBBY_SECS, half, next_id: 1, shaking: vec![],
-            chest_cols: vec![], falling: vec![], supply_cols: vec![], chest_shapes, storm_acc: 0.0, mev: Vec::with_capacity(16), offers: Vec::with_capacity(256), used: Vec::with_capacity(64), prop_hits: Vec::with_capacity(64), hung, aims: vec![], fishing: false };
-        s.spawn_loot();
+            chest_cols: vec![], falling: vec![], supply_cols: vec![], chest_shapes, storm_acc: 0.0, mev: Vec::with_capacity(16), offers: Vec::with_capacity(256), used: Vec::with_capacity(64), prop_hits: Vec::with_capacity(64), hung, aims: vec![], fishing: false, restored: vec![], wait: lobby::Wait::new(reg) };
+        s.strengthen_walls();
+        s.spawn_loot(cfg.seed);
         s.plan_match(cfg.ground_start);
         s
     }
@@ -240,6 +266,7 @@ impl Sim {
     /// `inputs[i]` drives actors[i]. dt is always DT.
     pub fn step(&mut self, inputs: &[InputFrame]) {
         self.used.clear(); self.prop_hits.clear();
+        self.begin_wait();
         self.tick += 1;
         self.time = self.tick as f32 * DT;
         self.match_flow();
@@ -258,6 +285,7 @@ impl Sim {
         self.turn_barrels();
         // one place for every way to interrupt a heal: another action, a swap, a drop, elimination, the end of the match
         for i in 0..n { if self.actors[i].action.kind != ActionKind::Consume { self.heal_stopped(i) } }
+        self.refill_buffers();
         self.follow_shot_path();
         self.offers.clear();
     }
@@ -269,7 +297,14 @@ impl Sim {
         let n = if a.mv.ground_nrm.y > 0.1 { a.mv.ground_nrm } else { Vec3::Y };
         AnimInput { mode: a.mv.mode, vel_local: vec3(a.mv.vel.dot(r), a.mv.vel.y, a.mv.vel.dot(f)), yaw, aim_pitch: pitch, yaw_rate: a.yaw_rate, grounded: a.mv.grounded, crouch: a.mv.crouch, sprint: a.mv.sprinting,
             ads: a.ads, time_in_air: a.mv.air_time, land_impact: a.land_impact, hold: if a.build_piece.is_some() || a.edit.is_some() { Hold::BuildPlan } else { a.held().map_or(Hold::Empty, hold_of) },
-            action: a.action.kind, action_t: math::saturate(a.action.t / a.action.dur.max(1e-3)), action_seq: a.action.seq, slope: if a.mv.grounded { (-n.dot(f)).atan2(n.y) } else { 0.0 } }
+            action: a.action.kind, action_t: math::saturate(a.action.t / a.action.dur.max(1e-3)), action_seq: a.action.seq, slope: if a.mv.grounded { (-n.dot(f)).atan2(n.y) } else { 0.0 }, slide: a.mv.slide, drop: self.drop_below(a), ..Default::default() }
+    }
+    /// `AnimInput::drop`: only looked up while somebody falls faster than an ordinary jump does.
+    fn drop_below(&self, a: &Actor) -> f32 {
+        const FAST: f32 = 9.0; const FAR: f32 = 100.0; const KNEE: f32 = 0.5;
+        if a.mv.mode != MoveMode::Ground || a.mv.grounded || a.mv.vel.y > -FAST { return 0.0 }
+        let feet = a.mv.pos; let solid = self.phys.raycast(feet + Vec3::Y * KNEE, -Vec3::Y, FAR + KNEE, |_| false).map_or(FAR, |h| h.t - KNEE);
+        let water = self.water_level(feet.x, feet.z).map_or(FAR, |y| feet.y - y); solid.min(water).clamp(0.0, FAR)
     }
     /// Water surface above this point, if any (ocean included).
     pub fn water_level(&self, x: f32, z: f32) -> Option<f32> {
@@ -305,6 +340,7 @@ impl Sim {
         if !inp.yaw.is_finite() { inp.yaw = a.mv.yaw } if !inp.pitch.is_finite() { inp.pitch = a.mv.pitch }
         inp.mv = if inp.mv.is_finite() { inp.mv.clamp_length_max(1.0) } else { Vec2::ZERO };
         inp.pitch = inp.pitch.clamp(-1.55, 1.55);
+        if !self.teams.mode().build { nobuild::without_building(&mut inp) }
         a.prev = a.input;
         inp.fire_pressed |= inp.fire && !a.prev.fire; inp.use_pressed |= inp.use_held && !a.prev.use_held; inp.jump_pressed |= inp.jump && !a.prev.jump;
         a.input = inp;
@@ -344,6 +380,7 @@ impl Sim {
                 Footstep { loud } => { let on = self.actors[i].mv.on.unwrap_or(Owner::Terrain); let surface = self.surface_at(on, pos); self.events.push(GameEvent::Footstep { actor, pos, surface, loud }) }
                 GliderOpened => self.events.push(GameEvent::GliderOpen { actor, pos }),
                 GliderClosed => self.events.push(GameEvent::GliderClose { actor, pos }),
+                SlideStart { .. } | SlideEnd => {} // sound and dust follow `mv.slide`
                 Landed { speed, fall_height } => {
                     let on = self.actors[i].mv.on.unwrap_or(Owner::Terrain); let surface = self.surface_at(on, pos);
                     self.actors[i].land_impact = speed;

@@ -133,11 +133,11 @@ impl Ui {
         self.primary = BTN + 10; for (i, a) in v.answers.iter().enumerate() { if self.opt_button(cx, BTN + 10 + i as u32, r(q.x + 28.0 + i as f32 * (bw + 10.0), q.b() - 66.0, bw, 42.0), a, i == 0) { cx.act.push(UiAction::Opt(OptAction::Answer(i as u8))) } }
     }
 
-    /// Where shots, steps and lockers are heard: short arcs outside the damage arcs, wider when louder.
+    /// Where shots, steps, engines and lockers are heard: short arcs outside the damage arcs, wider when louder.
     pub(crate) fn sound_marks(&mut self, cx: &mut Cx) {
         let c = vec2(cx.w, cx.hh) * 0.5; const RAD: f32 = 168.0;
         for m in cx.h.sounds.iter().take(10) { if !m.angle.is_finite() || !(m.strength > 0.02) { continue } let k = m.strength.min(1.0); let col = [pal::CHALK, pal::AMBER, pal::CORAL][m.threat.min(2) as usize]; let w = 0.05 + 0.07 * k;
-            let soft = |t: f32| 1.0 - (2.0 * t - 1.0).powi(2); cx.p.arc(c, RAD, 7.0 + 4.0 * k, m.angle - w - 0.012, m.angle + w + 0.012, 10, |t| fade(pal::DEEP, 0.55 * k * soft(t).sqrt())); cx.p.arc(c, RAD, 3.0 + 4.0 * k, m.angle - w, m.angle + w, 10, |t| fade(col, (0.25 + 0.75 * k) * soft(t).sqrt()));
+            let soft = |t: f32| 1.0 - (2.0 * t - 1.0).powi(2); cx.p.arc(c, RAD, 10.0 + 4.0 * k, m.angle - w - 0.02, m.angle + w + 0.02, 10, |t| fade(pal::DEEP, (0.35 + 0.5 * k) * soft(t).sqrt())); cx.p.arc(c, RAD, 3.0 + 4.0 * k, m.angle - w, m.angle + w, 10, |t| fade(col, (0.25 + 0.75 * k) * soft(t).sqrt()));
             if m.level != 0 { let p = c + vec2(m.angle.sin(), -m.angle.cos()) * (RAD + 15.0); let s = -(m.level as f32).signum() * 5.0; cx.p.poly(&[p + vec2(-6.0, -s * 0.6), p + vec2(0.0, s), p + vec2(6.0, -s * 0.6)], fade(col, 0.25 + 0.75 * k)) } }
     }
     /// Newest at the bottom, above the health and the slots. Only one line while the progress bar or a banner needs the middle.

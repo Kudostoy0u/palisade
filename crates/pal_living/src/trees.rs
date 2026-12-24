@@ -70,6 +70,8 @@ impl Trees {
         let mut kinds = vec![None; reg.meshes.len()]; for (n, id) in reg.names_with("nature/").filter(|n| is_tree(n.0)) { if let (Some(top), Some(stump)) = (reg.get(&format!("bits/{n}/top")), reg.get(&format!("bits/{n}/stump"))) { kinds[id.0 as usize] = Some(measure(n, top, stump, reg)) } }
         let n = sim.world.objects.iter().filter(|o| kinds.get(o.mesh.0 as usize).is_some_and(|k| k.is_some())).count(); Trees { kinds, falls: Vec::with_capacity(64), done: vec![false; sim.world.objects.len()], stumps: Vec::with_capacity(n) }
     }
+    /// The Courier leaves: every tree stands.
+    pub(crate) fn restore(&mut self) { self.falls.clear(); self.done.fill(false); self.stumps.clear(); }
     fn kind(&self, o: &WorldObject) -> Option<Kind> { *self.kinds.get(o.mesh.0 as usize)? }
     /// Once a tick after the sim. `heard` gets the noise of the landing.
     pub fn step(&mut self, sim: &mut Sim, heard: &mut Vec<(ActorId, Vec3, f32)>) {

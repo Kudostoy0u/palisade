@@ -8,7 +8,8 @@ pub const VOICES: usize = 80;
 pub(crate) const LOOP_TAG: u32 = 1 << 31;
 /// extra slots so stolen voices can fade out instead of clicking
 const SLOTS: usize = VOICES + 24;
-const PEND: usize = 128;
+/// sounds on their way: a shot from 600 m takes 1.75 s, and its echoes longer
+const PEND: usize = 512;
 /// samples of history before the play position (largest ear delay plus interpolation)
 const PRE: usize = 40;
 pub use crate::kernel::BLOCK;

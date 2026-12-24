@@ -18,3 +18,12 @@ export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -yq 
 sudo -u ubuntu bash -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97.1 -c clippy'
 printf '%s\n' '[ -z "${PWD##/work/lanes/*}" ] && [ -f /work/bin/rank.sh ] && . /work/bin/rank.sh; true' >> /home/ubuntu/.profile      # tools/box_rank.sh, for jobs of older tools
 touch /work/.ready
+# The Slang compiler (the Director's yes of 24 Dec 00:14; docs/VULKAN.md): official release, exactly this version and checksum. After .ready: if it fails, only the Slang shaders cannot be built.
+sudo -u ubuntu bash <<'SLANG'
+set -eu; V=2026.24.2; SUM=baed51d976d78514d89d1715cc5a6420ac1b4374d909c3f4326558cd5dd3d830; D=/work/slang/$V
+[ ! -x "$D/bin/slangc" ] || exit 0
+rm -rf "$D.new"; mkdir -p "$D.new"; T="$D.new/slang.tar.gz"
+curl -sSfL -o "$T" "https://github.com/shader-slang/slang/releases/download/v$V/slang-$V-linux-aarch64.tar.gz"
+echo "$SUM  $T" | sha256sum -c - || { rm -rf "$D.new"; exit 1; }
+tar -xzf "$T" -C "$D.new"; rm "$T"; mv "$D.new" "$D"
+SLANG

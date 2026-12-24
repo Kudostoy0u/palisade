@@ -1,139 +1,167 @@
-//! SKERROW "Longsight" bolt rifle: a theodolite that shoots. A big ivory telescope on two ring posts with a trunnion block, graduated circle and a side
-//! eyepiece; slim ivory frame and stock with a brass-rimmed circle cut through it; half-hoop bolt; long tapered barrel with a ranging band and a
-//! three-disc muzzle; folded survey-tripod legs under the fore-end.
+//! Bolt-action sniper rifle: long plain barrel with a clamped, ported muzzle brake, flat-sided receiver bolted into a thumbhole stock of two shells,
+//! cheek piece, butt spacers, short magazine in front of a wide guard, big scope on a one-piece base, folded bipod. The knob of the bolt hangs down on the right.
+//! Estimated, no photo gives them: width of fore-end (48 mm), grip (35), guard (25), magazine (27), receiver (38), scope base (24), reach of the knob.
+//! Real size: 1,180 mm overall, 660 mm barrel, bolt 19.9 mm; butt 40 mm wide (photos). Side outlines are in (forward, y, corner radius), metres from the palm.
+use super::bullpup_rifle::poly;
 use super::*;
-use std::f32::consts::{FRAC_PI_2, PI};
-const BORE: f32 = 0.092; const MUZZLE: f32 = 0.840; const UNDER: f32 = 0.042; const HW: f32 = 0.0240; const TOP: f32 = 0.1230;
-/// Telescope axis height, rear lens and front glass.
-const AXIS: f32 = 0.1860; const LENS_F: f32 = -0.052; const NOSE_F: f32 = 0.290;
-const BUTT: f32 = -0.332;
-pub const S: Sockets = Sockets { muzzle: g(0.0, BORE, MUZZLE), left_hand: g(0.0, UNDER, 0.300), eject: g(HW + 0.0012, 0.0985, 0.066), mag: g(0.0, 0.010, 0.118), sight: g(0.0, AXIS, LENS_F) };
+use pal_core::mesh::sdf_mesh;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-pub fn build() -> Built { (asm().done(0.24, 0.06, false), vec![]) } // coarser than `finish`: the long barrel and stock have few AO features
-/// Unfinished parts, for pal_bake (see `guns::paint_parts`).
-pub fn asm() -> Asm {
-    let mut a = Asm::default();
-    barrel(&mut a); fore_end(&mut a); legs(&mut a); receiver(&mut a); bolt(&mut a); magazine(&mut a); stock(&mut a); handle(&mut a); telescope(&mut a);
-    trigger(&mut a, 0.026, 0.074, 0.046, 0.036, INK, DIAL);
-    a
-}
-/// Plain brass dial with an ink hub: the shared knurled `dial` costs 370-400 triangles, this one about 110.
-fn dial(x: f32, y: f32, f: f32, r: f32, t: f32, rim: Pt, hub: Pt) -> MeshData { let s = x.signum(); let o = |m: MeshData, d: f32| m.rz(-s * FRAC_PI_2).go(x + s * d, y, f); o(rod(r, t, t * 0.2, 10), -t * 0.5).pt(rim).with(o(rod(r * 0.6, t * 0.4, 0.0, 8), t * 0.3).pt(hub)) }
-/// Open-backed ring: outer skin and faces only, for rings that sit on a solid.
-fn band(ro: f32, h: f32, bevel: f32, segs: u32) -> MeshData { rod(ro, h, bevel, segs).at(vec3(0.0, -h * 0.5, 0.0)) }
-/// Turning about the bore/optical axis: profile of (radius, forward) listed back to front.
-fn along(p: &[(f32, f32)], bevel: f32, segs: u32, y: f32) -> MeshData { turn(p, bevel, segs).fwd().go(0.0, y, 0.0) }
+const BORE: f32 = 0.0890; const MUZZLE: f32 = 0.8380; const SCOPE: f32 = 0.1387;
+/// Centre of the knob, for the hand that closes round it (`hand` in PARTS lies on its surface, as the crate's test wants it).
+pub const KNOB: Vec3 = g(0.0570, 0.0305, 0.0725);
+pub const S: Sockets = Sockets { muzzle: g(0.0, BORE, MUZZLE), left_hand: g(-0.0120, 0.0455, 0.2620), eject: g(0.0165, 0.0945, 0.1440), mag: g(0.0, 0.0200, 0.1483), sight: g(0.0, SCOPE, -0.0021) };
 
-fn barrel(a: &mut Asm) {
-    let m = MUZZLE;
-    a.add(along(&[(0.0, 0.180), (0.0205, 0.180), (0.0205, 0.236), (0.0190, 0.250), (0.0134, m - 0.050), (0.0, m - 0.050)], 0.0010, 18, BORE).pt(BLUED));
-    ranging_band(a, BORE, 0.610, 0.100, 0.0170, 18);
-    for f in [0.604, 0.713] { a.add(band(0.0184, 0.006, 0.0012, 18).fwd().go(0.0, BORE, f).pt(DIAL)); }
-    // muzzle: core with a real bore and three discs, smallest in front
-    a.add(along(&[(0.0, m - 0.066), (0.0135, m - 0.066), (0.0135, m), (0.0078, m), (0.0078, m - 0.012), (0.0, m - 0.012)], 0.0012, 16, BORE).pt(BLUED));
-    for (f, r) in [(0.054, 0.0235), (0.036, 0.0212), (0.018, 0.0190)] { a.add(band(r, 0.0085, 0.0018, 18).fwd().go(0.0, BORE, m - f).pt(BLUED)); }
+// docs/ART_BIBLE.md 7: finish 1 dark steel, 3 bare steel, 4 black polymer, 6b stock olive, 8 rubber
+const PARK: Pt = pt(Mat::MetalPainted, 0x42464B, 0.18); const BARE: Pt = pt(Mat::MetalBare, 0x7C7F82, 0.3); const BLACK: Pt = pt(Mat::GunPolymer, 0x303235, 0.14); const OLIVE: Pt = pt(Mat::GunPolymer, 0x454B34, 0.14);
+const RUBBER: Pt = pt(Mat::Rubber, 0x282A2C, 0.0); /// Dark steel without bright edges or shine: clamps of the scope, stock screws, inside of the brake. The bake goes by the colour, so it paints them as steel.
+const CLAMP: Pt = pt(Mat::GunPolymer, 0x42464B, 0.05); const SPACER: Pt = pt(Mat::GunPolymer, 0x303235, 0.0); const RUBBED: Pt = pt(Mat::MetalBare, 0x7C7F82, 0.0); const STUD: Pt = pt(Mat::GunPolymer, 0x42464B, 0.0); const GLASS: Pt = pt(Mat::Plastic, 0x27425C, 0.0); const HOLE: Pt = pt(Mat::GunPolymer, 0x0C0D0E, 0.0);
+
+type Out = &'static [(f32, f32, f32)];
+const STOCK: Out = &[(0.4823, 0.0849, 0.0040), (0.2601, 0.0849, 0.0020), (0.2553, 0.0925, 0.0010), (0.0718, 0.0925, 0.0020), (0.0580, 0.0793, 0.0040), (0.0317, 0.0787, 0.0020), (-0.2456, 0.0787, 0.0010), (-0.2518, 0.0428, 0.0000), (-0.2601, -0.0414, 0.0010), (-0.2118, -0.0435, 0.0050), (-0.2042, -0.0338, 0.0040), (-0.2029, -0.0159, 0.0060), (-0.1911, -0.0097, 0.0080), (-0.1490, -0.0083, 0.0150), (-0.1332, -0.0138, 0.0120), (-0.1132, -0.0255, 0.0120), (-0.0890, -0.0379, 0.0120), (-0.0607, -0.0428, 0.0200), (-0.0407, -0.0497, 0.0200), (-0.0048, -0.0538, 0.0060), (0.0062, -0.0476, 0.0040), (0.0214, -0.0021, 0.0060), (0.0283, 0.0083, 0.0080), (0.0366, -0.0007, 0.0100), (0.0862, -0.0007, 0.0100), (0.0945, 0.0103, 0.0060), (0.0959, 0.0235, 0.0040), (0.1180, 0.0241, 0.0040), (0.1263, 0.0324, 0.0080), (0.1366, 0.0373, 0.0100), (0.1525, 0.0352, 0.0100), (0.1663, 0.0262, 0.0060), (0.2070, 0.0297, 0.0200), (0.2553, 0.0407, 0.0200), (0.2753, 0.0476, 0.0200), (0.4844, 0.0476, 0.0030), (0.4844, 0.0628, 0.0020)];
+const GUARD: Out = &[(0.0835, 0.0400, 0.0060), (0.0393, 0.0400, 0.0080), (0.0338, 0.0283, 0.0080), (0.0366, 0.0145, 0.0080), (0.0490, 0.0103, 0.0080), (0.0835, 0.0103, 0.0080), (0.0904, 0.0200, 0.0080), (0.0904, 0.0338, 0.0080)];
+const THUMB: Out = &[(-0.0124, 0.0324, 0.0300), (-0.0214, 0.0407, 0.0300), (-0.0483, 0.0407, 0.0300), (-0.0669, 0.0304, 0.0300), (-0.0752, 0.0145, 0.0300), (-0.0690, 0.0021, 0.0300), (-0.0504, -0.0014, 0.0300), (-0.0304, 0.0062, 0.0300), (-0.0166, 0.0207, 0.0300)];
+const RECEIVER: Out = &[(0.2553, 0.1049, 0.0020), (0.0745, 0.1049, 0.0020), (0.0718, 0.0862, 0.0020), (0.2553, 0.0862, 0.0010)];
+const BASE: Out = &[(0.2284, 0.1207, 0.0010), (0.2215, 0.1228, 0.0010), (0.0862, 0.1228, 0.0010), (0.0849, 0.1035, 0.0010), (0.2284, 0.1035, 0.0010)];
+const MAGAZINE: Out = &[(0.1877, 0.0449, 0.0000), (0.1090, 0.0449, 0.0000), (0.1090, -0.0048, 0.0020), (0.1366, -0.0021, 0.0010), (0.1877, 0.0055, 0.0020)];
+const TRIGGER: Out = &[(0.0642, 0.0435, 0.0000), (0.0586, 0.0435, 0.0010), (0.0545, 0.0338, 0.0060), (0.0538, 0.0241, 0.0080), (0.0586, 0.0159, 0.0060), (0.0649, 0.0124, 0.0010), (0.0662, 0.0145, 0.0010), (0.0607, 0.0193, 0.0050), (0.0580, 0.0262, 0.0080), (0.0593, 0.0338, 0.0060)];
+const SHROUD: Out = &[(0.0662, 0.1028, 0.0010), (0.0366, 0.1042, 0.0020), (0.0352, 0.0883, 0.0010), (0.0304, 0.0862, 0.0020), (0.0304, 0.0793, 0.0020), (0.0573, 0.0793, 0.0020), (0.0662, 0.0876, 0.0020)];
+/// Ejection opening on the right: rear, front (forward), bottom, top (y).
+const PORT: (f32, f32, f32, f32) = (0.1104, 0.187, 0.0835, 0.0985);
+
+/// As `finish`, but long plain faces (barrel, stock) are not cut into 12 cm pieces: that alone cost 1,660 triangles.
+pub fn build() -> Built { (asm().done(0.30, 0.06, false), vec![]) }
+/// Three levels of its own: the second keeps guard, thumbhole, bolt handle and bipod, the last the outline. The brake is thinned out apart from the rest,
+/// so the far level keeps its knob at the muzzle and its full length.
+pub fn lods() -> Vec<(MeshData, f32)> {
+    let m = build().0; let l = part_lods(&m); let mid = reduce(&m, 0.0240, 0.0016); let (mut brake, mut rest) = (m.clone(), m.clone()); let z = |t: &[u32]| t.iter().all(|i| m.verts[*i as usize].pos[2] < -at(108.0));
+    brake.idx = m.idx.chunks(3).filter(|t| z(t)).flatten().copied().collect(); rest.idx = m.idx.chunks(3).filter(|t| !z(t)).flatten().copied().collect();
+    let mut far = reduce(&rest.compact(), 0.0470, 0.0030); far.append(&reduce(&brake.compact(), 0.0375, 0.0300)); vec![(m, l[0].1), (mid, l[1].1), (far, l[2].1)]
 }
-/// Slim ink cradle, open on top, with raked finger ribs, brass datum strip and two barrel rings.
-fn fore_end(a: &mut Asm) {
-    let o = rnd(&[(0.176, UNDER + 0.006, 0.0), (0.226, UNDER, 0.012), (0.380, UNDER, 0.016), (0.462, UNDER + 0.020, 0.010), (0.476, 0.078, 0.005), (0.468, 0.0890, 0.003), (0.176, 0.0890, 0.0)], 1);
-    let belly = |p: Vec3| vec3(p.x * lerp(0.62, 1.0, smoothstep(UNDER - 0.002, UNDER + 0.028, p.y)) * lerp(1.0, 0.86, smoothstep(0.20, 0.47, -p.z)), p.y, p.z);
-    a.add(tessellate(plate(&o, &[], 0.0500, 0.0065), 0.10).warp(belly).pt(INK));
-// waxed canvas wrap, stitched along both flanks (stitches are baked)
-    a.add(tessellate(plate(&rnd(&[(0.246, UNDER - 0.0014, 0.003), (0.384, UNDER - 0.0010, 0.003), (0.384, 0.0795, 0.001), (0.246, 0.0795, 0.001)], 1), &[], 0.0556, 0.0070), 0.05).warp(belly).pt(CANVAS));
-    a.add(plate(&rrect(0.3175, 0.0835, 0.236, 0.0050, 0.0, 1), &[], 0.0504, 0.0008).warp(|p| vec3(p.x * lerp(1.0, 0.89, smoothstep(0.20, 0.47, -p.z)), p.y, p.z)).pt(DIAL));
-    for f in [0.232, 0.446] { a.add(band(0.0236, 0.0120, 0.0018, 18).fwd().go(0.0, BORE, f).pt(DIAL)); a.add(block(0.0120, 0.010, 0.0105, 0.002).go(0.0, BORE + 0.0235, f).pt(DIAL)); a.add(screw(0.0034).go(0.0, BORE + 0.0290, f).pt(STEEL_DK)); }
+pub fn asm() -> Asm { let mut a = Asm::default(); for (_, g) in groups() { a.add(g.0); } a }
+/// Parts sorted by what moves, all in gun space at rest. After the handle has turned up it has to follow the bolt back.
+pub fn groups() -> [(&'static str, Asm); 5] {
+    let mut o = ["body", "bolt", "handle", "mag", "trigger"].map(|n| (n, Asm::default()));
+    let a = &mut o[0].1; a.add(stock()); butt(a); receiver(a); barrel(a); scope(a); bipod(a);
+    bolt(&mut o[1].1); handle(&mut o[2].1); magazine(&mut o[3].1); o[4].1.add(plate(&rnd(TRIGGER, 2), &[], 0.0070, 0.0015).pt(PARK)); o
 }
-/// Three survey-tripod legs folded forward under the barrel: slotted ivory rails, ink clamps, brass shoes.
-fn legs(a: &mut Asm) {
-    let (h, y) = (0.470, 0.0555); a.add(plate(&clip_rect(h - 0.012, y, 0.044, 0.024, 0.007), &[], 0.0360, 0.0030).pt(INK_DK));
-    for s in [-1.0, 1.0] { a.add(dial(s * 0.0200, y, h, 0.0120, 0.0065, DIAL, INK)); }
-    for (x, y0, drop, l) in [(-0.0125f32, y + 0.002, 0.012f32, 0.238), (0.0125, y + 0.002, 0.012, 0.238), (0.0, y - 0.006, 0.018, 0.214)] {
-        let tilt = (drop / l).atan(); let put = |m: MeshData, d: f32| m.rx(-tilt).go(x, y0 - drop * d / l, h + d);
-        a.add(put(plate(&rrect(0.0, 0.0, l - 0.030, 0.0115, 0.0, 1), &[rrect(-0.004, 0.0, l - 0.090, 0.0042, 0.0, 1)], 0.0092, 0.0018), l * 0.5).pt(IVORY));
-        a.add(put(plate(&rrect(0.0, 0.0, 0.016, 0.0145, 0.0, 1), &[], 0.0114, 0.0016), l * 0.56).pt(INK));
-        a.add(put(turn(&[(0.0, -0.016), (0.0072, -0.016), (0.0072, 0.002), (0.0042, 0.006), (0.0016, 0.024), (0.0, 0.024)], 0.0, 6).fwd(), l - 0.004).pt(DIAL));
-    }
+/// The handle lifts by 60 degrees, then slides with the bolt. Slide length, magazine way and trigger pivot are estimates.
+pub const PARTS: &[Part] = &[
+    Part { name: "bolt", motion: Motion::Slide, moves: Moves::Both, pivot: g(0.0, BORE, 0.0642), axis: Vec3::Z, travel: 0.105, hand: None },
+    Part { name: "handle", motion: Motion::Turn, moves: Moves::Both, pivot: g(0.0, BORE, KNOB_ROOT), axis: Vec3::Z, travel: 1.0472, hand: Some(g(0.0660, 0.0250, 0.0725)) },
+    Part { name: "mag", motion: Motion::Leave, moves: Moves::Reload, pivot: S.mag, axis: Vec3::NEG_Y, travel: 0.100, hand: Some(g(0.0, -0.0010, 0.1401)) },
+    Part { name: "trigger", motion: Motion::Turn, moves: Moves::Shot, pivot: g(0.0, 0.0420, 0.0614), axis: Vec3::X, travel: -0.14, hand: None },
+];
+const KNOB_ROOT: f32 = 0.0600;
+/// Forward distance of a photo column (0.69 mm each).
+const fn at(px: f32) -> f32 { (1243.0 - px) * 0.00069 }
+/// Half width of the stock: full beside the receiver and along the fore-end, slimmer at the butt, hand-sized at the grip, thin round the guard.
+fn half(y: f32, f: f32) -> f32 {
+    let butt = 1.0 - smoothstep(-0.1200, 0.0100, f); let low = 1.0 - smoothstep(0.0300, 0.0560, y); let grip = low * smoothstep(-0.1100, -0.0600, f) * (1.0 - smoothstep(0.0180, 0.0340, f)); let guard = low * smoothstep(0.0180, 0.0340, f) * (1.0 - smoothstep(0.0900, 0.1000, f));
+    lerp(lerp(lerp(0.0240, 0.0200, butt), 0.0175, grip), 0.0125, guard)
+}
+fn stock() -> MeshData {
+    let (o, h1, h2) = (rnd(STOCK, 5), rnd(GUARD, 5), rnd(THUMB, 7));
+    let d = |w: Vec3| { let (x, y, f) = (w.x.abs(), w.y, -w.z); let q = vec2(f, y); let hx = half(y, f); let e = |d2: f32, r: f32| { let e = vec2(d2 + r, x - hx + r); e.max_element().min(0.0) + e.max(Vec2::ZERO).length() - r };
+        let rear = 1.0 - smoothstep(-0.1000, -0.0300, f); let top = smoothstep(0.0600, 0.0760, y) * (1.0 - rear); let r = lerp(lerp(0.0095, 0.0040, top), 0.0185, rear);
+        // free-floating barrel lies in a channel; the opening for the cases cuts into the right wall
+        let ch = (vec2(x, y - BORE).length() - 0.0128).max(0.2550 - f); let port = (PORT.0 - f).max(f - PORT.1).max(PORT.2 - y).max(-w.x); let pocket = (f + 0.2170).max(0.0505 - y).max(hx - 0.0022 - x);
+        e(poly(q, &o), r).max(e(-poly(q, &h1), 0.0060)).max(e(-poly(q, &h2), 0.0130)).max(-ch).max(-port).max(-pocket) * 0.85 };
+    let m = sdf_mesh(vec3(-0.0270, -0.0570, -0.4880), vec3(0.0270, 0.0960, 0.2640), 0.0021, d, |_, _, _| {}); let k = 5000.0 / m.tris().max(1) as f32;
+    // stretched round grip and thumbhole while it is thinned out, so the visible curves there keep more points than the flat sides
+    let st = |p: Vec3, back: bool| { let s = |t: f32, a: f32, b: f32| if back { t - (t - a).clamp(0.0, (b - a) * 2.2) * (1.2 / 2.2) } else { t + (t - a).clamp(0.0, b - a) * 1.2 }; vec3(p.x, s(p.y, -0.0080, 0.0460), s(p.z, 0.0060, 0.0820)) };
+    m.map(|v| v.pos = st(v.p(), false).into()).simplified(k, 0.0006).map(|v| v.pos = st(v.p(), true).into()).smooth_normals(50.0).pt(OLIVE)
+}
+/// Cheek piece, two spacers and the rubber pad; the joints lean more and more towards the pad.
+fn butt(a: &mut Asm) {
+    a.add(slab(&rrect(0.0, 0.0800, 0.0365, 0.0268, 0.0125, 4), &[], at(1364.0) - at(1596.0), 0.0045).go(0.0, 0.0, at(1480.0)).pt(SPACER)); let mut c = block(0.0280, 0.1060, at(1604.0) - at(1712.0), 0.0).go(0.0, 0.0225, at(1658.0)); for v in &mut c.verts { v.pos[2] -= 0.165 * (v.pos[1] - 0.0230) } a.add(c.pt(HOLE)); // dark joints
+    for (f0, f1, s0, y0, m) in [(at(1610.0), at(1666.0), 0.125, -0.0405, SPACER), (at(1667.0), at(1699.0), 0.165, -0.0425, SPACER), (at(1700.0), at(1720.0), 0.215, -0.0445, RUBBER)] {
+        let y1 = 0.0862; let mut p = slab(&rrect(0.0, (y0 + y1) * 0.5, 0.0400, y1 - y0, 0.0192, 4), &[], f0 - f1 - 0.0008, 0.0015).go(0.0, 0.0, (f0 + f1) * 0.5); for v in &mut p.verts { v.pos[2] -= s0 * (v.pos[1] - 0.0230) } a.add(p.pt(m)); }
 }
 fn receiver(a: &mut Asm) {
-    // ink chassis: tang, trigger bed and raked magazine well
-    a.add(plate(&rnd(&[(-0.076, 0.052, 0.004), (0.074, 0.046, 0.004), (0.082, 0.026, 0.004), (0.146, 0.034, 0.004), (0.160, 0.048, 0.006), (0.200, 0.050, 0.0), (0.200, 0.074, 0.0), (-0.076, 0.074, 0.0)], 1), &[], 0.0420, 0.0040).pt(INK));
-    // ivory frame: slim, tapering forward, stepped nose
-    let o = rnd(&[(-0.086, 0.064, 0.0), (0.066, 0.064, 0.004), (0.084, 0.056, 0.004), (0.186, 0.056, 0.004), (0.206, 0.070, 0.004), (0.206, 0.104, 0.006), (0.180, 0.1190, 0.010), (-0.040, TOP, 0.004), (-0.086, 0.108, 0.006)], 1);
-    let lean = |p: Vec3| vec3(p.x * lerp(1.0, 0.78, smoothstep(0.106, TOP + 0.003, p.y)), p.y, p.z);
-    a.add(tessellate(plate(&o, &[], HW * 2.0, 0.0060), 0.13).warp(lean).pt(IVORY));
-    a.add(plate(&rnd(&[(0.116, 0.0665, 0.003), (0.194, 0.0665, 0.003), (0.194, 0.0790, 0.003), (0.128, 0.0790, 0.0)], 1), &[], HW * 2.0 + 0.0022, 0.0009).pt(IVORY_DK));
-    // ejection port: frame, dark well, brass bolt
-    let (y, f) = (S.eject.y, -S.eject.z);
-    a.add(plate(&clip_rect(f, y, 0.078, 0.0220, 0.007), &[clip_rect(f, y, 0.068, 0.0130, 0.005)], 0.0036, 0.0009).go(HW - 0.0004, 0.0, 0.0).pt(STEEL_DK)); a.add(plate(&rrect(f, y, 0.070, 0.0145, 0.0, 1), &[], 0.0014, 0.0).go(HW - 0.0002, 0.0, 0.0).pt(VOID)); a.add(plate(&rrect(f - 0.012, y, 0.044, 0.0104, 0.0025, 1), &[], 0.0024, 0.0008).go(HW, 0.0, 0.0).pt(DIAL));
-    // left flank: cover plate, safety dial
-    a.add(plate(&clip_rect(0.066, 0.0965, 0.074, 0.0220, 0.007), &[], 0.0024, 0.0009).go(-HW, 0.0, 0.0).pt(IVORY_DK)); a.add(plate(&rrect(0.066, 0.0965, 0.052, 0.0040, 0.0, 1), &[], 0.0032, 0.0).go(-HW - 0.0001, 0.0, 0.0).pt(INK)); a.add(dial(-HW - 0.0030, 0.0850, -0.028, 0.0110, 0.0070, DIAL, INK));
-    a.add(screws(HW - 0.0002, 0.0038, &[(0.0735, -0.070)]).pt(STEEL));
-    rarity_tag(a, HW - 0.0002, 0.0975, 0.152, 0.032, 0.0190, INK);
+    let (p0, p1, _, y1) = PORT; let hole = rnd(&[(p0, 0.0790, 0.0), (p1, 0.0790, 0.0), (p1, y1, 0.0020), (p0, y1, 0.0020)], 3);
+    // left wall whole, right wall open; the bolt runs in the dark between them
+    a.add(plate(&rnd(RECEIVER, 3), &[], 0.0180, 0.0040).go(-0.0090, 0.0, 0.0).pt(PARK)); a.add(plate(&rnd(RECEIVER, 3), &[hole], 0.0190, 0.0030).go(0.0095, 0.0, 0.0).pt(PARK)); a.add(block(0.0010, 0.0230, p1 - p0 + 0.0020, 0.0).go(0.0002, 0.0880, (p0 + p1) * 0.5).pt(HOLE));
+    a.add(plate(&rnd(BASE, 2), &[], 0.0240, 0.0020).pt(PARK)); a.add(screws(0.0118, 0.0050, &[921.0, 983.0, 1047.0, 1111.0].map(|x| (0.1118, at(x)))).pt(PARK));
+    a.add(plate(&rnd(&[(at(1099.0), 0.0320, 0.0), (at(1099.0), 0.0090, 0.0020), (at(1106.0), 0.0050, 0.0010), (at(1106.0), 0.0025, 0.0010), (at(1094.0), 0.0040, 0.0020), (at(1090.0), 0.0100, 0.0020), (at(1090.0), 0.0320, 0.0)], 2), &[], 0.0140, 0.0012).pt(PARK)); // magazine catch, hinged in a housing below the stock
+    a.add(plate(&rnd(&[(at(1108.0), 0.0290, 0.0), (at(1108.0), 0.0190, 0.0030), (at(1086.0), 0.0190, 0.0030), (at(1086.0), 0.0290, 0.0)], 2), &[], 0.0200, 0.0015).pt(PARK)); a.add(rod(0.0022, 0.0212, 0.0, 8).rz(-FRAC_PI_2).go(-0.0106, 0.0222, at(1096.0)).pt(HOLE));
+    // bolt release on the left as on the photo: ribbed slide and its knob; joint of the two shells; sling sockets with a dark hole
+    for i in 0..4 { a.add(block(0.0024, 0.0060, 0.0018, 0.0).go(-0.0186, 0.0935, at(1105.0) - 0.0032 * i as f32).pt(PARK)); } a.add(rod(0.0036, 0.0040, 0.0006, 10).rz(FRAC_PI_2).go(-0.0165, 0.0935, at(1135.0)).pt(PARK));
+    a.add(block(0.0009, 0.0010, at(1200.0) - at(1362.0), 0.0).go(0.0, 0.0784, at(1281.0)).pt(HOLE)); a.add(block(0.0009, 0.0010, at(545.0) - at(790.0), 0.0).go(0.0, 0.0479, at(667.0)).pt(HOLE));
+    for (y, f, x) in [(0.0672, at(1585.0), 0.0172), (0.0757, at(562.0), 0.0232)] { a.add(rod(0.0066, 0.0022, 0.0, 12).rz(-FRAC_PI_2).go(x - 0.0008, y, f).both().pt(PARK)); a.add(rod(0.0044, 0.0024, 0.0, 10).rz(-FRAC_PI_2).go(x - 0.0008, y, f).both().pt(HOLE)); }
+    for (y, f) in [(0.0676, at(1265.0)), (0.0662, at(1513.0)), (0.0145, at(1580.0)), (-0.0166, at(1263.0)), (0.0614, at(1093.0)), (0.0573, at(923.0))] { a.add(screws(half(y, f) - 0.0012, 0.0055, &[(y, f)]).pt(STUD)); }
 }
-/// Bolt in its slot with a half-hoop pull on the right.
-fn bolt(a: &mut Asm) {
-    let f = -0.030; a.add(plate(&rrect(f + 0.006, 0.0985, 0.056, 0.0064, 0.0, 1), &[], 0.0014, 0.0).go(HW - 0.0002, 0.0, 0.0).pt(VOID));
-    a.add(plate(&clip_rect(f, 0.0925, 0.018, 0.0340, 0.005), &[], 0.0060, 0.0016).go(HW + 0.0014, 0.0, 0.0).pt(STEEL_DK));
-    let hoop = |t: f32| { let (s, c) = (PI * t).sin_cos(); let out = 0.0360 * s; g(HW + 0.002 + out * 0.92, 0.0915 + 0.0130 * c - 0.006 * s, f - out * 0.42) };
-    let run = |a0: f32, a1: f32, n: usize| (0..=n).map(|i| hoop(a0 + (a1 - a0) * i as f32 / n as f32)).collect::<Vec<_>>();
-    a.add(pal_core::mesh::tube(&run(0.0, 1.0, 9), &[0.0042], 6).pt(STEEL)); a.add(pal_core::mesh::tube(&run(0.30, 0.70, 4), &[0.0068], 8).pt(DIAL));
+fn barrel(a: &mut Asm) {
+    a.add(rod(0.0105, at(100.0) - at(880.0), 0.0, 18).fwd().go(0.0, BORE, at(880.0)).pt(PARK)); a.add(rod(0.0160, 0.0200, 0.0015, 20).fwd().go(0.0, BORE, at(876.0)).pt(PARK));
+    // brake: clamp with its screw, fat part with two windows a side, slim tip
+    a.add(slab(&ngon(0.0, 0.0, 0.0168, 8, 0.5), &[], 0.0165, 0.0010).go(0.0, BORE, at(97.0)).pt(PARK)); a.add(screws(0.0150, 0.0030, &[(BORE - 0.0040, at(97.0))]).pt(PARK));
+    for (p, l) in [(85.0, 0.0036), (72.5, 0.0028), (59.0, 0.0044)] { a.add(rod(0.0163, l, 0.0007, 16).fwd().go(0.0, BORE, at(p) - l * 0.5).pt(PARK)); }
+    let shell: Vec<Vec2> = (0..=4).map(|i| (0.0156, 52.0 + 76.0 * i as f32 / 4.0)).chain((0..=4).map(|i| (0.0070, 128.0 - 76.0 * i as f32 / 4.0))).map(|(r, d): (f32, f32)| { let (s, c) = d.to_radians().sin_cos(); vec2(c * r, s * r) }).collect();
+    for t in [0.0, PI] { a.add(slab(&shell, &[], at(59.0) - at(85.0), 0.0).rz(t).go(0.0, BORE, at(72.0)).pt(STUD)); } a.add(rod(0.0080, at(59.0) - at(85.0), 0.0, 10).fwd().go(0.0, BORE, at(85.0)).pt(HOLE));
+    a.add(bored(0.0113, 0.0052, MUZZLE - at(60.0), 0.0205, 0.0010, 16).fwd().go(0.0, BORE, at(60.0)).pt(PARK)); a.add(rod(0.0051, 0.0004, 0.0, 12).fwd().go(0.0, BORE, MUZZLE - 0.0204).pt(HOLE));
 }
-/// Short straight box raked like the rest of the family, brass round behind a slot, ivory shoe.
-fn magazine(a: &mut Asm) {
-    let (c, r) = (vec2(-S.mag.z, S.mag.y), 0.3491f32); let (s, k) = r.sin_cos(); let q = |p: &[(f32, f32)]| p.iter().map(|p| c + vec2(p.0 * k - p.1 * s, p.0 * s + p.1 * k)).collect::<Vec<_>>();
-    a.add(plate(&q(&[(-0.0290, -0.026), (0.0290, -0.026), (0.0290, 0.040), (-0.0290, 0.040)]), &[], 0.0280, 0.0032).pt(BLUED)); a.add(plate(&q(&[(-0.0190, -0.012), (0.0190, -0.012), (0.0190, 0.014), (-0.0120, 0.014), (-0.0190, 0.007)]), &[], 0.0288, 0.0).pt(VOID));
-    for d in [-0.0062, 0.0062] { let p = q(&[(0.0, d)])[0]; a.add(turn(&[(0.0, -0.0175), (0.0052, -0.0175), (0.0052, 0.004), (0.0018, 0.0175), (0.0, 0.0175)], 0.0, 6).fwd().rx(r).at(g(0.0108, p.y, p.x)).both().pt(DIAL)); }
-    a.add(plate(&q(&[(-0.0330, -0.0350), (0.0300, -0.0350), (0.0330, -0.0300), (0.0330, -0.0190), (-0.0330, -0.0190)]), &[], 0.0340, 0.0030).pt(IVORY));
+fn scope(a: &mut Asm) {
+    let r0 = at(1246.0);
+    let p: Vec<(f32, f32)> = [(1246.0, 0.0), (1246.0, 0.0200), (1234.0, 0.0203), (1231.5, 0.0188), (1229.0, 0.0201), (1160.0, 0.0200), (1148.0, 0.0185), (1112.0, 0.0165), (1106.0, 0.0135), (926.0, 0.0135), (853.0, 0.0248), (768.0, 0.0249), (765.5, 0.0235), (763.0, 0.0249), (679.0, 0.0249), (678.0, 0.0257), (667.0, 0.0257), (666.0, 0.0222), (676.0, 0.0212), (676.0, 0.0)].map(|(x, r)| (r, at(x) - r0)).to_vec();
+    a.add(turn(&p, 0.0, 22).fwd().go(0.0, SCOPE, r0).pt(BLACK)); a.add(rod(0.0165, 0.0005, 0.0, 20).fwd().go(0.0, SCOPE, r0 - 0.0005).pt(GLASS)); a.add(rod(0.0208, 0.0005, 0.0, 24).fwd().go(0.0, SCOPE, at(676.0) + 0.0001).pt(GLASS));
+    a.add(slab(&knurl(0.0203, 0.0216, 13), &[], 0.0085, 0.0).go(0.0, SCOPE, at(1137.0)).pt(BLACK)); // zoom ring
+    a.add(rod(0.0163, 0.0340, 0.0025, 18).fwd().go(0.0, SCOPE, at(1002.0) - 0.0170).pt(BLACK)); let f = at(1002.0); let top = 0.1773;
+    // turrets: plain skirt, ribbed grip, flat cap
+    a.add(rod(0.0132, top - 0.0140 - SCOPE, 0.0, 14).go(0.0, SCOPE, f).pt(BLACK)); a.add(deck(&knurl(0.0137, 0.0147, 12), &[], 0.0110, 0.0).go(0.0, top - 0.0085, f).pt(BLACK)); a.add(rod(0.0132, 0.0030, 0.0008, 14).go(0.0, top - 0.0030, f).pt(BLACK));
+    for s in [-1.0, 1.0] { a.add(rod(0.0112, 0.0150, 0.0006, 12).rz(-FRAC_PI_2 * s).go(0.0130 * s, SCOPE, f).pt(BLACK)); a.add(plate(&knurl(0.0116, 0.0127, 9), &[], 0.0065, 0.0).go(0.0235 * s, SCOPE, f).pt(BLACK)); }
+    for x in [940.0, 1093.0] { a.add(hoop(0.0130, 0.0178, 0.0195, 0.0, 18).fwd().go(0.0, SCOPE, at(x)).pt(CLAMP)); a.add(block(0.0222, 0.0200, 0.0195, 0.0015).go(0.0, SCOPE - 0.0180, at(x)).pt(CLAMP)); a.add(block(0.0430, 0.0080, 0.0195, 0.0012).go(0.0, SCOPE, at(x)).pt(CLAMP));
+        a.add(block(0.0434, 0.0007, 0.0190, 0.0).go(0.0, SCOPE, at(x)).pt(HOLE)); for k in [-0.0052, 0.0052] { a.add(rod(0.0019, 0.0084, 0.0, 6).go(0.0194, SCOPE - 0.0042, at(x) + k).both().pt(HOLE)); } }
 }
-/// Ivory stock, one clipped corner at the upper rear, brass-rimmed circle right through it, ink cheek rest on two brass posts, thumb shelf.
-fn stock(a: &mut Asm) {
-    let (cy, cf, cr) = (0.0560, -0.2450, 0.0250); let hole = |r: f32| ngon(cf, cy, r, 14, 0.5);
-    let o = rnd(&[(-0.080, 0.062, 0.0), (-0.128, 0.050, 0.030), (-0.222, 0.002, 0.018), (-0.290, -0.014, 0.012), (BUTT, -0.014, 0.0), (BUTT, 0.083, 0.003), (BUTT + 0.030, 0.113, 0.003), (-0.150, 0.110, 0.020), (-0.080, 0.108, 0.0)], 1);
-    let waist = |p: Vec3| { let f = -p.z; vec3(p.x * lerp(1.10, 0.90, smoothstep(-0.300, -0.140, f)) * lerp(1.0, 0.86, smoothstep(0.085, 0.114, p.y)), p.y, p.z) };
-    a.add(tessellate(plate(&o, &[hole(cr)], 0.0400, 0.0060), 0.11).warp(waist).pt(IVORY));
-    a.add(plate(&hole(cr + 0.0045), &[hole(cr - 0.0035)], 0.0466, 0.0016).pt(DIAL));
-    for i in 0..8 { let t = i as f32 / 8.0 * std::f32::consts::TAU; let r = cr + 0.0095; let l = if i % 2 == 0 { 0.0065 } else { 0.0040 }; a.add(slab(&rrect(0.0, 0.0, 0.0018, l, 0.0, 1), &[], 0.0462, 0.0).rz(t - FRAC_PI_2).at(vec3(t.cos() * r, t.sin() * r, 0.0)).ry(FRAC_PI_2).go(0.0, cy, cf).pt(INK)); }
-    // cheek rest
-    for f in [-0.150, -0.248] { a.add(rod(0.0055, 0.024, 0.001, 10).go(0.0, 0.104, f).pt(DIAL)); }
-    a.add(plate(&rnd(&[(-0.116, 0.1235, 0.003), (-0.122, 0.1330, 0.006), (-0.160, 0.1385, 0.010), (-0.270, 0.1385, 0.004), (-0.284, 0.1290, 0.003), (-0.284, 0.1215, 0.003)], 1), &[], 0.0340, 0.0055).pt(LEATHER));
-    a.add(dial(0.0185, 0.0850, -0.128, 0.0135, 0.0070, DIAL, INK)); a.add(dial(-0.0185, 0.0850, -0.128, 0.0135, 0.0070, DIAL, INK));
-    stakes(a, 0.0205, 0.0885, -0.190, 0.0170, INK);
-    // butt pad follows the clip
-    a.add(plate(&rnd(&[(BUTT - 0.018, -0.010, 0.004), (BUTT + 0.002, -0.019, 0.0), (BUTT + 0.002, 0.086, 0.0), (BUTT - 0.004, 0.086, 0.002), (BUTT - 0.018, 0.074, 0.004), (BUTT - 0.013, 0.032, 0.03)], 1), &[], 0.0470, 0.0050).pt(RUBBER)); for i in 0..4 { a.add(block(0.0480, 0.0045, 0.0120, 0.001).go(0.0, 0.006 + 0.0190 * i as f32, BUTT - 0.0065).pt(COAL)); }
+/// Folded bipod, turned straight (on the photo it hangs swivelled to one side): chamfered head on a stub in the stock, fork with a cross pivot, clamp screw,
+/// two equal legs lying back close under the fore-end, round feet.
+fn bipod(a: &mut Asm) {
+    let y = 0.0370;
+    a.add(plate(&rnd(&[(at(548.0), 0.0690, 0.0), (at(512.0), 0.0690, 0.0030), (at(500.0), 0.0600, 0.0030), (at(500.0), 0.0470, 0.0030), (at(512.0), 0.0380, 0.0030), (at(548.0), 0.0380, 0.0)], 2), &[], 0.0280, 0.0050).pt(PARK));
+    for s in [-1.0, 1.0] { a.add(plate(&rnd(&[(at(513.0), 0.0560, 0.0060), (at(513.0), 0.0260, 0.0100), (at(541.0), 0.0260, 0.0100), (at(541.0), 0.0560, 0.0060)], 3), &[], 0.0050, 0.0010).go(0.0175 * s, 0.0, 0.0).pt(PARK)); }
+    a.add(rod(0.0066, 0.0440, 0.0012, 12).rz(-FRAC_PI_2).go(-0.0220, y, at(527.0)).pt(PARK)); a.add(rod(0.0036, 0.0450, 0.0, 6).rz(-FRAC_PI_2).go(-0.0225, y, at(527.0)).pt(HOLE));
+    // rest under the fore-end that holds both legs (ours: no photo shows how they are held)
+    a.add(block(0.0400, 0.0060, 0.0110, 0.0012).go(0.0, 0.0478, at(700.0)).pt(PARK)); for s in [-1.0, 0.0, 1.0] { a.add(block(if s == 0.0 { 0.0044 } else { 0.0026 }, 0.0165, 0.0110, 0.0008).go(0.0200 * s, 0.0395, at(700.0)).pt(PARK)); }
+    a.add(rod(0.0042, 0.0070, 0.0008, 10).fwd().go(0.0, 0.0535, at(500.0) - 0.0010).pt(PARK)); a.add(block(0.0240, 0.0050, 0.0040, 0.0012).go(0.0, 0.0535, at(500.0) + 0.0050).pt(PARK)); // clamp screw with its cross bar
+    for x in [-0.0110, 0.0110] {
+        a.add(rod(0.0046, at(530.0) - at(762.0), 0.0, 8).fwd().go(x, y, at(762.0)).pt(PARK)); a.add(rod(0.0080, at(620.0) - at(732.0), 0.0012, 10).fwd().go(x, y, at(732.0)).pt(PARK)); a.add(rod(0.0084, at(536.0) - at(582.0), 0.0015, 10).fwd().go(x, y, at(582.0)).pt(PARK));
+        a.add(turn(&[(0.0, 0.0), (0.0105, -0.0016), (0.0108, 0.0), (0.0056, 0.0050), (0.0, 0.0050)], 0.0, 11).fwd().go(x, y - 0.0020, at(762.0)).pt(PARK)); }
 }
-/// Palm grip under the frame: steeper than the pistol's, with a thumb shelf on both sides.
-fn handle(a: &mut Asm) {
-    let rake = 0.300f32; let (sn, cs) = rake.sin_cos(); let v = vec3(0.0, -sn, -cs); let w = 0.0186; let c = |u: f32, d: f32| vec2(-0.003 + u * cs - d * sn, -0.004 - u * sn - d * cs); let at = |d: f32| { let p = c(0.0, d); g(0.0, p.y, p.x) };
-    a.add(grip(&[(at(-0.060), w * 0.90, 0.0300), (at(-0.040), w * 0.92, 0.0255), (at(-0.020), w, 0.0265), (at(-0.004), w * 1.02, 0.0248), (at(0.014), w * 1.02, 0.0268), (at(0.032), w, 0.0250), (at(0.050), w * 1.04, 0.0285), (at(0.062), w * 1.07, 0.0300)], v, 3.4, 12).pt(INK));
-    let q = |p: &[(f32, f32)]| p.iter().map(|p| c(p.0, p.1)).collect::<Vec<_>>();
-    a.add(plate(&q(&[(0.0150, -0.030), (-0.0090, -0.030), (-0.0165, -0.0225), (-0.0165, 0.040), (0.0150, 0.040)]), &[], w * 2.04 + 0.0030, 0.0016).pt(LEATHER)); for i in 0..4 { let d = -0.012 + 0.0125 * i as f32; a.add(plate(&q(&[(0.0100, d - 0.0060), (-0.0110, d), (-0.0110, d + 0.0045), (0.0100, d - 0.0015)]), &[], w * 2.04 + 0.0040, 0.0005).pt(LEATHER)); }
-    for i in 0..4 { let p = c(-0.0262, -0.024 + 0.0150 * i as f32); a.add(block(w * 1.15, 0.0065, 0.0050, 0.0010).rx(-rake).go(0.0, p.y, p.x).pt(INK_LT)); }
-    let p = c(0.0, 0.068); a.add(block(w * 2.40, 0.0110, 0.0640, 0.0030).rx(-rake).go(0.0, p.y, p.x).pt(IVORY));
-    a.add(plate(&clip_rect(-0.058, 0.0590, 0.040, 0.0085, 0.003), &[], 0.0560, 0.0025).pt(INK_DK)); for i in 0..3 { a.add(block(0.0540, 0.0018, 0.0050, 0.0007).go(0.0, 0.0635, -0.048 - 0.0095 * i as f32).pt(INK_LT)); }
-}
-/// The instrument. Everything is placed from the optical axis; the rear glass is S.sight.
-fn telescope(a: &mut Asm) {
-    let (y, l, n) = (S.sight.y, -S.sight.z, NOSE_F); let r = 0.0205;
-    // ring posts
-    for (f, w) in [(0.000, 0.0170), (0.178, 0.0140)] {
-        a.add(plate(&rnd(&[(f - w, TOP - 0.008, 0.0), (f + w, TOP - 0.008, 0.0), (f + w * 0.62, y - r + 0.003, 0.0), (f - w * 0.62, y - r + 0.003, 0.0)], 1), &[], 0.0180, 0.0025).pt(INK));
-        a.add(band(r + 0.0050, 0.0165, 0.0020, 20).fwd().go(0.0, y, f).pt(DIAL)); a.add(block(0.0110, 0.0080, 0.0130, 0.0018).go(0.0, y + r + 0.0060, f).pt(DIAL)); a.add(screw(0.0034).go(0.0, y + r + 0.0102, f).pt(STEEL_DK));
+fn bolt(a: &mut Asm) { a.add(rod(0.0100, PORT.1 - 0.0030 - at(1150.0), 0.0010, 20).fwd().go(0.0, BORE, at(1150.0)).pt(PARK)); a.add(block(0.0014, 0.0022, 0.0450, 0.0).rz(0.55).go(0.0100 * 0.8525, BORE + 0.0100 * 0.5227, PORT.0 + 0.0400).pt(BARE)); a.add(block(0.0016, 0.0062, 0.0190, 0.0).go(0.0096, BORE - 0.0005, PORT.1 - 0.0150).pt(HOLE)); a.add(block(0.0024, 0.0044, 0.0170, 0.0006).go(0.0098, BORE - 0.0005, PORT.1 - 0.0145).pt(PARK)); // rubbed strip, extractor in its slot
+    a.add(rod(0.0042, 0.0020, 0.0005, 10).rz(FRAC_PI_2).go(-0.0105, 0.0835, at(1173.0)).pt(PARK)); a.add(plate(&rnd(SHROUD, 3), &[], 0.0220, 0.0030).pt(PARK)); a.add(rod(0.0030, 0.0120, 0.0008, 12).fwd().go(0.0, 0.0883, at(1205.0)).pt(BARE)); }
+fn handle(a: &mut Asm) { let f = KNOB_ROOT; a.add(cable(&[g(0.0436, 0.0554, f + 0.0058), g(0.0463, 0.0504, f + 0.0071)], 0.0055, 8).pt(RUBBED)); a.add(cable(&[g(0.0060, BORE, f), g(0.0230, 0.0835, f), g(0.0400, 0.0620, f + 0.0040), g(0.0520, 0.0400, f + 0.0100)], 0.0048, 8).pt(PARK)); a.add(turn(&[(0.0, -0.0110), (0.0060, -0.0095), (0.0098, -0.0055), (0.0112, 0.0), (0.0098, 0.0055), (0.0060, 0.0095), (0.0, 0.0110)], 0.0, 13).rz(FRAC_PI_4 * 0.6).at(KNOB).pt(BLACK)); }
+fn magazine(a: &mut Asm) { a.add(plate(&rnd(&[(at(969.0), 0.0072, 0.001), (at(1046.0), -0.0008, 0.001), (at(1087.0), -0.0040, 0.001), (at(1087.0), -0.0062, 0.001), (at(1045.0), -0.0030, 0.001), (at(969.0), 0.0048, 0.001)], 1), &[], 0.0290, 0.0006).pt(PARK)); a.add(plate(&rnd(MAGAZINE, 3), &[], 0.0270, 0.0025).pt(PARK)); a.add(plate(&rnd(&[(at(1022.0), 0.0060, 0.001), (at(1016.0), 0.0060, 0.001), (at(1016.0), 0.0320, 0.001), (at(1022.0), 0.0320, 0.001)], 2), &[], 0.0284, 0.0006).pt(PARK)); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Sockets sit on their own parts within 5 mm.
+    #[test]
+    fn boltgun_sockets() {
+        let gs = groups(); let near = |n: &str, p: Vec3| { let m = &gs.iter().find(|g| g.0 == n).unwrap().1 .0; m.idx.chunks(3).map(|t| { let [a, b, c] = [0, 1, 2].map(|k| m.verts[t[k] as usize].p()); let mut d = f32::MAX; for i in 0..=12 { for j in 0..=12 - i { let (u, v) = (i as f32 / 12.0, j as f32 / 12.0); d = d.min((a + (b - a) * u + (c - a) * v).distance(p)) } } d }).fold(f32::MAX, f32::min) * 1000.0 };
+        for (n, p, max) in [("body", S.muzzle, 12.0), ("body", S.left_hand, 5.0), ("body", S.sight, 5.0), ("body", S.eject, 5.0)] { let d = near(n, p); println!("socket {n} {p:?} {d:.1} mm"); assert!(d <= max, "{n} {d}") }
+        assert_eq!(gs.iter().skip(1).map(|g| g.0).collect::<Vec<_>>(), PARTS.iter().map(|p| p.name).collect::<Vec<_>>());
+        for p in PARTS { if let Some(h) = p.hand { let d = near(p.name, h); println!("socket hand {} {d:.1} mm", p.name); assert!(d <= 5.0, "{} {d}", p.name) } }
+        // same rule as tests/sockets.rs: the foremost ring round the bore is centred on the socket
+        let m = build().0; let c = m.verts.iter().map(|v| v.p()).filter(|p| (p.z - S.muzzle.z).abs() < 0.004 && (*p - S.muzzle).truncate().length() < 0.09).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |a, p| (a.0.min(p), a.1.max(p))); let d = ((c.0 + c.1) * 0.5).distance(S.muzzle) * 1000.0; let front = (S.muzzle.z - m.bounds().0.z) * 1000.0; println!("socket muzzle ring {d:.1} mm, front {front:.1} mm"); assert!(d <= 5.0 && front <= 5.0);
+        for (n, g) in &gs { let (a, b) = g.0.bounds(); println!("bounds {n} x {:.4}..{:.4} y {:.4}..{:.4} f {:.4}..{:.4}", a.x, b.x, a.y, b.y, -b.z, -a.z) }
     }
-    // tube, eyepiece bell, objective bell with a deep shade
-    a.add(along(&[(0.0, l + 0.020), (r, l + 0.020), (r, n - 0.080), (0.0, n - 0.080)], 0.0010, 20, y).pt(IVORY));
-    a.add(along(&[(0.0200, l - 0.004), (0.0262, l - 0.004), (0.0262, l + 0.026), (0.0215, l + 0.036), (0.0, l + 0.036), (0.0, l + 0.002), (0.0200, l + 0.002), (0.0200, l - 0.004)], 0.0016, 20, y).pt(INK));
-    a.add(along(&[(0.0, n - 0.092), (0.0225, n - 0.092), (0.0330, n - 0.060), (0.0330, n), (0.0290, n), (0.0290, n - 0.016), (0.0, n - 0.016)], 0.0018, 20, y).pt(INK));
-    a.add(hoop(0.0195, 0.0278, 0.0070, 0.0016, 20).fwd().go(0.0, y, l - 0.0030).pt(DIAL)); a.add(hoop(0.0285, 0.0352, 0.0080, 0.0018, 20).fwd().go(0.0, y, n - 0.0050).pt(DIAL));
-    a.add(rod(0.0202, 0.0024, 0.0, 20).fwd().go(0.0, y, l).pt(LENS)); a.add(rod(0.0292, 0.0030, 0.0, 20).fwd().go(0.0, y, n - 0.0165).pt(LENS));
-    // reticle hint: thin ink cross and a coral centre on the rear glass
-    a.add(rod(0.0016, 0.0008, 0.0, 6).fwd().go(0.0, y, l - 0.0006).pt(CORAL.glow(110)));
-    // trunnion block with elevation drum on top and the graduated circle on the left
-    let c = 0.088; a.add(plate(&clip_rect(c, y, 0.052, 0.0500, 0.012), &[], 0.0480, 0.0045).pt(INK));
-    a.add(slab(&knurl(0.0142, 0.0158, 12), &[], 0.0130, 0.0020).rx(-FRAC_PI_2).go(0.0, y + 0.0320, c).pt(DIAL)); a.add(rod(0.0100, 0.0030, 0.0010, 12).go(0.0, y + 0.0382, c).pt(INK)); a.add(screw(0.0036).go(0.0, y + 0.0412, c).pt(STEEL_LT));
-    a.add(rod(0.0245, 0.0060, 0.0014, 16).right().go(-0.0300, y, c).pt(DIAL)); a.add(rod(0.0190, 0.0074, 0.0008, 14).right().go(-0.0308, y, c).pt(IVORY)); a.add(dial(-0.0335, y, c, 0.0100, 0.0070, DIAL, INK));
-    // side eyepiece: elbow out of the block, then back towards the shooter
-    let x = 0.0440; a.add(rod(0.0112, 0.0260, 0.0012, 14).right().go(0.0200, y + 0.004, c).pt(DIAL)); a.add(block(0.0240, 0.0240, 0.0240, 0.0040).go(x, y + 0.004, c).pt(IVORY));
-    a.add(along(&[(0.0, c - 0.0640), (0.0098, c - 0.0640), (0.0098, c - 0.0100), (0.0, c - 0.0100)], 0.0010, 10, y + 0.004).at(vec3(x, 0.0, 0.0)).pt(INK)); a.add(along(&[(0.0085, c - 0.0720), (0.0128, c - 0.0720), (0.0128, c - 0.0560), (0.0098, c - 0.0500), (0.0085, c - 0.0500), (0.0085, c - 0.0720)], 0.0012, 10, y + 0.004).at(vec3(x, 0.0, 0.0)).pt(DIAL)); a.add(rod(0.0088, 0.0020, 0.0, 20).fwd().go(x, y + 0.004, c - 0.0690).pt(LENS));
-    // level vial along the top of the tube
-    let (v, vy) = (0.140, y + r + 0.0060); a.add(rod(0.0056, 0.0400, 0.0010, 10).fwd().go(0.0, vy, v - 0.020).pt(pt(Mat::Plastic, 0xC8E05A, 0.0).glow(14))); for d in [-0.0200, 0.0200] { a.add(band(0.0075, 0.0055, 0.0010, 8).fwd().go(0.0, vy, v + d).pt(DIAL)); } a.add(rod(0.0059, 0.0070, 0.0, 10).fwd().go(0.0, vy, v - 0.0035).pt(IVORY)); a.add(block(0.0085, 0.0060, 0.0460, 0.0010).go(0.0, y + r + 0.0005, v).pt(INK));
+    /// `cargo test --release -p pal_gear --lib boltgun_picture -- --ignored`: right side, black slot-size silhouette, three-quarter views.
+    #[test]
+    #[ignore = "writes shots/pal_gear/bolt_sniper_shape.png"]
+    fn boltgun_picture() {
+        use pal_preview::*; let m = build().0; let (lo, hi) = m.bounds(); let c = (lo + hi) * 0.5; println!("tris {} size {:?} mm", m.tris(), ((hi - lo) * 1000.0)); let ls = lods(); let lods: Vec<_> = ls.iter().map(|l| l.0.tris()).collect(); println!("lods {lods:?}"); for l in &ls { let (a, b) = l.0.bounds(); println!("lods size {:?} metres {}", (b - a) * 1000.0, l.1); assert!((b - a - (hi - lo)).z.abs() < 0.006, "a far level changes the length") }
+        for (n, g) in groups() { println!("{n} {}", g.0.tris()) }
+        let mut o = Image::new(1600, 1300); let mut shot = |m: &MeshData, dir: Vec3, k: f32, size: (u32, u32), x: u32, y: u32| { let i = render(std::slice::from_ref(m), &Shot { eye: c + dir.normalize() * k, target: c, fov_deg: 14.0, size, ground: false, transparent: false }); o.blit(&i, x, y) };
+        shot(&m, Vec3::X, 2.60, (1200, 600), 0, 0); shot(&m, vec3(0.75, 0.30, -0.80), 4.30, (800, 700), 0, 600); shot(&m, vec3(-0.80, 0.35, 0.62), 4.60, (800, 700), 800, 600);
+        let dark = m.clone().map(|v| { v.col = [0, 0, 0, 0]; v.mat = Mat::Flat as u8; v.emis = 0 }); let i = render(&[dark], &Shot { eye: c + Vec3::X * 6.4, target: c, fov_deg: 12.0, size: (512, 512), ground: false, transparent: true });
+        for y in 0..64u32 { for x in 0..64u32 { let mut s = 0u32; for j in 0..8 { for k in 0..8 { s += i.px[((y * 8 + j) * 512 + x * 8 + k) as usize][3] as u32 } } let v = 228 - (s / 64 * 228 / 255) as u8; let px = [v, v, v, 255];
+            for j in 0..5 { for k in 0..5 { o.px[((y * 5 + j + 30) * 1600 + 1240 + x * 5 + k) as usize] = px } } o.px[((y + 400) * 1600 + 1360 + x) as usize] = px } }
+        let _ = o.save_png("../../shots/pal_gear/bolt_sniper_shape.png");
+        // detail sheet: left side, rear and front three-quarter, magazine, muzzle, the two far levels
+        let mut o = Image::new(1800, 1500); let mut shot = |m: &MeshData, t: Vec3, dir: Vec3, k: f32, x: u32, y: u32, size: (u32, u32)| { let i = render(std::slice::from_ref(m), &Shot { eye: t + dir.normalize() * k, target: t, fov_deg: 14.0, size, ground: false, transparent: false }); o.blit(&i, x, y) };
+        shot(&m, c, -Vec3::X, 2.45, 0, 0, (1200, 500)); shot(&m, g(0.0, 0.03, -0.20), vec3(0.75, 0.25, 1.0), 1.55, 1200, 0, (600, 500));
+        shot(&m, g(0.0, 0.07, 0.10), vec3(1.0, 0.35, 0.25), 1.15, 0, 500, (600, 500)); shot(&m, g(0.0, 0.09, 0.80), vec3(0.8, 0.30, -0.6), 0.50, 600, 500, (600, 500)); shot(&m, g(0.0, 0.08, 0.10), vec3(-1.0, 0.45, 0.4), 1.4, 1200, 500, (600, 500));
+        shot(&ls[1].0, c, Vec3::X, 2.5, 0, 1000, (600, 250)); let mut p = Image::new(1800, 1200); let mut q = |t: Vec3, dir: Vec3, k: f32, x: u32, y: u32| { let i = render(std::slice::from_ref(&m), &Shot { eye: t + dir.normalize() * k, target: t, fov_deg: 14.0, size: (900, 600), ground: false, transparent: false }); p.blit(&i, x, y) }; q(g(0.0, 0.05, -0.23), vec3(1.0, 0.5, 0.6), 0.75, 0, 0); q(g(0.0, 0.09, 0.80), vec3(0.8, 0.35, -0.5), 0.36, 900, 0); q(g(0.0, 0.05, 0.10), vec3(1.0, -0.15, 0.1), 0.9, 0, 600); q(g(0.0, 0.10, 0.14), vec3(1.0, 0.55, -0.1), 0.55, 900, 600); let _ = p.save_png("../../shots/pal_gear/sniper_zoom.png"); shot(&ls[2].0, c, Vec3::X, 2.5, 0, 1250, (600, 250)); shot(&m, g(0.0, 0.02, -0.02), Vec3::X, 1.4, 600, 1000, (600, 500)); shot(&m, g(0.0, 0.05, 0.42), vec3(0.8, 0.25, -0.7), 1.1, 1200, 1000, (600, 500));
+        let _ = o.save_png("../../shots/pal_gear/bolt_sniper_detail.png");
+    }
 }

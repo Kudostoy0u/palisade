@@ -504,12 +504,13 @@ def gpu_strays(holder):
 
 
 @contextlib.contextmanager
-def gpu_slot(wait=1800, say=True, what=None, last=False, far=None):
+def gpu_slot(wait=1800, say=True, what=None, last=False, far=None, slow=None, only_far=False):
     """One program at a time uses this Mac's GPU: captures, benchmarks, soaks, renderer tests. First come, first served; the promotion's draws test goes to
     the front, but never interrupts; last=True (benchmarks) lets everybody else go first. Raises TimeoutError. A crashed holder or waiter is noticed by its pid. Scripts with their own mkdir loop on the same path still work, but without a place in the queue.
-    far: takes the rented Mac if it is free (tools/farmac.py). It is asked first, so that such a job leaves this Mac alone; yields "far" then, "here" otherwise."""
-    what = list(what or [os.path.basename(sys.argv[0]), *sys.argv[1:]]); t = time.time(); told = None; qd = GPU_LOCK + ".queue"
-    me = {"pid": os.getpid(), "what": shlex.join(what).replace(ROOT + "/", "")[:160], "since": t, "kind": (kind := gpu_kind(what, last)), "team": gpu_team(what), "front": kind in ("measure", "promotion")}; ticket = f"{GPU_KINDS[kind]}-{time.time_ns():020d}-{os.getpid()}"; mine = os.path.join(qd, ticket)
+    far: takes the rented Mac if it is free (tools/farmac.py). It is asked first, so that such a job leaves this Mac alone; yields "far" then, "here" otherwise.
+    slow: called every 5 minutes of waiting. only_far: never takes this Mac, and nobody who waits for this Mac waits behind it."""
+    what = list(what or [os.path.basename(sys.argv[0]), *sys.argv[1:]]); t = nag = time.time(); told = None; qd = GPU_LOCK + ".queue"
+    me = {"pid": os.getpid(), "what": shlex.join(what).replace(ROOT + "/", "")[:160], "since": t, "kind": (kind := gpu_kind(what, last)), "team": gpu_team(what), "far": bool(far), "only": only_far, "front": kind in ("measure", "promotion")}; ticket = f"{GPU_KINDS[kind]}-{time.time_ns():020d}-{os.getpid()}"; mine = os.path.join(qd, ticket)
     try:
         with open(GPU_LOCK + "/pid") as f: nested = _ancestor(int(f.read()))
     except (OSError, ValueError): nested = False
@@ -522,12 +523,13 @@ def gpu_slot(wait=1800, say=True, what=None, last=False, far=None):
         while True:
             if held("gpu"): t0 = time.time(); hold_wait("gpu"); t += time.time() - t0      # the time limit does not run meanwhile
             holder, q = gpu_queue(); ahead = [x for x in q if x["ticket"] < ticket]
-            if far and far():
+            if far and not any(x.get("far") for x in ahead) and far():      # first come, first served there too
                 with contextlib.suppress(OSError): os.unlink(mine)
                 got = time.time()
                 try: yield "far"; return
                 finally: log_wait("gpu", me["what"][:60], got - t, time.time() - got, job="rented Mac")
-            if not ahead:
+            if not only_far: ahead = [x for x in ahead if not x.get("only")]
+            if not ahead and not only_far:
                 try: os.mkdir(GPU_LOCK); break
                 except FileExistsError: pass
                 try:
@@ -537,9 +539,11 @@ def gpu_slot(wait=1800, say=True, what=None, last=False, far=None):
                     try:
                         if time.time() - os.path.getmtime(GPU_LOCK) > 60: shutil.rmtree(GPU_LOCK, ignore_errors=True)
                     except OSError: continue
-            if time.time() - t > wait: raise TimeoutError(f"waited {wait / 60:.0f} min for the GPU slot; it is held by {holder['what'] if holder else 'someone'} (process {holder['pid'] if holder else '?'}), {len(ahead)} ahead")
+            if time.time() - t > wait: raise TimeoutError(f"waited {wait / 60:.0f} min for the rented Mac" if only_far else f"waited {wait / 60:.0f} min for the GPU slot; it is held by {holder['what'] if holder else 'someone'} (process {holder['pid'] if holder else '?'}), {len(ahead)} ahead")
+            if slow and time.time() - nag > 300: nag = time.time(); slow()
             now = (holder and holder["pid"], len(ahead))
-            if say and now != told and holder: print(f"       waiting for the GPU slot: {len(ahead)} ahead, held for {(time.time() - holder['since']) / 60:.0f} min by {holder['what'][:90]}", file=sys.stderr, flush=True); told = now
+            if say and only_far and told is None: print("       waiting for a place on the rented Mac", file=sys.stderr, flush=True); told = now
+            if say and not only_far and now != told and holder: print(f"       waiting for the GPU slot: {len(ahead)} ahead, held for {(time.time() - holder['since']) / 60:.0f} min by {holder['what'][:90]}", file=sys.stderr, flush=True); told = now
             time.sleep(.3 if not ahead else 1 if len(ahead) < 3 else 4)      # twenty waiting jobs that look three times a second cost the owner's Mac a quarter of a processor
         got = time.time()
         try:

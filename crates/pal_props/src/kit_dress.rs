@@ -25,11 +25,26 @@ fn ops(st: St, part: &str) -> Vec<Op> { match part { "wall_window" => wall::wind
 /// The pane's haze washes out whatever hangs behind it, so the face seen from the street lies just in front of the glass, behind the glazing bars.
 const PANE: f32 = -0.034;
 /// Hanging cloth between x0 and x1, visible from both sides. `tie` pulls it toward x0 a third of the way up.
-fn cloth(g: &mut G, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, tie: f32, p: Paint) {
-    let w = x1 - x0; let (nu, nv) = match (g.lod, tie > 0.0) { (0, true) => (8usize, 4usize), (0, false) => (12, 1), (_, true) => (1, 3), _ => (1, 1) }; let folds = (w.abs() / 0.13).round().max(2.0); let amp = if g.lod == 0 { 0.022 } else { 0.0 };
+fn cloth(g: &mut G, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, tie: f32, p: Paint) { let grid = match (g.lod, tie > 0.0) { (0, true) => (8, 4), (0, false) => (12, 1), (_, true) => (1, 3), _ => (1, 1) }; cloth_grid(g, grid, x0, x1, y0, y1, [PANE, z], tie, p) }
+#[allow(clippy::too_many_arguments)]
+fn cloth_grid(g: &mut G, (nu, nv): (usize, usize), x0: f32, x1: f32, y0: f32, y1: f32, [front, back]: [f32; 2], tie: f32, p: Paint) {
+    let w = x1 - x0; let folds = (w.abs() / 0.13).round().max(2.0); let amp = if g.lod == 0 { 0.022 } else { 0.0 };
     let at = |u: f32, v: f32| { let pinch = 1.0 - tie * (1.0 - ((v - 0.36) / 0.45).powi(2)).clamp(0.0, 1.0); (vec3(x0 + w * u * pinch, lerp(y0, y1, v), amp * (u * folds * PI).sin()), (u * folds * PI).cos() * amp * folds * PI / w) };
-    for s in [-1.0f32, 1.0] { for i in 0..nu { for j in 0..nv { let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(a, b)| { let (u, v) = (a as f32 / nu as f32, b as f32 / nv as f32); let (q, d) = at(u, v); (vec3(q.x, q.y, if s < 0.0 { PANE + q.z * 0.25 } else { z + q.z }), (vec3(-d, 0.0, 1.0) * s).normalize(), vec2(u * w.abs(), -v * (y1 - y0)) / p.mat.info().tile_m) });
+    for s in [-1.0f32, 1.0] { for i in 0..nu { for j in 0..nv { let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(a, b)| { let (u, v) = (a as f32 / nu as f32, b as f32 / nv as f32); let (q, d) = at(u, v); (vec3(q.x, q.y, if s < 0.0 { front + q.z * 0.25 } else { back + q.z }), (vec3(-d, 0.0, 1.0) * s).normalize(), vec2(u * w.abs(), -v * (y1 - y0)) / p.mat.info().tile_m) });
         let fold = if g.lod == 0 { 0.94 + 0.08 * ((i as f32 + 0.5) / nu as f32 * folds * PI).sin() } else { 0.96 }; g.fan(&c, p.k(if s < 0.0 { fold * 0.9 } else { fold })) } } }
+}
+/// Off switch for what hangs in every window of a lived-in style: false leaves the bare panes.
+const HUNG: bool = true;
+/// Curtains or a blind that belong to the window panel itself. They cost triangles but no draw call, unlike the separate states above. One opening gets tied
+/// curtains, a pair gets blinds, and every finish has its own cloth, so two houses of one style differ in their windows too.
+/// Shopfronts, barns and workshops keep the clear pane. They hang behind glass and glazing bars, so a separate state (in front of the pane) can still be put over them.
+pub fn hung(st: St, part: &str, finish: u8, lod: u8) -> Option<MeshData> {
+    let blind = match (st, part) { _ if !HUNG => return None, (St::Suburb | St::Brick | St::Cabin, "wall_window") => false, (St::Suburb | St::Cabin | St::Modern, "wall_window2") | (St::Modern, "wall_window") => true, _ => return None };
+    let mut g = G::new(lod); let c = CLOTH[(finish as usize + st as usize) % CLOTH.len()].map(|v| (v as u16 * 9 / 10) as u8); let linen = if blind { fixed(Mat::Fabric, 214, 184, 134) } else { fixed(Mat::Fabric, c[0], c[1], c[2]) }; let rod = fixed(Mat::WoodPainted, 120, 84, 60); let e = 0.02; let (f, z) = (0.004, 0.034);
+    for (i, o) in ops(st, part).iter().enumerate() { let r = o.r; let (a, b, top) = (r.x0 + e, r.x1 - e, r.y1 - 0.04); let mut face = |x0: f32, x1: f32, y0: f32, y1: f32, p: Paint| { g.quad([vec3(x0, y0, f), vec3(x1, y0, f), vec3(x1, y1, f), vec3(x0, y1, f)], -Vec3::Z, p); if lod < 2 { g.quad([vec3(x0, y0, z), vec3(x1, y0, z), vec3(x1, y1, z), vec3(x0, y1, z)], Vec3::Z, p) } };
+        if blind { let low = top - (r.y1 - r.y0) * (0.2 + 0.16 * hash2(i as i32, st as i32 * 7 + finish as i32, 71)); face(a, b, low, top, linen); if lod < 2 { face(a, b, low - 0.035, low, rod) } }
+        else { let k = r.w() * 0.27; if lod > 1 { face(a, a + k, r.y0 + 0.03, top, linen.k(0.92)); face(b - k, b, r.y0 + 0.03, top, linen.k(0.92)) } else { face(a, b, top - 0.15, top, linen.k(0.84)); let grid = if lod == 0 { (3, 3) } else { (1, 3) }; for (x0, x1) in [(a, a + k), (b, b - k)] { cloth_grid(&mut g, grid, x0, x1, r.y0 + 0.03, top - 0.15, [f, z], 0.45, linen) } } } }
+    Some(g.m)
 }
 /// Upright cutout card rooted at its lower edge; the texture's stem end is v = 1.
 fn card(g: &mut G, c: Vec3, w: f32, h: f32, yaw: f32, lean: f32, p: Paint) {

@@ -23,11 +23,14 @@ mod mover;
 mod body;
 mod tape;
 mod sandbox;
+mod distance;
+mod air;
 mod swim;
 mod vehicles;
 pub use swim::Swimmer;
 pub use vehicles::vehicle_audible;
 use dsp::{semis, smooth};
+use distance::{across, carry, haze, travel};
 use engine::*;
 use music::Track;
 use sfx::{Sfx, DEFS};
@@ -41,7 +44,8 @@ pub struct Listener { pub pos: Vec3, pub yaw: f32, pub vel: Vec3 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum MusicMood { #[default] None, Menu, Drop, Tension, Victory, Defeat }
 #[derive(Clone, Debug, Default)]
-pub struct Ambient { pub mode: MoveMode, pub altitude: f32, pub in_storm: bool, pub storm_dist: f32, pub transport: Option<Vec3>, pub chests: Vec<Vec3>, pub near_water: f32, pub forest: f32, pub indoors: f32, pub low_health: bool }
+pub struct Ambient { pub mode: MoveMode, pub altitude: f32, pub in_storm: bool, pub storm_dist: f32, pub transport: Option<Vec3>, pub chests: Vec<Vec3>, /// the one of `chests` that is a bonded locker: its hum lies a fourth lower and is a little stronger
+    pub bonded: Option<Vec3>, pub near_water: f32, pub forest: f32, pub indoors: f32, pub low_health: bool }
 
 /// Snapshot of mixer health for a perf overlay.
 #[derive(Clone, Copy, Debug, Default)]
@@ -74,7 +78,8 @@ pub struct Audio {
     fired: Vec<(ActorId, Vec3, f64)>, tape: Option<tape::Tape>, stand: Vec<(ItemKind, GunVoice)>, spins: [Option<guns::Spin>; guns::SPINS], skids: [Option<body::Skid>; body::SKIDS], lobs: Vec<warn::Lob>, movers: [Option<mover::Mover>; mover::MOVERS], hoots: Vec<(u32, u16)>, me: ActorId, /// last long answer of the surroundings per shooter: a stream of shots shares them
     answered: Vec<(ActorId, f64)>, /// interface volume, and whether an interface sound is being started
     face: (f32, bool), /// what the player stood on last
-    floor: Surface, struck: (Vec3, f64), feet: Option<Vec3>, fleet: vehicles::Fleet, pool: swim::Pool, spots: sandbox::Spots, /// players left, if the app says so
+    floor: Surface, struck: (Vec3, f64), feet: Option<Vec3>, fleet: vehicles::Fleet, pool: swim::Pool, spots: sandbox::Spots, around: distance::Around, air: air::Air, /// when somebody else last took a step close by
+    prowler: f64, /// players left, if the app says so
     alive: u32, /// 0..1: only music is playing now
     solo: f32, /// furniture debris: since when, how many
     thrown: (f64, Vec3), broken: (f64, u8), /// the tree whose `ObjectDestroyed` comes next
@@ -87,7 +92,7 @@ pub struct Audio {
 impl Default for Audio { fn default() -> Self { Self::new() } }
 
 // loop slots
-const L_WIND: u8 = 0; const L_RUSH: u8 = 1; const L_FLUT: u8 = 2; const L_ROTOR: u8 = 3; const L_SQUALL: u8 = 4; const L_STATIC: u8 = 5; const L_SEA: u8 = 6; const L_LEAF: u8 = 7; const L_BUG: u8 = 8; const L_ROOM: u8 = 9; const L_HEART: u8 = 10; const L_WASH: u8 = 11; const L_BELOW: u8 = 12;
+const L_WIND: u8 = 0; const L_RUSH: u8 = 1; const L_FLUT: u8 = 2; const L_ROTOR: u8 = 3; const L_SQUALL: u8 = 4; const L_STATIC: u8 = 5; const L_SEA: u8 = 6; const L_LEAF: u8 = 7; const L_BUG: u8 = 8; const L_ROOM: u8 = 9; const L_HEART: u8 = 10; const L_WASH: u8 = 11; const L_BELOW: u8 = 12; const L_LINES: u8 = 13;
 const L_LOCKER: u8 = 128; const L_ROCKET: u8 = 140;
 const CONSUME_TAG: u32 = 1 << 30; const GUN_TAG: u32 = 1 << 29; const UI_TAG: u32 = 1 << 28; const TREE_TAG: u32 = 1 << 27;
 /// D E F# A B D E F# A above C5: the reward key, climbing
@@ -115,7 +120,7 @@ impl Audio {
         let (tx, rx) = ring::ring(4096); let stats = Arc::new(Stats::default());
         Audio { tx, offline: Some(Box::new(Engine::new(bank.clone(), rx, stats.clone()))), bank, stats, out: None, rng: math::Rng::new(0x50A1), clock: 0.0, last: Instant::now(), l: Listener::default(), right: Vec3::X, fwd: Vec3::NEG_Z, indoors: 0.0, dropped: 0, ambience: 1.0,
             last_var: vec![0; DEFS.len()], burst: vec![(-1.0, 0); DEFS.len()], mood: MusicMood::None, sent: [0.0; Track::N], resend: 0.0, turnover: (1.0, 1.0, 0.0), heat: 0.0, circles: 0, in_storm: false,
-            ladder: (0, -9.0), thrown: (-9.0, Vec3::ZERO), hit_t: (-9.0, false), hurt_t: -9.0, zap_t: -9.0, whiz_t: -9.0, dealt: vec![], broke: vec![], consume: vec![], beacons: vec![], trails: [Trail::default(); 6], lockers: [None; 4], bird: 1.0, gull: 2.0, bolt: 3.0, ship: None, ship_vel: Vec3::ZERO, fight: 0.0, hush: 0.0, hushed: false, reloads: vec![], run: (0, -9.0), edit_n: 0, deny_t: -9.0, turn: (0.0, -9.0), slider_t: -9.0, ui_last: (UiSound::Hover, -9.0), screen: None, reveal: None, last_gun: vec![], fired: vec![], tape: None, stand: vec![], spins: [None; guns::SPINS], skids: [None; body::SKIDS], lobs: vec![], movers: [None; mover::MOVERS], hoots: vec![], me: 0, answered: vec![], face: (1.0, false), floor: Surface::Grass, struck: (Vec3::ZERO, -9.0), feet: None, fleet: Default::default(), pool: Default::default(), spots: Default::default(), alive: u32::MAX, solo: 0.0, broken: (-9.0, 0), felled: None, circle_t: -9.0, landed_t: -9.0, trace: None }
+            ladder: (0, -9.0), thrown: (-9.0, Vec3::ZERO), hit_t: (-9.0, false), hurt_t: -9.0, zap_t: -9.0, whiz_t: -9.0, dealt: vec![], broke: vec![], consume: vec![], beacons: vec![], trails: [Trail::default(); 6], lockers: [None; 4], bird: 1.0, gull: 2.0, bolt: 3.0, ship: None, ship_vel: Vec3::ZERO, fight: 0.0, hush: 0.0, hushed: false, reloads: vec![], run: (0, -9.0), edit_n: 0, deny_t: -9.0, turn: (0.0, -9.0), slider_t: -9.0, ui_last: (UiSound::Hover, -9.0), screen: None, reveal: None, last_gun: vec![], fired: vec![], tape: None, stand: vec![], spins: [None; guns::SPINS], skids: [None; body::SKIDS], lobs: vec![], movers: [None; mover::MOVERS], hoots: vec![], me: 0, answered: vec![], face: (1.0, false), floor: Surface::Grass, struck: (Vec3::ZERO, -9.0), feet: None, fleet: Default::default(), pool: Default::default(), around: Default::default(), air: Default::default(), prowler: -9.0, spots: Default::default(), alive: u32::MAX, solo: 0.0, broken: (-9.0, 0), felled: None, circle_t: -9.0, landed_t: -9.0, trace: None }
     }
     /// Offline only: mix interleaved stereo.
     pub fn render(&mut self, out: &mut [f32]) { match &mut self.offline { Some(e) => e.render(out), None => out.fill(0.0) } }
@@ -127,7 +132,7 @@ impl Audio {
             dropped_cmds: self.dropped, max_limit_db: s.limited_db.load(Relaxed) as f32 * 0.01, bank_ms: self.bank.sfx_ms.load(Relaxed), music_ms: self.bank.music_ms.load(Relaxed), bank_bytes: self.bank.bytes(), device: self.out.is_some() }
     }
     /// Fade out everything (leaving a match).
-    pub fn stop_all(&mut self) { self.send(Cmd::AllOff); self.consume.clear(); self.beacons.clear(); self.trails = Default::default(); self.lockers = [None; 4]; self.sent = [0.0; Track::N]; self.mood = MusicMood::None; self.heat = 0.0; self.spins = [None; guns::SPINS]; self.skids = [None; body::SKIDS]; self.lobs.clear(); self.movers = [None; mover::MOVERS]; self.hoots.clear(); self.circles = 0; self.hushed = false; self.reloads.clear(); self.fleet.forget(); self.pool = Default::default(); self.spots = Default::default(); self.alive = u32::MAX; self.circle_t = -9.0; self.landed_t = -9.0; }
+    pub fn stop_all(&mut self) { self.send(Cmd::AllOff); self.consume.clear(); self.beacons.clear(); self.trails = Default::default(); self.lockers = [None; 4]; self.sent = [0.0; Track::N]; self.mood = MusicMood::None; self.heat = 0.0; self.spins = [None; guns::SPINS]; self.skids = [None; body::SKIDS]; self.lobs.clear(); self.movers = [None; mover::MOVERS]; self.hoots.clear(); self.circles = 0; self.hushed = false; self.reloads.clear(); self.fleet.forget(); self.pool = Default::default(); self.spots = Default::default(); self.around.forget(); self.alive = u32::MAX; self.circle_t = -9.0; self.landed_t = -9.0; }
 
     /// Level of wind/sea/wildlife beds, 0..1 (default 1).
     pub fn set_ambience(&mut self, k: f32) { self.ambience = if k.is_finite() { k.clamp(0.0, 1.0) } else { 1.0 } }
@@ -169,7 +174,7 @@ impl Audio {
     }
     /// The right sound for whatever the UI returned this frame: call it for every `UiAction` instead of sending UiClick / UiHover events.
     pub fn ui_action(&mut self, a: &UiAction) {
-        use UiAction::*; match a { Hover => self.ui_sound(UiSound::Hover), Click => self.ui_sound(UiSound::Press), Play => self.ui_sound(UiSound::Confirm), Back | Resume | QuitToMenu | Quit => self.ui_sound(UiSound::Back), OpenSettings | FinishesSeen | Home(_) => {}
+        use UiAction::*; match a { Hover => self.ui_sound(UiSound::Hover), Click => self.ui_sound(UiSound::Press), Play => self.ui_sound(UiSound::Confirm), Back | Resume | QuitToMenu | Quit => self.ui_sound(UiSound::Back), OpenSettings | FinishesSeen | Social(_) | Lobby(_) | Home(_) => {}
             Opt(_) | SwapCommission(_) | ToggleFinish(_) => if self.clock - self.slider_t > 0.09 { self.slider_t = self.clock; self.ui_sound(UiSound::Toggle) }
             SetMarker(_) => self.ui_sound(UiSound::Marker), SwapSlots(..) | DropSlot(_) => self.ui_sound(UiSound::Slot), NextOutfit(_) => self.ui_sound(UiSound::Toggle), SetSettings(_) => if self.clock - self.slider_t > 0.09 { self.slider_t = self.clock; self.ui_sound(UiSound::Toggle) } }
     }
@@ -254,13 +259,13 @@ impl Audio {
             Footstep { actor, pos, surface, loud } => {
                 if me(actor) { self.feet = Some(pos); self.floor = surface }
                 let Some(id) = (if surface == Surface::Water { self.wade_step(actor) } else { Some(step(surface)) }) else { return }; let loud = loud.clamp(0.0, 1.5);
-                if me(actor) { let pan = if self.rng.chance(0.5) { 0.08 } else { -0.08 }; self.play(id, Play { gain: own_step(loud), pan, ..Play::default() }) } else { self.foot(id, pos, step_gain(loud), occ) }
+                if me(actor) { let pan = if self.rng.chance(0.5) { 0.08 } else { -0.08 }; let give_way = if self.clock - self.prowler < 0.6 { 0.5 } else { 1.0 }; self.play(id, Play { gain: own_step(loud) * give_way, pan, ..Play::default() }) } else { if pos.distance(self.l.pos) < 35.0 { self.prowler = self.clock } self.foot(id, pos, step_gain(loud) * step_range(loud, pos.distance(self.l.pos)), occ) }
             }
             Jump { actor, pos } => { let m = me(actor); if m { self.feet = Some(pos) } self.who(Sfx::JumpOff, m, pos, if m { 0.7 } else { 1.0 }, occ) }
             Land { actor, pos, speed, surface: Surface::Water } => { if me(actor) { self.feet = Some(pos) } self.fell_in(actor, me(actor), pos, speed, false, occ) }
             Land { actor, pos, speed, surface } => {
                 let hard = smooth(6.0, 17.0, speed); let m = me(actor); if m { self.feet = Some(pos); self.floor = surface } let k = if m { 0.45 } else { 1.0 };
-                if hard > 0.45 { self.who(Sfx::LandHard, m, pos, k * (0.6 + 0.5 * hard + 0.55 * smooth(17.0, 30.0, speed)), occ) } else if m { self.ui(Sfx::LandSoft, k * (0.7 + hard)) } else { self.foot(Sfx::LandSoft, pos, 0.8 + hard, occ) }
+                if hard > 0.45 { self.who(Sfx::LandHard, m, pos, k * (0.6 + 0.5 * hard + 0.55 * smooth(17.0, 30.0, speed)), occ) } else if m { let down = if self.from_glide() { 1.6 } else { 1.0 }; self.ui(Sfx::LandSoft, k * (0.7 + hard) * down) } else { self.foot(Sfx::LandSoft, pos, 0.8 + hard, occ) }
                 if m { self.ui(step(surface), 0.28) } else { self.foot(step(surface), pos, 1.0, occ) }
             }
             ReloadStart { actor, item, pos } => { self.end_consume(actor); let m = me(actor);
@@ -321,7 +326,7 @@ impl Audio {
             ConsumeEnd { actor, item, pos } => { self.end_consume(actor); let sh = matches!(item, ItemKind::ShieldSmall | ItemKind::ShieldBig); self.play(if sh { Sfx::ConsumeDoneSh } else { Sfx::ConsumeDoneHp }, Play { pos: (!me(actor)).then_some(pos), rate: if item == ItemKind::ShieldSmall { 1.12 } else { 1.0 }, gain: if me(actor) { 1.0 } else { 0.6 }, occ, ..Play::default() }) }
             TransportStart => { self.circle_t = -9.0; self.circles = 0; self.hushed = false; self.heat = 0.0; let p = self.ship.map(|s| s.0); self.play(Sfx::TransportHorn, Play { pos: p, ..Play::default() }) }
             TransportJump { actor, pos } => self.who(Sfx::HatchJump, me(actor), pos, if me(actor) { 1.0 } else { 0.7 }, occ),
-            GliderOpen { actor, pos } => self.who(Sfx::GliderOpen, me(actor), pos, 1.0, occ),
+            GliderOpen { actor, .. } if me(actor) => self.canopy(), GliderOpen { pos, .. } => { self.play(Sfx::GliderSnap, Play { pos: Some(pos), gain: 0.8, occ, ..Play::default() }); self.play(Sfx::GliderOpen, Play { pos: Some(pos), gain: 0.65, delay: 2400, occ, ..Play::default() }) }
             GliderClose { actor, pos } => self.who(Sfx::GliderClose, me(actor), pos, 1.0, occ),
             StormWarning { secs } => { self.circle_t = self.clock + secs.clamp(0.0, 60.0) as f64 + 5.0; if self.circles + 1 >= FINAL_CIRCLE { self.hushed = true } self.ui(Sfx::StormWarn, 1.0) }
             StormMoving => { self.circle_t = self.clock + 32.0; self.circles += 1; self.hushed = false; self.ui(Sfx::StormMove, 1.0) }
@@ -359,7 +364,7 @@ impl Audio {
     fn foot(&mut self, id: Sfx, pos: Vec3, gain: f32, occ: f32) {
         // compare with the player's own feet; the listener is a camera that swings up and down
         let floor = self.feet.filter(|f| f.distance(self.l.pos) < 7.5).map_or(self.l.pos.y - 1.7, |f| f.y); let dy = pos.y - floor; let above = smooth(1.8, 3.6, dy); let below = smooth(1.8, 3.6, -dy);
-        let lp = 20_000.0 * (850.0f32 / 20_000.0).powf(below); self.play(id, Play { pos: Some(pos), gain: gain * step_reach(pos.distance(self.l.pos)) * (1.0 + 0.35 * above + 0.5 * below), hp: 520.0 * above, lp, occ, ..Play::default() })
+        let lp = 20_000.0 * (850.0f32 / 20_000.0).powf(below); self.play(id, Play { pos: Some(pos), gain: gain * step_reach(pos.distance(self.l.pos)) * (1.0 + 0.35 * above + 0.5 * below), hp: 520.0 * above, lp, occ: occ * STEP_WALL, ..Play::default() })
     }
     fn holds(&mut self, actor: ActorId, item: ItemKind) { match self.last_gun.iter_mut().find(|g| g.0 == actor) { Some(g) => g.1 = item, None => { if self.last_gun.len() >= 128 { self.last_gun.remove(0); } self.last_gun.push((actor, item)) } } }
     fn shot(&mut self, item: ItemKind, mine: bool, pos: Vec3, occ: f32, actor: ActorId) {
@@ -378,9 +383,9 @@ impl Audio {
             if let (Some(c), true) = (case, fresh) { let delay = 48 * self.rng.range(420.0, 560.0) as u32; let id = c[!self.hard_floor() as usize]; self.play(id, Play { delay, pan: 0.45, ..Play::default() }) }
         } else {
             let d = pos.distance(self.l.pos); if d < 30.0 { self.heat = (self.heat + 0.04).min(1.2) } let delay = travel(d);
-            let (n, f) = near_far(d); if n > 0.02 { self.play(near, Play { pos: Some(pos), gain: n, delay, occ, ..Play::default() }) }
-            if f > 0.02 { self.play(far, Play { pos: Some(pos), gain: f, delay, occ: occ * 0.6, ..Play::default() }) }
-            self.play(tail, Play { pos: Some(pos), gain: 0.9 * out, delay: delay + 500, occ: occ * 0.4, ..Play::default() });
+            let (n, f) = near_far(d); if n > 0.02 { self.play(near, Play { pos: Some(pos), gain: n * across(d), delay, occ: occ * SHOT_WALL, ..Play::default() }) }
+            if f > 0.02 { self.far_shot(far, pos, f, occ, actor) }
+            self.play(tail, Play { pos: Some(pos), gain: 0.9 * out, delay: delay + 500, occ: occ * 0.4, lp: haze(d), ..Play::default() });
         }
     }
 
@@ -410,9 +415,7 @@ impl Audio {
         let sp = self.l.vel.length().min(90.0); let ind = self.indoors; let open = 1.0 - 0.75 * ind; let air = matches!(a.mode, MoveMode::Skydive | MoveMode::Glide); let alt = smooth(15.0, 180.0, a.altitude.max(self.l.pos.y * 0.4));
         let end = matches!(mood, MusicMood::Victory | MusicMood::Defeat) as u8 as f32; let calm = if mood == MusicMood::Menu { 0.45 } else { 1.0 - 0.4 * end };
         self.bed(L_WIND, Sfx::LoopWind, (0.13 + 0.5 * alt + if air { 0.2 } else { 0.0 }) * open * calm, 0.92 + 0.2 * alt, 20_000.0 * (1.0 - 0.9 * ind));
-        let rush = match a.mode { MoveMode::Skydive => 0.25 + 0.75 * smooth(15.0, 52.0, sp), MoveMode::Glide => 0.16 + 0.3 * smooth(8.0, 26.0, sp), MoveMode::Ground => 0.7 * smooth(12.0, 34.0, sp), _ => 0.0 };
-        self.bed(L_RUSH, Sfx::LoopRush, rush, 0.78 + sp / 130.0, 1500.0 + sp * 260.0);
-        self.bed(L_FLUT, Sfx::LoopFlutter, if a.mode == MoveMode::Glide { 0.55 + 0.25 * smooth(8.0, 22.0, sp) } else { 0.0 }, 0.86 + sp / 110.0, 20_000.0);
+        self.wind(dt, a.mode, sp);
         // courier: velocity from successive positions gives a gentle doppler
         let ship = a.transport.filter(|p| p.is_finite());
         if let Some(p) = ship {
@@ -434,7 +437,7 @@ impl Audio {
         let same = |a: Vec3, b: Vec3| a.distance_squared(b) < 0.25;
         for s in &mut self.lockers { if let Some(p) = *s { if !near.iter().flatten().any(|n| same(n.1, p)) { *s = None } } }
         for n in near.iter().flatten() { if !self.lockers.iter().flatten().any(|p| same(*p, n.1)) { if let Some(s) = self.lockers.iter_mut().find(|s| s.is_none()) { *s = Some(n.1) } } }
-        for i in 0..4 { let p = self.lockers[i]; self.send(Cmd::Loop(LoopSet { slot: L_LOCKER + i as u8, id: Sfx::LoopLocker as u16, gain: if p.is_some() { 1.0 } else { 0.0 }, rate: [1.0, 1.0, 1.0, 1.0][i], lp: 20_000.0, pos: p, occ: 0.0, wide: false, threat: 0.0 })) }
+        for i in 0..4 { let p = self.lockers[i]; let bond = p.zip(a.bonded).is_some_and(|(p, q)| same(p, q)); self.send(Cmd::Loop(LoopSet { slot: L_LOCKER + i as u8, id: Sfx::LoopLocker as u16, gain: match (p.is_some(), bond) { (true, true) => 1.25, (true, false) => 1.0, _ => 0.0 }, rate: if bond { 0.749 } else { 1.0 }, lp: 20_000.0, pos: p, occ: 0.0, wide: false, threat: 0.0 })) }
         for i in 0..self.trails.len() { let c = self.clock; let t = &mut self.trails[i]; if !t.on { continue } if c - t.seen > 0.12 { t.on = false } if t.lob { continue } let (on, p, v) = (t.on, t.pos, t.vel);
             let vr = v.dot((self.l.pos - p).normalize_or_zero()).clamp(-80.0, 80.0); self.send(Cmd::Loop(LoopSet { slot: L_ROCKET + i as u8, id: Sfx::LoopRocket as u16, gain: if on { 1.0 } else { 0.0 }, rate: 343.0 / (343.0 - vr), lp: 20_000.0, pos: Some(p), occ: 0.0, wide: false, threat: 0.0 })) }
     }
@@ -478,9 +481,9 @@ impl Audio {
 /// How much a sound made by someone else matters to survival, at this distance. Multiplies its level in the side-chain.
 fn threat(id: Sfx, d: f32) -> f32 {
     use Sfx::*; let (k, a, b) = match id {
-        ShotAr | ShotPump | ShotTac | ShotSmg | ShotPistol | ShotSniper | ShotLauncher | ShotBattle | ShotRotary | ShotSpas | ShotBullpup | ShotCompact | ShotCombat | FarBattle | FarRotary | FarSpas | FarBullpup | FarCompact | FarCombat | FarLight | FarPistol | FarRifle | FarShotgun | FarTac | FarSniper | FarLauncher => (1.2, 60.0, 260.0), BulletWhiz => (1.5, 5.0, 40.0), Explosion => (1.0, 30.0, 150.0),
-        StepGrass | StepDirt | StepSand | StepStone | StepSnow | StepWood | StepMetal | StepWater | WadeAnkle | WadeKnee | WadeWaist | LandSoft | LandHard | JumpOff => (3.0, 18.0, 48.0), PlaceWood | PlaceBrick | PlaceMetal | EditConfirm => (1.6, 15.0, 55.0),
-        PumpRack | BoltCycle | MagOutLight | MagOutRifle | MagOutHeavy | MagInLight | MagInRifle | MagInHeavy | ChargeLight | ChargeRifle | ChargeHeavy | ShellInsert => (2.5, 10.0, 34.0), GrenadeBounce | Throw => (2.5, 12.0, 40.0), GliderOpen | GliderClose => (1.2, 20.0, 60.0), Swing => (1.5, 5.0, 20.0), DoorOpenWood | DoorOpenMetal | DoorBurstWood | DoorBurstMetal | DoorShutWood | DoorShutMetal | DoorKnockWood | DoorKnockMetal | DoorRattleWood | DoorRattleMetal => (2.0, 10.0, 36.0), SearchFridge | SearchTill | SearchToolBag | SearchCoolBox => (1.6, 7.0, 20.0), SwimCrawl | SwimStroke | SwimPlunge | SwimExit | SwimEnter => (2.2, 14.0, 45.0), StartTruck | StartBuggy | StartSkiff => (1.2, 20.0, 110.0), VehicleDoor | VehicleHop => (2.0, 12.0, 45.0), CrashHeavy => (0.8, 20.0, 90.0), HullSlap | WheelsDown => (0.8, 15.0, 60.0), _ => return 0.0 };
+        ShotAr | ShotPump | ShotTac | ShotSmg | ShotPistol | ShotSniper | ShotLauncher | ShotBattle | ShotRotary | ShotSpas | ShotBullpup | ShotCompact | ShotCombat | ShotHeavyPistol | ShotHeavySniper | ShotBurstRifle | ShotRevolver | FarRevolver | FarHeavyPistol | FarHeavySniper | FarBurstRifle | FarBattle | FarRotary | FarSpas | FarBullpup | FarCompact | FarCombat | FarLight | FarPistol | FarRifle | FarShotgun | FarTac | FarSniper | FarLauncher => (1.2, 60.0, 260.0), BulletWhiz => (1.5, 5.0, 40.0), Explosion => (1.0, 30.0, 150.0),
+        StepGrass | StepDirt | StepSand | StepStone | StepSnow | StepWood | StepMetal | StepWater | WadeAnkle | WadeKnee | WadeWaist | LandSoft | LandHard | JumpOff => (3.0 + 5.0 * smooth(8.0, 28.0, d), 32.0, 56.0), PlaceWood | PlaceBrick | PlaceMetal | EditConfirm => (1.6, 15.0, 55.0),
+        PumpRack | BoltCycle | MagOutLight | MagOutRifle | MagOutHeavy | MagInLight | MagInRifle | MagInHeavy | ChargeLight | ChargeRifle | ChargeHeavy | ShellInsert => (2.5, 10.0, 34.0), GrenadeBounce | Throw => (2.5, 12.0, 40.0), GliderOpen | GliderSnap | GliderClose => (1.2, 20.0, 60.0), Swing => (1.5, 5.0, 20.0), DoorOpenWood | DoorOpenMetal | DoorBurstWood | DoorBurstMetal | DoorShutWood | DoorShutMetal | DoorKnockWood | DoorKnockMetal | DoorRattleWood | DoorRattleMetal => (2.0, 10.0, 36.0), SearchFridge | SearchTill | SearchToolBag | SearchCoolBox => (1.6, 7.0, 20.0), SwimCrawl | SwimStroke | SwimPlunge | SwimExit | SwimEnter => (2.2, 14.0, 45.0), StartTruck | StartBuggy | StartSkiff => (1.2, 20.0, 110.0), VehicleDoor | VehicleHop => (2.0, 12.0, 45.0), CrashHeavy => (0.8, 20.0, 90.0), HullSlap | WheelsDown => (0.8, 15.0, 60.0), _ => return 0.0 };
     k * (1.0 - smooth(a, b, d))
 }
 /// a tall tree is slower and deeper; 9 m is ordinary
@@ -513,17 +516,18 @@ const BED: f32 = -34.0;
 /// The player's own sounds and head-locked cues return 0: they have no direction. Ambience, music and other fights may still mask a faint sound.
 pub fn audible(e: &GameEvent, listener: Vec3, local: ActorId, occlusion: f32) -> f32 {
     use GameEvent::*; let occ = if occlusion.is_finite() { occlusion.clamp(0.0, 1.0) } else { 0.0 };
-    let layer = |id: Sfx, pos: Vec3, gain: f32, occ: f32| -> f32 {
+    let through = |id: Sfx, pos: Vec3, gain: f32, occ: f32, lp: f32| -> f32 {
         let d = pos.distance(listener); if !d.is_finite() { return -99.0 } let f = id.def();
-        f.loud + dsp::to_db(gain * attenuation(d, f.near, f.far) * (1.0 - 0.55 * occ)) - dull(id, 20_000.0 * 2f32.powf(-3.6 * occ) / (1.0 + (d / 85.0).powf(1.15))) };
+        f.loud + dsp::to_db(gain * attenuation(d, f.near, f.far) * (1.0 - 0.55 * occ)) - dull(id, lp * 2f32.powf(-3.6 * occ) / (1.0 + (d / 85.0).powf(1.15))) };
+    let layer = |id: Sfx, pos: Vec3, gain: f32, occ: f32| through(id, pos, gain, occ, 20_000.0);
     let (top, who) = match *e {
-        Shot { actor, item, muzzle, .. } => { let Some(Kit { near, tail, far, .. }) = guns::kit(item) else { return 0.0 }; let (n, f) = near_far(muzzle.distance(listener)); let l = [layer(near, muzzle, n, occ), layer(far, muzzle, f, occ * 0.6), layer(tail, muzzle, 0.9, occ * 0.4)];
+        Shot { actor, item, muzzle, .. } => { let Some(Kit { near, tail, far, .. }) = guns::kit(item) else { return 0.0 }; let d = muzzle.distance(listener); let (n, f) = near_far(d); let l = [layer(near, muzzle, n * across(d), occ * SHOT_WALL), through(far, muzzle, f * carry(d), occ * 0.6, haze(d)), through(tail, muzzle, 0.9, occ * 0.4, haze(d))];
             // the small gun's three layers are equally faint behind a wall and only heard together
-            (if item == ItemKind::Smg && occ > 0.3 { 10.0 * l.iter().map(|x| 10f32.powf(x / 10.0)).sum::<f32>().log10() } else { l[0].max(l[1]).max(l[2]) }, actor) }
-        Footstep { actor, pos, surface, loud } => (layer(step(surface), pos, step_gain(loud) * step_reach(pos.distance(listener)), occ), actor),
-        Land { actor, pos, speed, surface } => (layer(if speed > 11.0 { Sfx::LandHard } else { Sfx::LandSoft }, pos, 0.8, occ).max(layer(step(surface), pos, step_reach(pos.distance(listener)), occ)), actor), Jump { actor, pos } => (layer(Sfx::JumpOff, pos, 1.0, occ), actor),
+            (if item == ItemKind::Smg && occ > 0.3 { 10.0 * l.iter().map(|x| 10f32.powf(x / 10.0)).sum::<f32>().log10() } else { l[0].max(l[1]).max(l[2]) - 1.2 * occ }, actor) }
+        Footstep { actor, pos, surface, loud } => ({ let d = pos.distance(listener); layer(step(surface), pos, step_gain(loud) * step_range(loud, d) * step_reach(d), occ * STEP_WALL) - 1.5 * occ /* a wall takes the rustle first */ }, actor),
+        Land { actor, pos, speed, surface } => (layer(if speed > 11.0 { Sfx::LandHard } else { Sfx::LandSoft }, pos, 0.8, occ).max(layer(step(surface), pos, step_reach(pos.distance(listener)), occ * STEP_WALL)), actor), Jump { actor, pos } => (layer(Sfx::JumpOff, pos, 1.0, occ), actor),
         PiecePlaced { actor, res, pos, .. } => (layer(match res { Resource::Wood => Sfx::PlaceWood, Resource::Brick => Sfx::PlaceBrick, Resource::Metal => Sfx::PlaceMetal }, pos, if actor == local { 1.0 } else { 0.78 }, occ), actor),
-        GliderOpen { actor, pos } => (layer(Sfx::GliderOpen, pos, 1.0, occ), actor), GrenadeThrown { actor, pos, .. } => (layer(Sfx::Throw, pos, 1.0, occ), actor),
+        GliderOpen { actor, pos } => (layer(Sfx::GliderOpen, pos, 0.65, occ), actor), GrenadeThrown { actor, pos, .. } => (layer(Sfx::Throw, pos, 1.0, occ), actor),
         HarvestHit { actor, pos, res, .. } => (layer(match res { Resource::Wood => Sfx::HarvestWood, Resource::Brick => Sfx::HarvestStone, Resource::Metal => Sfx::HarvestMetal }, pos, 0.95, occ), actor), EditConfirm { actor, pos } => (layer(Sfx::EditConfirm, pos, 1.0, occ), actor),
         Living(LivingEvent::TreeCrack { pos, .. }) => (layer(Sfx::TreeCrack, pos, 0.9, occ), !local), Living(LivingEvent::TreeDown { from, to, speed, .. }) => (layer(Sfx::TreeLand, from.lerp(to, 0.6), blow(speed), occ * 0.7), !local),
         Living(LivingEvent::SearchStart { what, actor, pos, .. }) => (layer(store(what)[0], pos, 0.8, occ), actor), Living(LivingEvent::SearchDone { what, actor, pos, .. }) => (layer(store(what)[1], pos, 0.8, occ), actor),
@@ -553,15 +557,21 @@ pub fn audible(e: &GameEvent, listener: Vec3, local: ActorId, occlusion: f32) ->
 pub fn locker_audible(pos: Vec3, listener: Vec3) -> f32 { let d = pos.distance(listener); if !d.is_finite() { return 0.0 } let f = Sfx::LoopLocker.def(); ((f.loud + dsp::to_db(attenuation(d, f.near, f.far)) - BED) / 30.0).clamp(0.0, 1.0) }
 /// dB lost when everything above `fc` is taken away: bright sounds lose most. Fitted to the mix, erring towards `inaudible`.
 fn dull(id: Sfx, fc: f32) -> f32 {
-    use Sfx::*; let k = match id { ShotCompact => 9.0, ShotPistol => 5.0, ShotSmg | ShotRotary => 4.0, FarLight | FarCompact | FarRotary => 4.0, ShotBattle | ShotBullpup | FarBattle | FarBullpup | ShotAr | FarRifle | FarPistol | ShotSniper | FarSniper => 2.5, StepGrass | StepSand | StepSnow | StepDirt | StepWater => 3.2, ShotPump | FarShotgun | ShotSpas | FarSpas | ShotCombat | FarCombat => 0.3, ShotLauncher | FarLauncher => 1.0, _ => 1.4 };
+    use Sfx::*; let k = match id { ShotCompact => 9.0, ShotPistol => 6.0, ShotSmg | ShotRotary => 4.0, FarLight | FarCompact | FarRotary => 4.0, ShotBattle | ShotBullpup | FarBattle | FarBullpup | ShotAr | FarRifle | FarPistol | ShotSniper | FarSniper | ShotBurstRifle | FarBurstRifle | ShotRevolver | FarRevolver => 2.5, StepGrass | StepSand | StepSnow | StepDirt | StepWater => 3.8, ShotPump | FarShotgun | ShotSpas | FarSpas | ShotCombat | FarCombat => 0.3, ShotLauncher | FarLauncher | ShotHeavySniper | FarHeavySniper | ShotHeavyPistol | FarHeavyPistol => 1.0, _ => 1.4 };
     1.4 + k * (5000.0 / fc.max(200.0)).log2().max(0.0)
 }
 /// The sim sends 1.0 for a sprint, 0.6 walking, 0.35 aiming or swimming, 0.15 crouched.
-fn step_gain(loud: f32) -> f32 { if loud.is_finite() { loud.clamp(0.0, 1.5).powf(0.92) } else { 0.0 } }
+fn step_gain(loud: f32) -> f32 { if loud.is_finite() { loud.clamp(0.0, 1.5).sqrt() } else { 0.0 } }
+/// How far a gait carries: clear to 5 m crouched, 15 m walking, 30 m running (O10), and gone at about twice that.
+/// `d` counts from the camera, 4.5 m behind the player, hence the larger numbers.
+fn step_range(loud: f32, d: f32) -> f32 { let clear = if loud < 0.35 { 8.0 + (loud.max(0.15) - 0.15) * 60.0 } else { 20.0 + (loud.min(0.6) - 0.35) * 56.0 }; 1.0 - smooth(clear, clear * 1.7, d) }
+/// Steps behind a wall stay readable: only this share of the usual muffling.
+const STEP_WALL: f32 = 0.55;
+/// The same for the near layer of a gunshot, which no garden wall can hide.
+const SHOT_WALL: f32 = 0.6;
 /// The player's own steps: always there, always below an enemy's at the same distance.
-fn own_step(loud: f32) -> f32 { if loud.is_finite() && loud > 0.0 { 0.30 * loud.min(1.5).powf(0.36) } else { 0.0 } }
-/// Steps fall off a little slower than other sounds in the middle distance, and keep growing inside the last metres.
-fn step_reach(d: f32) -> f32 { 1.0 + 0.42 * smooth(8.0, 22.0, d) + 0.60 * (1.0 - smooth(2.0, 8.0, d)) }
-fn travel(d: f32) -> u32 { ((d / 520.0).min(0.45) * 48_000.0) as u32 }
+fn own_step(loud: f32) -> f32 { if loud.is_finite() && loud > 0.0 { 0.28 * loud.min(1.5).powf(0.36) } else { 0.0 } }
+/// Steps are information: their level follows its own gentle slope instead of the mixer's distance law, always falling, steepest in the last metres.
+fn step_reach(d: f32) -> f32 { let level = (1.0 - 0.34 * smooth(8.0, 36.0, d)) * (1.0 + 0.9 * (1.0 - smooth(2.0, 10.0, d))); level / attenuation(d, 9.0, 75.0).max(0.05) }
 fn impact(s: Surface) -> Sfx { use Surface::*; match s { Grass | Dirt => Sfx::ImpactDirt, Sand => Sfx::ImpactSand, Snow => Sfx::ImpactSnow, Rock | Concrete => Sfx::ImpactRock, Brick => Sfx::ImpactBrick, Wood => Sfx::ImpactWood, Metal => Sfx::ImpactMetal, Glass => Sfx::ImpactGlass, Foliage => Sfx::ImpactLeaf, Fabric => Sfx::ImpactFabric, Water => Sfx::ImpactWater, Flesh => Sfx::ImpactFlesh, Shield => Sfx::ImpactShield } }
 fn step(s: Surface) -> Sfx { use Surface::*; match s { Grass | Foliage => Sfx::StepGrass, Dirt | Fabric | Flesh => Sfx::StepDirt, Sand => Sfx::StepSand, Rock | Brick | Concrete | Glass | Shield => Sfx::StepStone, Snow => Sfx::StepSnow, Wood => Sfx::StepWood, Metal => Sfx::StepMetal, Water => Sfx::StepWater } }

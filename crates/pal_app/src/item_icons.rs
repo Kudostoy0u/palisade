@@ -125,7 +125,7 @@ impl Set<'_> {
         // the key falls off across the object, so no large plane is one flat value; a grazing edge light draws the upper outline
         let q = o + dir * t; let fall = 1.0 + 0.34 * ((q.y * 0.80 - q.x * 0.60) / r).clamp(-1.0, 1.0); let edge = (1.0 - n.dot(-dir).clamp(0.0, 1.0)).powf(2.2) * (n.y * 0.85 + n.x * 0.35).max(0.0) * vao;
         if self.arms > 0.0 {
-            let grey = vc.max_element() - vc.min_element() < 0.35 * vc.max_element(); let lum = |c: Vec3| c.dot(vec3(0.30, 0.59, 0.11)); let rim = edge.powf(1.5) * 1.5;
+            let grey = vc.max_element() < 0.5 /* cream and white are paint */ && vc.max_element() - vc.min_element() < 0.42 * vc.max_element(); let lum = |c: Vec3| c.dot(vec3(0.30, 0.59, 0.11)); let rim = edge.powf(1.5) * 1.5;
             let v = self.arms * (0.42 + 0.58 * metal) * lum((base * dif * ((1.0 - metal) * 0.50 + metal * 0.12) + fr * sp.min(Vec3::splat(2.5)) * vao) * fall);
             return if grey { Vec3::splat(0.92 * v / (1.0 + 1.6 * v)) * vec3(0.99, 1.0, 1.015) + vec3(1.0, 0.985, 0.96) * rim }
                 else { (base * dif * 0.50 + fr * sp.min(Vec3::splat(2.0)) * 0.35 * vao) * fall + (Vec3::splat(0.12) + base) * vec3(1.0, 0.93, 0.84) * rim }
@@ -250,9 +250,12 @@ fn own_pose(k: ItemKind) -> Option<Pose> {
     let gun = Pose { yaw: -109.0, tip: 11.0, roll: 45.0, stretch: vec3(1.36, 1.24, 0.80), dist: 3.6, fill: 0.72, shift: vec2(-0.030, -0.005), exposure: 1.25, long: true, ..POSE }; let c = COMPACT; let stand = Pose { yaw: 212.0, tip: 22.0, stands: true, dist: 3.6, ..c };
     Some(match k {
         Pickaxe => Pose { yaw: 68.0, /* the maul leads, the blade trails */ tip: 6.0, roll: -45.0, stretch: vec3(1.75, 0.68, 0.96), exposure: 1.45, fill: 0.75, shift: vec2(0.004, 0.0), ..gun }, AssaultRifle => Pose { exposure: 1.12, fill: 0.69, shift: vec2(-0.045, -0.071), ..gun }, PumpShotgun => Pose { gloss: 0.6, ..gun }, TacShotgun => Pose { fill: 0.69, shift: vec2(-0.030, -0.022), ..gun }, Smg => Pose { stretch: vec3(1.28, 1.14, 0.92), exposure: 1.08, steel: 3.6, gloss: 1.0, fill: 0.69, shift: vec2(-0.062, -0.006), ..gun }, Pistol => Pose { yaw: -114.0, roll: 24.0, stretch: vec3(1.15, 1.0, 1.05), fill: 0.76, exposure: 1.05, long: false, ..gun },
-        Sniper => Pose { stretch: vec3(1.60, 1.50, 0.66), fill: 0.75, exposure: 1.12, ..gun }, Launcher => Pose { yaw: -114.0, stretch: vec3(1.05, 1.05, 0.90), fill: 0.69, shift: vec2(-0.046, -0.007), ..gun }, Grenade => Pose { yaw: 205.0, tip: 14.0, roll: -20.0, ..c }, Bandage => Pose { yaw: 222.0, tip: 20.0, roll: -16.0, stretch: vec3(1.12, 0.92, 1.0), exposure: 0.86, shift: vec2(-0.039, 0.030), ..c }, Medkit => Pose { yaw: 208.0, tip: 18.0, fill: 0.76, shift: vec2(-0.037, 0.000), exposure: 0.98, ..stand },
+        Sniper => Pose { stretch: vec3(1.60, 1.50, 0.66), fill: 0.75, exposure: 1.12, ..gun }, Launcher => Pose { yaw: -114.0, stretch: vec3(1.05, 1.05, 0.90), fill: 0.69, shift: vec2(-0.046, -0.007), ..gun }, ShockwaveGrenade => Pose { yaw: 150.0, tip: 24.0, roll: 22.0, fill: 0.74, dist: 3.7, exposure: 1.30, ..POSE }, Grenade => Pose { yaw: 205.0, tip: 14.0, roll: -20.0, ..c }, Bandage => Pose { yaw: 222.0, tip: 20.0, roll: -16.0, stretch: vec3(1.12, 0.92, 1.0), exposure: 0.86, shift: vec2(-0.039, 0.030), ..c }, Medkit => Pose { yaw: 208.0, tip: 18.0, fill: 0.76, shift: vec2(-0.037, 0.000), exposure: 0.98, ..stand },
         ShieldSmall => Pose { yaw: 196.0, tip: 18.0, roll: -26.0, stretch: vec3(1.10, 0.92, 1.10), exposure: 1.0, shift: vec2(0.002, -0.014), ..c }, ShieldBig => Pose { yaw: 196.0, tip: 16.0, roll: -30.0, fill: 0.78, exposure: 1.0, ..c }, AmmoLight => Pose { shift: vec2(-0.039, 0.024), ..stand }, AmmoMedium | AmmoRockets => Pose { shift: vec2(-0.039, 0.016), ..stand }, AmmoHeavy | AmmoShells => stand,
-        Wood => Pose { yaw: 24.0, tip: 12.0, roll: -28.0, fill: 0.86, shift: Vec2::ZERO, exposure: 1.08, ..c }, Brick => Pose { yaw: 28.0, tip: 30.0, fill: 0.81, shift: Vec2::ZERO, exposure: 1.05, ..stand }, Metal => Pose { yaw: 38.0, tip: 42.0, fill: 0.86, shift: Vec2::ZERO, dist: 3.2, exposure: 0.92, ..stand }, BuildPlan => Pose { yaw: 22.0, tip: 12.0, roll: 7.0, exposure: 1.42, fill: 0.74, shift: vec2(0.020, 0.030), ..c }, _ => return tackle(k.mesh_name()),
+        Wood => Pose { yaw: 24.0, tip: 12.0, roll: -28.0, fill: 0.86, shift: Vec2::ZERO, exposure: 1.08, ..c }, Brick => Pose { yaw: 28.0, tip: 30.0, fill: 0.81, shift: Vec2::ZERO, exposure: 1.05, ..stand }, Metal => Pose { yaw: 38.0, tip: 42.0, fill: 0.86, shift: Vec2::ZERO, dist: 3.2, exposure: 0.92, ..stand }, BuildPlan => Pose { yaw: 22.0, tip: 12.0, roll: 7.0, exposure: 1.42, fill: 0.74, shift: vec2(0.020, 0.030), ..c }, 
+        // drum and hook are what a player knows the grappler by; the pad is shown as the case one carries, bottles and target in front
+        Grappler => Pose { yaw: -110.0, tip: 14.0, roll: 36.0, fill: 0.74, dist: 3.7, exposure: 1.60, arms: 1.75, long: true, ..POSE },
+        LaunchPad => Pose { yaw: 28.0, tip: 16.0, fill: 0.74, dist: 3.7, exposure: 1.40, stands: true, ..POSE }, _ => return tackle(k.mesh_name()),
     })
 }
 /// The rod and the seven catches, by mesh name: nose and rod tip climb to the upper right, seen from their right side (+X), the side they are made for.
@@ -290,7 +293,7 @@ fn jobs(reg: &MeshRegistry) -> Vec<Job<'_>> {
     for k in ItemKind::ALL {
         // a held item under this budget is still a stand-in: its cells stay transparent and the HUD shows an empty slot
         if (k.is_gun() || k == ItemKind::Pickaxe) && get(k.mesh_name()).is_none_or(|m| m.idx.len() / 3 < 4000) { crate::warn!("assets", "no picture for {k:?}: its model is not finished"); continue }
-        let src = || match k { ItemKind::Wood => Some(Cow::Owned(palings())), ItemKind::Brick => Some(Cow::Owned(clay())), ItemKind::Metal => Some(Cow::Owned(hull())), _ => get(k.mesh_name()).map(|m| if k.mesh_name() == "gear/tide_rod" { Cow::Owned(stub(&m)) } else { m }) }; let mini = if k == ItemKind::AmmoRockets { get("gear/rocket") } else { rounds(k).map(Cow::Owned) };
+        let src = || match k { ItemKind::LaunchPad => get("gear/launch_pad_folded").or_else(|| get(k.mesh_name())), ItemKind::Wood => Some(Cow::Owned(palings())), ItemKind::Brick => Some(Cow::Owned(clay())), ItemKind::Metal => Some(Cow::Owned(hull())), _ => get(k.mesh_name()).map(|m| if k.mesh_name() == "gear/tide_rod" { Cow::Owned(stub(&m)) } else { m }) }; let mini = if k == ItemKind::AmmoRockets { get("gear/rocket") } else { rounds(k).map(Cow::Owned) };
         add(&mut v, base, at::portrait(k), src(), pose(k), Look::Portrait); add(&mut v, base, at::feed(k), src(), feed_pose(k), Look::Ink(3.2)); add(&mut v, base, at::small(k), mini.or_else(src), small_pose(k), Look::Ink(5.0));
     }
     for (kn, k) in [("wall", PieceKind::Wall), ("floor", PieceKind::Floor), ("ramp", PieceKind::Ramp), ("pyramid", PieceKind::Pyramid)] { for (r, rn) in ["wood", "brick", "metal"].into_iter().enumerate() {
@@ -319,6 +322,21 @@ fn arms(mesh: &str) -> Option<Pose> {
     let g = Pose { yaw: -108.0, tip: 14.0, roll: 41.0, stretch: vec3(1.08, 1.0, 1.0), dist: 3.8, fill: 0.73, shift: vec2(-0.017, -0.026), exposure: 1.80, long: true, arms: 1.60, ..POSE };
     Some(match mesh {
         "gear/battle_rifle" => g,
+        "gear/ar" => Pose { exposure: 1.75, arms: 1.80, ..g },
+        "gear/launcher" => Pose { yaw: -106.0, roll: 43.0, fill: 0.81, shift: vec2(-0.005, -0.010), arms: 1.55, ..g },
+        "gear/bullpup_rifle" => Pose { yaw: -106.0, exposure: 1.95, arms: 1.55, ..g },
+        "gear/heavy_shotgun" => Pose { yaw: -106.0, exposure: 1.50, arms: 2.10, ..g },
+        "gear/minigun" => Pose { yaw: -112.0, tip: 10.0, roll: 32.0, exposure: 1.55, fill: 0.71, arms: 1.95, ..g },
+        "gear/combat_shotgun" => Pose { yaw: -128.0, tip: 12.0, roll: 38.0, exposure: 1.70, fill: 0.70, arms: 1.75, ..g },
+        "gear/compact_smg" => Pose { yaw: -110.0, roll: 30.0, exposure: 1.80, fill: 0.66, arms: 1.75, ..g },
+        "gear/heavy_pistol" => Pose { yaw: -114.0, tip: 14.0, roll: 26.0, exposure: 1.60, long: false, fill: 0.72, arms: 1.75, ..g },
+        "gear/heavy_sniper" => Pose { yaw: -116.0, tip: 15.0, roll: 41.0, exposure: 1.65, fill: 0.81, shift: vec2(-0.005, -0.010), arms: 1.85, ..g },
+        "gear/burst_rifle" => Pose { yaw: -106.0, exposure: 1.75, arms: 1.75, ..g },
+        "gear/marksman_rifle" => Pose { yaw: -107.0, exposure: 1.70, fill: 0.80, shift: vec2(-0.005, -0.010), arms: 1.75, ..g },
+        "gear/revolver" => Pose { yaw: -112.0, tip: 14.0, roll: 34.0, exposure: 1.75, long: false, fill: 0.72, arms: 1.75, ..g },
+        "gear/light_machine_gun" => Pose { yaw: -110.0, exposure: 1.70, fill: 0.76, arms: 1.75, ..g },
+        "gear/pump" => Pose { yaw: -106.0, roll: 43.0, exposure: 1.60, fill: 0.81, shift: vec2(-0.005, -0.010), arms: 1.95, ..g },
+        "gear/sniper" => Pose { yaw: -107.0, exposure: 1.65, fill: 0.81, shift: vec2(-0.005, -0.010), arms: 1.80, ..g },
         _ => return None })
 }
 

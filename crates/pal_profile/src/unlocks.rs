@@ -11,6 +11,8 @@ pub enum UnlockKind { /// wing fabric
     Outfit }
 impl UnlockKind {
     pub const ALL: [UnlockKind; 5] = [UnlockKind::Glider, UnlockKind::Pack, UnlockKind::Pick, UnlockKind::Stake, UnlockKind::Outfit];
+    /// Can the player see it in the game today? Pages promise nothing else. Whoever draws the next kind adds it here.
+    pub fn drawn(self) -> bool { matches!(self, UnlockKind::Glider) }
     pub fn label(self) -> &'static str { ["Glider canvas", "Pack", "Salvage pick", "Stake paint", "Outfit colours"][self as usize] }
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -33,14 +35,22 @@ pub static UNLOCKS: [Unlock; 39] = [
     u(Glider, "glider.cobalt", "Cobalt", 0x2F5FB3, 0xF3D65B), u(Stake, "stake.lemon", "Lemon bands", 0xF3D65B, 0x26345A), u(Pick, "pick.oxblood", "Oxblood wrap", 0x8C3140, 0xE6D3A8),
     u(Pack, "pack.straw", "Straw canvas", 0xE6D3A8, 0xA92F4B), o(3, "outfit.weatherglass.dawn", "Weatherglass, dawn watch", 0xD98A72, 0xF3D65B),
     u(Glider, "glider.straw", "Straw and cranberry", 0xE6D3A8, 0xA92F4B), u(Stake, "stake.plum", "Plum bands", 0x7A3F5E, 0xE6D3A8), u(Pick, "pick.ink", "Ink wrap", 0x26345A, 0xFFB547),
-    u(Pack, "pack.ink", "Ink and brass", 0x26345A, 0xD9993A), o(4, "outfit.haywarden.mustard", "Haywarden, mustard drill", 0xC98F2E, 0x6B4A3A),
+    u(Pack, "pack.ink", "Ink and brass", 0x26345A, 0xD9993A), u(Glider, "glider.rosehip", "Rosehip", 0xC46A7C, 0xF1E6CE),
     u(Glider, "glider.mint", "Snow mint", 0xCFEBDD, 0x26345A), u(Stake, "stake.zinc", "Zinc and tomato", 0x8D9BA3, 0xD93F33), u(Pick, "pick.zinc", "Bare zinc", 0x8D9BA3, 0xF1E6CE),
-    u(Pack, "pack.mint", "Snow mint", 0xCFEBDD, 0xEE6345), o(5, "outfit.switchline.brick", "Switchline, brick line", 0xB4533C, 0xF1E6CE),
+    u(Pack, "pack.mint", "Snow mint", 0xCFEBDD, 0xEE6345), u(Glider, "glider.salt", "Salt blue", 0xA9CBE0, 0x26345A),
     u(Glider, "glider.plum", "Plum and ochre", 0x7A3F5E, 0xD9993A), u(Stake, "stake.ink", "Ink and amber", 0x26345A, 0xFFB547), u(Pack, "pack.tomato", "Tomato", 0xD93F33, 0x1F2A48),
-    o(6, "outfit.floe.ember", "Floe, ember parka", 0xE0814A, 0x26345A), u(Glider, "glider.chart", "Chart paper", 0xF4EDD8, 0x1F8A99), u(Pick, "pick.brass", "Brass and cream", 0xC58B35, 0xF1E6CE),
-    u(Pack, "pack.chart", "Chart paper", 0xF4EDD8, 0x1F8A99), o(7, "outfit.brightwork.cobalt", "Brightwork, cobalt lot", 0x2F5FB3, 0xF2A33A), u(Stake, "stake.chief", "Chief's stake", 0xF4EDD8, 0xEE6345),
+    u(Glider, "glider.sugar", "Burnt sugar", 0x8A5A12, 0xF3E3B0), u(Glider, "glider.chart", "Chart paper", 0xF4EDD8, 0x1F8A99), u(Pick, "pick.brass", "Brass and cream", 0xC58B35, 0xF1E6CE),
+    u(Pack, "pack.chart", "Chart paper", 0xF4EDD8, 0x1F8A99), u(Glider, "glider.limewash", "Limewash", 0xE4E08A, 0x2F5FB3), u(Stake, "stake.chief", "Chief's stake", 0xF4EDD8, 0xEE6345),
 ];
-pub fn unlock(id: &str) -> Option<&'static Unlock> { UNLOCKS.iter().find(|u| u.id == id) }
+/// An outfit that is not in the game: nothing can wear its colours.
+const NOBODY: u8 = u8::MAX;
+/// Colours of outfits that are not in the game yet. No rank gives them, but the ids may stand in a saved file, so they stay known.
+/// When one of these outfits is there, give it its number and a rank.
+static LATER: [Unlock; 4] = [
+    o(7, "outfit.haywarden.mustard", "Haywarden, mustard drill", 0xC98F2E, 0x6B4A3A), o(NOBODY, "outfit.switchline.brick", "Switchline, brick line", 0xB4533C, 0xF1E6CE),
+    o(NOBODY, "outfit.floe.ember", "Floe, ember parka", 0xE0814A, 0x26345A), o(NOBODY, "outfit.brightwork.cobalt", "Brightwork, cobalt lot", 0x2F5FB3, 0xF2A33A),
+];
+pub fn unlock(id: &str) -> Option<&'static Unlock> { UNLOCKS.iter().chain(&LATER).find(|u| u.id == id) }
 /// The rank an unlock comes with.
 pub fn unlock_rank(u: &Unlock) -> u32 { UNLOCKS.iter().position(|x| x.id == u.id).map_or(u32::MAX, |i| i as u32 + 2) }
 /// What comes with `rank` (nothing for rank 1).

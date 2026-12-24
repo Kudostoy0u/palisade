@@ -48,9 +48,9 @@ fn shell(p: &mut Plan, q: &Plot) {
     let t = mesh::rgb(q.tint); let (x0, z0, x1, z1) = (q.x, q.z, q.x + 10., q.z + 15.); let kit = |s: &str| format!("kit/brick/{s}"); let fin = ["", "b", "c", "d"][q.finish as usize & 3]; let painted = |s: &str| if fin.is_empty() { format!("kit/brick/{s}") } else { format!("kit/brick/{s}.{fin}") }; let three = !q.third[3].is_empty(); let top = STREET + if three { 12. } else { 8. };
     let part = |c: char| match c { 'W' => "wall", 'w' => "wall_window", 'd' => "wall_door", 'o' => "wall_wide", 'h' => "wall_half", _ => "" };
     let (street, back) = if q.east { ((x1, E), (x0, W)) } else { ((x0, W), (x1, E)) };
-    for (s, pat) in [(0, &DOWN), (1, &q.up), (2, &q.third)] { if s == 2 && !three { break } let y = STREET + 4. * s as f32; let wall = |c: char| if s == 0 && matches!(c, 'w' | 'd') { format!("kit/kilnhouse/{}{}", if c == 'w' { "shell_window" } else { "shell_door" }, if q.finish == 1 { ".b" } else { "" }) } else { let n = part(c); if n.is_empty() { String::new() } else { painted(n) } }; // the drowned floor has the same openings without glass or door leaves: glass is drawn after the water and would float on it
-        for (k, (x, yaw)) in [street, back].into_iter().enumerate() { for (i, c) in pat[k].chars().enumerate() { let n = wall(c); if !n.is_empty() { at(p, &n, x, z0 + 2.5 + 5. * i as f32, y, yaw, t) } } }
-        for (k, (z, yaw)) in [(z1, S), (z0, N)].into_iter().enumerate() { for (i, c) in pat[k + 2].chars().enumerate() { let n = wall(c); if !n.is_empty() { at(p, &n, x0 + 2.5 + 5. * i as f32, z, y, yaw, t) } } }
+    for (s, pat) in [(0, &DOWN), (1, &q.up), (2, &q.third)] { if s == 2 && !three { break } let y = STREET + 4. * s as f32; let wall = |c: char, i: usize| if s == 0 && matches!(c, 'w' | 'd') { format!("kit/kilnhouse/{}{}", if c == 'w' { "shell_window" } else { "shell_door" }, match (q.finish, (q.n as usize + s + i) % 2) { (1, 0) => ".b", (1, _) => ".c", _ => "" }) } else { let n = part(c); if n.is_empty() { String::new() } else { painted(n) } }; // the drowned floor has the same openings without glass or door leaves: glass is drawn after the water and would float on it
+        for (k, (x, yaw)) in [street, back].into_iter().enumerate() { for (i, c) in pat[k].chars().enumerate() { let n = wall(c, i + k); if !n.is_empty() { at(p, &n, x, z0 + 2.5 + 5. * i as f32, y, yaw, t) } } }
+        for (k, (z, yaw)) in [(z1, S), (z0, N)].into_iter().enumerate() { for (i, c) in pat[k + 2].chars().enumerate() { let n = wall(c, i + k + 1); if !n.is_empty() { at(p, &n, x0 + 2.5 + 5. * i as f32, z, y, yaw, t) } } }
         for (x, z) in [(x0, z0), (x1, z0), (x0, z1), (x1, z1)] { if s == 2 && z == z1 { continue } at(p, &kit("corner"), x, z, y, 0., t) } }
     // floors and the stair: back row, climbing north from the south end
     let sx = if q.east { x0 + 2.5 } else { x1 - 2.5 }; for i in 0..2 { for j in 0..3 { let (x, z) = (x0 + 2.5 + 5. * i as f32, z0 + 2.5 + 5. * j as f32); at(p, &kit("foundation"), x, z, STREET, 0., WHITE); at(p, &kit("floor"), x, z, STREET, 0., WHITE); at(p, &kit(if x == sx && j == 2 { "floor_stairwell" } else { "floor" }), x, z, STREET + 4., 0., WHITE) } } at(p, &kit("stairs"), sx, z1 - 2.5, STREET, 0., WHITE);
@@ -83,7 +83,7 @@ fn cart_road(p: &mut Plan) {
     let (a, b) = (vec2(-10., -650.), vec2(-48.9, -490.)); let mut pts: Vec<Vec2> = (0..=8).map(|i| a.lerp(b, i as f32 / 8.)).collect(); pts.extend([vec2(-37., -468.), vec2(-26., -436.), vec2(-22., -400.), vec2(-20., -360.), vec2(-18., -325.), vec2(-14., -305.)]);
     let road = |pts: Vec<Vec2>, half: f32, name: &str| Road { pts, half, cover: Cover::Dirt, pins: vec![], bridges: vec![], street: true, name: name.into() }; p.roads.push(road(pts, 1.8, "brick road")); let (c, d) = (vec2(-27.6, -387.5), vec2(124., -385.)); p.roads.push(road(vec![c, c.lerp(d, 0.25), c.lerp(d, 0.5), c.lerp(d, 0.75), d], 1.35, "keeper's path"));
     // the rides: no tree in the line of sight, stumps and a few forgotten logs along the edge
-    for (a, b, r, k) in [(a, vec2(-52., -478.), 6.5, 0), (c, vec2(112., -385.2), 5.0, 100)] { let n = (a.distance(b) / 5.) as i32; let dir = (b - a).normalize(); for i in 0..=n { let q = a + dir * (i as f32 * 5.); p.clear.push((q, r)); let h = |j: i32| math::hash2(i + k, j, 311); if i < 2 || h(0) > 0.5 { continue } let side = if h(1) > 0.5 { 1. } else { -1. }; let e = q + dir.perp() * side * (r - 1.6 + 1.4 * h(2)); let log = h(3) > 0.8; p.props.push(Prop { mesh: if log { "nature/log_a" } else { "nature/stump_a" }.into(), p: e, y: Y::Ground, yaw: if log { (-dir.x).atan2(-dir.y) + 0.3 * (h(4) - 0.5) } else { h(4) * 6.28 }, scale: 0.8 + 0.35 * h(5), tint: WHITE, r: 0.8 }) } }
+    for (a, b, r, k) in [(a, vec2(-52., -478.), 6.5, 0), (c, vec2(112., -385.2), 5.0, 100)] { let n = (a.distance(b) / 5.) as i32; let dir = (b - a).normalize(); for i in 0..=n { let q = a + dir * (i as f32 * 5.); p.clear.push((q, r)); let h = |j: i32| math::hash2(i + k, j, 311); if i < 2 || h(0) > 0.5 { continue } let side = if h(1) > 0.5 { 1. } else { -1. }; let e = q + dir.perp() * side * (r - 1.6 + 1.4 * h(2)); let log = h(3) > 0.8; if WORKS.iter().any(|w| vec2(w.1, w.2).distance(e) < w.4 + 1.2) { continue } p.props.push(Prop { mesh: if log { "nature/log_a" } else { "nature/stump_a" }.into(), p: e, y: Y::Ground, yaw: if log { (-dir.x).atan2(-dir.y) + 0.3 * (h(4) - 0.5) } else { h(4) * 6.28 }, scale: 0.8 + 0.35 * h(5), tint: WHITE, r: 0.8 }) } }
 }
 /// The keeper's landing, head of the walk (the brick road crosses it at x -23..-19.5 and stays clear): field stone to the south, the last bricks and cordwood to the north, his barrow, his mailbox, his second boat on the bank.
 fn landing(p: &mut Plan) {
@@ -93,6 +93,27 @@ fn landing(p: &mut Plan) {
     put("clutter/wheelbarrow_loaded", -15.2, -389.4, 0.9, 0.8, WHITE); put("clutter/log_pile", -12.4, -391.2, E, 1.4, WHITE); put("clutter/mailbox", -24.9, -385.0, N, 0.3, mesh::rgb(CORAL)); put("clutter/bench", -16.2, -385.5, N, 0.9, WHITE); put("clutter/boat_small", -33.6, -379.6, 0.35, 2.2, mesh::rgb(CORAL));
     for i in 0..3 { let x = -6.4 - 4.8 * i as f32; put("clutter/wall_stone", x, -384.4, 0., 0.0, WHITE) }
     p.loot.push(LootAt { p: vec2(-15.4, -391.6), kind: LootKind::AmmoBox, yaw: 0., y: None });
+}
+/// The new brickworks: Quillhaven came up short, so Emberside digs clay again. Yard behind the inn and west of the cabins, drying rows and what fell off the carts along the road to the lake, a second drop on the keeper's path.
+/// The walls round the camp are what is left of the old works wall, a ring about 60 m out, broken for its bricks. Every piece is cover (1.25 m and more). In the camp one within 12 m of any spot, along the road within 20 m (QA: `cover_gaps`). Mesh, x, z, yaw, free radius.
+const WORKS: &[(&str, f32, f32, f32, f32)] = &[
+    // between the cabins
+    ("low_wall", -30., -701.5, 0.25, 2.7), ("brick_hack", -23., -711.2, 0.18, 3.2), ("brick_stack", -3., -707.4, 0.5, 1.0), ("brick_stack", -1.2, -708.2, 0.1, 1.0), ("low_wall", 25.5, -708.6, 3.0, 2.7), ("clay_cart", 22.5, -692.3, 0.9, 2.4), ("brick_hack", -16.4, -660.5, 1.45, 3.2), ("low_wall", -3.6, -647.5, 1.75, 2.7), ("brick_stack", 1.5, -676.5, 0.8, 1.0), ("low_wall", -24.5, -726.3, 1.5, 2.7), ("low_wall", 9., -724., 0.3, 2.7), ("brick_stack", -21., -674., 0.6, 1.0), ("brick_stack", 14.5, -667.5, 0.2, 1.0),
+    // the yard behind the inn
+    ("clamp", -19., -755.5, 0.12, 2.8), ("brick_hack", 3.5, -752.5, -0.15, 3.2), ("brick_stack", -8.5, -750.2, 0.3, 1.0), ("clay_cart", -34.5, -750., 2.3, 2.4), ("low_wall", 39., -747., -0.9, 2.7), ("brick_stack", 5.5, -775., 1.0, 1.0), ("low_wall", 41., -716., 1.4, 2.7), ("brick_hack", -56., -747., 0.2, 3.2), ("brick_stack", -52., -741., 1.1, 1.0),
+    // the west yard, by the clay
+    ("clamp", -83., -718., 1.5, 2.8), ("brick_hack", -79., -699., 1.62, 3.2), ("brick_hack", -83.5, -697., 1.55, 3.2), ("clay_cart", -96., -707., 0.4, 2.4), ("brick_stack", -74., -711., 0.2, 1.0), ("low_wall", -77., -680.5, -1.24, 2.7), ("low_wall", -72., -735., 0.98, 2.7), ("low_wall", -104., -722., 1.3, 2.7), ("brick_stack", -103., -692., 0.4, 1.0),
+    // where the camp ends and the road begins
+    ("low_wall", -59., -652., -0.68, 2.7), ("brick_stack", -41., -653.5, 0.7, 1.0), ("brick_hack", 20., -652.5, 0.3, 3.2), ("low_wall", 33., -668., 1.2, 2.7),
+    // along the brick road, now one side, now the other
+    ("brick_hack", -21.5, -632., 1.332, 3.2), ("clamp", -8.3, -629.5, 1.45, 2.8), ("low_wall", -33., -636., 0.5, 2.7), ("low_wall", -9., -612., 1.332, 2.7), ("brick_stack", -25., -607.5, 1.2, 1.0), ("brick_stack", -24.4, -605.6, 1.45, 1.0), ("clay_cart", -15.6, -596., -0.45, 2.4), ("brick_hack", -31.4, -585., 1.332, 3.2), ("low_wall", -20.6, -567., 1.332, 2.7), ("clamp", -38.4, -553., 1.332, 2.8), ("brick_stack", -26.6, -541., 1.1, 1.0), ("low_wall", -43.6, -530., 1.332, 2.7), ("brick_hack", -32.4, -513., 1.332, 3.2),
+    // where it meets the lake
+    ("low_wall", -22., -493., 0.7, 2.7), ("brick_stack", -9.5, -486., 0.4, 1.0), ("brick_stack", -44., -474., 0.9, 1.0), ("clay_cart", -19.5, -468., 0.3, 2.4), ("low_wall", -14.5, -441., 1.3, 2.7), ("low_wall", -27.5, -414.5, 1.5, 2.7),
+    // the second drop, on the keeper's path
+    ("low_wall", 15., -428., 0.5, 2.7), ("brick_stack", 11., -441., 0.9, 1.0), ("brick_stack", 55., -377., 0.6, 1.0), ("brick_stack", 21., -408., 0.3, 1.0), ("brick_stack", 22.6, -409., 0.7, 1.0), ("brick_hack", 58., -393.5, 0.05, 3.2), ("clay_cart", 77., -399., 1.9, 2.4), ("brick_stack", 98., -391.8, 0.2, 1.0), ("low_wall", 90., -414., -0.4, 2.7), ("low_wall", 64., -417., 1.1, 2.7)];
+fn brickworks(p: &mut Plan) {
+    for &(m, x, z, yaw, r) in WORKS { p.clear.push((vec2(x, z), r + 0.6)); p.props.push(Prop { mesh: format!("north/{m}"), p: vec2(x, z), y: match m { "brick_hack" | "low_wall" => Y::Span, "clay_cart" => Y::Tilt, _ => Y::Ground }, yaw, scale: 1.0, tint: WHITE, r }) }
+    for (m, x, z, yaw) in [("clutter/wheelbarrow_loaded", -14.6, -757.6, 2.0), ("clutter/log_pile", -24.6, -757., 1.6), ("clutter/wheelbarrow_loaded", -80.6, -723.4, 0.7), ("clutter/log_pile", -87.6, -714., 0.1)] { p.props.push(Prop { mesh: m.into(), p: vec2(x, z), y: Y::Ground, yaw, scale: 1.0, tint: WHITE, r: 1.2 }) }
 }
 /// Dam and gatehouses. Whoever holds the crest holds the only dry crossing in the north.
 fn sluicegate(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Sluicegate", -95., -290., 24., 95., true, seed);
@@ -115,11 +136,12 @@ pub fn region_new(p: &mut Plan, seed: u64) {
     super::upland::emberside(p, seed);
     sluicegate(p, seed);
     underquill(p);
+    brickworks(p);
     cart_road(p);
     landing(p);
 }
 /// Harvest, surface and solidity of this region's own meshes (`north/...`, name without the prefix). None = breakable wood of middling strength.
 pub fn info(name: &str) -> Option<Info> {
     let h = |res, hp, y| Some(Harvest { res, hp, yield_: y }); let i = |harvest, surface, solid| Some(Info { harvest, surface, solid });
-    match name { "stay_lit" | "stay_lit_rooms" => i(None, Surface::Brick, true), "brick_stack" => i(h(Resource::Brick, 180., 34), Surface::Brick, true), "hearth_stack" => i(None, Surface::Brick, true), "plank_walk" | "plank_steps" => i(None, Surface::Wood, true), "truss" => i(h(Resource::Wood, 160., 24), Surface::Wood, true), "moved_board" => i(h(Resource::Metal, 90., 12), Surface::Metal, true), n if n.starts_with("no_") => i(None, Surface::Metal, false), _ => None }
+    match name { "stay_lit" | "stay_lit_rooms" => i(None, Surface::Brick, true), "brick_stack" => i(h(Resource::Brick, 210., 34), Surface::Brick, true), "clamp" => i(h(Resource::Brick, 420., 60), Surface::Brick, true), "low_wall" => i(h(Resource::Brick, 240., 34), Surface::Brick, true), "brick_hack" => i(h(Resource::Brick, 210., 26), Surface::Dirt, true), "clay_cart" => i(h(Resource::Wood, 210., 30), Surface::Wood, true), "hearth_stack" => i(None, Surface::Brick, true), "plank_walk" | "plank_steps" => i(None, Surface::Wood, true), "truss" => i(h(Resource::Wood, 160., 24), Surface::Wood, true), "moved_board" => i(h(Resource::Metal, 90., 12), Surface::Metal, true), n if n.starts_with("no_") => i(None, Surface::Metal, false), _ => None }
 }

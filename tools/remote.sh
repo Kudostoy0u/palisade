@@ -7,19 +7,19 @@
 #   tools/remote.sh log [LANE [JOB]]                 the whole output of a job, newest first, also after a cut connection: the job goes on on the box and
 #                                                    its output is kept there for 6 hours (/work/logs). Without a lane: the last 20 jobs. No need to run it again
 #   tools/remote.sh status                           every box: load, dollars an hour, which lanes live there, idle or not
-#   tools/remote.sh up [--more] | down [BOX] | move [BOX] LANE... | release BOX | home BOX | handover     Director only; up to four boxes, named a to d (tools/boxes.py)
+#   tools/remote.sh up [--more] | down [BOX] | move [BOX] LANE... | release BOX | home BOX | handover     Director only; up to four boxes in each of two regions, named a to h (tools/boxes.py); second region: PAL_REGION=us-west-2 tools/remote.sh up --more
 #       move: these lanes live on that box from now on, or on the least loaded one (their files on the old one count as lost unless fetched). release: promo*, green*, mac_green* and qa*
 #       lanes live there, and nothing else. home: new lanes start there. handover: a box is gone, the others take its lanes
 if [ -f "$(dirname "$0")/_loose.sh" ]; then . "$(dirname "$0")/_loose.sh"; fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
-S=~/.palisade; R=us-east-1; TAG=palisade-build; KEY=$S/key
+S=~/.palisade; R=${PAL_REGION:-us-east-1}; TAG=palisade-build; KEY=$S/key
 export AWS_PAGER="" AWS_PROFILE=default AWS_REGION=$R
 # Which box a lane lives on (tools/boxes.py): ~/.palisade/release for the lanes of a release, host.LANE if there is one, otherwise host. A lane never lives on two boxes.
 host_of() { case "$1" in promo*|green*|mac_green*|qa*) cat "$S/release" 2>/dev/null && return 0 ;; esac; cat "$S/host.$1" 2>/dev/null || cat "$S/host" 2>/dev/null || true; }
 put() { printf '%s\n' "$2" > "$1.new.$$" && mv -f "$1.new.$$" "$1"; }
 boxes() { ( export PAL_NO_WAIT=1; . tools/_py.sh; py tools/boxes.py "$@" ); }
-find_box() { aws ec2 describe-instances --filters Name=tag:Name,Values=$TAG Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,InstanceType,LaunchTime]' --output text; }
+find_box() { local r; for r in us-east-1 us-west-2; do aws ec2 describe-instances --region $r --filters Name=tag:Name,Values=$TAG Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,InstanceType,LaunchTime]' --output text || return 1; done; }
 SSHO=(-i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$S/known_hosts" -o ConnectTimeout=10 -o ServerAliveInterval=30 -o LogLevel=ERROR)
 case "${1:-}" in
 up)
@@ -36,7 +36,7 @@ up)
   AMI=$(aws ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id --query Parameter.Value --output text)
   # Spot capacity runs out per type AND zone (box lost 23 Dec 16:36, "no capacity"): try several of both, same price cap, one box only.
   nets=$(aws ec2 describe-subnets --filters Name=default-for-az,Values=true Name=vpc-id,Values="$VPC" --query 'Subnets[].[AvailabilityZone,SubnetId]' --output text)
-  for TZ in c8g.16xlarge:d c8g.16xlarge:c m8g.16xlarge:c m8g.16xlarge:d c7g.16xlarge:d c7g.16xlarge:c m7g.16xlarge:c c8g.8xlarge:a c8g.8xlarge:d; do
+  for TZ in c8g.16xlarge:d c8g.16xlarge:c m8g.16xlarge:c m8g.16xlarge:d c7g.16xlarge:d c7g.16xlarge:c m7g.16xlarge:c c8g.8xlarge:a c8g.8xlarge:d c8g.16xlarge:b m8g.16xlarge:b c7g.16xlarge:b; do
     T=${TZ%:*}; NET=$(echo "$nets" | awk -v z="$R${TZ#*:}" '$1==z{print $2}'); [ -n "$NET" ] || continue
     if aws ec2 run-instances --image-id "$AMI" --instance-type $T --key-name $TAG --security-group-ids "$SG" --subnet-id "$NET" --associate-public-ip-address \
       --instance-initiated-shutdown-behavior terminate --metadata-options HttpTokens=required \
@@ -92,22 +92,27 @@ log) H=$(host_of "${2:--}"); [ -n "$H" ] || { echo "no box is known"; exit 3; };
   # The upload seat goes in the order of arrival, lanes of a release first. A ticket is seatq/CLASS.TIME.PROCESS; one whose process is gone does not count. Only the head of the queue looks often.
   SEAT=; seat() {
     [ -d "$S" ] || return 0
-    local n i o f k c=1 t; case "$L" in promo*|green*|mac_green*|qa*) c=0 ;; esac
-    mkdir -p "$S/seatq"; t="$S/seatq/$c.$(date +%s).$$"
+    local n i o f k c=2 t; case "$L" in promo*|green*|mac_green*|qa*) c=0 ;; merge_*|preview_*|pv_*) c=1 ;; esac; SC=$c      # releases, then previews and what goes into them, then everybody (Production, 24 Dec)
+    mkdir -p "$S/seatq"; o=$(date +%s); local from=$o; t="$S/seatq/$c.$from.$$"
     while :; do
+      if [ $c = 2 ] && [ $(($(date +%s)-from)) -ge 300 ]; then rm -f "$t"; c=1; t="$S/seatq/1.$from.$$"; fi      # nobody starves: after five minutes it stands among the desks, in order of arrival (Production, 24 Dec 00:53)
       [ -e "$t" ] || : > "$t"
-      case "$(cat "$S/laptop" 2>/dev/null || true)" in *" brake "*) sleep 15; continue ;; *" remote "*) n=1 ;; *) n=2 ;; esac
+      case "$(cat "$S/laptop" 2>/dev/null || true)" in *" brake "*) sleep 15; continue ;; *" remote "*) n=1 ;; *" free load "[0-9].*" ours "[01].*|*" free load "1[0-9].*" ours "[01].*|*" free load "2[0-4].*" ours "[01].*) n=4 ;; *) n=2 ;; esac      # four while this Mac has room: load under 25 and our programs under two processors (Director, 24 Dec 00:17: 34 waited 187 s for jobs of 20 s)
       k=0; for f in "$S/seatq/"*; do [ "$f" != "$t" ] || break; if kill -0 "${f##*.}" 2>/dev/null; then k=$((k+1)); else rm -f "$f"; fi; done
-      if [ "$k" -ge "$n" ]; then sleep 5; continue; fi
+      if [ "$k" -ge "$n" ]; then if [ "$k" -lt $((n+3)) ]; then sleep 1; else sleep 5; fi; continue; fi      # the next three look every second: a free seat is not left empty
       for i in $(seq 1 "$n"); do
         if ln -s $$ "$S/seat.$i" 2>/dev/null; then SEAT="$S/seat.$i"; rm -f "$t"; return 0; fi
         o=$(readlink "$S/seat.$i" || true); [ -z "$o" ] || kill -0 "$o" 2>/dev/null || unlink "$S/seat.$i" 2>/dev/null || true
       done; sleep 1
     done; }
   unseat() { [ -z "$SEAT" ] || { [ "$(readlink "$SEAT" 2>/dev/null || true)" != $$ ] || unlink "$SEAT"; SEAT=; }; }
-  T1=$SECONDS; ssh "${SSHO[@]}" ubuntu@"$H" "mkdir -p $D/shots $D/target/run && touch /work/.last" < /dev/null
+  # A lane without source starts as a copy of the lane that worked last on that box: the comparison by content below then sends only what differs (a whole tree is 12 MB, up to 30 s of this Mac's
+  # uplink with the seat held; 24 Dec). It is filled beside and moved in whole, so that a second job of the lane never sees half of it. If it does not work, everything is sent as before.
+  T1=$SECONDS; ssh "${SSHO[@]}" ubuntu@"$H" "mkdir -p $D/shots $D/target/run && touch /work/.last; [ -d $D/crates ] || ! mkdir $D/.seed 2>/dev/null || {
+    n=\$(ls -dt /work/lanes/*/target/run | sed 's,/target/run\$,,' | while read -r d; do [ \$d = $D ] || [ ! -f \$d/tools/remote.sh ] || [ ! -d \$d/crates/pal_app ] || { echo \$d; break; }; done)
+    [ -z \"\$n\" ] || { cd \$n && cp -r --no-preserve=timestamps crates docs tools qa publish Cargo.toml Cargo.lock $D/.seed/ 2>/dev/null; cd $D/.seed && for x in *; do [ -e $D/\$x ] || mv -nT \$x $D/\$x; done; }; rm -rf $D/.seed; }; true" < /dev/null
   # Checks the manifests first (exit 4 = yours names a missing file; nothing sent), then syncs by content. PAL_BASE=green: other crates from the verified copy.
-  ( PAL_BOX=1; . tools/_py.sh ); seat; sy=0; ( export PAL_NO_WAIT=1; . tools/_py.sh; py() { exec /usr/bin/nice -n 15 python3 "$@"; }; py tools/sync.py --lane "$L" --dest ubuntu@"$H":$D/ --rsh "$RS" -- "$@" ) || sy=$?; unseat; [ $sy = 0 ] || exit $sy
+  ( PAL_BOX=1; . tools/_py.sh ); TS=$SECONDS; seat; TG=$SECONDS; sy=0; ( export PAL_NO_WAIT=1 PAL_SENT="$S/sent.$$"; . tools/_py.sh; py() { exec /usr/bin/nice -n 15 python3 "$@"; }; py tools/sync.py --lane "$L" --dest ubuntu@"$H":$D/ --rsh "$RS" -- "$@" ) || sy=$?; unseat; [ ! -d "$S" ] || echo "$(date +%s) ${SC:-0} $((TG-TS)) $((SECONDS-TG)) $L $(cat "$S/sent.$$" 2>/dev/null || true)" >> "$S/seat.log"; rm -f "$S/sent.$$"; [ $sy = 0 ] || exit $sy      # when, class, seconds waited, seconds held, lane
   T2=$SECONDS; Q=$(printf '%q ' "$@"); rc=0; ID=$(date +%s)_$$
   # The marker is set inside the lane's lock: files of a job that ran while this one was waiting are not ours.
   J='echo $(($(date +%s)-$2)) > target/run/$1.q; touch target/run/$1; mkdir -p "/work/logs/$5"; find /work/logs -type f -name "*.log" -mmin +360 -delete; o="/work/logs/$5/$1.log"; echo "== $(date +%T) ${3##*CARGO_TERM_COLOR=never; }" > "$o"; t0=$(date +%s); { { { nice -n $4 timeout 3600 bash -lc "$3" 4>&-; echo $? > target/run/$1.rc; } 2>&3 3>&- | tee -a -p "$o" 3>&-; } 3>&1 1>&4 | tee -a -p "$o" >&2; } 4>&1; rc=$(cat target/run/$1.rc 2>/dev/null); rc=${rc:-1}; echo "== exit $rc after $(($(date +%s)-t0)) s" >> "$o"; find shots -type f -newer target/run/$1 -printf "%s\t%p\n" > target/run/$1.all; g=$(df -k / | awk "NR==2 {print int(\$4 / 1048576)}"); if [ "$g" -lt 20 ] && [ -f tools/box_tidy.sh ]; then echo "build box: only $g GB free, compiler output of idle lanes is being cleared (/work/tidy.log)" >&2; (setsid bash tools/box_tidy.sh > /dev/null 2>&1 < /dev/null 9>&- &); fi; exit $rc'

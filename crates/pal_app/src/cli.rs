@@ -4,7 +4,8 @@ use std::path::PathBuf;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Start { Transport, Ground, Air, Poi(String) }
 #[derive(Clone, Debug)]
-pub struct Opts {
+pub struct Opts { /// solo, duo, trio, squad; None = the last one chosen
+    pub mode: Option<pal_core::MatchMode>,
     pub seed: Option<u64>, pub world_seed: u64, pub start: Start, pub time_scale: f32, pub bots: u32, pub skill: f32, pub autoplay: bool, pub play: bool,
     pub bench: Option<f32>, pub warmup: f32, pub script: Option<PathBuf>, pub shot: Option<String>, pub out: Option<PathBuf>, pub size: (u32, u32),
     pub mute: bool, pub fullscreen: Option<bool>, pub no_window: bool, pub no_cache: bool, pub clear_cache: bool, /// generate all cached assets, then exit
@@ -19,7 +20,7 @@ pub struct Opts {
     pub bots_given: bool, pub skill_given: bool, /// graphics level of an automated run
     pub level: Option<pal_core::Level>,
 }
-impl Default for Opts { fn default() -> Self { Opts { seed: None, world_seed: 1, start: Start::Transport, time_scale: 1.0, bots: 49, skill: 0.5, autoplay: false, content_list: false, play: false, bench: None, warmup: 4.0, script: None, shot: None, out: None, size: (1600, 1000), mute: false, fullscreen: None, no_window: false, no_cache: false, clear_cache: false, bake: false, verbose: false, write_icon: None, exit_after: None, film: false, shot_mask: false, gpu: false, scale: 0.67, match_run: None, pad_test: false, sound: None, bots_given: false, skill_given: false, level: None, matches: 1 } } }
+impl Default for Opts { fn default() -> Self { Opts { seed: None, world_seed: 1, start: Start::Transport, time_scale: 1.0, bots: 49, skill: 0.5, autoplay: false, content_list: false, play: false, bench: None, warmup: 4.0, script: None, shot: None, out: None, size: (1600, 1000), mute: false, fullscreen: None, no_window: false, no_cache: false, clear_cache: false, bake: false, verbose: false, write_icon: None, exit_after: None, film: false, shot_mask: false, gpu: false, scale: 0.67, match_run: None, pad_test: false, sound: None, bots_given: false, mode: None, skill_given: false, level: None, matches: 1 } } }
 pub enum Parsed { Run(Box<Opts>), Text(String) }
 
 pub const USAGE: &str = "\
@@ -38,6 +39,7 @@ Match
 Automation (no window unless --bench)
   --headless-shot <scenario> [--out x.png]   render one scenario; `--headless-shot list` names them; gate:<item> = the art gate set
   --shot-mask                           also write <name>.mask.png: people, leaves, houses, ground and sky in flat colours
+  --mode <solo|duo|trio|squad>          team size, instead of the one chosen on the home screen
   --script <file> [--out <dir>]         run scripted input with timed screenshots; exit code 1 if an `expect` fails
   --headless                            run --autoplay/--bench/--script without window or GPU present
   --bench <secs> [--warmup <secs>]      print frame/CPU/GPU p50/p95/p99 and dropped frames as JSON
@@ -62,7 +64,8 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         fn num<T: std::str::FromStr>(k: &str, s: String) -> Result<T, String> { s.parse().map_err(|_| format!("{k}: '{s}' is not a valid number")) }
         match key {
             "--seed" => o.seed = Some(num(key, val()?)?), "--world-seed" => o.world_seed = num(key, val()?)?, "--bots" => { o.bots = num::<u32>(key, val()?)?.clamp(1, 99); o.bots_given = true } "--skill" => { o.skill = num::<f32>(key, val()?)?.clamp(0.0, 1.0); o.skill_given = true }
-            "--level" => { let v = val()?; o.level = Some(pal_core::Level::ALL.into_iter().find(|l| l.label().eq_ignore_ascii_case(&v)).ok_or(format!("--level: '{v}' is not low, medium, high or ultra"))?) }
+            "--mode" => { let v = val()?; o.mode = Some(pal_core::MatchMode::parse(&v).ok_or(format!("--mode: '{v}' is not solo, duo, trio or squad"))?) }
+            "--level" => { let v = val()?; o.level = Some(pal_core::Level::ALL.into_iter().find(|l| l.label().eq_ignore_ascii_case(&v)).ok_or(format!("--level: '{v}' is not low, medium, high or ultra"))?); o.scale = o.level.map_or(o.scale, |l| l.scale()) }
             "--time-scale" => { o.time_scale = num(key, val()?)?; if !(0.0..=64.0).contains(&o.time_scale) { return Err("--time-scale must be 0..64".into()) } }
             "--start" => o.start = match val()?.as_str() { "ground" => Start::Ground, "air" => Start::Air, "transport" => Start::Transport, s => Start::Poi(s.strip_prefix("poi=").ok_or(format!("--start: unknown place '{s}'"))?.into()) },
             "--autoplay" => { o.autoplay = true; o.play = true } "--play" => o.play = true,

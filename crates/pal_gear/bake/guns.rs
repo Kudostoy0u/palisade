@@ -15,10 +15,25 @@ use pal_gear::tk::Pt;
 /// Texture set of one weapon, or None if the asset is not a weapon of ours.
 pub fn hero(asset: &str) -> Option<Hero<'static>> {
     if asset == "glider_0" { return Some(glider()) }
-    let (mesh, asm, look): (&str, fn() -> pal_gear::tk::Asm, fn(&PaintPart) -> Look<'static>) = match asset { "sniper_0" => ("gear/sniper", guns::sniper::asm, sniper), _ => list::find(asset)? };
+    let (mesh, asm, look): (&str, fn() -> pal_gear::tk::Asm, fn(&PaintPart) -> Look<'static>) = list::find(asset)?;
     let mut h = Hero::new(mesh, list::size(asset));
-    for p in guns::paint_parts(asm()) { let l = look(&p); let d = if let Some(k) = list::share(asset, &p) { k } else if is(&p, IVORY) { 1.15 } else if is(&p, VOID) { 0.35 } else if p.mat == Mat::Rubber { 0.8 } else { 1.0 }; h = h.part(Part::new(&format!("{:?}_{:06x}", p.mat, p.col), p.mesh, Src::Own).look(l).density(d).hard(62.0, 48.0).grain(Vec3::Z)); }
+    let part = |h: Hero<'static>, name: String, p: PaintPart, skip: &[String]| { let l = look(&p); let d = if let Some(k) = list::share(asset, &p) { k } else if is(&p, IVORY) { 1.15 } else if is(&p, VOID) { 0.35 } else if p.mat == Mat::Rubber { 0.8 } else { 1.0 }; let mut q = Part::new(&name, p.mesh, Src::Own).look(l).density(d).hard(62.0, 48.0).grain(Vec3::Z); q.ao_skip.extend_from_slice(skip); h.part(q) };
+    let tag = |p: &PaintPart| format!("{:?}_{:06x}", p.mat, p.col);
+    let Some(groups) = list::pieces(asset) else { for p in guns::paint_parts(asm()) { h = part(h, tag(&p), p, &[]); } return Some(h) };
+    // A gun in pieces: every piece is painted on its own, so faces that another piece hides at rest are there when it moves. All pieces and the whole
+    // gun share one set of textures.
+    let groups: Vec<(&str, Vec<(String, PaintPart)>)> = groups.into_iter().map(|(g, a)| (g, guns::paint_parts(a).into_iter().map(|p| (format!("{g}/{}", tag(&p)), p)).collect())).collect();
+    let names: Vec<(&str, Vec<String>)> = groups.iter().map(|(g, v)| (*g, v.iter().map(|x| x.0.clone()).collect())).collect();
+    for (g, v) in groups { let skip: Vec<String> = names.iter().filter(|n| n.0 != g && apart(asset, g, n.0)).flat_map(|n| n.1.iter().cloned()).collect(); for (n, p) in v { h = part(h, n, p, &skip); } }
+    for (g, v) in &names { h = h.only(&format!("{mesh}_{g}"), &v.iter().map(String::as_str).collect::<Vec<_>>()); }
     Some(h)
+}
+/// Does `piece` take no shade from `other`? Shade is painted once, for the gun at rest: a magazine that leaves would carry the dark of its well along,
+/// and what lies open under a moving pump, or under the magazine on top of the small bullpup, would stay black.
+fn apart(asset: &str, piece: &str, other: &str) -> bool {
+    let leaves = |p: &str| matches!(p, "mag" | "shell" | "rocket" | "belt" | "box"); let open = match asset { "compact_smg_0" => other == "mag" || other == "handle" || piece == "handle", "combat_shotgun_0" => other == "mag",
+        "light_machine_gun_0" => matches!(other, "cover" | "belt" | "box"), "heavy_pistol_0" => other == "slide", _ => false };
+    leaves(piece) || piece == "pump" || other == "pump" || open
 }
 fn is(p: &PaintPart, q: Pt) -> bool { p.col == q.col && p.mat == q.mat }
 /// (forward, height) of a point.

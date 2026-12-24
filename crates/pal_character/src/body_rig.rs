@@ -106,6 +106,13 @@ pub struct Part { pub m: MeshData, /// set with `Kit::tag`; empty for most parts
     pub imp: f32, /// last LOD this part appears in
     pub last: u8, /// UVs come from charts and may be recomputed
     pub chart: bool }
+/// Triangles that stay when skin deeper than `depth` inside a cover `f` is left out, with a rim of 22 mm kept along every edge of the cover:
+/// the bake shades the border of a cut black, and a reduced cover is notched, so a cut near its edge shows.
+pub fn deep_cut(m: &MeshData, f: &(dyn Fn(Vec3) -> f32 + Sync), depth: f32) -> Vec<u32> {
+    let bare: Vec<bool> = m.verts.iter().map(|v| f(v.p()) >= -depth).collect(); let edge: Vec<Vec3> = m.verts.iter().zip(&bare).filter(|(_, b)| **b).map(|(v, _)| v.p()).collect();
+    let deep: Vec<bool> = m.verts.iter().zip(&bare).map(|(v, b)| !b && edge.iter().all(|e| e.distance_squared(v.p()) > 0.022 * 0.022)).collect();
+    m.idx.chunks_exact(3).filter(|t| !t.iter().all(|&i| deep[i as usize])).flatten().copied().collect()
+}
 #[derive(Clone, Default)]
 pub struct Kit { pub parts: Vec<Part> }
 impl Kit {
@@ -122,6 +129,8 @@ impl Kit {
     pub fn tag(&mut self, name: &'static str) { if let Some(p) = self.parts.last_mut() { p.name = name } }
     /// Names every part from index `from` on.
     pub fn tag_from(&mut self, from: usize, name: &'static str) { for p in self.parts.iter_mut().skip(from) { p.name = name } }
+    /// Leaves out skin of the first part (the head) deeper than `depth` inside `f`, but only further than 22 mm in from every edge of the cover: the bake shades the rim of a cut black, and a reduced cover is notched.
+    pub fn hide_under(&mut self, f: &(dyn Fn(Vec3) -> f32 + Sync), depth: f32) { if let Some(p) = self.parts.first_mut() { p.m.idx = deep_cut(&p.m, f, depth) } }
     /// The same outfit without the named parts.
     pub fn less(&self, names: &[&str]) -> Kit { Kit { parts: self.parts.iter().filter(|p| p.name.is_empty() || !names.contains(&p.name)).cloned().collect() } }
     pub fn tris(&self) -> usize { self.parts.iter().map(|p| p.m.tris()).sum() }

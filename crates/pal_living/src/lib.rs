@@ -12,7 +12,7 @@ pub mod animals;
 pub mod bots;
 pub mod doors;
 pub mod furnish;
-pub mod lamps;
+mod aim; pub mod lamps;
 pub mod swings;
 pub mod leaf;
 pub mod loose;
@@ -35,23 +35,24 @@ pub struct Drawn { pub object: u32, pub mesh: MeshId, pub pos: Vec3, pub rot: Qu
 
 /// The one switch for falling trees in the whole game. false: a tree vanishes at the last blow and leaves no stump, as before.
 pub const TREES_FALL: bool = true;
-/// Gulls. pal_app draws them (`connect/living.rs`): nobody shall hear or fear birds that cannot be seen.
-pub const ANIMALS: bool = false;
+/// Gulls, crows, sparrows. pal_app draws them (`connect/living.rs`): nobody shall hear or fear birds that cannot be seen.
+pub const ANIMALS: bool = true;
 pub struct Living { pub doors: Doors, pub stores: Stores, pub trees: trees::Trees, /// Trees fall and leave a stump. Whoever draws keeps the last matrix per object AND mesh: a felled tree is several pieces of one object
     pub fell: bool, /// Animals move, make noise and are noticed by bots.
     pub alive: bool, pub remains: remains::Remains, pub movers: movers::Movers, pub animals: animals::Animals, pub loose: loose::Loose, pub lamps: lamps::Lamps, pub swings: swings::Swings, /// what each mesh is full of, and what has already been reported broken
-    full: Vec<Option<BreakKind>>, broke: Vec<bool>, mark: usize, /// per actor: what a bot wants to use this tick, and the door it means to close behind itself
+    full: Vec<Option<BreakKind>>, broke: Vec<bool>, /// waiting for the Courier, as of the last tick
+    waiting: bool, mark: usize, /// per actor: what a bot wants to use this tick, and the door it means to close behind itself
     claim: Vec<Option<u32>>, behind: Vec<Option<bots::Behind>>, hunt: Vec<bots::Hunt>, /// what could be heard in the last tick
     heard: Vec<(ActorId, Vec3, f32)> }
 impl Living {
     /// After `Sim::new`. The world must have been through [`furnish`].
-    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Living { Living { doors: Doors::new(sim, reg), stores: Stores::new(sim, reg), trees: trees::Trees::new(sim, reg), fell: TREES_FALL, alive: ANIMALS, remains: remains::Remains::new(sim, reg), movers: movers::Movers::new(sim, reg, movers::RUNNING), animals: animals::Animals::new(sim, reg), loose: loose::Loose::new(sim, reg), lamps: lamps::Lamps::new(sim, reg), swings: swings::Swings::new(sim, reg), full: shards::table(reg), broke: vec![false; sim.world.objects.len()], mark: 0, hunt: vec![bots::Hunt::default(); sim.actors.len()], claim: vec![None; sim.actors.len()], behind: vec![None; sim.actors.len()], heard: Vec::with_capacity(64) } }
+    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Living { Living { doors: Doors::new(sim, reg), stores: Stores::new(sim, reg), trees: trees::Trees::new(sim, reg), fell: TREES_FALL, alive: ANIMALS, remains: remains::Remains::new(sim, reg), movers: movers::Movers::new(sim, reg, movers::RUNNING), animals: animals::Animals::new(sim, reg), loose: loose::Loose::new(sim, reg), lamps: lamps::Lamps::new(sim, reg), swings: swings::Swings::new(sim, reg), full: shards::table(reg), broke: vec![false; sim.world.objects.len()], waiting: false, mark: 0, hunt: vec![bots::Hunt::default(); sim.actors.len()], claim: vec![None; sim.actors.len()], behind: vec![None; sim.actors.len()], heard: Vec::with_capacity(64) } }
     /// Doors by object id, ascending: passable for navigation, open or not.
     pub fn door_ids(&self) -> &[u32] { self.doors.ids() }
     /// What the use key could do for this actor right now.
     pub fn offers(&self, a: &Actor, mut f: impl FnMut(UseOffer)) { self.doors.offers(a, &mut f); self.stores.offers(a, &mut f); self.movers.offers(a, f) }
     pub fn before(&mut self, sim: &mut Sim, inputs: &[InputFrame]) {
-        self.mark = sim.events.len(); if sim.phase == Phase::Over { return }
+        self.waiting = sim.phase == Phase::Lobby; self.mark = sim.events.len(); if sim.phase == Phase::Over { return }
         self.movers.step(sim); self.doors.meet(sim, inputs);
         for i in 0..sim.actors.len() { let a = &sim.actors[i]; let id = a.id;
             match self.claim.get_mut(i).and_then(|c| c.take()) {
@@ -60,7 +61,13 @@ impl Living {
                 None => if !a.bot { let offers = &mut sim.offers; self.doors.offers(a, |o| offers.push((id, o))); self.stores.offers(a, |o| offers.push((id, o))); self.movers.offers(a, |o| offers.push((id, o))) } } }
     }
     fn used(&mut self, sim: &mut Sim, u: UseDone) { if u.target.owner != UseOwner::Living { return } if self.doors.by_object(u.target.id).is_some() { self.doors.toggle(sim, u.actor, u.target.id) } else if self.movers.by_object(u.target.id).is_some() { self.movers.pull(sim, u.actor, u.target.id) } else { self.stores.search(sim, u.actor, u.target.id) } }
-    pub fn after(&mut self, sim: &mut Sim) { let from = if self.mark <= sim.events.len() { self.mark } else { 0 }; for k in 0..sim.used.len() { if let Some(&u) = sim.used.get(k) { self.used(sim, u) } }
+    /// The Courier leaves: what broke, fell, moved or opened while everybody waited is as it was. The sim has put the objects back in the same tick.
+    fn restore(&mut self, w: &WorldData) {
+        self.waiting = false; self.broke.fill(false); self.heard.clear(); self.remains.all.clear();
+        self.doors.restore(); self.stores.restore(); self.trees.restore(); self.movers.restore(); self.animals.restore();
+        self.loose.restore(w); self.lamps.restore(); self.swings.restore();
+    }
+    pub fn after(&mut self, sim: &mut Sim) { if self.waiting && sim.phase != Phase::Lobby { self.restore(&sim.world) } let from = if self.mark <= sim.events.len() { self.mark } else { 0 }; for k in 0..sim.used.len() { if let Some(&u) = sim.used.get(k) { self.used(sim, u) } }
         self.doors.step(sim); self.stores.step(sim);
         let mut k = 0; while k < sim.events.len() { if let GameEvent::ObjectDestroyed { object, pos, half, .. } = sim.events[k] { if let Some(b) = self.broke.get_mut(object as usize).filter(|b| !**b) { *b = true; self.remains.add(sim, object);
             if let Some(what) = sim.world.objects.get(object as usize).and_then(|o| *self.full.get(o.mesh.0 as usize)?) { sim.events.push(GameEvent::Living(LivingEvent::Broke { object, what, pos, half })) } } } k += 1 }

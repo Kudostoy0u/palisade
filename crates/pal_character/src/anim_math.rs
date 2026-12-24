@@ -133,7 +133,7 @@ impl Default for Rig { fn default() -> Self { let i = Quat::IDENTITY; Rig { pin:
 pub struct Torso { pub chest: Vec3, pub sh: [Vec3; 2], pub eye: Vec3 }
 impl Rig {
     /// Spine takes its share of the hips -> chest rotation.
-    pub fn set_torso(&mut self, hq: Quat, cq: Quat, head: Quat) { self.hq = hq; self.cq = cq; self.sq = nlerp(hq, cq, 0.5); self.hdq = head; self.nq = nlerp(cq, head, 0.42); }
+    pub fn set_torso(&mut self, hq: Quat, cq: Quat, head: Quat) { let rel = cq.conjugate() * head; let far = rel.angle_between(Quat::IDENTITY); let head = if far > 1.97 { cq * Quat::IDENTITY.slerp(rel, 1.97 / far) } else { head }; self.hq = hq; self.cq = cq; self.sq = nlerp(hq, cq, 0.5); self.hdq = head; self.nq = nlerp(cq, head, 0.42); }
     pub fn torso(&self) -> Torso {
         let spine = self.hp + self.hq * (bp(J::Spine) - bp(J::Hips)); let chest = spine + self.sq * (bp(J::Chest) - bp(J::Spine)); let neck = chest + self.cq * (bp(J::Neck) - bp(J::Chest));
         let head = neck + self.nq * (bp(J::Head) - bp(J::Neck));

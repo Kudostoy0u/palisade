@@ -11,17 +11,18 @@ struct Ready { assets: Assets, fx: pal_fx::Fx, renderer: Renderer }
 type LoadResult = Result<Moved<Ready>, String>;
 enum Stage { /// loading screen drawn by a tiny renderer while worker threads generate content
     Boot { r: Renderer, ui: pal_ui::Ui, prog: Arc<Progress>, rx: mpsc::Receiver<LoadResult>, t: f32, pics: crate::pictures::Pictures }, Run { r: Renderer, g: Box<Game> }, Empty }
-struct Host {
+struct Host { /// how smooth the frames are, for the log
+    frames: crate::frames::Frames,
     opts: Opts, paths: Paths, cfg: Config, win: Option<Window>, stage: Stage, input: Input, pads: Pads, mods: ModifiersState, locked: bool, focused: bool, occluded: bool, last: Instant, start: Instant, fps: f32, bench: Option<Bench>, bench_t: f32, runner: Option<Runner>, code: i32, refresh_ms: f32, last_cursor: Vec2, started: bool, run: Option<crate::perf::MatchRun>, wake: winit::event_loop::EventLoopProxy<()>, /// window and display as last set from the settings
     shown: (bool, u8), in_settings: bool, best: Level,
 }
 pub fn run(opts: Opts, paths: Paths) -> i32 {
     let mut cfg = Config::load(&paths.settings()); let auto = opts.bench.is_some() || opts.script.is_some() || opts.autoplay; if auto { cfg = cfg.for_automation(); if let Some(l) = opts.level { cfg.prefs.base.set_level(l) } }
-    let best = Level::High; if cfg.first { cfg.prefs.base.set_level(best); crate::info!("window", "first start: graphics level {}", best.label()) }
+    let best = if auto { Level::High } else { best_level() }; if cfg.first { cfg.prefs.base.set_level(best); crate::info!("window", "first start: graphics level {}", best.label()) }
     let runner = match &opts.script { Some(f) => match std::fs::read_to_string(f) { Ok(s) => Some(Runner::new(&s)), Err(e) => { crate::error!("window", "cannot read {}: {e}", f.display()); return 2 } }, None => None };
     let el = match EventLoop::new() { Ok(e) => e, Err(e) => { crate::error!("window", "no event loop: {e}"); return 1 } }; el.set_control_flow(ControlFlow::Poll);
     let bench = opts.bench.map(|_| Bench::default());
-    let wake = el.create_proxy(); let mut h = Host { run: None, wake, opts, paths, cfg, win: None, stage: Stage::Empty, input: Input::new(), pads: Pads::system(), mods: ModifiersState::empty(), locked: false, focused: true, occluded: false, last: Instant::now(), start: Instant::now(), fps: 60.0, bench, bench_t: 0.0, runner, code: 0, refresh_ms: 16.667, last_cursor: Vec2::ZERO, started: false, shown: (false, 0), in_settings: false, best };
+    let wake = el.create_proxy(); let mut h = Host { frames: Default::default(), run: None, wake, opts, paths, cfg, win: None, stage: Stage::Empty, input: Input::new(), pads: Pads::system(), mods: ModifiersState::empty(), locked: false, focused: true, occluded: false, last: Instant::now(), start: Instant::now(), fps: 60.0, bench, bench_t: 0.0, runner, code: 0, refresh_ms: 16.667, last_cursor: Vec2::ZERO, started: false, shown: (false, 0), in_settings: false, best };
     if let Err(e) = el.run_app(&mut h) { crate::error!("window", "event loop: {e}"); return 1 } h.code
 }
 /// Make the renderer's CAMetalLayer the view's backing layer; AppKit then keeps its frame in step with the window.
@@ -45,6 +46,7 @@ fn safe_area(w: &Window) -> Option<[f32; 4]> {
     let i = unsafe { let win: *mut AnyObject = msg_send![h.ns_view.as_ptr() as *mut AnyObject, window]; if win.is_null() { return None } let scr: *mut AnyObject = msg_send![win, screen]; if scr.is_null() { return None } let i: Insets = msg_send![scr, safeAreaInsets]; i };
     let k = w.scale_factor(); Some([i.left, i.top, i.right, i.bottom].map(|v| (v * k) as f32))
 }
+fn screen_name(s: Screen) -> &'static str { use Screen::*; match s { Menu => "Menu", Settings => "Settings", Loading => "Loading", Playing => "Playing", Paused => "Paused", Map => "Map", Inventory => "Inventory", Defeat => "Defeat", Victory => "Victory" } }
 impl Host {
     fn fatal(&mut self, el: &ActiveEventLoop, m: &str) {
         crate::error!("window", "{m}"); self.code = 1; self.unlock();
@@ -87,11 +89,12 @@ impl Host {
                 self.stage = Stage::Boot { r, ui, prog, rx, t: t + dt, pics };
             }
             Stage::Run { mut r, mut g } => {
+                { let st = r.stats(); self.frames.next(crate::frames::Did { screen: screen_name(g.screen), away: self.occluded || !self.focused, timing: g.timing, render_ms: st.cpu_ms, gpu_ms: st.gpu_ms, scale: st.scale, tris: st.tris, at: g.last_cam.pos, refresh_ms: self.refresh_ms }) }
                 for n in self.pads.update(&mut self.input, dt) { match n { PadNotice::Connected(n) => crate::info!("input", "controller connected: {n}"), PadNotice::Disconnected { name, in_use } => { crate::info!("input", "controller gone: {name}"); if in_use { g.focus_lost(&mut self.input) } } } }
                 if let Some(rn) = &mut self.runner { rn.step(&mut g, &mut self.input, dt) }
                 let a0 = crate::perf::allocs(); if let Some(m) = &mut self.run { let sh = r.take_shown(); if !m.begin(&mut r, &sh, g.screen == Screen::Playing, dt) { m.end = "hidden"; println!("HIDDEN: the window is covered, run stopped"); self.code = 3; g.quit = true } if let Some(why) = crate::perf::due(self.start.elapsed().as_secs_f32()) { m.end = why; g.quit = true } }
                 let st = r.stats(); g.pace.push(dt * 1e3); g.frame(&mut self.input, FrameIn { dt, size, scale, gpu_ms: st.gpu_ms, fps: self.fps, realtime: true }); g.focused = self.focused; flush(&mut g, &mut r); for x in g.rumbles.drain(..) { self.pads.rumble(x, &self.input) }
-                { let c = g.cfg.prefs.base; let s = r.settings(); s.scale = c.render_scale; s.dynamic = c.dynamic_res }
+                { let c = g.cfg.prefs.base; let s = r.settings(); s.scale = c.render_scale; s.dynamic = c.dynamic_res; g.show_quality(&mut r); r.set_pacing(c.vsync, c.frame_limit as f32, 1e3 / self.refresh_ms) }
                 let a1 = crate::perf::allocs(); r.render(&g.scene); if let Some(m) = &mut self.run { m.done(&g, &r, dt * 1e3, [a0, a1, crate::perf::allocs()], self.focused, self.occluded) } let st = r.stats(); let cpu = g.timing.total_ms + st.cpu_ms;
                 if self.opts.verbose && dt > 0.034 { crate::warn!("perf", "slow frame {:.1} ms: {:?} render {:.1} gpu {:.1}", dt * 1e3, g.timing, st.cpu_ms, st.gpu_ms) }
                 let shot = self.runner.as_mut().and_then(|r| r.shot.take()).map(|n| self.opts.out.clone().unwrap_or_else(|| "shots/pal_app".into()).join(format!("{n}.png"))).or_else(|| std::mem::take(&mut g.want_shot).then(|| self.paths.support.join(format!("screenshots/palisade_{}.png", crate::log::epoch()))));
@@ -116,16 +119,16 @@ impl Host {
 impl ApplicationHandler for Host {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.win.is_some() { return } let auto = self.opts.bench.is_some() || self.opts.script.is_some(); let base = self.cfg.prefs.base; let fs = self.opts.fullscreen.unwrap_or(base.fullscreen && !auto); self.shown = (base.fullscreen, base.display); let on = (base.display as usize).checked_sub(1).and_then(|n| el.available_monitors().nth(n));
-        let mut at = Window::default_attributes().with_title("PALISADE").with_min_inner_size(LogicalSize::new(960.0, 600.0)).with_fullscreen(fs.then_some(Fullscreen::Borderless(on)));
+        let mut at = Window::default_attributes().with_title(crate::assets::preview_name().map_or("PALISADE".into(), |n| format!("PALISADE {n}"))).with_min_inner_size(LogicalSize::new(960.0, 600.0)).with_fullscreen(fs.then_some(Fullscreen::Borderless(on)));
         at = if auto { at.with_inner_size(PhysicalSize::new(self.opts.size.0, self.opts.size.1)) } else { at.with_inner_size(LogicalSize::new(self.cfg.window.0, self.cfg.window.1)) };
         let w = match el.create_window(at) { Ok(w) => w, Err(e) => return self.fatal(el, &format!("Could not open a window: {e}")) };
         if let Some(hz) = w.current_monitor().and_then(|m| m.refresh_rate_millihertz()) { self.refresh_ms = 1e6 / hz.max(1000) as f32 }
         let (ui, art) = pal_ui::Ui::new(); let art = UiArt { font: art.font, icons: art.icons };
         let mut r = match boot_renderer(&art) { Ok(r) => r, Err(e) => return self.fatal(el, &format!("This Mac's graphics are not supported: {e}")) }; let s = w.inner_size(); r.resize(s.width, s.height); if let Err(e) = attach(&w, &r) { return self.fatal(el, &e) }
         crate::info!("window", "{}x{} px, scale {}, refresh {:.2} ms, first frame after {:.2}s", s.width, s.height, w.scale_factor(), self.refresh_ms, self.start.elapsed().as_secs_f32());
-        let prog = Arc::new(Progress::default()); let (tx, rx) = mpsc::channel(); let (p2, o2, pa2) = (prog.clone(), self.opts.clone(), self.paths.clone());
+        let prog = Arc::new(Progress::default()); let (tx, rx) = mpsc::channel(); let (p2, o2, pa2) = (prog.clone(), self.opts.clone(), self.paths.clone()); let tune = self.cfg.prefs.base.quality.tuning();
         let th = std::thread::Builder::new().name("loader".into()).stack_size(16 << 20).spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> LoadResult { let (mut assets, gpu) = load(&o2, &pa2, &p2)?; p2.set("Warming up the engines", 0.88); let (mut fx, atlas) = pal_fx::Fx::new(); fx.set_drift(Some(pal_fx::DriftMap::new(&assets.reg, &assets.world))); fx.set_cloth(&assets.reg); let renderer = make_renderer(&mut assets, &gpu, &art, &atlas)?; p2.set("", 1.0); Ok(Moved(Ready { assets, fx, renderer })) })).unwrap_or_else(|e| Err(crate::crash::payload(&*e)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> LoadResult { let (mut assets, gpu) = load(&o2, &pa2, &p2)?; p2.set("Warming up the engines", 0.88); let (mut fx, atlas) = pal_fx::Fx::new(); fx.set_drift(Some(pal_fx::DriftMap::new(&assets.reg, &assets.world))); fx.set_cloth(&assets.reg); let renderer = make_renderer_at(&mut assets, &gpu, &art, &atlas, &tune)?; p2.set("", 1.0); Ok(Moved(Ready { assets, fx, renderer })) })).unwrap_or_else(|e| Err(crate::crash::payload(&*e)));
             let _ = tx.send(r);
         });
         if let Err(e) = th { return self.fatal(el, &format!("Could not start loading: {e}")) }

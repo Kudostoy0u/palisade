@@ -6,7 +6,7 @@ use super::*;
 /// Bare metal under every coat, dull: a bright one turns small spots into white stars.
 pub fn worn(l: Look<'static>, spots: Vec<(Vec3, f32)>, k: f32) -> Look<'static> { l.rub(spots, 0x7E8285, 0.42, 1.0, k) }
 /// A rim scraped by what slides along it: thin broken strokes on the lines (from, to, reach), never a row of dots.
-pub fn scraped(l: Look<'static>, v: Vec<(Vec3, Vec3, f32)>, k: f32) -> Look<'static> { l.with(move |s, o| { let mut g = 0.0f32; for (a, b, r) in &v { let e = *b - *a; let t = ((s.p - *a).dot(e) / e.length_squared().max(1e-9)).clamp(0.0, 1.0); g = g.max((-(s.p.distance(*a + e * t) / r).powi(2)).exp()) } if g < 0.08 { return } let n = fb(s.p * 130.0, 4, 29); let big = fb(s.p * 30.0, 2, 30); bare(o, g * (0.34 + 0.42 * saturate(s.edge * 2.2)) + (n - 0.5) * 0.60 + (big - 0.5) * 1.10, 1.0 - 0.55 * k, 0x5C5A55, 0.56, 0.7, n) }) }
+pub fn scraped(l: Look<'static>, v: Vec<(Vec3, Vec3, f32)>, k: f32) -> Look<'static> { l.with(move |s, o| { let mut g = 0.0f32; for (a, b, r) in &v { let e = *b - *a; let t = ((s.p - *a).dot(e) / e.length_squared().max(1e-9)).clamp(0.0, 1.0); g = g.max((-(s.p.distance(*a + e * t) / r).powi(2)).exp()) } if g < 0.08 { return } let n = fb(s.p * 130.0, 4, 29); let big = fb(s.p * 30.0, 2, 30); bare(o, g * (0.34 + 0.42 * saturate(s.edge * 2.2)) + (n - 0.5) * 0.60 + (big - 0.5) * 1.10, 1.0 - 0.55 * k, 0x6A6E71, 0.56, 0.7, n) }) }
 /// A few long shallow strokes, all roughly along the gun: one cell in seven holds one, 25 to 55 mm long and half a millimetre wide.
 fn strokes(l: Look<'static>, col: u32, k: f32, seed: u32) -> Look<'static> { l.with(move |s, o| { let f = -s.p.z; let (v, side) = if s.gn.y.abs() > 0.8 { (s.p.x, 2) } else { (s.p.y, (s.gn.x > 0.0) as u32) }; if s.gn.z.abs() > 0.8 { return }
     let c = vec2(f / 0.075, v / 0.016); let id = c.floor(); let r = |n: u32| hash2(id.x as i32, id.y as i32, seed + side * 31 + n); if r(0) > 0.15 { return } let q = c - id - 0.5; let half = 0.17 + 0.20 * r(1); let u = q.x / half; if u.abs() >= 1.0 { return }
@@ -29,7 +29,9 @@ pub fn black_polymer(y0: f32, y1: f32) -> Look<'static> { moulded(0x303235, 0.68
 /// 5 Tan receiver metal: hard anodised, thin and even, slightly glossier than the polymer beside it.
 pub fn anodised(col: u32, low: u32, y0: f32, y1: f32) -> Look<'static> { used(Look::new(col, 0.50, 0.30).mottle(0.12, 0.060, 5).grain(0.0005, 0.4, 4).fall(low, y0, y1, 0.42).light(0.60).sheen(0.18), 0.26, 0x5E4F39, 0xC4B08C, 53).dirt(0x2F271D, 0.75) }
 /// 7 Walnut, oiled.
-pub fn oiled_walnut(y0: f32, y1: f32) -> Look<'static> { Look::new(0x70452B, 0.45, 0.0).timber(0x3A2014, 0.85, 6).fall(0x4A2B1A, y0, y1, 0.45).light(0.65).dirt(0x1E120B, 0.8) }
+pub fn oiled_walnut(y0: f32, y1: f32) -> Look<'static> { walnut(y0, y1, 0.85) }
+/// The same with a chosen strength of the grain: a round sleeve shows it as stripes sooner than a flat stock.
+pub fn walnut(y0: f32, y1: f32, grain: f32) -> Look<'static> { Look::new(0x70452B, 0.45, 0.0).timber(0x3A2014, grain, 6).fall(0x4A2B1A, y0, y1, 0.45).light(0.65).dirt(0x1E120B, 0.8) }
 /// 8 Rubber.
 pub fn pad() -> Look<'static> { Look::new(0x282A2C, 0.85, 0.0).mottle(0.22, 0.030, 4).grain(0.0011, 1.0, 7).light(0.6).dirt(0x6A5A46, 0.35) }
 /// 10 Hull of a shotgun shell.

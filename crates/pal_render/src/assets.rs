@@ -12,9 +12,19 @@ pub struct LodGpu { pub base_v: u32, pub first: [u32; 3], pub count: [u32; 3], p
 pub struct MeshGpu { pub center: Vec3, pub radius: f32, pub y: [f32; 2], pub lod0: u32, pub lods: u32, pub dist: [f32; 5], pub tint_all: bool, /// wear is modelled (build pieces): the drawn cracks only support it
     pub worn: bool, /// battered walls and crops: their shadow is drawn from a simpler level in the second range
     pub battered: bool, /// name ends in `_ns`: casts no shadow (things inside a window opening)
-    pub no_shadow: bool }
+    pub no_shadow: bool, /// `dist` for things that stand in the world, at the chosen detail; plants never change with it
+    pub near: [f32; 5], pub plant: bool }
 /// CPU-side lookup shared with the culling threads.
-pub struct MeshTab { pub table: Vec<MeshGpu>, pub lods: Vec<LodGpu> }
+pub struct MeshTab { pub table: Vec<MeshGpu>, pub lods: Vec<LodGpu>, /// factor on the reach of a chunk
+    pub far: f32 }
+impl MeshTab {
+    /// Detail of the standing world: where shapes get simpler, and where things under half a metre end. What people, vehicles, loot and player builds look like
+    /// at a distance never depends on it, and neither does where a house, a rock or a plant ends: nobody gains sight of an opponent.
+    pub fn set_detail(&mut self, k: f32) {
+        let k = if k.is_finite() { k.clamp(0.25, 4.0) } else { 1.0 }; self.far = k.max(1.0);
+        for m in &mut self.table { m.near = m.dist; if m.plant || k == 1.0 { continue } let n = (m.lods as usize).clamp(1, 5); let end = if m.radius < 0.5 { m.dist[n - 1] * k } else { m.dist[n - 1] }; for d in &mut m.near[..n - 1] { *d = (*d * k).min(end) } m.near[n - 1] = end }
+    }
+}
 pub struct Meshes { pub tab: MeshTab, pub vb: Buf, pub skin_vb: Buf, pub skin: Buf, pub ib: Buf }
 
 #[repr(C)] #[derive(Clone, Copy, Pod, Zeroable)]
@@ -24,10 +34,10 @@ impl Meshes {
     pub fn new(g: &Gpu, reg: &MeshRegistry) -> Result<Meshes, String> {
         let (mut table, mut lods) = (Vec::with_capacity(reg.meshes.len()), vec![]); let (mut nv, mut ns, mut ni) = (0usize, 0usize, 0usize);
         for m in &reg.meshes {
-            let mut e = MeshGpu { center: (m.min + m.max) * 0.5, radius: ((m.max - m.min) * 0.5).length().max(0.02), y: [m.min.y, m.max.y], lod0: lods.len() as u32, lods: m.lods.len().min(5) as u32, dist: [0.0; 5], tint_all: false, worn: m.name.starts_with("build/"), battered: m.name.starts_with("nature/crop_") || m.name.starts_with("build/") && (m.name.contains("/worn1") || m.name.contains("/worn2")), no_shadow: m.name.ends_with("_ns") };
+            let mut e = MeshGpu { center: (m.min + m.max) * 0.5, radius: ((m.max - m.min) * 0.5).length().max(0.02), y: [m.min.y, m.max.y], lod0: lods.len() as u32, lods: m.lods.len().min(5) as u32, dist: [0.0; 5], tint_all: false, worn: m.name.starts_with("build/"), battered: m.name.starts_with("nature/crop_") || m.name.starts_with("build/") && (m.name.contains("/worn1") || m.name.contains("/worn2")), no_shadow: m.name.ends_with("_ns"), near: [0.0; 5], plant: m.name.starts_with("nature/") };
             for (i, l) in m.lods.iter().take(5).enumerate() { e.dist[i] = m.lod_dist.get(i).copied().unwrap_or(1e9); let sk = !l.skin.is_empty();
                 lods.push(LodGpu { base_v: if sk { ns } else { nv } as u32, first: [ni as u32; 3], count: [0; 3], skinned: sk }); if sk { ns += l.verts.len() } else { nv += l.verts.len() } ni += l.idx.len(); }
-            e.tint_all = m.lods.first().map_or(true, |l| l.verts.iter().all(|v| v.flags & 3 == 0)); table.push(e);
+            e.tint_all = m.lods.first().map_or(true, |l| l.verts.iter().all(|v| v.flags & 3 == 0)); e.near = e.dist; table.push(e);
         }
         let (vb, skin_vb, skin, ib) = (g.buf(nv * 32, "verts")?, g.buf(ns * 32, "skinned verts")?, g.buf(ns * 8, "skin")?, g.buf(ni * 4, "indices")?);
         let class = |m: u8| { let f = MATS.get(m as usize).map_or(0, |m| m.flags); if f & M_GLASS != 0 { 2 } else if f & M_CUTOUT != 0 { 1 } else { 0 } };
@@ -37,13 +47,20 @@ impl Meshes {
             let mut o = first; for k in 0..3 { r.first[k] = o; r.count[k] = p[k].len() as u32; write_buf(&ib, o as usize * 4, &p[k]); o += p[k].len() as u32; }
             if r.skinned { write_buf(&skin_vb, r.base_v as usize * 32, &l.verts); write_buf(&skin, r.base_v as usize * 8, &l.skin[..l.skin.len().min(l.verts.len())]) } else { write_buf(&vb, r.base_v as usize * 32, &l.verts) }
         } }
-        Ok(Meshes { tab: MeshTab { table, lods }, vb, skin_vb, skin, ib })
+        Ok(Meshes { tab: MeshTab { table, lods, far: 1.0 }, vb, skin_vb, skin, ib })
     }
 }
 /// `slot` as in pal_textures::MaterialSet: layer, bit 7 = in the 2K array. Empty = every material is its own layer of one array.
 pub fn mat_table(slot: &[u8]) -> Vec<MatU> {
     MATS.iter().enumerate().map(|(i, m)| { use Mat::*; let spec = match m.mat { Fabric | Knit | Carpet | Hay => 0.35, Leaves | Needles | Fern | Flower => 1.0, Bark | WoodRough | Dirt => 0.5, Skin => 0.8, _ => 1.0 }; MatU { tile: m.tile_m, metal: m.metallic, spec, brk: matches!(m.mat, Rock | Dirt | Asphalt | Concrete) as u32 as f32, flags: m.flags, slot: slot.get(i).map_or(i as u32, |s| *s as u32), look: match m.name { "Knit" => 0.60, "Fabric" => 0.40, "Leather" => 0.12, "Hair" => 0.80, "Eye" => 1.0, _ => 0.0 }, p: 0 } }).collect()
 }
+/// The same texture set without its largest level: a quarter of the memory. Data is laid out layer by layer, each with its levels, in blocks of 4 x 4.
+fn without_top(data: &[u8], size: u32, mips: u32, layers: u32) -> Option<Vec<u8>> {
+    if mips < 3 || size < 64 { return None } let level = |m: u32| { let b = (size >> m).max(1).div_ceil(4) as usize; b * b * 16 }; let (top, all) = (level(0), (0..mips).map(level).sum::<usize>()); if data.len() != all * layers.max(1) as usize { return None }
+    Some(data.chunks_exact(all).flat_map(|l| l[top..].iter().copied()).collect())
+}
+pub fn half_materials(m: &MaterialTextures) -> Option<MaterialTextures> { let f = |d: &[u8]| without_top(d, m.size, m.mips, m.layers); Some(MaterialTextures { size: m.size / 2, mips: m.mips - 1, layers: m.layers, albedo: f(&m.albedo)?, nrm: f(&m.nrm)? }) }
+pub fn half_hero(s: &pal_core::hero::HeroSet) -> Option<pal_core::hero::HeroSet> { (s.mips >= 3 && s.size >= 64 && s.valid()).then(|| s.coarser(1)) }
 pub fn material_textures(g: &Gpu, m: &MaterialTextures) -> Result<(Tex, Tex), String> {
     let up = |data: &[u8], fmt, label: &str| -> Result<Tex, String> { let d = TexDesc::new(m.size, m.size, fmt).layers(m.layers.max(1)).mips(m.mips.max(1)); let t = g.tex(d, label)?; g.upload(&t, d, data, (4, 16), false)?; Ok(t) };
     Ok((up(&m.albedo, F::BC7_RGBAUnorm_sRGB, "albedo")?, up(&m.nrm, F::BC7_RGBAUnorm, "nrm")?))

@@ -10,6 +10,8 @@ pub const HIP: Vec3 = vec3(0.0, 0.44, 0.0);
 const BOARD: f32 = 7.0;
 /// Whoever jumps out keeps at most this much of its speed.
 const CARRY: f32 = 7.0;
+/// Whoever leaves a plane higher than this falls freely and opens the glider; below it he drops.
+const JUMP: f32 = 14.0;
 /// Uses of one vehicle: `id = vehicle * 8 + USE_*`.
 pub const USE_BOARD: u32 = 0; pub const USE_TURN: u32 = 7;
 
@@ -26,7 +28,8 @@ impl Vehicles {
         let seat = self.riders[i].seat; let Some(c) = self.cars.get_mut(id as usize) else { return };
         let mv = if k.mv.is_finite() { k.mv.clamp_length_max(1.0) } else { Vec2::ZERO }; if k.jump { c.pedals.lift = true }
         // keys give -1, 0, 1, but diagonals come normalised: both at once still mean full throttle and full lock
-        if seat == 0 { let m = mv.x.abs().max(mv.y.abs()); let full = if m > 0.0 { mv.length() / m } else { 1.0 }; c.pedals.gas = (mv.y * full).clamp(-1.0, 1.0); c.pedals.steer = (-mv.x * full).clamp(-1.0, 1.0); c.pedals.hand = k.jump && !c.flipped() && !c.helpless(); c.pedals.horn = k.fire; if c.pedals.gas != 0.0 { c.wake() }
+        if seat == 0 && c.wing.is_some() { let m = mv.x.abs().max(mv.y.abs()); let full = if m > 0.0 { mv.length() / m } else { 1.0 }; c.stick = crate::fly::Stick::of(&InputFrame { mv: (mv * full).clamp(Vec2::NEG_ONE, Vec2::ONE), ..*k }); c.guns.want = k.fire; c.pedals.gas = c.stick.gas; c.wake(); k.fire = false; k.fire_pressed = false; k.sprint = false; k.ads = false }
+        else if seat == 0 { let m = mv.x.abs().max(mv.y.abs()); let full = if m > 0.0 { mv.length() / m } else { 1.0 }; c.pedals.gas = (mv.y * full).clamp(-1.0, 1.0); c.pedals.steer = (-mv.x * full).clamp(-1.0, 1.0); c.pedals.hand = k.jump && !c.flipped() && !c.helpless(); c.pedals.horn = k.fire; if c.pedals.gas != 0.0 { c.wake() }
             if k.fire != c.honk { c.honk = k.fire; sim.events.push(GameEvent::Vehicle(VehicleEvent::Horn { vehicle: id, on: k.fire, pos: c.middle() })) } }
         k.mv = Vec2::ZERO; k.jump = false; k.jump_pressed = false; k.use_held = false;
     }
@@ -46,7 +49,7 @@ impl Vehicles {
             // an opponent sits in it: no prompt. A bot that has claimed a seat gets a disabled offer instead, by which pal_ai gives a thing up at once
             let rival = self.rival(i as u32, c); if rival && self.manual[i] { continue }
             let s = c.spec(); let half = s.size * 0.5; let q = c.body.rot.inverse() * (m - c.middle()); let pos = c.middle() + c.body.rot * q.clamp(-half, half); let d = pos.distance(m); if best.as_ref().is_some_and(|b| b.0 <= d) { continue }
-            let (what, verb, hold, enabled) = if rival { (USE_BOARD, "Rival aboard", 0.0, false) } else if c.flipped() { (USE_TURN, "Turn over", 1.0, true) } else if c.seats[0].is_none() { (USE_BOARD, "Drive", 0.0, true) } else if c.seats[..c.kind.seats()].iter().any(|s| s.is_none()) { (USE_BOARD, "Ride along", 0.0, true) } else { (USE_BOARD, "No free seat", 0.0, false) };
+            let (what, verb, hold, enabled) = if rival { (USE_BOARD, "Rival aboard", 0.0, false) } else if c.flipped() { (USE_TURN, "Turn over", 1.0, true) } else if c.seats[0].is_none() { (USE_BOARD, if c.wing.is_some() { "Fly" } else { "Drive" }, 0.0, true) } else if c.seats[..c.kind.seats()].iter().any(|s| s.is_none()) { (USE_BOARD, "Ride along", 0.0, true) } else { (USE_BOARD, "No free seat", 0.0, false) };
             let id = c.id * 8 + what; if !self.manual[i] && claim != Some(id) { continue }
             best = Some((d, UseOffer { target: UseTarget { owner: UseOwner::Vehicle, id }, pos, reach: 2.2, bias: 0.1, hold, title: c.kind.name(), verb, rarity: None, enabled })) }
         if let Some((_, o)) = best { sim.offers.push((i as u32, o)) }
@@ -74,11 +77,13 @@ impl Vehicles {
     pub(crate) fn vacate(&mut self, sim: &mut Sim, i: usize) { let r = std::mem::take(&mut self.riders[i]); if let Some(c) = r.car.and_then(|c| self.cars.get_mut(c as usize)) { c.seats[r.seat as usize] = None; if r.seat == 0 { quiet(sim, c) } } }
     /// Out of the vehicle, onto a free spot that can be reached. Without one it is refused, unless `thrown`.
     pub(crate) fn leave(&mut self, sim: &mut Sim, c: &mut Car, i: usize, thrown: bool) -> bool {
-        let r = self.riders[i]; let Some(p) = exit_spot(sim, c, r.seat as usize, i).or_else(|| thrown.then(|| c.middle() + Vec3::Y * (c.spec().size.y * 0.5 + 0.3))) else { return false };
+        let r = self.riders[i]; let below = c.wing.filter(|w| w.mode == crate::fly::Mode::Air).map(|w| w.pos + yaw_dir(c.body.yaw()) * -0.4 - Vec3::Y * 2.6).filter(|p| p.y - sim.phys.ground(p.x, p.z).max(sim.actors[i].mv.water_level) > JUMP); // beneath a flying plane: beside it the tail would catch him
+        let Some(p) = below.or_else(|| exit_spot(sim, c, r.seat as usize, i)).or_else(|| thrown.then(|| c.middle() + Vec3::Y * (c.spec().size.y * 0.5 + 0.3))) else { return false };
         // nobody is run over by the vehicle he has just jumped out of
         if let Some(x) = c.rammed.iter_mut().min_by(|a, b| a.1.total_cmp(&b.1)) { *x = (i as u32, crate::damage::MEETING) }
         c.seats[r.seat as usize] = None; if let Some(d) = door(c.spec(), r.seat as usize) { c.shut[d] = 0.0 } if r.seat == 0 { quiet(sim, c) } self.riders[i] = Rider::default(); let a = &mut sim.actors[i]; let old = a.mv.clone(); a.seat = None;
-        a.mv = pal_move::MoveState::spawn(p, old.yaw, MoveMode::Ground); a.mv.pitch = old.pitch; a.mv.water_level = old.water_level; let v = c.body.vel; a.mv.vel = vec3(v.x, 0.0, v.z).clamp_length_max(CARRY); sim.events.push(GameEvent::Vehicle(VehicleEvent::Exit { vehicle: c.id, actor: i as u32, pos: p })); true
+        // out of a plane high up: a free fall that ends under the glider
+        let high = below.is_some(); a.mv = pal_move::MoveState::spawn(p, old.yaw, if high { MoveMode::Skydive } else { MoveMode::Ground }); a.mv.pitch = old.pitch; a.mv.water_level = old.water_level; let v = c.body.vel; a.mv.vel = if high { v * 0.5 } else { vec3(v.x, 0.0, v.z).clamp_length_max(CARRY) }; if high { a.mv.grounded = false } sim.events.push(GameEvent::Vehicle(VehicleEvent::Exit { vehicle: c.id, actor: i as u32, pos: p })); true
     }
     /// Occupants go where their seats are.
     pub(crate) fn place(&mut self, sim: &mut Sim) {
@@ -116,7 +121,7 @@ fn exit_spot(sim: &Sim, c: &Car, seat: usize, me: usize) -> Option<Vec3> {
         let mut stand = if swim { level - SWIM_DEPTH } else { y + 0.03 + RADIUS * (1.0 / n.y.max(0.3) - 1.0) }; if how == Way::Air { stand = stand.max(mid.y - 0.9) } else if !swim && (n.y < 0.68 || stand > mid.y + 1.9) || stand < mid.y - 4.0 { return None }
         let feet = vec3(p.x, stand, p.z);
         // being turned over: not where it is about to stand
-        if let Some(t) = &c.turning { let q = (t.4.inverse() * (feet + Vec3::Y * 0.9 - t.3) - (sp.mid - sp.com)).abs(); if q.x < half.x.hypot(half.y) + room && q.z < half.z + room && q.y < half.y + 0.9 { return None } }
+        if let Some(t) = &c.turning { if crate::world::in_the_way(sp, t.1, t.3, t.4, feet) { return None } let q = (t.4.inverse() * (feet + Vec3::Y * 0.9 - t.3) - (sp.mid - sp.com)).abs(); if q.x < half.x.hypot(half.y) + room && q.z < half.z + room && q.y < half.y + 0.9 { return None } }
         sim.phys.capsule_contacts(feet + Vec3::Y * RADIUS, feet + Vec3::Y * (HEIGHT - RADIUS), RADIUS, &mut cs, |_| false); if cs.iter().any(|c| c.depth > 0.02) { return None }
         if sim.actors.iter().enumerate().any(|(k, a)| k != me && a.alive && a.mv.mode == MoveMode::Ground && (a.mv.pos - feet).length_squared() < 0.55) { return None }
         let skip = |o: Owner| o == own; let reach = from.iter().enumerate().any(|(k, f)| (k == 0 || sim.phys.line_clear(hip, *f, skip)) && sim.phys.line_clear(*f, feet + Vec3::Y * 1.0, skip)); reach.then_some(feet) };

@@ -6,6 +6,9 @@ pub use pal_core;
 #[cfg(feature = "sim")] mod rig;
 #[cfg(feature = "sim")] pub use rig::*;
 #[cfg(feature = "sim")] pub use pal_sim;
+/// Where a player gets on foot.
+pub mod foot;
+#[cfg(feature = "world")] pub mod hang;
 #[cfg(feature = "world")] mod island;
 #[cfg(feature = "world")] pub use island::*;
 
@@ -14,7 +17,7 @@ pub const GROUND: f32 = GRID_H;
 
 // ---------------------------------------------------------------- result collector
 /// Records every criterion (ids from qa/TESTPLAN.md) so that one failure does not hide the remaining measurements.
-/// True on the Linux build box (docs/ORG.md, "Where work runs"), false on the owner's laptop, where simulations must never run side by side.
+/// True on the Linux build box (docs/ORG.md, "Where work runs"), false on a laptop, where simulations must never run side by side.
 pub const BOX: bool = cfg!(target_os = "linux");
 /// Run independent seeds: in parallel on the build box, one after another anywhere else. Results keep seed order.
 pub fn seeds<T: Send>(r: std::ops::Range<u64>, f: impl Fn(u64) -> T + Sync + Send) -> Vec<T> { use rayon::prelude::*;

@@ -14,7 +14,7 @@ const fn pulse(push_cm: f32, roll_deg: f32, zoom_pct: f32, trauma: f32, ms: f32)
 // ---------------- the table: push cm (+ = back), roll deg, zoom % (+ = closer), trauma, ms until 95 % gone
 /// WPN-1..7. The roll alternates from shot to shot.
 fn shot(k: ItemKind) -> Option<Pulse> { let k = k.borrows().unwrap_or(k); use ItemKind::*; Some(match k {
-    AssaultRifle => pulse(1.8, 0.12, -0.30, 0.0, 150.0), Smg => pulse(1.0, 0.07, -0.15, 0.0, 110.0), Pistol => pulse(1.6, 0.10, -0.20, 0.0, 150.0),
+    AssaultRifle => pulse(1.8, 0.12, -0.30, 0.0, 150.0), BattleRifle => pulse(2.3, 0.14, -0.38, 0.0, 170.0), Smg => pulse(1.0, 0.07, -0.15, 0.0, 110.0), Pistol => pulse(1.6, 0.10, -0.20, 0.0, 150.0),
     TacShotgun => pulse(4.5, 0.35, -0.80, 0.0, 230.0), PumpShotgun => pulse(8.5, 0.70, -1.40, 0.0, 330.0), Sniper => pulse(10.0, 0.60, -1.60, 0.0, 380.0), Launcher => pulse(9.0, 0.50, -1.20, 0.0, 380.0), _ => return None }) }
 const HARVEST: Pulse = pulse(-1.5, 0.15, 0.0, 0.0, 140.0); // CMB-9
 const WEAK_POINT: Pulse = pulse(-2.5, 0.20, 0.4, 0.0, 180.0); // CMB-10
@@ -25,7 +25,7 @@ const FELL: Pulse = pulse(4.0, 0.0, -1.0, 0.55, 500.0); // CMB-12
 /// CMB-6 at full strength; roll is multiplied by where the hit came from.
 const HURT: Pulse = pulse(1.0, 0.8, 0.0, 0.35, 260.0);
 const LEAVE_COURIER: Pulse = pulse(3.0, 0.0, -1.0, 0.15, 500.0); // DRP-1
-const GLIDER: Pulse = pulse(4.0, 0.0, -2.0, 0.25, 500.0); // DRP-3
+const GLIDER: Pulse = pulse(10.0, 0.0, -2.0, 0.32, 600.0); // DRP-3; the big movement is the camera's own (it sinks past as the canopy pulls him up)
 const LOCKER: Pulse = pulse(-1.0, 0.0, 0.5, 0.0, 300.0); // ITM-2
 const HEALED: Pulse = pulse(-0.6, 0.0, 0.4, 0.0, 300.0); // ITM-3
 const SQUALL_WARNS: Pulse = pulse(0.0, 0.0, -0.8, 0.20, 900.0); // SQL-1

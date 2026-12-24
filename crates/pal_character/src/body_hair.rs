@@ -30,8 +30,13 @@ pub fn cap<'a>(h: &'a Head, line: Line, thick: f32, groove: impl Fn(Vec3) -> f32
 }
 pub fn head_box() -> (Vec3, Vec3) { (vec3(-0.13, 1.58, -0.15), vec3(0.13, 1.90, 0.15)) }
 /// Mesh a hair field, colour it with depth-dependent tone and add it head-locked.
-pub fn hair_mesh(f: &Field, lo: Vec3, hi: Vec3, cell: f32, tris: usize, col: Rgb) -> MeshData {
-    let m = reduce(&nets(lo, hi, cell, 0.0024, f), tris, &|_| 0.28); set_paint(m, Mat::Hair, col).map(|v| { let q = Head::local(v.p()); let (p, n) = (v.p(), v.n()); let x = n.any_orthonormal_vector(); let y = n.cross(x); let r = 0.0055; let lap = (f(p + x * r) + f(p - x * r) + f(p + y * r) + f(p - y * r)) * 0.25 / r; // valleys between masses go deep, crests catch light
+pub fn hair_mesh(f: &Field, lo: Vec3, hi: Vec3, cell: f32, tris: usize, col: Rgb) -> MeshData { hair_paint(f, reduce(&nets(lo, hi, cell, 0.0024, f), tris, &|_| 0.28), col) }
+/// The same for a head whose hair edge is looked at closely: nothing is spent on the part of the volume buried in the skull, and the edge keeps its line (a notch there shows the dark skin under the hair).
+pub fn hair_mesh_on(h: &Head, f: &Field, lo: Vec3, hi: Vec3, cell: f32, tris: usize, col: Rgb) -> MeshData {
+    let m = cull_inside(nets(lo, hi, cell, 0.0024, f), &|p| h.skull(p), 0.005); hair_paint(f, reduce(&m, tris, &|p| 0.28 + 0.60 * smoothstep(0.0045, 0.0015, h.skull(p).abs())), col)
+}
+fn hair_paint(f: &Field, m: MeshData, col: Rgb) -> MeshData {
+    set_paint(m, Mat::Hair, col).map(|v| { let q = Head::local(v.p()); let (p, n) = (v.p(), v.n()); let x = n.any_orthonormal_vector(); let y = n.cross(x); let r = 0.0055; let lap = (f(p + x * r) + f(p - x * r) + f(p + y * r) + f(p - y * r)) * 0.25 / r; // valleys between masses go deep, crests catch light
         let k = 0.95 + 0.10 * smoothstep(-0.05, 0.12, q.y) + 0.06 * noise3(v.p() * 70.0, 9) + ((lap - 0.06) * 1.5).clamp(-0.45, 0.22); let c = mul_rgb([v.col[0], v.col[1], v.col[2]], k); v.col[..3].copy_from_slice(&c) })
 }
 /// One carved lock from root through via points; root width -> tip. `out` pushes flat side away from the head centre.

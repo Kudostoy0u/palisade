@@ -239,8 +239,8 @@ impl Fx {
         for _ in 0..self.n(h.sparks * 0.9, p) { let v = cone(&mut self.rng, n, 0.9) * self.r(3.0, 8.0); self.spark(o, v, 0.03, 0.28, hex(0xFFC46A, 7.0), -12.0) }
         if matches!(s2, Surface::Metal | Surface::Rock | Surface::Glass) { self.flash(spr::STAR_B, o, (0.36, 0.2), 0.05, hex(0xFFEFD0, 3.0), 0.8) }
         if s2 == Surface::Metal { self.clang(o + n * 0.05, if crit { 1.0 } else { 0.7 }) }
-        // the chalk mark is knocked off the surface: its strokes fly apart and the powder hangs for a moment
-        if crit { let c = hex(CHALK, 1.0); let side = n.cross(Vec3::Y).normalize_or(Vec3::X); for i in 0..8 { let a = i as f32 * 0.785 + 0.4; let u = side * a.cos() + side.cross(n) * a.sin(); let q = Spawn { pos: o + n * 0.12 + u * 0.12, vel: u * self.r(2.6, 3.8) + n * 0.8, size: (0.1, 0.05), life: 0.26, col: (c * 1.4, c * 1.2), sprite: spr::STREAK, additive: 0.15, soft: 0.0, drag: 4.0, fade: (0.0, 0.4), stretch: Stretch::Vel(0.11, 0.1, 0.42), prio: Prio::High, ..Default::default() }; self.pool.add(&q) }
+        // the painted mark is knocked off the surface: its strokes fly apart and the powder hangs for a moment
+        if crit { let c = hex(CHALK, 1.0); let side = n.cross(Vec3::Y).normalize_or(Vec3::X); for i in 0..8 { let a = i as f32 * 0.785 + 0.4; let u = side * a.cos() + side.cross(n) * a.sin(); let q = Spawn { pos: o + n * 0.12 + u * 0.12, vel: u * self.r(2.6, 3.8) + n * 0.8, size: (0.1, 0.05), life: 0.26, col: if i % 2 == 0 { (c * 1.4, c * 1.2) } else { (hex(CORAL, 1.3), hex(CORAL, 1.1)) }, sprite: spr::STREAK, additive: 0.15, soft: 0.0, drag: 4.0, fade: (0.0, 0.4), stretch: Stretch::Vel(0.11, 0.1, 0.42), prio: Prio::High, ..Default::default() }; self.pool.add(&q) }
             for _ in 0..self.n(7.0, p) { let u = self.sph(); self.dust(o + n * 0.1, u * 1.7 + n * 0.5, (0.07, 0.3), 0.34, c, 0.55) } self.lights.add(o + n * 0.3, 2.2, hex(CHALK, 1.4), 0.12) }
         if s2 == Surface::Wood && p.y > 0.0 { for _ in 0..self.n(3.0, p) { let q = p + vec3(self.r(-1.3, 1.3), self.r(2.2, 3.6), self.r(-1.3, 1.3)); let c = hex(0x7DB23E, 1.0) * self.r(0.8, 1.2); self.leaf(q, Vec3::ZERO, 0.13, 2.4, c) } }
     }

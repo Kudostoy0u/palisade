@@ -9,6 +9,10 @@ use std::sync::Arc;
 
 /// Most colliders one garment meets.
 const CAPS: usize = 40;
+/// Metres.
+const GIVE: f32 = 0.075;
+/// How much of the calm reference is the hips, the rest is the chest: what hangs down to the thighs does not turn with a swing of the arms.
+const HIPS: f32 = 0.5;
 /// Seconds in which `STEADY` follows the chest.
 /// How firmly forearm and hand, and the upper arm, move cloth per pass: it slides off them outward instead of riding up. Less than this and the sleeve shows.
 const CALM: f32 = 0.35; const FORE: f32 = 0.15; const UPPER: f32 = 0.3;
@@ -41,6 +45,8 @@ pub struct ClothSim { rig: Arc<Rig>, parts: Vec<Part>, caps: Vec<(Cap, u8)>, roo
 
 fn finite(m: &Mat4) -> bool { m.to_cols_array().iter().all(|x| x.is_finite()) }
 fn blend(f: &Follow, bones: &[Mat4], steady: &Mat4) -> Mat4 { let mut m = Mat4::ZERO; for (j, w) in f.0 { if w > 0.0 { m += *if j as usize == STEADY { steady } else { bones.get(j as usize).unwrap_or(&Mat4::IDENTITY) } * w } } m }
+/// A pin goes along with its other joints, but only `GIVE` away from where its first joint holds it: a seam gives a little, it does not move to the arm.
+fn stay(m: &mut Mat4, n: &Node, bones: &[Mat4]) { let Some(b) = bones.get(n.follow.0[0].0 as usize) else { return }; let d = m.transform_point3(n.pose) - b.transform_point3(n.pose); let l = d.length(); if l > GIVE { m.w_axis -= (d * (1.0 - GIVE / l)).extend(0.0) } }
 fn chest(bones: &[Mat4]) -> Mat4 { bones.get(J::Chest as usize).copied().unwrap_or(Mat4::IDENTITY) }
 
 impl Rig {
@@ -101,12 +107,12 @@ impl ClothSim {
         // --- a mouse flick turns the body faster than any cloth could follow: past 7 rad/s the rest is given to the cloth for free
         let e = if fresh { Quat::IDENTITY } else { let d = q * q0.conjugate(); let a = (if d.w < 0.0 { -d } else { d }).to_scaled_axis(); let l = a.length(); let m = 7.0 * dt; if l > m && l.is_finite() { Quat::from_scaled_axis(a * ((l - m) / l)) } else { Quat::IDENTITY } };
         let turn = e != Quat::IDENTITY; let e3 = Mat3A::from_quat(e);
-        let steady = { let c = chest(i.bones); let to = (Quat::from_mat4(&c).normalize(), c.w_axis.truncate()); let k = 1.0 - (-dt / CALM).exp(); let (q, p) = self.steady; self.steady = if fresh || !(q.is_finite() && p.is_finite()) { to } else { (q.slerp(to.0, k), p.lerp(to.1, k)) }; Mat4::from_rotation_translation(self.steady.0, self.steady.1) };
+        let steady = { let hips = i.bones.get(J::Hips as usize).copied().unwrap_or(Mat4::IDENTITY); let c = chest(i.bones) * (1.0 - HIPS) + hips * HIPS; let to = (Quat::from_mat4(&c).normalize(), c.w_axis.truncate()); let k = 1.0 - (-dt / CALM).exp(); let (q, p) = self.steady; self.steady = if fresh || !(q.is_finite() && p.is_finite()) { to } else { (q.slerp(to.0, k), p.lerp(to.1, k)) }; Mat4::from_rotation_translation(self.steady.0, self.steady.1) };
         // --- colliders
         let count = rig.body.len() + i.extra.len(); let chest = i.bones.get(J::Chest as usize).copied().unwrap_or(Mat4::IDENTITY); let (rear, right) = ((r * chest.transform_vector3a(Vec3A::Z)).normalize_or(Vec3A::Z), (r * chest.transform_vector3a(Vec3A::X)).normalize_or(Vec3A::X)); let side_of = |j: u8| if j < J::ClavR as u8 { -right } else { right }; let fore = |j: u8| (J::ForeArmL as u8..J::ClavR as u8).contains(&j) || (J::ForeArmR as u8..J::ThighL as u8).contains(&j);
         for (k, c) in rig.body.iter().chain(i.extra).enumerate() {
             let m = if k < rig.body.len() { i.bones.get(c.joint as usize).copied().unwrap_or(Mat4::IDENTITY) } else { Mat4::IDENTITY }; let (a, b) = (r * m.transform_point3a(c.a.into()), r * m.transform_point3a(c.b.into()));
-            if !(a.is_finite() && b.is_finite() && c.ra.is_finite() && c.rb.is_finite()) { self.freeze(); return false } let tag = if c.gear { 62 } else { c.joint }; let limb = 1u64 << c.joint.min(61); let from = if k >= rig.body.len() { 0.0 } else if ARMS & limb != 0 { 0.13 } else if LEGS & limb != 0 { 0.06 } else { 0.0 }; let new = Cap { a0: a, b0: b, a, b, ra: c.ra, rb: c.rb, from, leg: k < rig.body.len() && LEGS & limb != 0, arm: k < rig.body.len() && ARMS & limb != 0, way: if fore(c.joint) { (rear + side_of(c.joint) * 1.2).normalize_or(rear) } else { (rear + side_of(c.joint) * 0.6).normalize_or(rear) }, push: if fore(c.joint) { FORE } else { UPPER } };
+            if !(a.is_finite() && b.is_finite() && c.ra.is_finite() && c.rb.is_finite()) { self.freeze(); return false } let tag = if c.gear { 62 } else { c.joint }; let limb = 1u64 << c.joint.min(61); let from = if k >= rig.body.len() { 0.0 } else if ARMS & limb != 0 { 0.06 } else if LEGS & limb != 0 { 0.06 } else { 0.0 }; let new = Cap { a0: a, b0: b, a, b, ra: c.ra, rb: c.rb, from, leg: k < rig.body.len() && LEGS & limb != 0, arm: k < rig.body.len() && ARMS & limb != 0, way: if fore(c.joint) { (rear + side_of(c.joint) * 1.2).normalize_or(rear) } else { (rear + side_of(c.joint) * 0.6).normalize_or(rear) }, push: if fore(c.joint) { FORE } else { UPPER } };
             match self.caps.get_mut(k) { Some((o, j)) if !fresh && *j == tag => { let (a0, b0) = (e3 * o.a, e3 * o.b); *o = if a0.distance_squared(a) > 1.0 { new } else { Cap { a0, b0, ..new } } } Some(s) => *s = (new, tag), None => self.caps.push((new, tag)) }
         }
         self.caps.truncate(count);
@@ -125,7 +131,7 @@ impl ClothSim {
                 if was != level { if full && was == Detail::Near { upsample(g, &p.coarse, &mut p.fine) } else if full { p.fine.v.fill(Vec3A::ZERO) } else { for (k, f) in g.coarse.fine.iter().enumerate() { p.coarse.x[k] = p.fine.x[*f as usize]; p.coarse.v[k] = if was == Detail::Full { p.fine.v[*f as usize] } else { Vec3A::ZERO }; } } }
                 let (net, s) = if full { (&g.fine, &mut p.fine) } else { (&g.coarse, &mut p.coarse) }; let anew = fresh || was != level; s.resume(anew);
                 for k in 0..net.len() {
-                    let nd = &net.node[k]; let m = blend(&nd.follow, i.bones, &steady); let now = (r * m.transform_point3a(nd.pose.into()), (r * m.transform_vector3a(nd.out.into())).normalize_or(Vec3A::Y)); let old = s.ref1[k]; s.ref0[k] = if anew { now } else { (e3 * old.0, e3 * old.1) }; s.ref1[k] = now;
+                    let nd = &net.node[k]; let mut m = blend(&nd.follow, i.bones, &steady); if nd.pin { stay(&mut m, nd, i.bones) } let now = (r * m.transform_point3a(nd.pose.into()), (r * m.transform_vector3a(nd.out.into())).normalize_or(Vec3A::Y)); let old = s.ref1[k]; s.ref0[k] = if anew { now } else { (e3 * old.0, e3 * old.1) }; s.ref1[k] = now;
                     if fresh { s.x[k] = r * m.transform_point3a(g.hang[net.fine[k] as usize]); s.v[k] = Vec3A::ZERO; s.n[k] = now.1 } else { if turn { s.x[k] = e3 * s.x[k]; s.v[k] = e3 * s.v[k] } s.v[k] -= dv }
                     s.air[k] = (flow3 + eddy(s.x[k], along, speed, i.time) * (speed * g.cloth.fabric.flutter)) * (0.45 + 0.55 * nd.open);
                 }

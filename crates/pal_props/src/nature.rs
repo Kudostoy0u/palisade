@@ -23,6 +23,8 @@ pub const NAMES: &[&str] = &["oak_a", "oak_b", "oak_c", "maple_a", "maple_b", "b
     "rock_s_a", "rock_s_b", "rock_m_a", "rock_m_b", "rock_l_a", "rock_l_b", "rock_snow_a", "cliff_a", "cliff_b", "cliff_c", "arch_a", "sea_stack_a", "log_a", "stump_a",
     // polish round: ages, poplars
     "oak_young", "oak_old", "maple_young", "maple_old", "birch_young", "birch_old", "poplar_young", "poplar_a", "poplar_old", "maple_c",
+    // round clipped trees of the city streets
+    "oak_street_a", "oak_street_b", "oak_street_c",
     // polish round: conifer ages, cliff pieces, rubble, grass lips, ground layer
     "cliff_end_a", "cliff_low_a", "cliff_tall_a", "cliff_wall_a", "cliff_wall_b", "dead_tree_b", "fern_b", "flower_drift_a", "flower_drift_b", "flower_drift_c", "grass_dry_a", "grass_lip_a", "grass_lip_b", "grass_mix_a", "grass_tall_a", "grass_tall_b", "litter_leaves_a", "litter_leaves_b", "litter_needles_a", "palm_young", "pine_c_old", "pine_c_young", "pine_old", "pine_snow_young", "pine_young", "reeds_b", "root_moss_a", "rubble_a", "rubble_b", "rubble_c",
     // standing crops, patches of 4 m and 2 m

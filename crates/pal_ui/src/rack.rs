@@ -69,7 +69,7 @@ impl Ui {
         // one wide fall of ink out of the corner keeps cream text readable on snow; it has no edge of its own
         cx.p.alpha = sv * show; cx.p.shape(r(rr - 380.0, by - 130.0, 640.0, 330.0), Bx { rad: 165.0, soft: 320.0, top: fade(pal::DEEP, 0.20), bot: fade(pal::DEEP, 0.27), ..Bx::S });
         let (seat, drive) = (ease(self.wh.k), ease(self.wh.drive)); cx.p.alpha = sv * show * (1.0 - 0.30 * drive); let x0 = self.slots(cx, rr, by, hints); cx.p.alpha = sv * show * (1.0 - end) * (1.0 - seat); if end < 0.99 && seat < 0.99 { self.materials(cx, rr, up) } if seat > 0.01 { cx.p.alpha = sv * show * (1.0 - end); self.wheel(cx, rr, up) }
-        if b < 0.99 && drive < 0.99 { cx.p.alpha = sv * show * (1.0 - b) * (1.0 - drive); self.ammo(cx, x0, up); let y = up - 48.0; self.held_name(cx, x0, y) } if b > 0.01 && seat < 0.99 { cx.p.alpha = sv * show * b * (1.0 - end) * (1.0 - seat); self.pieces(cx, rr, up - 74.0 + (1.0 - b) * 14.0 * mv, hints) } cx.p.alpha = sv;
+        if b < 0.99 && drive < 0.99 { cx.p.alpha = sv * show * (1.0 - b) * (1.0 - drive); let raised = cx.h.scope; let x = crate::scope::beside_glass(vec2(cx.w, cx.hh), x0, up - 38.0, raised); self.ammo(cx, x, up); if raised < 0.5 { self.held_name(cx, x0, up - 48.0) } } if b > 0.01 && seat < 0.99 { cx.p.alpha = sv * show * b * (1.0 - end) * (1.0 - seat); self.pieces(cx, rr, up - 74.0 + (1.0 - b) * 14.0 * mv, hints) } cx.p.alpha = sv;
     }
 
     // ---------------------------------------------------------------- health and shield

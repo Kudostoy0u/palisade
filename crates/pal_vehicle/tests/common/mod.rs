@@ -56,12 +56,22 @@ impl Thrown { pub fn see(&mut self, c: &Car, s: &Sim) -> Option<String> { let b 
     let work = if pushes && c.engine { (drive::thrust(sp, v, c.pedals.gas, 1.0) * v * DT).max(0.0) } else { 0.0 }; if let Some(l) = self.last { self.extra = (self.extra + e - l - work).max(0.0) } self.last = Some(e); if self.extra > self.most { self.most = self.extra; self.at = b.pos } self.spin = self.spin.max(b.ang.length()); self.high = self.high.max(b.origin().y - ground); (self.extra > LIMIT).then(|| format!("thrown: energy +{:.0} from nowhere, now {:.1} m/s", self.extra, b.vel)) } }
 /// The close cases are printed, so that the worst values can be read from the log.
 impl Drop for Thrown { fn drop(&mut self) { if self.most > 15.0 { println!("  close: +{:.1} from nowhere at {:.0}, at most {:.1} m above the ground, spin {:.1}", self.most, self.at, self.high, self.spin) } } }
-/// Worst seen: 28.6 in the random drives at [122, 11, 66], 15.7 on the island, 11 on the banks; the old measurement of the ground gave 188.
-/// limit: about 2 m of height, a stricter measure than the old 45, QA yes on 23 Dec. If a change goes over it, look at the case; the limit does not move.
-pub const LIMIT: f32 = 30.0;
+/// Worst seen: 19.1 in the random drives at [-37, 10, -73], 15.6 on the island; before the push out of the ground was paid for it was 28.6.
+/// limit: about 1.6 m of height, stricter than the old 30, agreed on 23 Dec, QA told. If a change goes over it, look at the case; the limit does not move.
+pub const LIMIT: f32 = 24.0; // worst +19.1 at [-37, 10, -73], 24 Dec 00:31, QA yes
 /// How long a vehicle with somebody in it is on its side or roof, seconds, the turn included, until it has been on its wheels for a second. Time in the air is not lying.
 #[derive(Default)]
 pub struct Lying { now: f32, up: f32, pub most: f32 }
-impl Lying { pub fn see(&mut self, c: &Car) { if c.turning.is_some() || c.body.up().y < 0.45 { self.up = 0.0; if c.turning.is_some() || c.contact { self.now += DT } self.most = self.most.max(self.now) } else { self.up += DT; if self.up > 1.0 { self.now = 0.0 } } } }
+impl Lying { pub fn see(&mut self, c: &Car, water: Option<f32>) { let afloat = water.is_some_and(|l| c.body.pos.y < l + 0.8); if c.turning.is_some() || c.body.up().y < 0.45 { self.up = 0.0; if c.turning.is_some() || c.contact || afloat { self.now += DT } self.most = self.most.max(self.now) } else { self.up += DT; if self.up > 1.0 { self.now = 0.0 } } } }
 /// Nobody lies longer than this.
 pub const LONGEST: f32 = 5.0;
+/// Nobody in the air rises above free flight from the last touch of wheel, body or water by more than this, metres. The air only slows a car.
+pub const FREE: f32 = 0.3;
+#[derive(Default)]
+pub struct Flight { from: Option<(Vec3, Vec3)>, t: f32, /// largest rise above free flight on the way up and on the way down, and where
+    pub up: (f32, Vec3), pub down: (f32, Vec3) }
+impl Flight { pub fn see(&mut self, c: &Car, s: &Sim) -> Option<String> { let b = &c.body; let touch = c.contact || c.turning.is_some() || c.tyres.iter().any(|t| t.on) || s.water_level(b.pos.x, b.pos.z).is_some_and(|l| b.origin().y < l + 0.3);
+    if touch { self.from = Some((b.pos, b.vel)); self.t = 0.0; return None } let Some((p, v)) = self.from else { return None }; self.t += DT; let over = b.pos.y - (p.y + v.y * self.t - 0.5 * tune::GRAVITY * self.t * self.t); let m = if v.y > tune::GRAVITY * self.t { &mut self.up } else { &mut self.down }; if over > m.0 { *m = (over, b.pos) }
+    (over > FREE && v.y > tune::GRAVITY * self.t).then(|| format!("{over:.2} m above free flight after {:.2} s in the air", self.t)) } }
+/// How far the lower two wheels, or the lowest of the four, are above level ground at height `y`, by the shape of the wheels at rest.
+pub fn wheels_over(c: &Car, y: f32) -> (f32, f32) { let s = c.spec(); let x = (c.body.rot * Vec3::X).y; let mut l: Vec<f32> = s.wheels.iter().map(|w| c.body.at(w.hub).y - y - x.abs() * w.w * 0.5 - w.r * (1.0 - x * x).max(0.0).sqrt()).collect(); l.sort_by(f32::total_cmp); (l[1], l[0]) }

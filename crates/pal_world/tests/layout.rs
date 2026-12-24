@@ -14,7 +14,7 @@ fn print(g: &Generated) -> (Vec<String>, Vec<String>, Vec<u32>) {
     for (key, new) in places::NEW { let l = addr(places::layout(&[key])); assert_eq!(l.len(), old.len()); assert_eq!(l.iter().filter(|r| r.0 == *key).count(), 1, "{key} must stand once in the order"); for (a, b) in l.iter().zip(&old) { assert_eq!(a.0, b.0, "the order moved"); if a.0 == *key { assert_eq!(a.1, *new as usize); assert_ne!(a.1, b.1, "{key}: old and new are the same function") } else { assert_eq!(a, b) } } }
 }
 /// Real meshes that another crate makes, so the cache of pal_props does not hold them. Whole names only.
-const NOT_IN_CACHE: &[&str] = &["gear/courier"];
+const NOT_IN_CACHE: &[&str] = &["gear/courier", "living/cool_box", "living/tool_bag"];
 /// Without stand-ins: every mesh name that a new version asks for exists. A version in the list may be switched on any day, so all of them are built, not only `NEW_ON`.
 #[test] fn new_versions_ask_only_for_real_meshes() {
     let Some(mut reg) = MeshRegistry::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/pal_world_props.bin"))) else {

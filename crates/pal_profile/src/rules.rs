@@ -1,4 +1,5 @@
 //! What is counted, what it pays, and how many marks a rank costs. Every tuning number of the Survey Log is in this file.
+use pal_core::{paid_place, TeamSize};
 use std::{fmt, sync::Arc};
 
 macro_rules! metrics { ($($n:ident $k:literal,)*) => {
@@ -45,6 +46,19 @@ pub fn placement(place: u32, players: u32) -> u32 {
     let full = match place { 0 => 20, 1 => 250, 2..=3 => 150, 4..=10 => 100, p if p * 2 <= players => 60, _ => 20 };
     (full * players.min(50) / 50).max(20)
 }
+/// Where a match ended: the place that is shown, out of how many, and the one that is paid.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Standing { /// among players or, in a team mode, among teams; 0 = unknown
+    pub place: u32, pub of: u32, /// people who finished ahead, plus one: the same for a whole team
+    pub paid: u32, pub players: u32 }
+impl Standing {
+    pub fn new(place: u32, players: u32, team: TeamSize) -> Standing {
+        let paid = if place == 0 { 0 } else { paid_place(place, team) }; let players = players.max(paid).max(1);
+        Standing { place, of: teams_of(players, team), paid, players }
+    }
+}
+/// Teams in a match of that many players. A team with an empty place counts like any other.
+pub(crate) fn teams_of(players: u32, team: TeamSize) -> u32 { players.div_ceil(team.people() as u32) }
 pub fn steps_paid(steps: &[(u32, u32)], n: u32) -> u32 { steps.iter().filter(|s| n >= s.0).map(|s| s.1).sum() }
 
 // ---- ranks ----
@@ -61,9 +75,11 @@ pub fn rank_of(marks: u64) -> u32 { (2..=RANKS).take_while(|r| marks >= rank_sta
 
 // ---- earned lines ----
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LineKind { FirstEntry, Crossing, Placement, Elimination, Place, NewPlace, Locker, Crate, /// ledger: circles outlasted
+pub enum LineKind { FirstEntry, Crossing, Placement, /// the same for a team: `n` is its place, `of` the number of teams
+    TeamPlacement, Elimination, Place, NewPlace, Locker, Crate, /// ledger: circles outlasted
     Circle, /// in-match: the n-th circle has closed
-    CircleClosed, Building, Salvage, FieldTime, Commission }
+    CircleClosed, Building, Salvage, FieldTime, Commission, /// in-match: a quest is done; its chits are taken on the Quests page
+    Quest }
 /// One earned line. `to_string()` is the wording, `marks` goes beside it: "Charted Port Ballast" "+40". Cloning does not allocate.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Line { pub kind: LineKind, /// how many, or the place for Placement
@@ -79,7 +95,7 @@ impl fmt::Display for Line {
         use LineKind::*; let n = self.n; let name = self.name.as_deref().unwrap_or("");
         match self.kind {
             FirstEntry => f.write_str("Your first match"), Crossing => f.write_str("Jumped from the Courier"),
-            Placement if n == 0 => f.write_str("Match cut short"), Placement if n == 1 => f.write_str("Last one standing"),
+            Placement | TeamPlacement if n == 0 => f.write_str("Match cut short"), TeamPlacement if n == 1 => f.write_str("Last team standing"), TeamPlacement => write!(f, "Finished {} of {} teams", Ordinal(n), self.of), Placement if n == 1 => f.write_str("Last one standing"),
             Placement => write!(f, "Finished {} of {}", Ordinal(n), self.of),
             Elimination if n == 1 => f.write_str("Eliminated 1 player"), Elimination => write!(f, "Eliminated {n} players"),
             Place if n == 1 && !name.is_empty() => write!(f, "Visited {name}"), Place => write!(f, "Visited {n} place{}", s(n)),
@@ -88,7 +104,7 @@ impl fmt::Display for Line {
             Crate if n == 1 => f.write_str("Opened a supply crate"), Crate => write!(f, "Opened {n} supply crates"),
             Circle => write!(f, "Survived {n} circle{} of the Squall", s(n)), CircleClosed => write!(f, "Survived the {} circle of the Squall", ORD.get(n.wrapping_sub(1) as usize).unwrap_or(&"last")),
             Building => write!(f, "Built {n} pieces"), Salvage => write!(f, "Gathered {n} materials"),
-            FieldTime => write!(f, "Played for {n} minute{}", s(n)), Commission => write!(f, "Task done: {name}"),
+            FieldTime => write!(f, "Played for {n} minute{}", s(n)), Commission => write!(f, "Task done: {name}"), Quest => write!(f, "Quest done: {name}"),
         }
     }
 }
@@ -118,7 +134,7 @@ impl Notices {
         }
         if self.shown.is_none() { self.shown = Some(Notice { line: l, age: 0.0 }) }
         // Falling behind: a late line is noise, and the ledger has them all. Only a finished commission pushes in.
-        else if self.wait.len() < WAITING { self.wait.push_back(l) } else if l.kind == Commission { self.wait.pop_front(); self.wait.push_back(l) }
+        else if self.wait.len() < WAITING { self.wait.push_back(l) } else if matches!(l.kind, Commission | Quest) { self.wait.pop_front(); self.wait.push_back(l) }
     }
     pub fn update(&mut self, dt: f32) {
         if let Some(n) = &mut self.shown { n.age += dt; if n.age >= NOTICE_SECS { self.shown = None } }

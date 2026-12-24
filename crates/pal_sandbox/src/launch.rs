@@ -22,6 +22,8 @@ pub(crate) const PADS: usize = 40;
 /// Seconds in which the same body is not thrown again, and in which it falls without harm.
 const AGAIN: f32 = 0.35;
 const LOFT: f32 = 9.0;
+/// How far the drawn pad stands over the ground, so that no blade of grass comes through its deck.
+pub(crate) const LIFT: f32 = 0.07;
 /// Height over the ground from which the glider opens.
 const OPEN: f32 = 5.0;
 
@@ -77,7 +79,7 @@ impl Springs {
     fn under(&self, p: Vec3, vy: f32, time: f32) -> Option<usize> { self.list.iter().position(|d| (d.pos.x - p.x).abs() < 2.0 && (d.pos.z - p.z).abs() < 2.0 && d.live(time) && d.over(p, vy)) }
     pub fn draw(&self, eye: Vec3, range: f32, f: &mut impl FnMut(usize, Vec3, Quat, f32)) {
         for d in &self.list { if d.dead || d.pos.distance_squared(eye) > range * range * 6.0 { continue } let m = match d.kind { Spring::Trampoline => models::TRAMPOLINE + (d.kick > 0.5) as usize, Spring::Pad => models::PAD, Spring::Blowhole => models::BLOWHOLE };
-            f(m, d.pos + if d.kind == Spring::Pad { Vec3::Y * 0.1 * d.kick } else { Vec3::ZERO }, d.rot, 1.0) }
+            f(m, d.pos + if d.kind == Spring::Pad { d.rot * Vec3::Y * (LIFT + 0.1 * d.kick) } else { Vec3::ZERO }, d.rot, 1.0) }
     }
     pub(crate) fn hash(&self, u: &mut impl FnMut(u64)) { for d in &self.list { u(d.dead as u64 | (d.hp.to_bits() as u64) << 32); u(d.pos.x.to_bits() as u64 | (d.pos.z.to_bits() as u64) << 32) } }
 }
@@ -96,10 +98,12 @@ impl Sandbox {
     }
     /// Jump opens the glider now: for the hint.
     pub(crate) fn may_glide(&self, sim: &Sim, id: ActorId) -> bool { let (Some(b), Some(a)) = (self.bodies.get(id as usize), sim.actors.get(id as usize)) else { return false }; b.loft > 0.0 && a.alive && a.mv.mode == MoveMode::Ground && !a.mv.grounded && open_air(sim, a.mv.pos) }
+    /// Thrown high by a pad or a blowhole and not down again: the body falls free, the hands are empty of a pad.
+    pub fn thrown(&self, sim: &Sim, id: ActorId) -> bool { let (Some(b), Some(a)) = (self.bodies.get(id as usize), sim.actors.get(id as usize)) else { return false }; b.loft > 0.0 && b.loft < LOFT - 0.12 && a.alive && a.mv.mode == MoveMode::Ground && !a.mv.grounded && !a.mv.swimming }
     /// Where a pad held by `a` would stand, and whether it may.
     pub fn pad_spot(&self, sim: &Sim, a: &Actor, yaw: f32, pitch: f32) -> (Vec3, Quat, bool) {
         let eye = a.mv.eye(); let turn = Quat::from_rotation_y(yaw); let own = |o: Owner| matches!(o, Owner::Prop(p) if p >= SPRINGS && p < SPRINGS + (1 << 16));
-        let at = sim.phys.raycast(eye, look_dir(yaw, pitch.min(-0.05)), 4.5, own).filter(|h| h.nrm.y > 0.8).map_or(a.mv.pos + yaw_dir(yaw) * 2.2, |h| h.pos); let Some(h) = sim.phys.raycast(vec3(at.x, at.y.max(a.mv.pos.y) + 0.9, at.z), -Vec3::Y, 3.0, own) else { return (at, turn, false) };
+        let at = sim.phys.raycast(eye, look_dir(yaw, pitch.min(-0.05)), 4.5, own).filter(|h| h.nrm.y > 0.8).map_or_else(|| { let d = yaw_dir(yaw); let free = sim.phys.raycast(a.mv.pos + Vec3::Y, d, 2.2, own).map_or(2.2, |h| (h.t - 0.1).max(0.0)); a.mv.pos + d * free }, |h| h.pos); let Some(h) = sim.phys.raycast(vec3(at.x, at.y.max(a.mv.pos.y) + 0.9, at.z), -Vec3::Y, 3.0, own) else { return (at, turn, false) };
         let q = Quat::from_rotation_arc(Vec3::Y, h.nrm.normalize_or(Vec3::Y)) * turn; let e = rule_of(Spring::Pad).half.x + 0.05;
         let flat = h.nrm.y > 0.85 && [(e, e), (-e, e), (e, -e), (-e, -e)].iter().all(|c| sim.phys.raycast(h.pos + q * vec3(c.0, 0.5, c.1), q * -Vec3::Y, 0.75, own).is_some());
         let mut buf = Vec::with_capacity(8); sim.phys.capsule_contacts(h.pos + Vec3::Y * 1.0, h.pos + Vec3::Y * 5.0, 0.6, &mut buf, |_| false); let apart = self.springs.list.iter().all(|d| d.dead || d.pos.distance_squared(h.pos) > 2.2 * 2.2); let dry = sim.water_level(h.pos.x, h.pos.z).map_or(true, |l| h.pos.y > l - 0.1);

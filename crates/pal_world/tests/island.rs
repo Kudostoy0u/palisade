@@ -14,6 +14,16 @@ fn buildings_stand_on_the_ground() {
     assert!(bad.is_empty(), "{} of {} buildings:\n{}", bad.len(), g.plan.blds.len(), bad.join("\n"));
 }
 
+/// Beach things lie on dry sand: above the water, below the dunes, and no ball or towel inside something solid.
+#[test]
+fn beach_things_lie_on_the_beach() {
+    if !places::beaches::BEACHES { return }
+    let g = world(); let w = &g.world; let small = ["beach_ball", "football", "bucket", "towel", "sand_castle", "sand_heap", "parasol"]; let (mut n, mut bad) = (0, vec![]); let name = |o: &WorldObject| reg().asset(o.mesh).name.trim_start_matches("clutter/").to_string();
+    for o in &w.objects { let m = name(o); if !small.contains(&m.as_str()) { continue } n += 1; let h = w.terrain.hf.height(o.pos.x, o.pos.z); if !(0.15..4.5).contains(&h) || (o.pos.y - h).abs() > 0.4 { bad.push(format!("{m} at {}: ground {h:.2}", o.pos)) }
+        if let Some(q) = w.objects.iter().find(|q| q.solid && !small.contains(&name(q).as_str()) && !name(q).starts_with("world/") && vec2(q.pos.x - o.pos.x, q.pos.z - o.pos.z).length() < 0.5) { bad.push(format!("{m} at {} stands in {}", o.pos, name(q))) } }
+    println!("{n} beach things"); if n == 0 { println!("NOT CHECKED: no cache of the real meshes"); return } assert!(n > 100 && bad.is_empty(), "{n} things, bad:\n{}", bad.join("\n"));
+}
+
 mod common;
 use building::Use;
 use common::Nav;
@@ -26,11 +36,11 @@ fn every_chest_is_a_walk_from_a_door() {
     for seed in 1..=10u64 { let g = generate_full(seed, reg()); let w = &g.world; let r: Vec<(usize, usize, Vec<String>)> = g.plan.blds.par_iter().zip(&g.buildings).map(|(b, f)| {
         let (lo, hi) = b.rect(); let up = Vec3::Y * (0.1 - b.y); let mut p = PhysWorld::new(HeightField::flat(513, 4.0, 0.0)); let near = |q: Vec3, r: f32| q.x > lo.x - r && q.z > lo.y - r && q.x < hi.x + r && q.z < hi.y + r;
         for (i, o) in w.objects.iter().enumerate() { if o.solid && near(o.pos, 14.0) { p.add_all(&reg().asset(o.mesh).shapes, o.pos + up, o.rot, o.scale, Owner::Object(i as u32)); } }
-        for (i, l) in w.loot.iter().enumerate() { if l.kind == LootKind::Chest && near(l.pos, 8.0) { p.add(&Shape::boxy(vec3(0., 0.37, 0.), vec3(1.1, 0.74, 0.65)), l.pos + up, Quat::from_rotation_y(l.yaw), 1.0, Owner::Prop(i as u32)); } }
+        for (i, l) in w.loot.iter().enumerate() { if matches!(l.kind, LootKind::Chest | LootKind::Bonded) && near(l.pos, 8.0) { p.add(&Shape::boxy(vec3(0., 0.37, 0.), vec3(1.1, 0.74, 0.65)), l.pos + up, Quat::from_rotation_y(l.yaw), 1.0, Owner::Prop(i as u32)); } }
         let nav = Nav::new(&p, lo, hi, 0.1 + f.top as f32 * 4.0 + 1.0); let mut e = vec![]; let tag = format!("seed {seed} {} {:?}", b.style, b.usage);
         if b.usage != Use::Ruin { for d in f.doors.iter().filter(|d| d.exterior) { if !nav.reached(d.pos + up, 0.45) { e.push(format!("{tag}: outside door blocked at {}", d.pos)) } } }
         for q in &f.rooms { if !nav.reached(q.anchor + up, 0.45) { e.push(format!("{tag}: room {:?} unreachable at {}", q.kind, q.anchor)) } }
-        let (mut c, mut n) = (0, 0); for l in &w.loot[f.loot.clone()] { n += 1; c += (l.kind == LootKind::Chest) as usize; if !nav.reached(l.pos + up, if l.kind == LootKind::Floor { 0.4 } else { 1.3 }) { let by: Vec<String> = w.objects.iter().filter(|o| o.solid && o.pos.distance(l.pos) < 2.6).map(|o| format!("{} {}", reg().asset(o.mesh).name, o.pos - l.pos)).collect(); e.push(format!("{tag}: {:?} unreachable at {} near {by:?}", l.kind, l.pos)) } } (c, n, e) }).collect(); for (c, n, e) in r { chests += c; spots += n; bad.extend(e) } }
+        let (mut c, mut n) = (0, 0); for l in &w.loot[f.loot.clone()] { n += 1; c += matches!(l.kind, LootKind::Chest | LootKind::Bonded) as usize; if !nav.reached(l.pos + up, if l.kind == LootKind::Floor { 0.4 } else { 1.3 }) { let by: Vec<String> = w.objects.iter().filter(|o| o.solid && o.pos.distance(l.pos) < 2.6).map(|o| format!("{} {}", reg().asset(o.mesh).name, o.pos - l.pos)).collect(); e.push(format!("{tag}: {:?} unreachable at {} near {by:?}", l.kind, l.pos)) } } (c, n, e) }).collect(); for (c, n, e) in r { chests += c; spots += n; bad.extend(e) } }
     println!("{chests} chests, {spots} spots in buildings over 10 seeds, {} failures", bad.len()); assert!(bad.is_empty(), "{} failures:\n{}\n{}", bad.len(), bad.iter().take(60).cloned().collect::<Vec<_>>().join("\n"), proxy::cache_note().unwrap_or_default());
 }
 /// QA-009: no loot under the terrain or hanging over nothing, and a player can stand beside every piece of it, outdoors too.
@@ -84,14 +94,20 @@ fn crops_can_be_asked_for() {
     println!("crops: {} fields, {hit} of {n} samples answered", plan.crops.len()); assert!(plan.crops.is_empty() || hit as f32 > 0.8 * n as f32, "{hit} of {n}");
 }
 /// Footways are drawn only: nobody trips over a kerb, hides behind it or sinks in, and no grass grows through.
+/// Footway pieces in front of each town's houses, counted on 24 Dec. A town with fewer has a gap in a street: look before you change a number.
+/// A region's own footways (`city/pavement`) count for its town as well.
+// limit: Quillhaven 129 -> 30, the new town has one street with seven houses; counted 24 Dec 00:43, World agreed
+// Lanternmouth: slate from wall to wall since 24 Dec, no kerbed streets, QA yes
+const FOOTWAYS: &[(&str, usize)] = &[("Carillon", 164), ("Copperleaf", 86), ("Glasswort Co-op", 38), ("Gritstone Cut", 2), ("Meridian Array", 44), ("Port Ballast", 39), ("Quillhaven", 30), ("Sluicegate", 5), ("The Slipway", 18), ("Windsock Field", 0), ("Zenith Station", 3)];
 #[test]
 fn footways_lie_flat() {
     let g = world(); let w = &g.world; let mut n = 0; let mut bad = vec![]; let mut tris = std::collections::BTreeMap::new();
-    for o in &w.objects { let a = reg().asset(o.mesh); if !a.name.starts_with("world/pavement") { continue } n += 1; if o.solid || !a.shapes.is_empty() { bad.push(format!("{} is solid", a.name)) }
+    for o in &w.objects { let a = reg().asset(o.mesh); if !a.name.contains("/pavement") { continue } n += 1; let own = !a.name.starts_with("world/"); if !own && (o.solid || !a.shapes.is_empty()) { bad.push(format!("{} is solid", a.name)) }
         let c = vec2(o.pos.x, o.pos.z); if let Some(p) = g.plan.pois.iter().filter(|p| p.named).min_by(|a, b| a.pos.distance(c).total_cmp(&b.pos.distance(c))) { let e: &mut (usize, usize) = tris.entry(p.name.clone()).or_default(); e.0 += 1; e.1 += a.lods[0].tris() }
+        if own { continue } // a region's own slabs are solid and carry themselves
         for v in &a.lods[0].verts { let q = o.pos + o.rot * v.p(); let h = q.y - w.terrain.hf.height(q.x, q.z); if h > 0.075 { bad.push(format!("{} at {} stands {:.3} m proud", a.name, o.pos, h)); break } }
         for (x, z) in [(-1.0f32, -0.6f32), (0.0, -1.2), (-1.0, -1.8)] { let q = o.pos + o.rot * vec3(x, 0.0, z); let h = q.y + 0.03 - w.terrain.hf.height(q.x, q.z); if h < 0.0 { bad.push(format!("{} at {}: ground comes through by {:.3} m", a.name, o.pos, -h)) } } }
-    println!("{n} footway pieces, (pieces, triangles close up) by town: {tris:?}"); assert!(n >= 669, "{n} footway pieces, there were 669: some street has a gap now; look before you change this number"); assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+    println!("{n} footway pieces, (pieces, triangles close up) by town: {tris:?}"); let gaps: Vec<String> = FOOTWAYS.iter().filter_map(|(t, k)| { let have = tris.get(*t).map_or(0, |e| e.0); (have < *k).then(|| format!("{t}: {have}, there were {k}")) }).collect(); assert!(gaps.is_empty(), "some street has a gap now; look before you change a number: {gaps:?}"); assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }
 /// Ruts, broken tar and road repairs lie on the ground like paint: nothing solid, nowhere more than a few centimetres proud, hardly ever cut by the terrain; wear covers at most a fifth of the tar.
 #[test]
@@ -135,6 +151,12 @@ fn no_loose_tar() {
             while let Some((x, z)) = st.pop() { c += 1; for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] { let (q, s) = (x + a, z + b); if q.abs() > r || s.abs() > r { rim = true; continue } if !done[id(q, s)] && at(q, s) { done[id(q, s)] = true; st.push((q, s)) } } }
             if !rim && c < 60 { bad.push(format!("{c} m2 of tar at ({}, {}) beyond the end of {:?}", e.x as i32 + x0, e.y as i32 + z0, g.plan.roads[*i].name)) } } } }
     println!("{seen_ends} ends of tar"); assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Bonded lockers: one place in every region, never two, and enough distance that a match finds three of them.
+#[test]
+fn one_bonded_place_in_every_region() {
+    for seed in 1..=3u64 { let g = generate_full(seed, reg()); let mut r: Vec<&str> = g.world.loot.iter().filter(|l| l.kind == LootKind::Bonded).map(|l| places::bonded::region(vec2(l.pos.x, l.pos.z))).collect(); let n = r.len(); r.sort_unstable(); r.dedup(); println!("seed {seed}: {r:?}"); assert!(r.len() == n && n >= 9, "seed {seed}: {n} places in {} regions", r.len()) }
 }
 /// The pieces laid along the tar touch tar one can see: the band at a broken end is no stripe in the dirt, and no earth shows between a road and its gravel strip.
 #[test]

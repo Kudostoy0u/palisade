@@ -6,6 +6,7 @@
 //!   The two run side by side, each with its own FIFO queue, so a cross-island search never holds up a bot that wants to get through a door.
 //! * Nothing here iterates a hash map, so results depend only on the order of calls.
 use glam::*;
+use crate::nearby::Nearby;
 use pal_core::{phys::*, WaterBody, WORLD_HALF};
 use rayon::prelude::*;
 use std::{cmp::Ordering, collections::{BinaryHeap, HashMap, VecDeque}};
@@ -61,12 +62,15 @@ fn dec(s: u16) -> (f32, u8) { ((s >> 3) as f32 / 16.0 - 64.0, (s & 7) as u8) }
 struct Hit { y: f32, flag: u8, layer: u8, open: bool }
 impl Hit { fn stand(&self) -> bool { self.flag <= TIGHT } }
 
-/// Coarse cell: representative standing point and links E, S, SE, SW in 1/16 m of cost (0 = none).
+/// Coarse cell: representative standing point and links E, S, SE, SW in 1/16 m of cost (0 = none), first to the lower level of the neighbour, then to its
+/// upper one. There are CC cells for the lowest place to stand in each square, then CC for a deck, roof or crest above it (`ok` only where there is one).
 #[derive(Clone, Copy)]
-struct Cell { p: Vec3, ok: bool, w: f32, link: [u16; 4], comp: u32 }
+struct Cell { p: Vec3, ok: bool, w: f32, link: [u16; 8], /// lower cell: the way between its two levels inside the square
+    stair: u16, comp: u32 }
+const CC: i32 = C * C;
 
 pub struct NavGrid { doors: Vec<bool>, code: Vec<u32>, pool: Vec<Dense>, free: Vec<u32>, /// per block: 0 = sea only, else lake index + 1
-    lake: Vec<u8>, level: Vec<f32>, queue: VecDeque<u32>, queued: Vec<bool>, cells: Vec<Cell>, comp_size: Vec<u32> }
+    lake: Vec<u8>, level: Vec<f32>, queue: VecDeque<u32>, queued: Vec<bool>, scratch: (Nearby, Vec<Contact>), cells: Vec<Cell>, comp_size: Vec<u32> }
 
 /// Column centre / containing column.
 fn cen(i: i32) -> f32 { (i as f32 + 0.5) * COL - WORLD_HALF }
@@ -95,31 +99,35 @@ fn clear(phys: &PhysWorld, dr: &[bool], p: Vec3, r: f32) -> bool { let mut c = V
 }
 fn steep(hf: &HeightField, x: f32, z: f32) -> bool { hf.normal(x, z).y < 0.65 }
 
+/// The top of a wall, fence or beam: open drops 0.6 m to both sides of it. One hops over that, nobody walks along it. A wall at one side is no drop.
+fn narrow(hf: &HeightField, near: &Nearby, p: Vec3) -> bool {
+    let gone = |x: f32, z: f32| near.free(hf, p + vec3(x, 0.5, z), -Vec3::Y, 1.1) && near.free(hf, p + Vec3::Y * 0.9, vec3(x, 0.0, z) / 0.6, 0.62); gone(0.6, 0.0) && gone(-0.6, 0.0) || gone(0.0, 0.6) && gone(0.0, -0.6)
+}
 /// Rasterise one block: Ok(mask of bad columns) for open terrain, Err(dense) near colliders.
-fn raster(phys: &PhysWorld, dr: &[bool], bx: i32, bz: i32, level: f32, con: &mut Vec<Contact>) -> Result<u32, Dense> {
+fn raster(phys: &PhysWorld, dr: &[bool], bx: i32, bz: i32, level: f32, (near, con): &mut (Nearby, Vec<Contact>)) -> Result<u32, Dense> {
     let (x0, z0) = (bx as f32 * 2.0 - WORLD_HALF, bz as f32 * 2.0 - WORLD_HALF);
     let (lo, hi) = (vec2(x0, z0) - R_TIGHT, vec2(x0, z0) + 2.0 + R_TIGHT);
-    let hf = &phys.hf;
-    if phys.overlap_owners(vec3(lo.x, -200.0, lo.y), vec3(hi.x, 900.0, hi.y)).is_empty() {
+    let hf = &phys.hf; near.collect(phys, vec3(lo.x - 0.6, -200.0, lo.y - 0.6), vec3(hi.x + 0.6, 900.0, hi.y + 0.6));
+    if !near.any_in(vec3(lo.x, -200.0, lo.y), vec3(hi.x, 900.0, hi.y)) {
         let mut m = 0; for k in 0..16 { let (x, z) = (cen(bx * 4 + (k & 3)), cen(bz * 4 + (k >> 2))); if level - hf.height(x, z) > DEEP || steep(hf, x, z) { m |= 1 << k } } return Ok(m)
     }
     let g = hf.height(x0 + 1.0, z0 + 1.0);
-    let top = if phys.overlap_owners(vec3(lo.x, g + 38.0, lo.y), vec3(hi.x, 900.0, hi.y)).is_empty() { g + 40.0 } else { g + 400.0 };
+    let top = if near.any_in(vec3(lo.x, g + 38.0, lo.y), vec3(hi.x, 900.0, hi.y)) { g + 400.0 } else { g + 40.0 }; near.drop_owners(|o| door(dr, o));
     let mut d = Dense { n: [0; 16], s: [[0; LAYERS]; 16] };
     for k in 0..16usize {
         let (x, z) = (cen(bx * 4 + (k & 3) as i32), cen(bz * 4 + (k >> 2) as i32)); let g = hf.height(x, z);
         // collider surfaces from the top down (rays that start inside a shape ignore it, so 2 cm below each hit is enough), then the terrain
         let mut s = [(0.0f32, false); 32]; let mut n = 0; let mut y = top.max(g + 1.0);
-        while n < 31 { let Some(h) = phys.raycast(vec3(x, y, z), -Vec3::Y, y - g - 0.02, |o| door(dr, o)) else { break }; if h.owner == Owner::Terrain { break } s[n] = (h.pos.y, h.nrm.y < 0.65); n += 1; y = h.pos.y - 0.02; if y - g < 0.03 { break } }
+        while n < 31 { let Some((hit, nrm)) = near.below(vec3(x, y, z), y - g - 0.02) else { break }; s[n] = (hit, nrm.y < 0.65); n += 1; y = hit - 0.02; if y - g < 0.03 { break } }
         s[n] = (g, steep(hf, x, z)); n += 1;
         let mut f = [(0.0f32, 0u8); 32]; for (l, &(y, st)) in s[..n].iter().rev().enumerate() {
             let p = vec3(x, y, z);
             let flag = if st || level - y > DEEP { BAD } else {
-                phys.capsule_contacts(p + Vec3::Y * 0.8, p + Vec3::Y * 1.57, R_TIGHT, con, |o| door(dr, o));
+                near.capsule(p + Vec3::Y * 0.8, p + Vec3::Y * 1.57, R_TIGHT, con);
                 // near contacts from below are just the slope we stand on
-                let near = con.iter().filter(|c| c.nrm.y < 0.6).map(|c| R_TIGHT - c.depth).fold(9.0, f32::min); let any = con.iter().map(|c| R_TIGHT - c.depth).fold(9.0, f32::min);
-                if any >= R_BODY { if near < R_TIGHT { TIGHT } else { FREE } } else {
-                    phys.capsule_contacts(p + Vec3::Y * (JUMP + R_BODY), p + Vec3::Y * 2.6, R_BODY, con, |o| door(dr, o)); if con.is_empty() { HOP } else { WALL } }
+                let tight = con.iter().filter(|c| c.nrm.y < 0.6).map(|c| R_TIGHT - c.depth).fold(9.0, f32::min); let any = con.iter().map(|c| R_TIGHT - c.depth).fold(9.0, f32::min);
+                if any >= R_BODY { if l > 0 && narrow(hf, near, p) { HOP } else if tight < R_TIGHT { TIGHT } else { FREE } } else {
+                    near.capsule(p + Vec3::Y * (JUMP + R_BODY), p + Vec3::Y * 2.6, R_BODY, con); if con.is_empty() { HOP } else { WALL } }
             };
             f[l] = (y, flag);
         }
@@ -139,11 +147,11 @@ impl NavGrid {
             let r = |v: f32| (((v + WORLD_HALF) / 2.0).floor() as i32).clamp(0, B - 1); let i = level.len() as u8; level.push(w.level);
             for z in r(w.center.y - w.half.y)..=r(w.center.y + w.half.y) { for x in r(w.center.x - w.half.x)..=r(w.center.x + w.half.x) { let l = &mut lake[(z * B + x) as usize]; if level[*l as usize] < w.level { *l = i } } }
         }
-        let rows: Vec<(Vec<u32>, Vec<Dense>)> = (0..B).into_par_iter().map(|bz| { let mut con = vec![]; let mut pool = vec![];
+        let rows: Vec<(Vec<u32>, Vec<Dense>)> = (0..B).into_par_iter().map(|bz| { let mut con = Default::default(); let mut pool = vec![];
             let codes = (0..B).map(|bx| match raster(phys, &doors, bx, bz, level[lake[(bz * B + bx) as usize] as usize], &mut con) { Ok(m) => m, Err(d) => { pool.push(d); DENSE | (pool.len() as u32 - 1) } }).collect(); (codes, pool) }).collect();
         let mut code = Vec::with_capacity((B * B) as usize); let mut pool = Vec::with_capacity(rows.iter().map(|r| r.1.len()).sum::<usize>() + 12000); // room for a whole match of building: growing would copy 30 MB in one tick
         for (c, p) in rows { let base = pool.len() as u32; code.extend(c.iter().map(|&c| if c & DENSE != 0 { c + base } else { c })); pool.extend(p) }
-        let mut nav = NavGrid { doors, code, pool, free: vec![], lake, level, queue: VecDeque::new(), queued: vec![false; (B * B) as usize], cells: vec![], comp_size: vec![] };
+        let mut nav = NavGrid { doors, code, pool, free: vec![], lake, level, queue: VecDeque::new(), queued: vec![false; (B * B) as usize], scratch: Default::default(), cells: vec![], comp_size: vec![] };
         nav.build_coarse(phys); nav
     }
 
@@ -152,17 +160,50 @@ impl NavGrid {
         let (lo, hi) = (sane(lo.min(hi) - R_TIGHT), sane(lo.max(hi) + R_TIGHT)); let (a, b) = ((col(lo.x) >> 2, col(lo.z) >> 2), (col(hi.x) >> 2, col(hi.z) >> 2));
         for z in a.1..=b.1 { for x in a.0..=b.0 { let i = (z * B + x) as usize; if !self.queued[i] { self.queued[i] = true; self.queue.push_back(i as u32) } } }
     }
+    /// The surfaces of one 2 m square as text, to see what two versions of the code judge differently.
+    pub fn describe(&self, square: usize) -> String {
+        let Some(code) = self.code.get(square) else { return String::new() };
+        let at = |v: usize| (v as i32 % B) as f32 * 2.0 - WORLD_HALF + 1.0;
+        let place = format!("{:.0} {:.0}", at(square), at(square / B as usize));
+        if code & DENSE == 0 {
+            return format!("{place} plain {code}");
+        }
+        let dense = &self.pool[(code & !DENSE) as usize];
+        let columns = dense.n.iter().zip(&dense.s).map(|(n, s)| format!("{:?}", &s[..*n as usize]));
+        format!("{place} dense {}", columns.collect::<Vec<_>>().join(" "))
+    }
+    /// How many squares `describe` knows.
+    pub fn squares(&self) -> usize {
+        self.code.len()
+    }
+    /// One number for the whole walking map, to compare two versions of the code or two machines.
+    pub fn digest(&self) -> u64 {
+        let mut sum = 0xcbf2_9ce4_8422_2325u64;
+        let mut add = |v: u64| sum = (sum ^ v).wrapping_mul(0x100_0000_01b3);
+        for code in &self.code {
+            let dense = (code & DENSE != 0).then(|| &self.pool[(code & !DENSE) as usize]);
+            add(dense.map_or(*code as u64, |_| u64::MAX));
+            for (n, surfaces) in dense.into_iter().flat_map(|d| d.n.iter().zip(&d.s)) {
+                add(*n as u64);
+                surfaces[..*n as usize].iter().for_each(|s| add(*s as u64));
+            }
+        }
+        for c in &self.cells {
+            c.link.iter().chain([&c.stair]).for_each(|l| add(*l as u64));
+        }
+        sum
+    }
     /// Blocks still waiting for `update`.
     pub fn dirty(&self) -> usize { self.queue.len() }
     /// Re-rasterise up to `max_blocks` queued blocks (oldest first); returns how many were done.
     pub fn update(&mut self, phys: &PhysWorld, max_blocks: usize) -> usize {
-        let mut con = vec![]; let mut done = 0;
+        let mut con = std::mem::take(&mut self.scratch); let mut done = 0;
         while done < max_blocks { let Some(i) = self.queue.pop_front() else { break }; done += 1; let i = i as usize; self.queued[i] = false; let old = self.code[i];
             match raster(phys, &self.doors, i as i32 % B, i as i32 / B, self.level[self.lake[i] as usize], &mut con) {
                 Ok(m) => { if old & DENSE != 0 { self.free.push(old & !DENSE) } self.code[i] = m }
                 Err(d) => { let j = if old & DENSE != 0 { old & !DENSE } else if let Some(j) = self.free.pop() { j } else { self.pool.push(d); self.pool.len() as u32 - 1 }; self.pool[j as usize] = d; self.code[i] = DENSE | j }
             } }
-        done
+        self.scratch = con; done
     }
 
     /// Highest surface of a column that is not above `top`.
@@ -195,6 +236,11 @@ impl NavGrid {
         for z in cz - r..=cz + r { o.push_str("\n "); for x in cx - r..=cx + r { let mut s = String::new(); let mut top = p.y + 5.0; while let Some(h) = self.probe(phys, x, z, top) { if h.y < p.y - 9.0 || h.open && !s.is_empty() { break } s += &format!("{:.0}{} ", (h.y - p.y) * 10.0, ['.', '~', '^', '#', '!'][h.flag as usize]); top = h.y - 0.01; if h.open { break } } o += &format!("{}{:18}", if (x, z) == (cx, cz) { '>' } else { '|' }, s) } }
         o
     }
+    /// The same for the coarse squares: height of the point of each level and how many links it has.
+    pub fn dump_cells(&self, p: Vec3, r: i32) -> String {
+        let c = Self::cell_of(p); let mut o = format!("\n squares around {p:.0}: lower/upper level, links"); let one = |i: i32| { let q = &self.cells[i as usize]; if q.ok { format!("{:.0}:{}", q.p.y, (0..LINKS).filter(|k| link(&self.cells, i, *k).is_some()).count()) } else { "-".into() } };
+        for z in (c / C - r).max(0)..=(c / C + r).min(C - 1) { o.push_str("\n "); for x in (c % C - r).max(0)..=(c % C + r).min(C - 1) { let i = z * C + x; o += &format!("{}{:>5}/{:5}", if i == c { '>' } else { ' ' }, one(i), one(i + CC)) } } o
+    }
     /// Straight walk possible without jumps or drops.
     pub fn is_door(&self, o: Owner) -> bool { door(&self.doors, o) }
     pub fn line_walk(&self, phys: &PhysWorld, a: Vec3, b: Vec3) -> bool { self.trace(phys, a, b, &mut 0).is_some() }
@@ -203,6 +249,8 @@ impl NavGrid {
         if p.x.abs() >= WORLD_HALF || p.z.abs() >= WORLD_HALF { return false } let p = sane(p);
         self.probe(phys, col(p.x), col(p.z), p.y + 0.6).is_some_and(|h| (h.y - p.y).abs() < 0.9 && h.flag != BAD && (h.flag == FREE || clear(phys, &self.doors, vec3(p.x, h.y, p.z), R_LINE)))
     }
+    /// Height of the standing surface at (x, z) closest to `p.y`; the terrain where there is none. A route over a dam or bridge must not drop to the ground under it.
+    fn level_at(&self, phys: &PhysWorld, p: Vec3) -> f32 { let (x, z) = (col(p.x), col(p.z)); let mut best: Option<f32> = None; let mut top = 1e6; while let Some(h) = self.probe(phys, x, z, top) { if h.stand() && best.is_none_or(|b| (h.y - p.y).abs() < (b - p.y).abs()) { best = Some(h.y) } if h.open { break } top = h.y - 0.01 } best.unwrap_or_else(|| phys.ground(p.x, p.z)) }
     /// Lake or sea deeper than wading depth over the TERRAIN here (true under bridges and docks too).
     pub fn deep_water(&self, phys: &PhysWorld, x: f32, z: f32) -> bool { let p = sane(vec3(x, 0.0, z)); self.depth(col(p.x), col(p.z), phys.ground(p.x, p.z)) > DEEP }
     /// Way out of deep water: shallow or dry ground in the cheapest of 16 directions, up to 160 m; `towards` breaks ties.
@@ -243,20 +291,29 @@ impl NavGrid {
 
     // ---- coarse level ----
     fn build_coarse(&mut self, phys: &PhysWorld) {
-        let mut cells: Vec<Cell> = (0..C * C).into_par_iter().map(|i| { let (x0, z0) = (i % C * 16, i / C * 16); let mut best: Option<(f32, Vec3)> = None; let (mut free, mut wet) = (0, 0);
-            for z in z0..z0 + 16 { for x in x0..x0 + 16 { let Some((h, roof)) = self.lowest(phys, x, z) else { continue }; free += 1; if self.depth(x, z, h.y) > 0.15 { wet += 1 }
+        let score = |x: i32, z: i32, x0: i32, z0: i32, roof: bool, h: &Hit| octile(2 * (x - x0) - 15, 2 * (z - z0) - 15) * 0.25 + if roof { 12.0 } else { 0.0 } + if h.flag == TIGHT { 2.0 } else { 0.0 };
+        let mut cells: Vec<Cell> = (0..CC).into_par_iter().map(|i| { let (x0, z0) = (i % C * 16, i / C * 16); let mut best: Option<(f32, Vec3)> = None; let (mut free, mut wet) = (0, 0);
+            let mut low = vec![]; let mut floor = f32::MAX; for z in z0..z0 + 16 { for x in x0..x0 + 16 { if let Some((h, roof)) = self.lowest(phys, x, z) { floor = floor.min(h.y); low.push((x, z, h, roof)) } } }
+            for (x, z, h, roof) in low { { free += 1; if self.depth(x, z, h.y) > 0.15 { wet += 1 }
                 // prefer the middle, open air (rooms are often sealed off within one cell) and elbow room
-                let s = octile(2 * (x - x0) - 15, 2 * (z - z0) - 15) * 0.25 + if roof { 12.0 } else { 0.0 } + if h.flag == TIGHT { 2.0 } else { 0.0 }; if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } }
-            Cell { p: best.map_or(vec3(cen(x0 + 8), 0.0, cen(z0 + 8)), |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0) + wet as f32 / 256.0, link: [0; 4], comp: 0 } }).collect();
-        let links: Vec<[u16; 4]> = (0..C * C).into_par_iter().map(|i| { let mut l = [0; 4]; let (x, z) = (i % C, i / C); let a = &cells[i as usize]; if !a.ok { return l }
-            for (d, (dx, dz)) in DIRS8.into_iter().take(4).enumerate() { let (nx, nz) = (x + dx, z + dz); if nx < 0 || nx >= C || nz >= C { continue } let b = &cells[(nz * C + nx) as usize]; if !b.ok { continue }
-                let k = if self.trace(phys, a.p, b.p, &mut 0).is_some() { 1.0 } else if self.linked(phys, a.p, b.p, (x.min(nx) * 16 - 4, z * 16 - 4), (x.max(nx) * 16 + 20, nz * 16 + 20)) { 1.4 } else { continue };
-                l[d] = ((flat(a.p, b.p).max(6.0) * k * (a.w + b.w) * 0.5 + CLIMB * (a.p.y - b.p.y).abs()) * 16.0) as u16; } l }).collect();
-        for (c, l) in cells.iter_mut().zip(links) { c.link = l }
+                // and not the roof of a house whose rooms lie below
+                let s = score(x, z, x0, z0, roof, &h) + if h.y > floor + 2.2 { 14.0 } else { 0.0 }; if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } }
+            Cell { p: best.map_or(vec3(cen(x0 + 8), 0.0, cen(z0 + 8)), |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0) + wet as f32 / 256.0, link: [0; 8], stair: 0, comp: 0 } }).collect();
+        // the second level: something built, at least 2.2 m above the first point, open air preferred
+        let upper: Vec<Cell> = (0..CC).into_par_iter().map(|i| { let (x0, z0) = (i % C * 16, i / C * 16); let low = &cells[i as usize]; let mut best: Option<(f32, Vec3)> = None; let mut free = 0;
+            if low.ok { for z in z0..z0 + 16 { for x in x0..x0 + 16 { let (mut top, mut n) = (1e6, 0); while let Some(h) = self.probe(phys, x, z, top) { if h.open || h.y < low.p.y + 2.2 { break } if h.stand() { if n == 0 { free += 1 } let s = score(x, z, x0, z0, n > 0, &h); if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } n += 1; top = h.y - 0.01 } } } }
+            Cell { p: best.map_or(low.p, |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0), link: [0; 8], stair: 0, comp: 0 } }).collect(); cells.extend(upper);
+        let links: Vec<([u16; 8], u16)> = (0..2 * CC).into_par_iter().map(|i| { let mut l = [0; 8]; let mut stair = 0; let (x, z) = (i % CC % C, i % CC / C); let a = &cells[i as usize]; if !a.ok { return (l, 0) }
+            let cost = |b: &Cell, lo: (i32, i32), hi: (i32, i32)| -> u16 { let k = if self.trace(phys, a.p, b.p, &mut 0).is_some() { 1.0 } else if self.linked(phys, a.p, b.p, lo, hi) { 1.4 } else { return 0 };
+                ((flat(a.p, b.p).max(6.0) * k * (a.w + b.w) * 0.5 + CLIMB * (a.p.y - b.p.y).abs()) * 16.0) as u16 };
+            for k in 0..8 { let (dx, dz) = DIRS8[k & 3]; let (nx, nz) = (x + dx, z + dz); if nx < 0 || nx >= C || nz >= C { continue } let b = &cells[(nz * C + nx + (k as i32 >> 2) * CC) as usize]; if !b.ok { continue }
+                l[k] = cost(b, (x.min(nx) * 16 - 4, z * 16 - 4), (x.max(nx) * 16 + 20, nz * 16 + 20)) }
+            if i < CC && cells[(i + CC) as usize].ok { stair = cost(&cells[(i + CC) as usize], (x * 16 - 4, z * 16 - 4), (x * 16 + 20, z * 16 + 20)) } (l, stair) }).collect();
+        for (c, l) in cells.iter_mut().zip(links) { (c.link, c.stair) = l }
         // connected components: lets a search be refused (or redirected) without flooding the island
         self.comp_size = vec![0]; let mut st = vec![];
         for i in 0..cells.len() { if !cells[i].ok || cells[i].comp != 0 { continue } let id = self.comp_size.len() as u32; let mut n = 0; st.push(i); cells[i].comp = id;
-            while let Some(c) = st.pop() { n += 1; for d in 0..8 { if let Some((j, _)) = link(&cells, c as i32, d) { if cells[j].comp == 0 { cells[j].comp = id; st.push(j) } } } } self.comp_size.push(n) }
+            while let Some(c) = st.pop() { n += 1; for d in 0..LINKS { if let Some((j, _)) = link(&cells, c as i32, d) { if cells[j].comp == 0 { cells[j].comp = id; st.push(j) } } } } self.comp_size.push(n) }
         self.cells = cells;
     }
     /// Lowest standable surface of a column, and whether something is above it.
@@ -272,8 +329,9 @@ impl NavGrid {
     fn cell_of(p: Vec3) -> i32 { let p = sane(p); (col(p.z) >> 4) * C + (col(p.x) >> 4) }
     /// Closest coarse cell (by its point) that satisfies `f`, searching `max` cells around.
     fn near_cell(&self, p: Vec3, max: i32, f: impl Fn(&Cell) -> bool) -> Option<i32> {
-        let c = Self::cell_of(p); let (cx, cz) = (c % C, c / C); if f(&self.cells[c as usize]) { return Some(c) } let mut best = None; let mut bd = f32::MAX;
-        for r in 1..=max { if (r - 1) as f32 * 8.0 > bd { break } for z in (cz - r).max(0)..=(cz + r).min(C - 1) { let edge = (z - cz).abs() == r; let mut x = cx - r; while x <= cx + r { if x >= 0 && x < C { let i = z * C + x; let q = &self.cells[i as usize]; if f(q) { let d = flat(p, q.p); if d < bd { bd = d; best = Some(i) } } } x += if edge { 1 } else { 2 * r } } } }
+        let pick = |i: i32| -> Option<i32> { let (a, b) = (&self.cells[i as usize], &self.cells[(i + CC) as usize]); match (f(a), b.ok && f(b)) { (true, true) => Some(if (b.p.y - p.y).abs() < (a.p.y - p.y).abs() { i + CC } else { i }), (true, _) => Some(i), (_, true) => Some(i + CC), _ => None } }; // of two levels the one at my height
+        let c = Self::cell_of(p); let (cx, cz) = (c % C, c / C); if let Some(i) = pick(c) { return Some(i) } let mut best = None; let mut bd = f32::MAX;
+        for r in 1..=max { if (r - 1) as f32 * 8.0 > bd { break } for z in (cz - r).max(0)..=(cz + r).min(C - 1) { let edge = (z - cz).abs() == r; let mut x = cx - r; while x <= cx + r { if x >= 0 && x < C { if let Some(i) = pick(z * C + x) { let q = &self.cells[i as usize]; let d = flat(p, q.p); if d < bd { bd = d; best = Some(i) } } } x += if edge { 1 } else { 2 * r } } } }
         best
     }
     /// (dense blocks, bytes used)
@@ -282,9 +340,29 @@ impl NavGrid {
 
 /// First four are the stored coarse links; `d ^ 4` is the opposite direction.
 const DIRS8: [(i32, i32); 8] = [(1, 0), (0, 1), (1, 1), (-1, 1), (-1, 0), (0, -1), (-1, -1), (1, -1)];
-#[inline] fn link(cells: &[Cell], c: i32, d: usize) -> Option<(usize, f32)> {
-    let (dx, dz) = DIRS8[d]; let (x, z) = (c % C + dx, c / C + dz); if x < 0 || z < 0 || x >= C || z >= C { return None } let j = (z * C + x) as usize;
-    let l = if d < 4 { cells[c as usize].link[d] } else { cells[j].link[d - 4] }; (l != 0).then_some((j, l as f32 / 16.0))
+const LINKS: usize = 17;
+/// Link `k` of a cell: direction `k & 7` to the lower (k < 8) or upper level of that neighbour; 16 = the other level of the same square.
+#[inline] fn link(cells: &[Cell], c: i32, k: usize) -> Option<(usize, f32)> {
+    let (up, q) = (c / CC, c % CC); let (j, l) = if k == 16 { ((q + (1 - up) * CC) as usize, cells[q as usize].stair) } else { let d = k & 7; let to = (k >> 3) as i32;
+        let (dx, dz) = DIRS8[d]; let (x, z) = (q % C + dx, q / C + dz); if x < 0 || z < 0 || x >= C || z >= C { return None } let j = (z * C + x + to * CC) as usize;
+        (j, if d < 4 { cells[c as usize].link[d + 4 * to as usize] } else { cells[j].link[d - 4 + 4 * up as usize] }) }; (l != 0).then_some((j, l as f32 / 16.0))
+}
+
+/// How many metres of walking lie between any place and a circle: one flood over the coarse squares from inside the circle, spread over many ticks.
+/// Straight-line distance says nothing in a canyon or across a river; this decides when somebody has to set off.
+pub struct WayField { key: (Vec2, f32), len: Vec<f32>, cost: Vec<f32>, heap: BinaryHeap<Open>, pub done: bool }
+impl WayField {
+    pub fn new() -> Self { WayField { key: (Vec2::splat(f32::MAX), 0.0), len: vec![f32::MAX; 2 * CC as usize], cost: vec![f32::MAX; 2 * CC as usize], heap: BinaryHeap::with_capacity(4096), done: true } }
+    /// Work on the flood for this circle (starting anew if it is another one), about `budget` squares.
+    pub fn run(&mut self, nav: &NavGrid, c: Vec2, r: f32, mut budget: usize) {
+        if self.key != (c, r) { self.key = (c, r); self.len.fill(f32::MAX); self.cost.fill(f32::MAX); self.heap.clear(); self.done = false;
+            // everything walkable inside the circle; for a small one the nearest squares of the mainland
+            for grow in [0.0, 8.0, 24.0, 60.0] { for (i, q) in nav.cells.iter().enumerate() { let d = vec2(q.p.x, q.p.z).distance(c); if q.ok && d <= r * 0.8 + grow && nav.comp_size[q.comp as usize] >= 24 { let out = (d - r * 0.8).max(0.0); self.len[i] = out; self.cost[i] = out; self.heap.push(Open { f: out, id: i as u32 }) } } if !self.heap.is_empty() { break } } }
+        while budget > 0 && !self.done { let Some(Open { f, id }) = self.heap.pop() else { self.done = true; break }; if f > self.cost[id as usize] { continue } budget -= 1; let a = nav.cells[id as usize].p;
+            for k in 0..LINKS { let Some((j, l)) = link(&nav.cells, id as i32, k) else { continue }; let g = f + l; if g < self.cost[j] { self.cost[j] = g; self.len[j] = self.len[id as usize] + flat(a, nav.cells[j].p) * 1.15 + (a.y - nav.cells[j].p.y).abs(); self.heap.push(Open { f: g, id: j as u32 }) } } }
+    }
+    /// Metres to walk from here into the circle; None = not known (yet), or no way.
+    pub fn at(&self, nav: &NavGrid, p: Vec3) -> Option<f32> { let i = nav.near_cell(p, 1, |c| c.ok && nav.comp_size[c.comp as usize] >= 24)?; let l = *self.len.get(i as usize)?; (l < f32::MAX).then_some(l) }
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------
@@ -336,7 +414,7 @@ pub struct PathService { slots: HashMap<u32, Slot>, qf: VecDeque<(u32, u64)>, qc
 
 impl PathService {
     pub fn new() -> Self {
-        PathService { fine: Fine { nodes: vec![Node::default(); (W * W) as usize * LAYERS], pen: vec![0; (W * W) as usize], mark: vec![0; (W * W) as usize], ..Default::default() }, coarse: Coarse { nodes: vec![Node::default(); (C * C) as usize], ..Default::default() }, pen: vec![0; (C * C) as usize], ..Default::default() }
+        PathService { fine: Fine { nodes: vec![Node::default(); (W * W) as usize * LAYERS], pen: vec![0; (W * W) as usize], mark: vec![0; (W * W) as usize], ..Default::default() }, coarse: Coarse { nodes: vec![Node::default(); (2 * CC) as usize], ..Default::default() }, pen: vec![0; (C * C) as usize], ..Default::default() }
     }
     /// Ask for a path. Replaces any request or untaken result of `who`; a request still in the queue keeps its place.
     pub fn request(&mut self, who: u32, from: Vec3, to: Vec3) {
@@ -372,7 +450,7 @@ impl PathService {
             if !f.smooth { if !f.search(nav, phys, &mut left) { continue }
                 // blocked by something bigger than the window (a cliff with a pass further along)? the coarse level knows the way round. A search that ran
                 // dry early started on a roof or in a sealed room, where that would not help
-                let best = &f.nodes[f.best as usize]; let (bx, bz) = f.xz(f.best); let far = flat(at(bx, bz, best.y), f.to) > 10.0;
+                let best = &f.nodes[f.best as usize]; let (bx, bz) = f.xz(f.best); let far = flat(at(bx, bz, best.y), f.to) > 10.0 || (best.y - f.to.y).abs() > 2.5 && nav.way_up(f.from, f.to); // right below it is not there
                 if !f.complete && far && f.pops >= SEALED_LIMIT && nav.same_land(f.from, f.to) { f.on = false; self.enqueue(f.who, f.from, f.to, PathKind::Coarse); continue }
                 f.unwind(); }
             if f.pull(nav, phys, &mut left) { f.on = false; let o = std::mem::take(&mut f.out); self.finish(f.who, PathKind::Fine, f.complete, o) }
@@ -394,6 +472,12 @@ impl PathService {
 impl NavGrid {
     /// Start cell for coarse searches: the nearest one that belongs to a real landmass rather than a sealed room.
     fn land(&self, p: Vec3) -> Option<i32> { self.near_cell(p, 3, |c| c.ok && self.comp_size[c.comp as usize] >= 24).or_else(|| self.near_cell(p, 40, |c| c.ok)) }
+    /// Does a road of the coarse level end near `to` at its height? If not, a deck above us stays out of reach however far we walk.
+    fn way_up(&self, from: Vec3, to: Vec3) -> bool {
+        let Some(start) = self.land(from) else { return false };
+        let comp = self.cells[start as usize].comp;
+        self.near_cell(to, 2, |c| c.ok && c.comp == comp && (c.p.y - to.y).abs() < 2.5).is_some()
+    }
     fn same_land(&self, a: Vec3, b: Vec3) -> bool { let (Some(a), Some(b)) = (self.land(a), self.land(b)) else { return false }; a != b && self.cells[a as usize].comp == self.cells[b as usize].comp }
 }
 
@@ -431,6 +515,8 @@ impl Fine {
             if n.flag <= TIGHT { let s = self.h(id, n.y) + 0.02 * n.g; if s < self.best_h { self.best_h = s; self.best = id } }
             if self.pops > self.limit { return true }
             let (ix, iz) = self.xz(id); let open = nav.code.get(((iz >> 2) * B + (ix >> 2)) as usize).is_some_and(|c| c & DENSE == 0);
+            // a run of hops is one jump: nothing in it may lie higher than one jump above the last place with room to stand
+            let mut base = n.y; { let mut m = n; let mut k = 0; while m.flag > TIGHT && m.par != NONE && k < 6 { m = self.nodes[m.par as usize]; base = m.y; k += 1 } }
             // walkable straight neighbours E S W N, for the diagonals
             let mut side: [Option<Hit>; 4] = [None; 4];
             for (k, (dx, dz)) in [(1, 0), (0, 1), (-1, 0), (0, -1)].into_iter().enumerate() { let (nx, nz) = (ix + dx, iz + dz); let Some(h) = nav.probe(phys, nx, nz, n.y + JUMP) else { continue };
@@ -438,7 +524,7 @@ impl Fine {
                     // stepping off a ledge: the column at its foot is blocked by the ledge itself, so look one further
                     let (fx, fz) = (nx + dx, nz + dz); if let Some(f) = nav.probe(phys, fx, fz, n.y + JUMP) { if f.stand() && f.y < n.y - LEDGE && f.y > n.y - MAX_DROP && clear(phys, &nav.doors, at(nx, nz, n.y), R_BODY) && clear(phys, &nav.doors, at(fx, fz, n.y), R_BODY) {
                         self.relax(id, n.g + 2.0 * COL * nav.weight(fx, fz, &f) + CLIMB * (n.y - f.y) + if clear(phys, &nav.doors, at(ix, iz, n.y).midpoint(at(fx, fz, n.y)), R_LINE) && clear(phys, &nav.doors, at(ix, iz, n.y).midpoint(at(nx, nz, n.y)), R_LINE) { 1.5 } else { 3.0 }, fx, fz, f, 0) } } }
-                if h.flag > HOP { continue } let dh = h.y - n.y; let mut c = COL * nav.weight(nx, nz, &h) + CLIMB * dh.abs(); let mut run = 0;
+                if h.flag > HOP || h.y > base + JUMP { continue } let dh = h.y - n.y; let mut c = COL * nav.weight(nx, nz, &h) + CLIMB * dh.abs(); let mut run = 0;
                 if h.flag == HOP { run = (n.run & 63) + 1; if run > 4 { continue } c += 1.5 }
                 if walk_step(phys, &nav.doors, at(ix, iz, n.y), at(nx, nz, h.y), open && h.open) { if h.flag <= TIGHT && n.flag <= TIGHT { side[k] = Some(h) } } else if dh > 0.0 { c += 4.0; run |= JUMPED; if !clear(phys, &nav.doors, at(ix, iz, h.y), R_BODY) { continue } } // room to rise
                 else { if dh < -MAX_DROP || !clear(phys, &nav.doors, at(nx, nz, n.y), R_BODY) { continue } c += 1.5 } // nothing (a wall above an opening) at the edge itself
@@ -485,11 +571,11 @@ impl Coarse {
         self.start = s as u32; self.goal = g as u32; self.complete = flat(nav.cells[g as usize].p, self.to) < 20.0; self.heap.clear(); self.nodes[s as usize] = Node { par: NONE, gen: self.gen, ..Default::default() }; self.heap.push(Open { f: 0.0, id: s as u32 }); true
     }
     fn search(&mut self, nav: &NavGrid, pen: &[u8], left: &mut isize) -> bool {
-        let (gx, gz) = (self.goal as i32 % C, self.goal as i32 / C);
+        let (gx, gz) = (self.goal as i32 % CC % C, self.goal as i32 % CC / C);
         while *left > 0 {
             let Some(Open { id, .. }) = self.heap.pop() else { return true }; let n = &mut self.nodes[id as usize]; if n.run & CLOSED != 0 { continue } n.run |= CLOSED; let g = n.g; *left -= 1; if id == self.goal { return true }
-            for d in 0..8 { let Some((j, c)) = link(&nav.cells, id as i32, d) else { continue }; let g = g + c + pen[j] as f32; let n = &mut self.nodes[j]; if n.gen == self.gen && (n.run & CLOSED != 0 || n.g <= g) { continue }
-                *n = Node { g, y: 0.0, par: id, gen: self.gen, flag: 0, run: 0 }; self.heap.push(Open { f: g + octile(j as i32 % C - gx, j as i32 / C - gz) * 8.0 * 1.1, id: j as u32 }) }
+            for d in 0..LINKS { let Some((j, c)) = link(&nav.cells, id as i32, d) else { continue }; let g = g + c + pen[j % CC as usize] as f32; let n = &mut self.nodes[j]; if n.gen == self.gen && (n.run & CLOSED != 0 || n.g <= g) { continue }
+                *n = Node { g, y: 0.0, par: id, gen: self.gen, flag: 0, run: 0 }; self.heap.push(Open { f: g + octile(j as i32 % CC % C - gx, j as i32 % CC / C - gz) * 8.0 * 1.1, id: j as u32 }) }
         }
         false
     }
@@ -499,10 +585,13 @@ impl Coarse {
         let (mut out, mut a, mut p) = (vec![], 0, self.from); let last = ids.len() - 1;
         while a < last { let (mut lo, mut step) = (a + 1, 1);
             while step > 0 && lo < last { let j = (lo + step).min(last); let q = nav.cells[ids[j]].p; let n = (flat(p, q) / 2.5).ceil().max(1.0); let mut c = ids[a]; let mut cost = 0.0; let mut ok = true; *left -= 1 + n as isize / 16;
-                for k in 1..=n as i32 { let e = NavGrid::cell_of(p.lerp(q, k as f32 / n)) as usize; if e != c { let (dx, dz) = (e as i32 % C - c as i32 % C, e as i32 / C - c as i32 / C); let linked = DIRS8.iter().position(|d| *d == (dx, dz)).is_some_and(|d| link(&nav.cells, c as i32, d).is_some()); if !linked { ok = false; break } cost += CLIMB * (nav.cells[c].p.y - nav.cells[e].p.y).abs(); c = e } cost += nav.cells[c].w * flat(p, q) / n }
+                for k in 1..=n as i32 { let m = p.lerp(q, k as f32 / n); let e = NavGrid::cell_of(m); if e != c as i32 % CC { let (dx, dz) = (e % C - c as i32 % CC % C, e / C - c as i32 % CC / C); let Some(d) = DIRS8.iter().position(|d| *d == (dx, dz)) else { ok = false; break };
+                    // onto the level nearer to the line
+                    let Some(e) = [d, d + 8].into_iter().filter_map(|k| link(&nav.cells, c as i32, k)).map(|l| l.0).min_by(|a, b| (nav.cells[*a].p.y - m.y).abs().total_cmp(&(nav.cells[*b].p.y - m.y).abs())) else { ok = false; break }; cost += CLIMB * (nav.cells[c].p.y - nav.cells[e].p.y).abs(); c = e } cost += nav.cells[c].w * flat(p, q) / n }
+                ok &= c == ids[j];
                 if ok && cost <= (self.nodes[ids[j]].g - self.nodes[ids[a]].g) * 1.03 + 4.0 { lo = j; step = if j == last { 0 } else { step * 2 } } else { step = (j - lo) / 2 } }
             let q = nav.cells[ids[lo]].p; let n = (flat(p, q) / 16.0).ceil().max(1.0) as i32;
-            for k in 1..n { let mut m = p.lerp(q, k as f32 / n as f32); m.y = phys.ground(m.x, m.z); *left -= 3; out.push(NavPt { p: nav.nearest(phys, m, 5.0).unwrap_or(nav.cells[NavGrid::cell_of(m) as usize].p), hop: false }) }
+            for k in 1..n { let mut m = p.lerp(q, k as f32 / n as f32); m.y = nav.level_at(phys, m); *left -= 3; out.push(NavPt { p: nav.nearest(phys, m, 5.0).unwrap_or(nav.cells[NavGrid::cell_of(m) as usize].p), hop: false }) }
             out.push(NavPt { p: q, hop: false }); p = q; a = lo; }
         if self.complete { let g = nav.nearest(phys, self.to, 3.0).unwrap_or(self.to); if out.last().is_some_and(|e: &NavPt| flat(e.p, g) < 8.0) { out.pop(); } out.push(NavPt { p: g, hop: false }) } else if out.is_empty() { out.push(NavPt { p: nav.cells[self.goal as usize].p, hop: false }) }
         out

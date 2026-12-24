@@ -12,7 +12,7 @@ Run on the AWS build box, never on the laptop. One job at a time per lane:
 `tools/remote.sh cargo test --release -p pal_qa --features world --test matches -- --ignored --nocapture` (full matches; `--test roam` for walkers, placement),
 `tools/remote.sh cargo run --release -p pal_qa --features world --bin balance -- 32` (AI match statistics).
 Seeds run in parallel only on the box; anywhere else the harness forces one simulation at a time. Only pal_app playtests run locally, under the caps.
-Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by the Director's quiet runs on the M4.
+Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by the studio's quiet runs on the M4.
 
 ## Movement
 | ID | Requirement | Pass criterion | How |
@@ -32,11 +32,13 @@ Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by th
 | MOV-13 | Air control | 180 deg reversal in air is possible and slower than on ground | A |
 | MOV-14 | Towers on foot | the deck of every crane, lighthouse, clock tower and water tower is reached with the controller alone; radio masts reported (QA-029) (`onfoot towers`) | A |
 | MOV-15 | Rooms on foot | every loot spot under a roof: out to the open and back in with the controller alone (`onfoot rooms`) | A |
+| MOV-16 | A way out everywhere | every place of 1 m2 or more that a player can get into is left again on foot: step 0.5 m, jump 1.35 m, swimming, no building, no pickaxe; a pen without a door is found (`traps`) | A |
+| MOV-17 | Water only in lakes | no ground outside a lake is flooded by the rules (`traps`) | A |
 
 ## Camera and aim
 | ID | Requirement | Pass criterion | How |
 |---|---|---|---|
-| CAM-01 | Hip offsets | 4.5 m back, 0.72 right, 1.76 up, each +-0.1 m (Director accepted the new framing 23 Dec; was 3.4 / 0.62 / 1.62) | A |
+| CAM-01 | Hip offsets | 4.5 m back, 0.72 right, 1.76 up, each +-0.1 m (was 3.4 / 0.62 / 1.62) | A |
 | CAM-02 | ADS | 1.6 m back, FOV x0.78, 95% complete in <= 0.15 s | A |
 | CAM-03 | Look latency | view angle changes in the same update, unsmoothed | A |
 | CAM-04 | Collision | camera never behind a wall; pull-in in one frame, release eased over > 3 frames | A |
@@ -44,7 +46,7 @@ Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by th
 | CAM-06 | No clip | near plane never inside character or geometry in the playtest set | V |
 | CAM-07 | No clipping, any distance | random play with the real rig in 1x1 builds, all doorways and all indoor loot spots: 0 frames with a wall between head and camera, near plane in geometry, or camera inside the drawn body | A |
 | CAM-08 | Bots aim like players | `aim_angles` puts the player's crosshair within 5 cm of the target at 2 to 100 m, in the open and beside a wall | A |
-| CAM-09 | Own body in a box | inside a closed 1x1: head and both shoulders in frame, not covered and not faded below 50 % at 16 yaws x pitch -0.4 to 0.2, in the middle and against walls, with and without build mode (Director) | A |
+| CAM-09 | Own body in a box | inside a closed 1x1: head and both shoulders in frame, not covered and not faded below 50 % at 16 yaws x pitch -0.4 to 0.2, in the middle and against walls, with and without build mode | A |
 | CAM-10 | View through the own wall (trial, off in the game) | in the own closed 1x1: head and shoulders in >= 98 % of views, no rival outside drawn in a clear line; in a box built by somebody else nothing fades | A |
 
 ## Weapons
@@ -53,7 +55,7 @@ Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by th
 | WPN-01 | AR | 30 dmg, 5.5/s, mag 30 (common) | A |
 | WPN-02 | SMG | 17 dmg, 11/s, mag 30 | A |
 | WPN-03 | Pistol | 24 dmg, 6/s | A |
-| WPN-04 | Pump | 100 body at 3 m (Common), +3.5 % per rarity, each +-0.5 %; headshot below 200 at every rarity (Director's decision, replaces ~95) | A |
+| WPN-04 | Pump | 100 body at 3 m (Common), +3.5 % per rarity, each +-0.5 %; headshot below 200 at every rarity (replaces ~95) | A |
 | WPN-05 | Tac shotgun | more pellet-DPS than pump, less per shot | A |
 | WPN-06 | Sniper | >= 100 body, travels and drops | A |
 | WPN-07 | Launcher | 100 +-10 direct splash, destroys wood builds in radius | A |
@@ -64,8 +66,8 @@ Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by th
 | WPN-12 | Rarity | damage non-decreasing, reload non-increasing with rarity | A |
 | WPN-13 | TTK table | recorded per weapon x {5,15,30,60,100 m} x rarity vs 200 HP; no non-sniper TTK < 0.5 s* except shotguns < 8 m; AR beats SMG at 60 m, SMG beats AR at 5 m* | A |
 | WPN-14 | No shoot-through | 0 damage across a full wall for every hitscan gun | A |
-| WPN-15 | Pump consistency | at 5 m with aim error 0 to 3 deg, still and strafing: kills in 2, 3, 4+ shots recorded; exactly 2 with perfect aim, never 1; Common needs a third shot in 20 to 25 % of fights at 1 deg (ADS, still), and each rarity step needs it less often (Director) | A |
-| WPN-16 | Tac against SMG | median TTK at 5, 8, 10, 15 m recorded with and without aim error; with every aim error the tac wins at least 50 % of fights at 5 m, and 40 to 65 %* at 8 m once aim is imperfect (Director: beat, then match); SMG ahead at 15 m* | A |
+| WPN-15 | Pump consistency | at 5 m with aim error 0 to 3 deg, still and strafing: kills in 2, 3, 4+ shots recorded; exactly 2 with perfect aim, never 1; Common needs a third shot in 20 to 25 % of fights at 1 deg (ADS, still), and each rarity step needs it less often | A |
+| WPN-16 | Tac against SMG | median TTK at 5, 8, 10, 15 m recorded with and without aim error; with every aim error the tac wins at least 50 % of fights at 5 m, and 40 to 65 %* at 8 m once aim is imperfect (beat, then match); SMG ahead at 15 m* | A |
 
 ## Inventory
 | ID | Requirement | Pass criterion | How |
@@ -111,7 +113,7 @@ Box timings of ROB-04 and AI-01 are indicative; they and PRF-* are decided by th
 | ID | Requirement | Pass criterion | How |
 |---|---|---|---|
 | FLO-01 | Transport | crosses the island; jump works; nobody left aboard at the end | A |
-| FLO-02 | Freefall | 28 m/s flat, 50 m/s dive, +-5% terminal | A |
+| FLO-02 | Freefall | 28 m/s down with the hands off; forward held 26 over the ground and 22 down; 50 m/s dive; +-5% terminal; left, right and brake answer within 0.3 s | A |
 | FLO-03 | Glider | auto-opens 70 +-5 m above ground, 7 m/s sink, 16 m/s forward, +-7%; closes on landing, no fall damage | A |
 | FLO-04 | Loot | floor/chest/ammo at LootSpots; rarity share ordered Common > ... > Legendary | A |
 | FLO-05 | Storm | 8 circles, first wait 60 s, each circle inside the last, dps non-decreasing 1 -> 10, wall moves continuously | A |
@@ -207,10 +209,10 @@ All with `cargo test --release -p pal_qa --features world --no-fail-fast`. Witho
 
 | Job | Who | Arguments after the common part | Tests | Time |
 |---|---|---|---|---|
-| Gate | Integration | `-- --skip fuzz_brawl` | all that are not ignored | 5 min of tests measured in pieces without the weapon file, 2 to 8 min for the weapon file |
+| Gate | Integration | no filter needed | all that are not ignored, with `one_brawl` (one seed, 4 minutes); fuzz_brawl only for a release and for changes in pal_sim, pal_move, pal_build | 5 min of tests measured in pieces without the weapon file, 2 to 8 min for the weapon file |
 | Matches | QA | `--test matches -- --ignored --exact full_matches match_determinism` | 2 | 4 min on a quieter box at 17:19 |
 | Walkers, camera | QA | `--test roam -- --ignored --exact walkers`, then `camera_in_rooms` | 2 | 2 min 15 s for the whole file in the 17:26 run |
-| Close fighting | QA | `--test robust -- --exact fuzz_brawl_1`, then `_2`, `_3`, `_4` | 4 parts, 640 minutes each, sum 2,560 | whole file 7 min at 16:37, 31 min in the 17:26 run; one part alone 23 min on 16 processors at 19:13 |
+| Close fighting | QA | `--test robust -- --ignored --exact fuzz_brawl_1`, then `_2`, `_3`, `_4` | 4 parts, 640 minutes each, sum 2,560 | whole file 7 min at 16:37, 31 min in the 17:26 run; one part alone 23 min on 16 processors at 19:13 |
 | Other checks on the island | QA | `placement loot_usable` (roam), `plants_out_of_place road_ends floor_loot_apart` (basics), `towers_on_foot rooms_in_and_out` (onfoot) | 7 | about 6 min |
 | Measurements | QA | `one_wall_covers` (basics), `one_click_cover` (cover), `quarter_turns_with_wall_held` (turns) | 3 | about 2 min |
 | Long ordinary fuzz | QA, last | `--test robust -- --ignored --exact fuzz_long_1`, then `_2`, `_3`, `_4` | 4 parts, 960 minutes each | 24 s per part on the build box, 23 Dec 19:49 |
@@ -234,9 +236,16 @@ All with `cargo test --release -p pal_qa --features world --no-fail-fast`. Witho
 | pal_qa | fuzz_long_1 to 4 | check: random keys, no broken rule | long | 24 s per part on the build box, 23 Dec 19:49 |
 | pal_qa | one_wall_covers, one_click_cover, quarter_turns_with_wall_held | measure | no verdict | under 30 s each |
 | pal_qa | pop_trace, around | print, for hunting a fault | tools, will become an example | - |
+| pal_qa | from_here, put_here | print, for hunting a fault | tools, want PAL_QA_AT | - |
+| pal_qa | every_place_has_a_way_out, no_water_outside_the_lakes | check: no place without a way out, no flooded ground | loads the island | 32 s for both, 24 Dec 01:04 |
+| pal_qa | answers_when_hit_from_afar | checks: a bot that is shot answers within 2 s | long; green on 24 Dec 00:05 | under 1 min |
+| pal_qa | hit_rate_against_a_runner | measures how well bots hit a running player; the wish is 5 to 14 %, today 16 to 27 % . Becomes a check of the release when O8 lands | red until then, known, and no worse than in the last release | under 1 min |
+| pal_app | four_find_room_on_the_island | checks that a squad finds room in the lobby's place | loads the island | not measured by QA |
 | pal_app | winner_is_seen_in_a_hundred_places | checks that the winner is in view | loads the island | not measured by QA |
 | pal_app | sheet | checks the item sheet and its cache | slow | not measured by QA |
 | pal_app | fishing | draws a picture | picture | - |
+| pal_app | preview | draws pictures: the four guests in the hall (hall_*.png), prints the gaps between them | picture | - |
+| pal_app | real_pages | checks that twelve real matches move at least 5 weekly quests and 3 stories; also draws the pages (lobby_quests_*.png) | plays twelve matches | not measured by QA |
 | pal_gear | sculpt_picture, bullpup_picture, heavy_shotgun_picture, minigun_picture | draw pictures | picture | - |
 | pal_props | inspect | draws a picture | picture | - |
 | pal_vehicle | pictures | draws the trips; the same checks run in two normal tests | picture | - |
@@ -255,4 +264,4 @@ Found by searching all test bodies for a measured time that ends in an assert; l
 | pal_input | added_latency_is_zero_ticks | 100 us |
 | pal_qa | match_timing | step 2 ms mean, 5 ms p99; bots 1 ms mean, 3 ms p99 |
 
-Rule (Director, 23 Dec): a wider limit needs a yes from QA and one line with the reason beside the number.
+Rule: a wider limit needs a yes from QA and one line with the reason beside the number.

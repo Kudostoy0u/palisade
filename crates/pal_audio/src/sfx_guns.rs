@@ -38,6 +38,16 @@ pub fn case(r: &mut Rng, f: f32, hard: bool) -> S {
 pub fn mag_out(r: &mut Rng, f: f32) -> S { S::zero(0.40).mix(iron(r, f * 1.7, 0.7), 0.95, 0.0).mix(S::noise(0.12, r).vbp(1.0, |t| 1500.0 - 4200.0 * t).swell(0.06, 0.03, 0.03), 0.5, 0.035).mix(thud(190.0, 0.020, 0.1), 0.45, 0.13).mix(iron(r, f * 0.75, 0.7), 0.35, 0.132).finish(0.08) }
 /// lips find the well, then the palm drives it home
 pub fn mag_in(r: &mut Rng, f: f32) -> S { S::zero(0.34).mix(iron(r, f * 1.25, 0.6), 0.28, 0.0).mix(S::noise(0.06, r).bp(1000.0, 1.0).swell(0.035, 0.02, 0.015), 0.45, 0.010).mix(iron(r, f * 0.78, 1.2), 1.0, 0.062).mix(thud(118.0, 0.030, 0.14), 0.85, 0.062).drive(1.3).finish(0.08) }
+/// revolver: the latch, the cylinder swings out, the rod throws six cases out, then five rounds go in one by one (fits a reload of 2.2 s)
+pub fn cylinder_out(r: &mut Rng) -> S {
+    let mut s = S::zero(1.85).mix(click(r, 2600.0, 1.0), 0.6, 0.0).mix(iron(r, 1250.0, 0.9), 0.85, 0.045).mix(iron(r, 820.0, 1.1), 0.9, 0.24).mix(thud(210.0, 0.014, 0.08), 0.5, 0.24);
+    let mut t = 0.30; for _ in 0..6 { let f = r.range(2900.0, 4000.0); s = s.mix(case(r, f, true).norm(), r.range(0.10, 0.20), t); t += r.range(0.015, 0.06) }
+    for i in 0..5 { let at = 0.86 + 0.185 * i as f32 + r.range(-0.012, 0.012); let f = r.range(1500.0, 1750.0); s = s.mix(S::noise(0.05, r).bp(1900.0, 1.2).swell(0.025, 0.014, 0.010), 0.30, at - 0.03).mix(iron(r, f, 0.5), 0.5, at).mix(thud(260.0, 0.008, 0.05), 0.3, at) } s.finish(0.06)
+}
+/// the sixth round, and the thumb turns the cylinder: small ratchet teeth
+pub fn cylinder_turn(r: &mut Rng) -> S { let mut s = S::zero(0.30).mix(iron(r, 1580.0, 0.5), 0.9, 0.0).mix(thud(260.0, 0.008, 0.05), 0.5, 0.0); for i in 0..5 { let k = i as f32; s = s.mix(click(r, 3000.0, 0.7), 0.55 - 0.06 * k, 0.075 + 0.030 * k) } s.finish(0.05) }
+/// swung home: a solid clack and the latch behind it
+pub fn cylinder_shut(r: &mut Rng) -> S { S::zero(0.24).mix(iron(r, 900.0, 1.3), 1.0, 0.0).mix(thud(150.0, 0.022, 0.12), 0.8, 0.0).mix(iron(r, 2100.0, 0.6), 0.5, 0.028).drive(1.3).finish(0.07) }
 /// the bolt is let go and slams on a fresh round
 pub fn bolt(r: &mut Rng, f: f32) -> S { S::zero(0.24).mix(iron(r, f * 1.6, 0.6), 0.35, 0.0).mix(iron(r, f * 0.86, 1.7), 1.0, 0.030).mix(thud(105.0, 0.026, 0.12), 0.7, 0.030).mix(iron(r, f, 1.0), 0.22, 0.060).drive(1.4).finish(0.07) }
 /// shouldered: strap and sleeve, the palm on the grip, the other hand under the barrel
@@ -88,6 +98,14 @@ pub const AUG: Real = Real { len: 0.32, pulse: 1.1, shock: 2.2, gas: (13500.0, 2
 pub const P90: Real = Real { len: 0.24, pulse: 0.7, shock: 1.9, gas: (15000.0, 3200.0, 0.01, 1.0), low: (175.0, 0.018, 0.16), back: (0.016, 0.1), home: (0.04, 0.14), steel: 2000.0, bark: (2700.0, 0.9), slap: (0.02, 0.0) };
 /// magazine-fed 12 gauge: the bolt of a rifle and the push of a shotgun
 pub const BOX12: Real = Real { len: 0.62, pulse: 2.4, shock: 1.6, gas: (11500.0, 2400.0, 0.019, 1.15), low: (60.0, 0.07, 1.0), back: (0.062, 0.62), home: (0.19, 0.8), steel: 600.0, bark: (1350.0, 1.0), slap: (0.02, 0.0) };
+/// the heaviest pistol: a rifle's push out of a hand
+pub const HEAVY_PISTOL: Real = Real { len: 0.6, pulse: 1.8, shock: 1.0, gas: (8200.0, 1300.0, 0.066, 1.2), low: (104.0, 0.06, 0.8), back: (0.046, 0.72), home: (0.122, 0.85), steel: 1250.0, bark: (360.0, 1.15), slap: (0.034, 0.45) };
+/// magnum from an open cylinder: a flat hard crack and nothing moves behind it
+pub const REVOLVER: Real = Real { len: 0.7, pulse: 1.3, shock: 2.6, gas: (15000.0, 2000.0, 0.05, 1.2), low: (96.0, 0.05, 0.2), back: (0.05, 0.0), home: (0.1, 0.0), steel: 1400.0, bark: (1450.0, 1.0), slap: (0.066, 0.95) };
+/// .50 rifle: the muzzle brake throws it back at the shooter and the ground answers
+pub const HEAVY_SNIPER: Real = Real { len: 1.15, pulse: 3.4, shock: 2.2, gas: (11000.0, 420.0, 0.14, 1.5), low: (41.0, 0.2, 0.95), back: (0.064, 0.36), home: (0.19, 0.46), steel: 470.0, bark: (320.0, 1.1), slap: (0.072, 0.7) };
+/// 5.56 from a long barrel in a short gun, three at a time: thin, bright and dry
+pub const BURST_RIFLE: Real = Real { len: 0.46, pulse: 0.8, shock: 2.4, gas: (16000.0, 6000.0, 0.007, 1.0), low: (240.0, 0.014, 0.06), back: (0.022, 0.62), home: (0.05, 0.78), steel: 2050.0, bark: (3900.0, 1.1), slap: (0.066, 1.1) };
 /// fore-end back, fore-end forward: two blows with a steel tube sliding between them
 pub fn pump(r: &mut Rng) -> S { let j = r.range(0.95, 1.05); S::zero(0.46).mix(iron(r, 820.0, 0.8), 0.45, 0.0).mix(slide(r, 0.10, 1200.0, 2000.0), 0.45, 0.008).mix(iron(r, 640.0, 1.4), 1.0, 0.105 * j).mix(thud(125.0, 0.024, 0.12), 0.5, 0.105 * j).mix(slide(r, 0.09, 2000.0, 1300.0), 0.42, 0.175 * j).mix(iron(r, 560.0, 1.6), 1.1, 0.262 * j).mix(thud(105.0, 0.030, 0.14), 0.8, 0.262 * j).drive(1.3).finish(0.1) }
 /// handle up, back, forward, down
@@ -103,4 +121,10 @@ pub fn push(r: &mut Rng) -> S {
     let l = 1.45; let j = r.range(0.95, 1.05); let sub = sine(l, move |t| 34.0 * j * (1.0 + 1.9 * (-t / 0.075).exp())).hold(0.006, 0.05, 0.13).drive(1.9); let wall = S::noise(l, r).vlp(0.9, |t| 150.0 + 800.0 * (-t / 0.09).exp()).hold(0.007, 0.03, 0.12).drive(2.2);
     let wake = S::noise(l, r).vbp(0.9, |t| 300.0 + 520.0 * smooth(0.10, 0.75, t)).swell(0.34, 0.13, 0.30); let ring = sine(l, move |t| 148.0 * j * (1.0 - 0.28 * smooth(0.0, 0.5, t))).swell(0.03, 0.02, 0.20);
     S::zero(l).mix(sub, 1.0, 0.0).mix(wall, 1.0, 0.0).mix(wake.norm(), 0.34, 0.0).mix(ring, 0.30, 0.0).cut(l).lp4(2600.0).finish(0.5)
+}
+
+/// A shot thrown back by a slope or a row of houses: many copies of the thump, each from another spot, so it swells for a moment and has no edge.
+pub fn answer(r: &mut Rng, lf: f32, bright: f32, tau: f32) -> S {
+    let mut s = S::zero(1.3); for i in 0..9 { let u = i as f32 / 8.0; let t = 0.16 * u.powf(1.3) * r.range(0.85, 1.15); let f = bright * (1.0 - 0.45 * u); let thump = S::noise(0.7, r).lp4(f).hp(lf * 0.7).dec(0.006, tau * r.range(0.8, 1.3)).norm(); s = s.mix(thump, r.range(0.5, 1.0) * (1.0 - 0.5 * u), t) }
+    let low = S::noise(1.1, r).lp4(lf * 2.0).dec(0.02, tau * 2.2).norm(); s.mix(low, 0.7, 0.02).finish(0.35)
 }

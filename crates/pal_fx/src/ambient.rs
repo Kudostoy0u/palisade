@@ -15,6 +15,8 @@ impl Ambience {
     pub fn foot(&mut self, a: ActorId, p: Vec3, t: f32) -> (bool, Vec3, bool) { let f = self.feet.entry(a).or_insert((false, p, -Vec3::Z, -9.0)); let d = (p - f.1) * vec3(1.0, 0.0, 1.0); if d.length_squared() > 0.01 && d.length_squared() < 16.0 { f.2 = d.normalize() } let off = t - f.3 > 0.7; f.0 = !f.0; f.1 = p; f.3 = t; (f.0, f.2, off) }
     pub(crate) fn tick(&mut self, i: usize, n: f32) -> usize { self.acc[i] = (self.acc[i] + n).min(60.0); let k = self.acc[i] as usize; self.acc[i] -= k as f32; k }
 }
+/// The painted flocks circling 55 to 120 m away. Off: shots pass through them, and the birds of `pal_living` can be hit (qa/BASICS.md row 93). They may come back beyond 300 m, where nobody can shoot them.
+pub(crate) const FLOCKS: bool = false;
 impl Fx {
     /// Random point in a disc around a spot ahead of the camera, where things will actually be seen.
     pub(crate) fn around(&mut self, r: f32) -> Vec3 { let d = self.rng.in_disc() * r; let f = self.cam.fwd(); let c = self.cam.pos + vec3(f.x, 0.0, f.z) * r * 0.55; vec3(c.x + d.x, 0.0, c.z + d.y) }
@@ -60,7 +62,7 @@ impl Fx {
         if self.amb.gust.1 <= 0.0 { return } self.amb.gust.0 += dir * 4.2 * dt; let env = smoothstep(0.0, 0.8, self.amb.gust.1) * smoothstep(6.2, 5.4, self.amb.gust.1) * k; let g = self.amb.gust.0;
         for _ in 0..self.amb.tick(10, dt * 25.0 * env) {
             let u = self.r(-15.0, 15.0); let q = g + side * u + dir * (self.r(-1.6, 1.6) - u * u * 0.012); let y = ground(q.x, q.z); if y < -0.01 || self.mix_at(q, b).snow() > 0.3 { continue }
-            if !self.outdoors(vec3(q.x, y + 0.3, q.z), dir * 3.6 + Vec3::Y * 0.4, 2.0, open) { continue } let (sp, z, c) = match self.rng.below(5) { 0 => (spr::SEED, 0.16, Vec3::ONE * 1.1), 1 => (spr::GRASS_BIT, 0.12, hex(0xC2B356, 1.0)), _ => (spr::GRASS_BIT, 0.13, hex(0x9CC34E, 1.05)) }; let v = dir * self.r(2.8, 5.0) + Vec3::Y * self.r(0.8, 2.0); let s = Spawn { pos: vec3(q.x, y + 0.3, q.z), vel: v, size: (z, z), life: self.rng.clone().range(1.2, 2.4), col: (c, c), sprite: sp, rot: self.r(0.0, TAU), spin: self.r(-7.0, 7.0), lit: 1.0, fade: (0.06, 0.75), drag: 0.9, wind: 2.2, accel: -1.0, swirl: 1.0, soft: 0.0, prio: Prio::Ambient, ..Default::default() }; self.pool.add(&s)
+            if !self.outdoors(vec3(q.x, y + 0.3, q.z), dir * 3.6 + Vec3::Y * 0.4, 2.0, open) { continue } let (sp, z, c) = match self.rng.below(5) { 0 => (spr::SEED, 0.08, Vec3::ONE * 1.1), 1 => (spr::GRASS_BIT, 0.12, hex(0xC2B356, 1.0)), _ => (spr::GRASS_BIT, 0.13, hex(0x9CC34E, 1.05)) }; let v = dir * self.r(2.8, 5.0) + Vec3::Y * self.r(0.8, 2.0); let s = Spawn { pos: vec3(q.x, y + 0.3, q.z), vel: v, size: (z, z), life: self.rng.clone().range(1.2, 2.4), col: (c, c), sprite: sp, rot: self.r(0.0, TAU), spin: self.r(-7.0, 7.0), lit: 1.0, fade: (0.06, 0.75), drag: 0.9, wind: 2.2, accel: -1.0, swirl: 1.0, soft: 0.0, prio: Prio::Ambient, ..Default::default() }; self.pool.add(&s)
         }
     }
     /// Midges dance in one spot by day; lamp-flies drift and blink at dusk and, a few, in deep forest shade.

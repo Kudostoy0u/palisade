@@ -65,7 +65,7 @@ pub fn mound_shapes() -> [Shape; 1] { [Shape::boxy(vec3(0.0, 0.05, 0.0), vec3(1.
 fn loot(sim: &mut Sim, rng: &mut Rng, pos: Vec3, by: ActorId) {
     let k = GUNS[rng.weighted(&GUNS.map(|g| g.1))].0; let r = RARE[rng.weighted(&RARE.map(|g| g.1))].0; let r = if k == Sniper { r.max(Rarity::Rare) } else { r }; let a = gun(k, r).map_or(0, |g| g.ammo);
     let heal = match rng.below(4) { 0 => Stack::new(Medkit, Rarity::Uncommon, 1), 1 => Stack::new(ShieldBig, Rarity::Rare, 1), _ => Stack::new(ShieldSmall, Rarity::Uncommon, 3) };
-    let set = [Stack::new(k, r, 1), Stack::new(ammo_item(a), Rarity::Common, [48, 40, 12, 16, 3][a.min(4)]), heal, Stack::new([Wood, Brick, Metal][rng.below(3)], Rarity::Common, 60)];
+    let set = [Stack::new(k, r, 1), Stack::new(ammo_item(a), Rarity::Common, [120, 80, 16, 20, 3][a.min(4)]), heal, Stack::new([Wood, Brick, Metal][rng.below(3)], Rarity::Common, 60)];
     let to = sim.actors.get(by as usize).map_or(Vec2::X, |a| xz(a.mv.pos - pos)).normalize_or(Vec2::X);
     for (i, s) in set.into_iter().enumerate() { let d = to.rotate(Vec2::from_angle((i as f32 - 1.5) * 0.75)) * rng.range(1.3, 1.9); sim.spawn_pickup(s, pos + Vec3::Y * 0.4, vec3(d.x, 4.6, d.y)); }
 }

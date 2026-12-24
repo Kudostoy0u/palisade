@@ -6,24 +6,34 @@ const TRIES: u32 = 12;
 const AUTO_R: f32 = 1.5;
 use ItemKind::*;
 
-/// Rarity weights: floor, chest, supply.
-const RARITY: [[f32; 5]; 3] = [[33.0, 26.0, 33.0, 5.5, 2.5], [20.0, 32.0, 37.5, 7.5, 3.0], [0.0, 0.0, 15.0, 50.0, 35.0]];
+/// Rarity weights: floor, chest, supply, bonded locker.
+const RARITY: [[f32; 5]; 4] = [[33.0, 26.0, 33.0, 5.5, 2.5], [20.0, 32.0, 37.5, 7.5, 3.0], [0.0, 0.0, 15.0, 50.0, 35.0], [0.0, 8.0, 47.0, 32.0, 13.0]];
+/// `tier` of a bonded locker. What may lie in it is what lies in a locker; only the odds differ.
+const BONDED: usize = 3;
+/// Bonded lockers in one match, and the distance between any two of them.
+pub const BONDS: usize = 3; const BOND_GAP: f32 = 450.0;
 const RAR: [Rarity; 5] = [Rarity::Common, Rarity::Uncommon, Rarity::Rare, Rarity::Epic, Rarity::Legendary];
 
 /// Everything finished that may lie in place `tier` (0 floor, 1 locker, 2 supply crate) and passes `ok`, with its share, in table order.
 fn pool(tier: usize, classes: &[ItemClass], ok: impl Fn(&ItemDef) -> bool) -> Vec<(ItemKind, f32)> {
-    let t = tier.min(2); classes.iter().flat_map(|c| ITEMS.iter().filter(move |d| d.class == *c)).filter(|d| d.ready && d.odds[t] > 0.0 && ok(d)).map(|d| (d.kind, d.odds[t])).collect()
+    let t = if tier == BONDED { 1 } else { tier.min(2) }; classes.iter().flat_map(|c| ITEMS.iter().filter(move |d| d.class == *c)).filter(|d| d.ready && d.odds[t] > 0.0 && ok(d)).map(|d| (d.kind, d.odds[t])).collect()
 }
 fn draw(rng: &mut math::Rng, p: &[(ItemKind, f32)]) -> Option<ItemKind> { if p.is_empty() { return None } p.get(rng.weighted(&p.iter().map(|x| x.1).collect::<Vec<_>>())).map(|x| x.0) }
 /// The rarity is rolled first, then a gun that exists in it, so that more high-end guns never make high rarities more common, and one that ends at Rare
 /// leaves Epic rolls to its better sister. Sniper and launcher are the exception: they take part in every roll and are lifted to Rare.
 pub fn roll_gun(rng: &mut math::Rng, tier: usize) -> Stack {
-    let r = RAR[rng.weighted(&RARITY[tier.min(2)])];
+    let r = RAR[rng.weighted(&RARITY[tier.min(3)])];
     let p = pool(tier, &[ItemClass::Gun], |d| r <= d.rarity.1 && (r >= d.rarity.0 || matches!(d.kind, Sniper | Launcher)));
     let k = draw(rng, &p).unwrap_or(AssaultRifle); Stack::new(k, r.max(k.def().rarity.0), 1)
 }
 /// One pickup worth of ammo.
-pub fn ammo_pack(i: usize) -> Stack { Stack::new(ammo_item(i), Rarity::Common, [24, 20, 6, 8, 2][i.min(4)]) }
+pub fn ammo_pack(i: usize) -> Stack { Stack::new(ammo_item(i), Rarity::Common, [60, 40, 8, 10, 2][i.min(4)]) }
+/// What lies beside a found gun, whose own magazine is full: two more magazines, or three where two are less than a loose pile (pistol); one with the strong AA-12 type.
+/// In a supply crate three magazines, and never less than three piles; in a bonded locker half way between the two.
+fn gun_ammo(g: &Stack, tier: usize) -> Stack {
+    let mut p = ammo_pack(gun(g.item, g.rarity).map_or(0, |s| s.ammo));
+    p.count = if tier == 2 { 3 * g.mag.max(p.count) } else if tier == BONDED { 5 * g.mag.max(p.count) / 2 } else if g.item == CombatShotgun { g.mag } else if 2 * g.mag < p.count { 3 * g.mag } else { 2 * g.mag }; p
+}
 fn roll_heal(rng: &mut math::Rng, tier: usize) -> Stack {
     let mut p = pool(tier, &[ItemClass::Heal], |_| true); p.extend(pool(tier, &[ItemClass::Throwable, ItemClass::Gadget], |_| true));
     let d = draw(rng, &p).unwrap_or(Bandage).def(); Stack::new(d.kind, d.rarity.0, d.found)
@@ -33,20 +43,26 @@ fn roll_res(rng: &mut math::Rng, n: u32) -> Stack { Stack::new([Wood, Brick, Met
 /// Share of lockers that hold a fishing rod on top of their normal contents.
 const ROD_SHARE: f32 = 0.04;
 fn chest_loot(rng: &mut math::Rng, tier: usize, out: &mut Vec<Stack>) {
-    let guns = |rng: &mut math::Rng, out: &mut Vec<Stack>| { let g = roll_gun(rng, tier); let a = gun(g.item, g.rarity).map_or(0, |s| s.ammo); out.push(g); let mut p = ammo_pack(a); if tier == 2 { p.count *= 3 } out.push(p); };
+    let guns = |rng: &mut math::Rng, out: &mut Vec<Stack>| { let g = roll_gun(rng, tier); out.push(g); out.push(gun_ammo(&g, tier)); };
     guns(rng, out);
     if tier == 2 { guns(rng, out); out.push(Stack::new(ShieldBig, Rarity::Rare, 2)); out.push(Stack::new(Medkit, Rarity::Uncommon, 1)); for k in [Wood, Brick, Metal] { out.push(Stack::new(k, Rarity::Common, 80)) } }
+    else if tier == BONDED { out.push(Stack::new(ShieldBig, Rarity::Rare, 1)); out.push(roll_res(rng, 60)) }
     else { out.push(roll_heal(rng, tier)); out.push(roll_res(rng, 30)); }
 }
 
+/// Which of the places hold a bonded locker in this match. Its own dice, so that the rest of the loot does not depend on how many places there are.
+fn bonded(loot: &[LootSpot], seed: u64) -> [Option<usize>; BONDS] {
+    let mut c: Vec<usize> = (0..loot.len()).filter(|i| loot[*i].kind == LootKind::Bonded).collect(); let mut r = math::Rng::new(seed ^ 0xB04D_ED5E_A15E_A1ED); for i in (1..c.len()).rev() { c.swap(i, r.below(i + 1)) }
+    let mut out = [None; BONDS]; let mut n = 0; for i in c { if n < BONDS && out[..n].iter().flatten().all(|k: &usize| loot[*k].pos.distance(loot[i].pos) >= BOND_GAP) { out[n] = Some(i); n += 1 } } out
+}
 impl Sim {
-    pub(crate) fn spawn_loot(&mut self) {
-        let w = self.world.clone();
-        for l in &w.loot {
+    pub(crate) fn spawn_loot(&mut self, seed: u64) {
+        let w = self.world.clone(); let bonds = bonded(&w.loot, seed);
+        for (n, l) in w.loot.iter().enumerate() {
             match l.kind {
                 LootKind::Floor => {
                     let mut v = vec![]; let rng = &mut self.rng;
-                    match rng.weighted(&[50.0, 24.0, 14.0, 12.0]) { 0 => { let g = roll_gun(rng, 0); let a = gun(g.item, g.rarity).map_or(0, |s| s.ammo); v.push(g); v.push(ammo_pack(a)); } 1 => v.push(roll_heal(rng, 0)), 2 => v.push(roll_ammo(rng)), _ => v.push(roll_res(rng, 30)) }
+                    match rng.weighted(&[50.0, 24.0, 14.0, 12.0]) { 0 => { let g = roll_gun(rng, 0); v.push(g); v.push(gun_ammo(&g, 0)); } 1 => v.push(roll_heal(rng, 0)), 2 => v.push(roll_ammo(rng)), _ => v.push(roll_res(rng, 30)) }
                     for (k, s) in v.into_iter().enumerate() {
                         let p = if k == 0 { l.pos } else { let start = self.rng.f() * 6.28; self.beside(l.pos, start, if matches!(s.item, AmmoHeavy | AmmoRockets) { 0.8 } else { 0.68 }) };
                         self.add_pickup(s, p, Vec3::ZERO, true);
@@ -54,7 +70,7 @@ impl Sim {
                 }
                 k => {
                     let id = self.chests.len() as u32; let ammo = k == LootKind::AmmoBox;
-                    self.chests.push(Chest { id, pos: l.pos, yaw: l.yaw, ammo, opened: false });
+                    self.chests.push(Chest { id, pos: l.pos, yaw: l.yaw, ammo, opened: false, bonded: bonds.contains(&Some(n)) });
                     let cols = self.phys.add_all(&self.chest_shapes[ammo as usize], l.pos, Quat::from_rotation_y(l.yaw), 1.0, Owner::Prop(id));
                     self.chest_cols.push(cols);
                 }
@@ -74,7 +90,7 @@ impl Sim {
         best.1
     }
     fn add_pickup(&mut self, stack: Stack, pos: Vec3, vel: Vec3, resting: bool) -> u32 {
-        let id = self.next_id; self.next_id += 1; self.pickups.push(Pickup { id, stack, pos, vel, resting }); id
+        let stack = self.loot_for_mode(stack); let id = self.next_id; self.next_id += 1; self.pickups.push(Pickup { id, stack, pos, vel, resting }); id
     }
     /// Drop an item into the world with a little pop.
     pub fn spawn_pickup(&mut self, stack: Stack, pos: Vec3, vel: Vec3) -> u32 { self.add_pickup(stack, pos, vel, false) }
@@ -224,7 +240,7 @@ impl Sim {
     pub fn give(&mut self, id: ActorId, mut st: Stack) -> Option<Stack> {
         let i = id as usize; let a = self.actors.get_mut(i)?;
         if let Some((ammo, k)) = bulk_index(st.item) {
-            let v = if ammo { &mut a.ammo[k] } else { &mut a.res[k] }; let n = st.count.min(BULK_CAP.saturating_sub(*v)); *v += n; st.count -= n;
+            let v = if ammo { &mut a.ammo[k] } else { &mut a.res[k] }; let n = st.count.min(if ammo { AMMO_CAP[k] } else { BULK_CAP }.saturating_sub(*v)); *v += n; st.count -= n;
             return (st.count > 0).then_some(st)
         }
         let max = stack_max(st.item); let n0 = st.count;
@@ -240,7 +256,7 @@ impl Sim {
     // ---------------- interaction ----------------
     pub(crate) fn interact(&mut self, i: usize) {
         let a = &self.actors[i]; let inp = a.input;
-        if !matches!(a.mv.mode, MoveMode::Ground) || self.phase == Phase::Over { let a = &mut self.actors[i]; a.interact = None; a.offer = None; a.stop_use(); return }
+        if !matches!(a.mv.mode, MoveMode::Ground) || matches!(self.phase, Phase::Lobby | Phase::Over) { let a = &mut self.actors[i]; a.interact = None; a.offer = None; a.stop_use(); return }
         let slot = (self.tick + i as u64) % 4 == 0;
         if slot || !self.actors[i].bot { self.auto_pickup(i); }
         // bots without a finger on the key refresh their prompt less often
@@ -254,7 +270,7 @@ impl Sim {
         }
         if inp.use_pressed || !inp.use_held { self.actors[i].use_lock = false }
         let a = &mut self.actors[i];
-        let hold = match a.interact { Some(Interact::Pickup(id)) => { if inp.use_pressed { self.take_pickup(i, id) } return } Some(Interact::Chest(_)) => CHEST_HOLD, Some(Interact::Supply(_)) => SUPPLY_HOLD,
+        let hold = match a.interact { Some(Interact::Pickup(id)) => { if inp.use_pressed { self.take_pickup(i, id) } return } Some(Interact::Chest(c)) => if self.chests.get(c as usize).is_some_and(|c| c.bonded) { BONDED_HOLD } else { CHEST_HOLD }, Some(Interact::Supply(_)) => SUPPLY_HOLD,
             Some(Interact::Other(target)) => {
                 let o = a.offer.filter(|o| o.enabled);
                 if o.is_none() { a.stop_use(); if inp.use_pressed { self.events.push(GameEvent::BuildDenied { actor: i as u32 }) } return }
@@ -272,8 +288,8 @@ impl Sim {
                 Some(Interact::Chest(c)) => {
                     let Some(ch) = self.chests.get_mut(c as usize) else { return }; if ch.opened { return }
                     ch.opened = true; let ch = *ch; self.events.push(GameEvent::ChestOpened { pos: ch.pos });
-                    if ch.ammo { for _ in 0..2 { v.push(roll_ammo(&mut self.rng)) } } else { chest_loot(&mut self.rng, 1, &mut v); if self.fishing && self.rng.chance(ROD_SHARE) { v.push(Stack::new(ItemKind::TideRod, Rarity::Common, 1)) } }
-                    let what = if ch.ammo { Container::AmmoCase } else { Container::Locker }; self.events.push(GameEvent::Opened { actor: i as u32, what, best: best_rarity(&v), pos: ch.pos });
+                    if ch.ammo { for _ in 0..2 { v.push(roll_ammo(&mut self.rng)) } } else { chest_loot(&mut self.rng, if ch.bonded { BONDED } else { 1 }, &mut v); if self.fishing && self.rng.chance(ROD_SHARE) { v.push(Stack::new(ItemKind::TideRod, Rarity::Common, 1)) } }
+                    let what = if ch.ammo { Container::AmmoCase } else if ch.bonded { Container::Bonded } else { Container::Locker }; self.events.push(GameEvent::Opened { actor: i as u32, what, best: best_rarity(&v), pos: ch.pos });
                     self.burst(&v, ch.pos + Vec3::Y * 0.55, Some(ch.yaw), Vec3::ZERO);
                 }
                 Some(Interact::Supply(s)) => {
@@ -348,13 +364,14 @@ impl Sim {
 /// Loot lies on the world and on builds, not on lockers or vehicles.
 fn loose(o: Owner) -> bool { matches!(o, Owner::Prop(_)) }
 /// Where a falling item is going, whether it still bounces once, and how often it had to move on.
+#[derive(Clone)]
 pub(crate) struct Aim { id: u32, to: Option<Vec3>, bounce: bool, hops: u8 }
 /// How far from its middle a heap of loot can spread, metres.
 const REACH: f32 = 6.8;
 /// Speed that takes an item from `a` to `b` in `t` seconds.
 fn throw(a: Vec3, b: Vec3, t: f32) -> Vec3 { let v = (b - a) / t; vec3(v.x, v.y + 9.0 * (t + DT), v.z) }
 /// Radius an item needs on the ground at the size it is drawn, metres.
-fn footprint(k: ItemKind) -> f32 { match k { Sniper | Launcher | BattleRifle | Minigun | HeavyShotgun | CombatShotgun | LaunchPad => 0.42, k if k.is_gun() => 0.38, _ => 0.31 } }
+fn footprint(k: ItemKind) -> f32 { match k { Sniper | Launcher | BattleRifle | Minigun | HeavyShotgun | CombatShotgun | PumpShotgun | LaunchPad => 0.42, k if k.is_gun() => 0.38, _ => 0.31 } }
 fn best_rarity(v: &[Stack]) -> Rarity { v.iter().map(|s| s.rarity).max_by_key(|r| *r as u8).unwrap_or(Rarity::Common) }
 
 #[cfg(test)]
@@ -369,6 +386,15 @@ mod tests {
         assert!(n[0][0] > n[0][4] * 8 && n[1][4] > n[0][4] && n[2][0] == 0 && n[2][4] > 1000);
         let mut v = vec![]; chest_loot(&mut rng, 1, &mut v); assert_eq!(v.len(), 4); assert!(v[0].item.is_gun() && bulk_index(v[1].item).unwrap().0);
     }
+    /// Lockers: two or three magazines beside the gun. Supply crates: at least three, at least three piles, and all of it fits into one bag.
+    #[test] fn a_found_gun_brings_its_ammunition() {
+        let mut r = math::Rng::new(21); let mut v = vec![];
+        for n in 0..6000 { let tier = 1 + n % 2; v.clear(); chest_loot(&mut r, tier, &mut v);
+            for w in v.windows(2).filter(|w| w[0].item.is_gun()) { let g = gun(w[0].item, w[0].rarity).unwrap(); assert_eq!((w[0].mag, w[1].item), (g.mag, ammo_item(g.ammo)));
+                let (n, pile) = (w[1].count, ammo_pack(g.ammo).count); if tier == 1 { assert!(n == 2 * g.mag || n == 3 * g.mag, "{:?} {n}", g.name) } else { assert!(n >= 3 * g.mag && n >= 3 * pile, "{:?} {n}", g.name) } }
+            for k in 0..5 { let all: u32 = v.iter().filter(|s| s.item == ammo_item(k)).map(|s| s.count).sum(); assert!(all <= BULK_CAP, "{all} {:?}", ammo_item(k)) }
+        }
+    }
     #[test] fn containers_hold_finished_items_only() { let mut r = math::Rng::new(8); let mut v = vec![]; for k in 0..30_000 { chest_loot(&mut r, k % 3, &mut v); v.push(roll_ammo(&mut r)); v.push(roll_heal(&mut r, k % 3)) } for s in &v { assert!(s.item.def().ready, "{:?}", s.item) } }
     /// Same dice, same loot as the table of seven guns that was here before: sniper and launcher lifted to Rare.
     #[test] fn loot_is_unchanged_while_no_new_gun_is_ready() {
@@ -380,5 +406,19 @@ mod tests {
     /// The unfinished stay out, and rarity is always inside the row's range.
     #[test] fn only_finished_things_in_the_range_of_their_row() {
         let mut r = math::Rng::new(5); for n in 0..60_000 { let s = roll_gun(&mut r, n % 3); let d = s.item.def(); assert!(d.ready && d.odds[n % 3] > 0.0 && d.rarity.0 <= s.rarity && s.rarity <= d.rarity.1) }
+    }
+    /// Better than a locker, below a supply crate: gold and purple by the table, never grey, always one gun, its ammunition, a big shield and material.
+    #[test] fn bonded_lockers_lie_between_locker_and_crate() {
+        let mut r = math::Rng::new(12); let mut n = [[0u32; 5]; 4]; let mut v = vec![]; for _ in 0..60_000 { for t in [1, 2, BONDED] { v.clear(); chest_loot(&mut r, t, &mut v); let g = v.iter().find(|s| s.item.is_gun()).unwrap(); n[t][g.rarity as usize] += 1; if t == BONDED { assert!(v.iter().filter(|s| s.item.is_gun()).count() == 1 && v.iter().any(|s| s.item == ShieldBig) && v.iter().all(|s| s.item.def().ready)) } } }
+        println!("locker {:?} crate {:?} bonded {:?}", n[1], n[2], n[BONDED]); let top = |t: usize| n[t][3] + n[t][4]; assert!(n[BONDED][0] == 0 && top(1) * 2 < top(BONDED) && top(BONDED) * 3 < top(2) * 2);
+    }
+    /// Three in a match wherever the places allow it, 450 m apart, the same for the same seed, and not always the same three.
+    #[test] fn a_match_picks_three_bonded_lockers() {
+        let loot: Vec<LootSpot> = (0..12).map(|i| LootSpot { pos: vec3((i % 4) as f32 * 460.0, 0.0, (i / 4) as f32 * 460.0), yaw: 0.0, kind: if i == 5 { LootKind::Chest } else { LootKind::Bonded } }).collect(); let mut used = [0u32; 12];
+        for seed in 0..2000 { let b = bonded(&loot, seed); assert_eq!(b, bonded(&loot, seed)); for (k, i) in b.iter().enumerate() { let i = i.expect("three"); assert!(i != 5); used[i] += 1; for j in b[..k].iter().flatten() { assert!(loot[*j].pos.distance(loot[i].pos) >= BOND_GAP) } } } assert!(used.iter().enumerate().all(|(i, u)| i == 5 || *u > 300), "{used:?}");
+        assert_eq!(bonded(&[], 1), [None; BONDS]);
+    }
+    #[test] fn a_bonded_locker_brings_more_rounds_than_a_locker_and_fewer_than_a_crate() {
+        for d in ITEMS.iter().filter(|d| d.class == ItemClass::Gun) { let g = Stack::new(d.kind, d.rarity.0, 1); if g.mag == 0 { continue } let n = [1, BONDED, 2].map(|t| gun_ammo(&g, t).count); assert!(n[0] < n[1] && n[1] < n[2], "{}: {n:?}", d.name) }
     }
 }

@@ -1,17 +1,34 @@
 //! Which packs exist and the hash of the sources that produce each. std only: pal_app's build.rs includes this file with `#[path]`.
 use std::path::{Path, PathBuf};
+/// What Datum is made of, file by file: the other outfits (`body_set_*.rs`) may change without a new bake of him. `datum_needs_no_other_outfit` guards the list.
+const DATUM: &[&str] = &["pal_character/src/body.rs", "pal_character/src/body_face.rs", "pal_character/src/body_fold.rs", "pal_character/src/body_form.rs", "pal_character/src/body_hair.rs", "pal_character/src/body_hero", "pal_character/src/body_rig.rs",
+    "pal_character/src/body_sculpt.rs", "pal_character/src/body_shell.rs", "pal_character/src/body_wear.rs", "pal_core/src/skeleton.rs", "pal_bake/bake/outfit_0.rs"];
 /// (asset, sources relative to `crates/`): a directory, a file, or a file-name prefix.
 pub const PACKS: &[(&str, &[&str])] = &[
-    ("outfit_0", &["pal_character/src/body", "pal_core/src/skeleton.rs", "pal_bake/bake/outfit_0.rs"]),
+    ("outfit_0", DATUM),
     ("pickaxe_0", &["pal_gear/src/guns/pickaxe", "pal_gear/src/style.rs"]),
     ("ar_0", &["pal_gear/src/guns/assault_rifle.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/assault_rifle.rs"]),
     ("pistol_0", &["pal_gear/src/guns/pistol.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/old.rs"]),
-    ("sniper_0", &["pal_gear/src/guns/sniper.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs"]),
-    ("pump_0", &["pal_gear/src/guns/pump.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/old.rs"]),
+    ("sniper_0", &["pal_gear/src/guns/sniper.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/bolt_sniper.rs"]),
+    ("pump_0", &["pal_gear/src/guns/pump_shotgun.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/pump_shotgun.rs"]),
     ("tac_0", &["pal_gear/src/guns/tac.rs", "pal_gear/src/guns/pump.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/old.rs"]),
     ("smg_0", &["pal_gear/src/guns/smg.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/old.rs"]),
     ("battle_rifle_0", &["pal_gear/src/guns/battle_rifle.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/battle_rifle.rs"]),
     ("glider_0", &["pal_gear/src/props.rs", "pal_gear/src/items.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/src/guns/mod.rs", "pal_gear/bake/guns.rs"]),
+    ("shockwave_0", &["pal_gear/src/shockwave.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/grappler.rs", "pal_gear/bake/shockwave.rs"]),
+    ("revolver_0", &["pal_gear/src/guns/revolver.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/revolver.rs"]),
+    ("marksman_rifle_0", &["pal_gear/src/guns/marksman_rifle.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/bolt_sniper.rs", "pal_gear/bake/marksman_rifle.rs"]),
+    ("pickaxe_kedge_0", &["pal_gear/src/wear/kedge.rs", "pal_gear/bake/kedge.rs", "pal_gear/src/wear/mod.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/wear.rs", "pal_gear/examples/bake_wear.rs"]),
+    ("backpack_gauge_0", &["pal_gear/src/wear/gauge.rs", "pal_gear/bake/gauge.rs", "pal_gear/src/items.rs", "pal_gear/src/wear/mod.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/wear.rs", "pal_gear/examples/bake_wear.rs"]),
+    ("glider_eaves_0", &["pal_gear/src/wear/eaves.rs", "pal_gear/bake/eaves.rs", "pal_gear/src/items.rs", "pal_gear/src/wear/mod.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/wear.rs", "pal_gear/examples/bake_wear.rs"]),
+    ("launch_pad_folded_0", &["pal_gear/src/launch_pad_folded.rs", "pal_gear/src/launch_pad.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/grappler.rs", "pal_gear/bake/launch_pad_folded.rs"]),
+    ("launch_pad_0", &["pal_gear/src/launch_pad.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/grappler.rs", "pal_gear/bake/launch_pad.rs"]),
+    ("grapple_hook_0", &["pal_gear/src/guns/grappler.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/grappler.rs"]),
+    ("grappler_0", &["pal_gear/src/guns/grappler.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/grappler.rs"]),
+    ("heavy_sniper_0", &["pal_gear/src/guns/heavy_sniper.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/heavy_sniper.rs"]),
+    ("burst_rifle_0", &["pal_gear/src/guns/burst_rifle.rs", "pal_gear/src/guns/tactical_shotgun.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/burst_rifle.rs"]),
+    ("heavy_pistol_0", &["pal_gear/src/guns/heavy_pistol.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/heavy_pistol.rs"]),
+    ("light_machine_gun_0", &["pal_gear/src/guns/light_machine_gun.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/light_machine_gun.rs"]),
     ("launcher_0", &["pal_gear/src/guns/rocket_launcher.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/rocket_launcher.rs"]),
 ];
 /// Packs the game does not look for yet: the mesh is not registered, or the finish is not accepted. The baker makes them when asked by name.
@@ -22,7 +39,15 @@ pub const LATER: &[(&str, &[&str])] = &[
     ("bullpup_rifle_0", &["pal_gear/src/guns/bullpup_rifle.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/bullpup_rifle.rs"]),
     ("combat_shotgun_0", &["pal_gear/src/guns/combat_shotgun.rs", "pal_gear/src/guns/tactical_shotgun.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/combat_shotgun.rs"]),
     ("compact_smg_0", &["pal_gear/src/guns/compact_smg.rs", "pal_gear/src/guns/bullpup_rifle.rs", "pal_gear/bake/bullpup_rifle.rs", "pal_gear/src/guns/mod.rs", "pal_gear/src/tk.rs", "pal_gear/src/style.rs", "pal_gear/bake/guns.rs", "pal_gear/bake/finish.rs", "pal_gear/bake/compact_smg.rs"]),
-    ("cape_0", &["pal_cloth/src", "pal_character/src/body", "pal_core/src/skeleton.rs", "pal_bake/bake/outfit_0.rs"])];
+    ("pickaxe_striker_0", &["pal_gear/src/picks/striker.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/striker.rs"]),
+    ("pickaxe_mattock_0", &["pal_gear/src/picks/mattock.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/mattock.rs"]),
+    ("pickaxe_adze_0", &["pal_gear/src/picks/adze.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/adze.rs"]),
+    ("pickaxe_icebeak_0", &["pal_gear/src/picks/icebeak.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/icebeak.rs"]),
+    ("pickaxe_conductor_0", &["pal_gear/src/picks/conductor.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/conductor.rs"]),
+    ("pickaxe_stakemaul_0", &["pal_gear/src/picks/stakemaul.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/stakemaul.rs"]),
+    ("pickaxe_gaff_0", &["pal_gear/src/picks/gaff.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/gaff.rs"]),
+    ("pickaxe_sieve_0", &["pal_gear/src/picks/sieve.rs", "pal_gear/src/picks/kit.rs", "pal_gear/src/tk.rs", "pal_gear/bake/picks.rs", "pal_gear/bake/picks/sieve.rs"]),
+    ("cape_0", &["pal_cloth/src", "pal_character/src/body.rs", "pal_character/src/body_face.rs", "pal_character/src/body_fold.rs", "pal_character/src/body_form.rs", "pal_character/src/body_hair.rs", "pal_character/src/body_hero", "pal_character/src/body_rig.rs", "pal_character/src/body_sculpt.rs", "pal_character/src/body_shell.rs", "pal_character/src/body_wear.rs", "pal_core/src/skeleton.rs", "pal_bake/bake/outfit_0.rs"])];
 const CORE: &[&str] = &["pal_bake/src", "pal_bake/examples/bake.rs", "pal_core/src/mesh.rs", "pal_core/src/asset.rs", "pal_core/src/hero.rs", "pal_core/src/math.rs", "pal_core/src/material.rs"];
 fn walk(p: &Path, o: &mut Vec<PathBuf>) { if p.is_dir() { let mut v: Vec<_> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect(); v.sort(); for c in v { walk(&c, o) } } else if p.extension().is_some_and(|e| e == "rs") { o.push(p.into()) } }
 /// Every source file of a pack, sorted. `crates` = the workspace's crates directory.
@@ -38,4 +63,12 @@ pub fn file_name(asset: &str, key: u64) -> String { format!("hero_{asset}_{key:0
 #[cfg(test)]
 mod tests { use super::*;
     #[test] fn every_source_exists() { let c = Path::new(env!("CARGO_MANIFEST_DIR")).join(".."); for (a, own) in PACKS.iter().chain(LATER) { for p in CORE.iter().chain(own.iter()) { let q = c.join(p); let (d, s) = (q.parent().unwrap().to_path_buf(), q.file_name().unwrap().to_string_lossy().into_owned()); assert!(std::fs::read_dir(d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(&s)), "{a}: {p}"); } assert_eq!(key(&c, a), key(&c, a)); } }
+    /// Datum's list names files. A body file left out of it must not be used by one that is in it, or a change there would leave an old pack in the game. `body.rs` only registers the outfits.
+    #[test] fn datum_needs_no_other_outfit() {
+        let c = Path::new(env!("CARGO_MANIFEST_DIR")).join(".."); let mine = files(&c, "outfit_0"); let name = |f: &Path| f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let mut all = vec![]; walk(&c.join("pal_character/src"), &mut all); let mut other = 0;
+        for o in all.iter().filter(|f| name(f).starts_with("body_") && !mine.contains(f)) { other += 1; let m = name(o).replacen("body_", "", 1);
+            for f in mine.iter().filter(|f| name(f) != "body") { assert!(!std::fs::read_to_string(f).unwrap().contains(&format!("{m}::")), "{} uses {m}: add body_{m}.rs to DATUM", f.display()) } }
+        assert!(other > 0, "nothing is left out: the filter is wrong"); assert!(DATUM.iter().all(|d| LATER.iter().any(|(a, own)| *a == "cape_0" && own.contains(d))), "the cape hangs on Datum: same list");
+    }
 }

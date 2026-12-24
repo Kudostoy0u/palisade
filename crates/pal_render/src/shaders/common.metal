@@ -19,7 +19,11 @@ struct Frame {
     float4 out_size;  // output w,h,1/w,1/h
     float4x4 csm[5];  // world -> shadow uv/depth; [4] is the top-down sky-visibility map
     float4 csm_p[5];  // texel size m, depth range m, valid, filter radius texels
-    float4 near;      // metres to the watched actor (0 off), radius of the cone kept free of solid things, -, -
+    float4 near;      // metres to the watched actor (0 off), radius of the cone kept free of solid things, brightness of unlit colours (1 by day), -
+    uint4 movers[16]; // cascades 2 and 3: 32 x 32 cells, one bit each, set where the layer of the dynamic things (cascade + 2) has a caster
+    float4 sky_zen, sky_mid, sky_hor, sky_low, glow, disc;   // light.rs SkyU: sky overhead, half way, horizon, below it; around the sun; the sun itself
+    float4 haze, haze_up, haze_sun;                          // far land: level, looking up or down, towards the sun
+    float4 cloud_sun, cloud_low, cloud_top;
 };
 struct Vtx { packed_float3 pos; uint nrm; float2 uv; uchar4 col; uchar4 m; };   // m = mat, wind, emissive, flags
 struct Skin { uchar4 j; uchar4 w; };
@@ -86,10 +90,10 @@ inline float3 wind_off(constant Frame& F, float3 wp, float w, float t) {
 constant float3 SQUALL_FOG = float3(0.060, 0.082, 0.138);   // slate between #4A5670 and #2C344C, never violet
 inline float3 sky_grad(constant Frame& F, float3 d) {
     float y = max(d.y, 0.0); float s = saturate(dot(d, F.sun.xyz));
-    float3 zen = float3(0.036, 0.205, 0.66), mid = float3(0.15, 0.43, 0.86), hor = float3(0.56, 0.77, 0.93);
+    float3 zen = F.sky_zen.xyz, mid = F.sky_mid.xyz, hor = F.sky_hor.xyz;
     float3 c = mix(hor, mid, smoothstep(0.0, 0.26, y)); c = mix(c, zen, smoothstep(0.12, 0.95, y));
-    c += float3(1.0, 0.72, 0.42) * (0.10 * pow(s, 6.0) + 0.22 * pow(s, 48.0)) * (1 - 0.5 * y);
-    if (d.y < 0) c = mix(c, float3(0.30, 0.48, 0.60), saturate(-d.y * 3));
+    c += F.glow.xyz * (0.10 * pow(s, 6.0) + 0.22 * pow(s, 48.0)) * (1 - 0.5 * y);
+    if (d.y < 0) c = mix(c, F.sky_low.xyz, saturate(-d.y * 3));
     return c * F.amb_hor.w;
 }
 inline float3 squall_tint(constant Frame& F, float3 c) { return c; }
@@ -98,8 +102,8 @@ inline float3 squall_tint(constant Frame& F, float3 c) { return c; }
 inline float4 aerial(constant Frame& F, float3 wp) {
     float3 v = wp - F.cam.xyz; float dist = length(v); float3 d = v / max(dist, 1e-3); float k = F.fog.y; float dy = d.y * dist * k; float hterm = exp(-max(F.cam.y, 0.0) * k) * (abs(dy) > 1e-3 ? (1 - exp(-dy)) / dy : 1.0);
     float od = F.fog.x * max(dist - 60.0, 0.0) * clamp(hterm, 0.10, 1.0); float T = exp(-od); float s = saturate(dot(d, F.sun.xyz));
-    float3 col = mix(float3(0.30, 0.55, 0.86), float3(0.50, 0.735, 0.90), exp(-abs(d.y) * 5)); col = mix(col, float3(0.90, 0.77, 0.56), 0.75 * smoothstep(0.86, 0.995, s)) * F.amb_hor.w * 0.92;
-    float o = F.fog.w; if (o > 0) { float To = exp(-dist * 0.014 * o); col = mix(col, SQUALL_FOG, o); T *= To; }
+    float3 col = mix(F.haze_up.xyz, F.haze.xyz, exp(-abs(d.y) * 5)); col = mix(col, F.haze_sun.xyz, 0.75 * smoothstep(0.86, 0.995, s)) * F.amb_hor.w * 0.92;
+    float o = F.fog.w; if (o > 0) { float To = exp(-dist * 0.014 * o); col = mix(col, SQUALL_FOG * F.near.z, o); T *= To; }
     return float4(col * (1 - T), T);
 }
 // Large-scale colour life of grassland, shared by ground and blades: tufts, dry crowns, cool hollows.
@@ -111,7 +115,7 @@ inline Tone grass_tone(texture2d<half> noise, float2 xz) {
 }
 
 // ---- shadows ----
-constant float2 VOGEL[8] = { {0.2, -0.0}, {-0.33, 0.31}, {0.05, -0.61}, {0.45, 0.60}, {-0.80, -0.15}, {0.75, -0.47}, {-0.23, 0.90}, {-0.45, -0.86} };
+constant float2 VOGEL[12] = { {0.2, -0.0}, {-0.33, 0.31}, {0.05, -0.61}, {0.45, 0.60}, {-0.80, -0.15}, {0.75, -0.47}, {-0.23, 0.90}, {-0.45, -0.86}, {0.94, 0.20}, {-0.40, -0.32}, {-0.74, 0.58}, {0.36, -0.92} };
 // Coverage in metres, combed along the wind so groups read as bands.
 inline float cloud_cover(texture2d<half> noise, float2 w) { float2 u = float2(w.x * 0.83 + w.y * 0.557, w.y * 0.83 - w.x * 0.557) * float2(1.0 / 13000.0, 1.0 / 6800.0); return noise.sample(s_rep, u, level(4)).r * 0.74 + noise.sample(s_rep, u * 2.0 + 0.37, level(4)).r * 0.26; }
 inline float cloud_shadow(constant Frame& F, texture2d<half> noise, float3 wp) {
@@ -122,9 +126,10 @@ inline float shadow_at(constant Frame& F, depth2d_array<float> sm, float3 wp, fl
     for (uint c = 0; c < 4; c++) { if (F.csm_p[c].z == 0) continue;
         float tx = F.csm_p[c].x; float3 p = wp + n * tx * (1.1 + 1.6 * (1 - ndl)); float3 q = (F.csm[c] * float4(p, 1)).xyz; float m = F.csm_p[c].w / 2048.0 + 0.002;
         // dither the hand-over to the next cascade
-        float e = max(abs(q.x - 0.5), abs(q.y - 0.5)) * 2; if (e > 1 - m * 2 || (c < 3 && e > 0.88 + noise * 0.1) || q.z > 1 || q.z < 0) continue;
-        float r = F.csm_p[c].w / 2048.0; float s = 0; float z = q.z - 0.02 / F.csm_p[c].y;
-        for (int i = 0; i < taps; i++) s += sm.sample_compare(s_cmp, q.xy + R * VOGEL[i] * r, c, z, level(0));
+        float e = max(abs(q.x - 0.5), abs(q.y - 0.5)) * 2; if (e > 1 - m * 2 || (c < 3 && e > 0.88 + noise * 0.1) || (c < 3 && q.z > 1) || q.z < 0) continue;
+        float r = F.csm_p[c].w / 2048.0; float s = 0; float z = min(q.z, 1.0) - 0.02 / F.csm_p[c].y; // ground below the last map: whatever that map holds is nearer to the sun, seen from the Courier
+        uint2 cell = min(uint2(q.xy * 32), 31u); bool mover = c >= 2 && (F.movers[(c - 2) * 8 + (cell.y >> 2)][cell.y & 3] >> cell.x & 1) != 0;
+        for (int i = 0; i < taps; i++) { float2 at = q.xy + R * VOGEL[i] * r; float t = sm.sample_compare(s_cmp, at, c, z, level(0)); if (mover) t = min(t, sm.sample_compare(s_cmp, at, c + 2, z, level(0))); s += t; }
         s /= taps; if (c == 3) s = mix(s, 1.0, smoothstep(0.85, 0.98, e)); return s; }
     return 1;
 }

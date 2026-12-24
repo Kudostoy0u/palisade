@@ -67,10 +67,24 @@ pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> {
     if side.length() < 9.0 { let y = m.sim.phys.raycast(q + Vec3::Y * 0.5, Vec3::NEG_Y, 4.0, |_| false).map_or(m.sim.phys.ground(q.x, q.z), |h| h.pos.y); cheats::put(m, 0, vec3(q.x, y, q.z)) } else { cheats::stand_before(m, p, d) } cheats::aim_at(m, p); Ok(())
 }
 /// `birds gull|crow|sparrow [DIST] [SIDE]`: stand DIST metres from the nearest flock that sits, crouched steps away, and aim at its first bird, or SIDE metres beside it.
+/// `birds on|off`: with or without them, to measure what they cost.
 pub fn birds(m: &mut Match, a: &Args) -> Result<(), String> {
+    if let Some(on) = match a.s(1) { "on" => Some(true), "off" => Some(false), _ => None } { m.extra.living.as_mut().ok_or("no living world in this match")?.live.alive = on; return Ok(()) }
     let me = m.me().mv.pos; let l = m.extra.living.as_ref().ok_or("no living world in this match")?;
-    let f = l.live.animals.flocks.iter().filter(|f| !f.gone && f.mood == pal_living::animals::Mood::Sit && format!("{:?}", f.kind).eq_ignore_ascii_case(a.s(1))).min_by(|x, y| x.at.distance_squared(me).total_cmp(&y.at.distance_squared(me))).ok_or("no such flock sits")?;
-    let k = (0..6).find(|k| f.has(*k)).unwrap_or(0); let bird = f.place(k, 0.0) + Vec3::Y * 0.17; cheats::stand_before(m, vec3(f.at.x, m.sim.phys.ground(f.at.x, f.at.z), f.at.z), a.opt(2, 16.0)?); let d = (bird - m.me().mv.pos).normalize_or(Vec3::Z); cheats::aim_at(m, bird + d.cross(Vec3::Y).normalize_or_zero() * a.opt(3, 0.0)?); Ok(())
+    let mut sit: Vec<(f32, Vec3, Vec3)> = l.live.animals.flocks.iter().filter(|f| !f.gone && f.mood == pal_living::animals::Mood::Sit && format!("{:?}", f.kind).eq_ignore_ascii_case(a.s(1))).map(|f| { let k = (0..6).find(|k| f.has(*k)).unwrap_or(0); (f.at.distance_squared(me), f.at, f.place(k, 0.0) + Vec3::Y * 0.17) }).collect(); sit.sort_by(|x, y| x.0.total_cmp(&y.0));
+    if sit.is_empty() { return Err("no such flock sits".into()) }
+    // the first bird that can be seen from there: a roof edge or a hill in between proves nothing about the shot
+    for (n, (_, at, bird)) in sit.iter().enumerate() { cheats::stand_before(m, vec3(at.x, m.sim.phys.ground(at.x, at.z), at.z), a.opt(2, 16.0)?); let d = (*bird - m.me().mv.pos).normalize_or(Vec3::Z); cheats::aim_at(m, *bird + d.cross(Vec3::Y).normalize_or_zero() * a.opt(3, 0.0)?);
+        let eye = pal_move::aim(&m.me().mv, 1.0, &m.sim.phys, 0.1).0; let w = *bird - eye; if m.sim.phys.raycast(eye, w.normalize_or(Vec3::Z), (w.length() - 0.4).max(0.0), |_| false).is_none() { crate::info!("birds", "in sight at {bird}, number {n}, {:.1} m", w.length()); return Ok(()) } }
+    Err("none of them can be seen from that far".into())
+}
+/// `lamp [DIST] [SKIP]`: stand before the nearest street lamp that still shines and whose glass can be seen, and aim at the glass.
+pub fn lamp(m: &mut Match, a: &Args) -> Result<(), String> {
+    let me = m.me().mv.pos; let l = m.extra.living.as_ref().ok_or("no living world in this match")?; let w = &m.sim.world;
+    let mut v: Vec<(f32, Vec3)> = l.live.lamps.shining(w).filter(|q| l.live.lamps.is_post(w, q.0)).map(|q| (q.1.distance_squared(me), q.1)).collect(); v.sort_by(|x, y| x.0.total_cmp(&y.0));
+    for (_, c) in v.into_iter().skip(a.opt(2, 0.0)? as usize) { cheats::stand_before(m, vec3(c.x, m.sim.phys.ground(c.x, c.z), c.z), a.opt(1, 6.0)?); cheats::aim_at(m, c);
+        let eye = pal_move::aim(&m.me().mv, 1.0, &m.sim.phys, 0.1).0; let d = c - eye; if m.sim.phys.raycast(eye, d.normalize_or(Vec3::Z), (d.length() - 0.5).max(0.0), |_| false).is_none() { crate::info!("lamp", "in sight at {c}, {:.1} m", d.length()); return Ok(()) } }
+    Err("no lamp that still shines can be seen from that far".into())
 }
 /// `search fridge|till|toolbag|coolbox [DIST]`: stand before the nearest one nobody has searched and look at it.
 pub fn search(m: &mut Match, a: &Args) -> Result<(), String> {

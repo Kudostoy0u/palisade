@@ -3,19 +3,27 @@
 use pal_core::{math::*, skeleton::*, *};
 #[path = "anim_gait.rs"] mod anim_gait;
 #[cfg(test)] #[path = "anim_shot_tests.rs"] mod anim_shot_tests;
+#[path = "anim_guns.rs"] mod anim_guns;
+#[cfg(test)] #[path = "anim_guns_tests.rs"] mod anim_guns_tests;
 #[path = "anim_math.rs"] mod anim_math;
 #[path = "anim_menu.rs"] mod anim_menu;
 #[cfg(test)] #[path = "anim_menu_tests.rs"] mod anim_menu_tests;
 #[path = "anim_modes.rs"] mod anim_modes;
+#[path = "anim_sky.rs"] mod anim_sky;
+#[cfg(test)] #[path = "anim_sky_tests.rs"] mod anim_sky_tests;
 #[path = "anim_swim.rs"] mod anim_swim;
 #[path = "anim_ride.rs"] mod anim_ride;
+#[path = "anim_slide.rs"] mod anim_slide;
+#[cfg(test)] #[path = "anim_slide_tests.rs"] mod anim_slide_tests;
 #[cfg(test)] #[path = "anim_ride_tests.rs"] mod anim_ride_tests;
 #[path = "anim_seat.rs"] mod anim_seat;
 #[cfg(test)] #[path = "anim_tests.rs"] mod anim_tests;
 #[path = "anim_upper.rs"] mod anim_upper;
 pub use anim_gait::cycle_length;
-pub use anim_modes::GLIDER_HANDS;
-pub use anim_menu::MenuGesture;
+pub use anim_guns::{Dropped, Fore, GunRig, PartPose, RigPart, Role, BOLT_HOME, MAG_IN, MAG_OUT, PARTS};
+use anim_guns::{finger_turn, Works};
+pub use anim_sky::{GliderAir, GLIDER_HANDS};
+pub use anim_menu::{MenuCarry, MenuGesture};
 pub use anim_swim::Swim;
 pub use anim_upper::{HIT_STOP, SWING_HIT_T, THROW_RELEASE_T};
 use anim_gait::*;
@@ -28,7 +36,7 @@ use std::f32::consts::TAU;
 
 const NJ: usize = JN;
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Base { Ground, Air, Swim, Seat, Ride, Mode(MoveMode) }
+enum Base { Ground, Air, Swim, Seat, Ride, Slide, Mode(MoveMode) }
 
 /// Critically damped offset from the authored pose. Whenever the target jumps, the jump is absorbed here and decays, carrying over velocity.
 #[derive(Clone, Copy, Debug)]
@@ -46,10 +54,10 @@ pub struct Animator { /// model-space skinning matrices (pose * inverse bind)
     yaw: f32, hold: Hold, action: ActionKind, seq: u32, celebrate: f32, celebrate_t: f32,
     crouch: Spring, squash: Spring, /// how fast the knees give and come back (Hz), and how much of a landing was a hard one (0..1, from about 6 m)
     give: f32, heavy: f32, sprint: f32, lag: Vec2, lean: Vec2, bank: f32, reach: f32, gnd: f32, vy: f32, shift: f32, over: Vec2, brake: Spring, bdir: Vec2, vz: Vec3,
-    left: Option<Vec3>, sight: Option<f32>, pending: Option<f32>, hit: Option<(Vec3, f32)>,
+    works: Works, spin: f32, left: Option<Vec3>, sight: Option<f32>, pending: Option<f32>, hit: Option<(Vec3, f32)>,
     back: [[Spring; 2]; 3], hair: [Spring; 2],
     out: [Quat; NJ], tgt: [Quat; NJ], omega: [Vec3; NJ], ofs: [Inert; NJ], hofs: Inert, hout: Vec3, htgt: Vec3, hvel: Vec3, /// model-space foot rotations shown last frame, valid when `soled`
-    sole: [Quat; 2], soled: bool, rush: f32, fresh: f32, water: Option<Swim>, swim: Swimmer, armed: f32, seat: Option<pal_core::vehicle::SeatPose>, seated: Seated, body: Option<pal_core::sandbox::BodyPose>, ride: anim_ride::Ride,
+    sole: [Quat; 2], soled: bool, rush: f32, fresh: f32, water: Option<Swim>, swim: Swimmer, armed: f32, seat: Option<pal_core::vehicle::SeatPose>, seated: Seated, body: Option<pal_core::sandbox::BodyPose>, ride: anim_ride::Ride, slide: anim_slide::Slide,
     /// a blow: its target, how far the step into it has come (0..1), where it goes, how long nothing has been struck
     target: Option<Vec3>, step: f32, lunge: Vec2, calm: f32, gait_lunge: bool, menu: anim_menu::Menu, /// how far the tool is being held off his own head and legs
     given: Option<Vec2>, shove: Vec3, steered: bool, drove: f32, roll: f32, arms: Arms,
@@ -63,13 +71,25 @@ impl Animator {
     pub fn new() -> Self {
         Animator { palette: vec![Mat4::IDENTITY; JN], prev_palette: vec![Mat4::IDENTITY; JN], joints: JOINTS.iter().map(|j| Mat4::from_translation(j.2)).collect(),
             gait: Gait::new(), upper: Upper::new(), modes: Modes::default(), base: Base::Ground, base_t: 9.0, time: 0.0, first: true, seed: 0.0, yaw: 0.0, hold: Hold::Empty, action: ActionKind::None, seq: 0, celebrate: 0.0, celebrate_t: 0.0,
-            crouch: Spring::default(), squash: Spring::default(), give: 2.7, heavy: 0.0, sprint: 0.0, lag: Vec2::ZERO, lean: Vec2::ZERO, bank: 0.0, reach: 0.0, gnd: 0.0, vy: 0.0, shift: 0.0, over: Vec2::ZERO, brake: Spring::default(), bdir: Vec2::ZERO, vz: Vec3::ZERO, left: None, sight: None, pending: None, hit: None,
-            back: Default::default(), hair: Default::default(), out: [Quat::IDENTITY; NJ], tgt: [Quat::IDENTITY; NJ], omega: [Vec3::ZERO; NJ], ofs: [Inert::ZERO; NJ], hofs: Inert::ZERO, hout: bp(J::Hips), htgt: bp(J::Hips), hvel: Vec3::ZERO, sole: [Quat::IDENTITY; 2], soled: false, rush: 0.0, fresh: 1.0, water: None, swim: Swimmer::default(), armed: 0.0, seat: None, seated: Seated::default(), body: None, ride: Default::default(), target: None, step: 0.0, lunge: Vec2::ZERO, calm: 9.0, gait_lunge: false, menu: Default::default(), given: None, shove: Vec3::ZERO, steered: false, drove: 0.0, roll: 0.0, arms: (Quat::IDENTITY, [Vec3::NEG_Y; 2], [Vec3::NEG_Y; 2], [[Quat::IDENTITY; 3]; 2]) }
+            crouch: Spring::default(), squash: Spring::default(), give: 2.7, heavy: 0.0, sprint: 0.0, lag: Vec2::ZERO, lean: Vec2::ZERO, bank: 0.0, reach: 0.0, gnd: 0.0, vy: 0.0, shift: 0.0, over: Vec2::ZERO, brake: Spring::default(), bdir: Vec2::ZERO, vz: Vec3::ZERO, works: Works::default(), spin: 0.0, left: None, sight: None, pending: None, hit: None,
+            back: Default::default(), hair: Default::default(), out: [Quat::IDENTITY; NJ], tgt: [Quat::IDENTITY; NJ], omega: [Vec3::ZERO; NJ], ofs: [Inert::ZERO; NJ], hofs: Inert::ZERO, hout: bp(J::Hips), htgt: bp(J::Hips), hvel: Vec3::ZERO, sole: [Quat::IDENTITY; 2], soled: false, rush: 0.0, fresh: 1.0, water: None, swim: Swimmer::default(), armed: 0.0, seat: None, seated: Seated::default(), body: None, ride: Default::default(), slide: Default::default(), target: None, step: 0.0, lunge: Vec2::ZERO, calm: 9.0, gait_lunge: false, menu: Default::default(), given: None, shove: Vec3::ZERO, steered: false, drove: 0.0, roll: 0.0, arms: (Quat::IDENTITY, [Vec3::NEG_Y; 2], [Vec3::NEG_Y; 2], [[Quat::IDENTITY; 3]; 2]) }
     }
     /// Support-hand contact point in weapon space (surface the left palm touches). `None` = built-in default for the current hold.
     pub fn set_left_hand(&mut self, p: Option<Vec3>) { self.left = p; }
     /// Height of the sight line above the grip origin; aiming down sights brings exactly this line to the eye. `None` = default for the hold.
     pub fn set_sight_height(&mut self, h: Option<f32>) { self.sight = h; }
+    /// Everything the hands must know about the gun that is held; None for other items and for people far away. Replaces the two calls above.
+    pub fn set_gun(&mut self, g: Option<GunRig>) { self.left = g.map(|g| g.hold_at()); self.sight = g.map(|g| g.sight); if self.upper.gun.is_some() != g.is_some() { self.works = Works::default() } self.upper.gun = g; }
+    /// The magazine he has just let go, exactly once per reload; a reload broken off before that yields nothing. Ask after every `update`.
+    pub fn take_dropped(&mut self) -> Option<Dropped> { self.works.dropped.take() }
+    /// False while the tube of a launcher is empty (nothing in the magazine).
+    pub fn set_loaded(&mut self, on: bool) { self.works.loaded = on; }
+    /// How fast the barrels of a minigun turn, 0..1 (`Actor::spin`).
+    pub fn set_spin(&mut self, k: f32) { self.spin = saturate(k); }
+    /// Where the moving parts are, in gun space, in the order of `GunRig::parts`. Draw the gun in parts with these, or whole when it is far away.
+    pub fn gun_parts(&self) -> &[PartPose; PARTS] { &self.works.out }
+    /// True while a part is away from its place at rest. Draw the gun in pieces only then: whole it looks the same and costs one instance.
+    pub fn gun_apart(&self) -> bool { self.upper.gun.as_ref().is_some_and(|g| self.works.apart(g)) }
     /// What is in hand. `Hold` alone cannot tell a bandage from a medkit or a charge cell, nor one shotgun from the other. `None` = generic.
     pub fn set_item(&mut self, k: Option<ItemKind>) { self.upper.item = k; }
     /// In the water? Call before every `update`; `None` on dry land. The arms and legs follow `Swim::phase`.
@@ -90,7 +110,13 @@ impl Animator {
     /// Direction the last hit was travelling (actor space, z FORWARD), used by an elimination within the next half second. No flinch.
     pub fn set_hit(&mut self, dir: Vec3) { if dir.is_finite() { self.hit = Some((vec3(dir.x, dir.y, -dir.z), 0.0)) } }
     /// Standing at ease on the main menu: weight on one leg, breath, and small gestures in his own time. Off in a match. Wants `Hold::Pickaxe`, no action, no movement.
-    pub fn set_menu(&mut self, on: bool) { self.menu.set(on) }
+    pub fn set_menu(&mut self, on: bool) { if on != self.menu.on() && !self.first { self.soften(0.12) } self.menu.set(on) }
+    /// On the menu he looks there: yaw (+ left) and pitch (+ up) against his body, radians. `None` = wherever he likes.
+    pub fn menu_look(&mut self, at: Option<Vec2>) { self.menu.look(at) }
+    /// How he stands on the menu: the left (+) or the right (-) foot ahead, 0 to 1.
+    pub fn menu_stance(&mut self, s: f32) { self.menu.stance(s) }
+    /// How he carries his tool or gun on the menu.
+    pub fn menu_carry(&mut self, c: MenuCarry) { self.menu.carry(c) }
     /// Which outfit he wears on the menu: the collar gesture is only for Datum.
     pub fn set_menu_outfit(&mut self, outfit: u8) { self.menu.wear(outfit) }
     /// The outfit on the menu changed: he squares his shoulders and nods.
@@ -100,13 +126,15 @@ impl Animator {
     /// The gesture that is running, if any.
     pub fn menu_gesture(&self) -> Option<MenuGesture> { self.menu.current() }
     /// Forget all history (respawn, teleport, camera cut): the next update snaps to its pose with zero motion vectors.
-    pub fn reset(&mut self) { let menu = self.menu.on(); let (l, s, k) = (self.left, self.sight, self.upper.item); *self = Self::new(); self.left = l; self.sight = s; self.upper.item = k; self.menu.set(menu); }
+    pub fn reset(&mut self) { let menu = self.menu.on(); let (l, s, k, g) = (self.left, self.sight, self.upper.item, self.upper.gun); *self = Self::new(); self.left = l; self.sight = s; self.upper.gun = g; self.upper.item = k; self.menu.set(menu); }
     /// Call on frames where `update` is skipped (distant LOD) so stale motion vectors are not reused.
     pub fn freeze(&mut self) { self.prev_palette.copy_from_slice(&self.palette); }
     /// Model-space transform for the held item (item meshes point -Z from their grip).
     pub fn weapon_xform(&self) -> Mat4 { self.joints[J::Weapon as usize] }
     /// Model-space transform for "gear/glider" while in `MoveMode::Glide` (glider origin = hand grip point).
-    pub fn glider_xform(&self) -> Mat4 { Mat4::from_rotation_translation(self.modes.glider.1, self.modes.glider.0) }
+    /// How far the glider is open, and how the air leans on it. Draw it while `open` is above 0: it folds away after he has landed.
+    pub fn glide_air(&self) -> GliderAir { self.modes.sky.air() }
+    pub fn glider_xform(&self) -> Mat4 { Mat4::from_rotation_translation(self.modes.sky.glider.1, self.modes.sky.glider.0) }
     /// Feet that touched down during the last update (left, right): exact footstep timing for dust and sound.
     pub fn foot_strikes(&self) -> [bool; 2] { [self.gait.feet[0].strike, self.gait.feet[1].strike] }
     /// What the body is busy with besides the ordinary actions (`pal_sandbox::Sandbox::pose`), every frame before `update`; `None` = nothing.
@@ -130,16 +158,16 @@ impl Animator {
         // --- events
         if i.hold != self.hold { self.hold = i.hold; self.soften(0.055); }
         if i.action_seq != self.seq || i.action != self.action { let quiet = i.action == ActionKind::Fire || (i.action == ActionKind::None && matches!(self.action, ActionKind::Fire | ActionKind::Swap | ActionKind::Reload)); let restart = i.action == self.action; if !quiet { self.soften(if restart { 0.035 } else { 0.05 }) }
-            if i.action != ActionKind::None { self.upper.begin(i.action, i.hold, i.action_seq) } self.seq = i.action_seq; self.action = i.action; }
+            if i.action == ActionKind::Fire { self.works.fired() } if i.action != ActionKind::None { self.upper.begin(i.action, i.hold, i.action_seq) } self.seq = i.action_seq; self.action = i.action; }
         // --- base state
-        let air = !i.grounded && (self.base == Base::Air || i.time_in_air > 0.07 || v3.y > 1.5); let hang = anim_ride::line(self.body); let want = match i.mode { m if self.seat.is_some() && m != MoveMode::Dead => Base::Seat, MoveMode::Ground if hang.is_some() => Base::Ride, MoveMode::Ground => if self.water.is_some_and(|w| w.afloat) && !(air && v3.y > 1.5) { Base::Swim } else if air { Base::Air } else { Base::Ground }, m => Base::Mode(m) };
+        let air = !i.grounded && (self.base == Base::Air || i.time_in_air > 0.07 || v3.y > 1.5); let hang = anim_ride::line(self.body); let want = match i.mode { m if self.seat.is_some() && m != MoveMode::Dead => Base::Seat, MoveMode::Ground if hang.is_some() => Base::Ride, MoveMode::Ground if i.slide > 0.0 && !self.water.is_some_and(|w| w.afloat) => Base::Slide, MoveMode::Ground => if self.water.is_some_and(|w| w.afloat) && !(air && v3.y > 1.5) { Base::Swim } else if air { Base::Air } else { Base::Ground }, m => Base::Mode(m) };
         if want != self.base {
-            let half = match (self.base, want) { (_, Base::Ride) => 0.055, (Base::Ride, Base::Mode(MoveMode::Dead)) => 0.045, (Base::Ride, _) => 0.05, (_, Base::Seat) => 0.07, (Base::Seat, _) => 0.10, (Base::Air, Base::Swim) => 0.05, (_, Base::Swim) => 0.11, (Base::Swim, Base::Ground) => 0.13, (Base::Swim, Base::Air) => 0.075, (Base::Ground, Base::Air) => 0.05, (Base::Air, Base::Ground) => 0.035, (_, Base::Mode(MoveMode::Dead)) => 0.06, (Base::Mode(MoveMode::Transport), _) | (_, Base::Mode(MoveMode::Transport)) => 0.09, (_, Base::Mode(_)) => 0.13, (Base::Mode(_), _) => 0.08, _ => 0.05 };
+            let half = match (self.base, want) { (_, Base::Ride) => 0.055, (_, Base::Slide) => 0.060, (Base::Slide, Base::Ground) => 0.085, (Base::Slide, Base::Air) => 0.065, (Base::Ride, Base::Mode(MoveMode::Dead)) => 0.045, (Base::Ride, _) => 0.05, (_, Base::Seat) => 0.07, (Base::Seat, _) => 0.10, (Base::Air, Base::Swim) => 0.05, (_, Base::Swim) => 0.11, (Base::Swim, Base::Ground) => 0.13, (Base::Swim, Base::Air) => 0.075, (Base::Ground, Base::Air) => 0.05, (Base::Air, Base::Ground) => 0.035, (_, Base::Mode(MoveMode::Dead)) => 0.06, (Base::Mode(MoveMode::Transport), _) | (_, Base::Mode(MoveMode::Transport)) => 0.09, (Base::Mode(MoveMode::Skydive), Base::Mode(MoveMode::Glide)) => 0.07, (_, Base::Mode(_)) => 0.13, (Base::Mode(_), _) => 0.08, _ => 0.05 };
             self.soften(half); if want == Base::Air { self.gait.takeoff() }
-            if want == Base::Seat { self.seated.enter() } if want == Base::Ride { self.ride.enter(vec2(self.vz.x, self.vz.z)) }
+            if want == Base::Seat { self.seated.enter() } if self.base == Base::Ride { self.upper.loose = 0.25 } if self.base == Base::Slide { self.slide.rise(&mut self.gait, [J::FootL, J::FootR].map(|j| self.joints[j as usize].w_axis.truncate()), if i.sprint { v } else { Vec2::ZERO }) } if want == Base::Slide { self.slide.enter(v, self.lean.length(), i, self.upper.aimed) } if want == Base::Ride { self.ride.enter(vec2(self.vz.x, self.vz.z)) }
             if want == Base::Swim { let fell = if self.base == Base::Air || matches!(self.base, Base::Mode(_)) { self.vy.min(v3.y).min(-i.land_impact) } else { 0.0 }; self.swim.enter(v, fell) }
-            if want == Base::Ground && matches!(self.base, Base::Swim | Base::Seat) { self.gait.land(speed) } else if want == Base::Ground { self.gait.land(speed); let hit = i.land_impact.max(-self.vy).max(if matches!(self.base, Base::Mode(MoveMode::Glide)) { 6.0 } else { 0.0 }).min(24.0); self.heavy = smoothstep(15.5, 19.0, hit); self.give = lerp(3.6, 2.0, self.heavy); self.squash.v += hit * lerp(lerp(2.1, 2.45, smoothstep(8.0, 15.0, hit)), 2.1, self.heavy); }
-            if let Base::Mode(m) = want { self.modes.enter(m, v, self.seed, self.hit.filter(|h| h.1 < 0.5).map(|h| h.0)); if m == MoveMode::Dead { self.modes.lie(ground) } } self.base = want; self.base_t = 0.0;
+            if want == Base::Ground && matches!(self.base, Base::Swim | Base::Seat) { self.gait.land(speed) } else if want == Base::Ground { self.gait.land(speed); let hit = i.land_impact.max(-self.vy).max(if matches!(self.base, Base::Mode(MoveMode::Glide)) { 8.5 } else { 0.0 }).min(24.0); self.heavy = smoothstep(15.5, 19.0, hit); self.give = if matches!(self.base, Base::Mode(MoveMode::Glide)) { lerp(2.2, 3.6, smoothstep(9.0, 12.0, hit)) } else { lerp(3.6, 2.0, self.heavy) }; self.squash.v += hit * lerp(lerp(2.1, 2.45, smoothstep(8.0, 15.0, hit)), 2.1, self.heavy); }
+            if let Base::Mode(m) = want { self.modes.sky.enter(m, v3, i.yaw); self.modes.enter(m, v, self.seed, self.hit.filter(|h| h.1 < 0.5).map(|h| h.0)); if m == MoveMode::Dead { self.modes.lie(ground) } } self.base = want; self.base_t = 0.0;
         }
         self.base_t += dt; self.vy = v3.y; self.vz = damp3(self.vz, v3, 14.0, dt); let grounded = self.base == Base::Ground;
         // --- shared signals
@@ -148,10 +176,11 @@ impl Animator {
         let cel = i.action == ActionKind::Celebrate && i.mode == MoveMode::Ground; self.celebrate_t = if cel { self.celebrate_t + dt } else if self.celebrate < 0.01 { 0.0 } else { self.celebrate_t + dt }; self.celebrate = if cel { damp(self.celebrate, 1.0, 9.0, dt) } else { (self.celebrate - dt / 1.15).max(0.0) };
         self.strike(i, dt, detail); self.upper.tick(i, sprint, dt); if self.menu.on() { self.upper.hush() }
         let mut rig = Rig::default();
-        if let Base::Mode(_) = self.base { self.modes.pose(&mut rig, i, v3, self.base_t, self.time, dt); let h = matches!(i.hold, Hold::Empty) || i.mode == MoveMode::Skydive || i.mode == MoveMode::Glide; if !h { let b = binds(); let href = hand_rot(R, vec3(-0.13, -0.17, -0.97), vec3(-1.0, 0.0, 0.1)); rig.wq = href.conjugate(); rig.wt = b.h0[R] * 0.078 + b.p0[R] * def(i.hold).thick; } self.gait.hip_yaw = 0.0; for f in &mut self.gait.feet { f.planted = false } }
+        if let Base::Mode(m) = self.base { let near = if m == MoveMode::Glide && detail == 0 { Some(-ground(0.0, 0.0)).filter(|h| (0.02..0.9).contains(h)) } else { None }; self.modes.pose(&mut rig, i, v3, self.base_t, near, self.time, dt); let h = matches!(i.hold, Hold::Empty) || i.mode == MoveMode::Skydive || i.mode == MoveMode::Glide; if !h { let b = binds(); let href = hand_rot(R, vec3(-0.13, -0.17, -0.97), vec3(-1.0, 0.0, 0.1)); rig.wq = href.conjugate(); rig.wt = b.h0[R] * 0.078 + b.p0[R] * def(i.hold).thick; } self.gait.hip_yaw = 0.0; for f in &mut self.gait.feet { f.planted = false } }
         else if let (Base::Seat, Some(s)) = (self.base, self.seat) { self.seated.pose(&mut rig, &mut self.upper, i, &s, self.time, self.left, self.sight, dt); if s.role == pal_core::vehicle::SeatRole::Driver && i.hold != Hold::Empty { self.swim.sling = 1.0 } else { self.swim.sling = 0.0 }
             self.lag = Vec2::ZERO; self.lean = Vec2::ZERO; self.reach = 0.0; self.gnd = 0.0; self.gait.hip_yaw = 0.0; for f in &mut self.gait.feet { f.planted = false } }
         else if let (Base::Ride, Some(h)) = (self.base, hang) { self.ride.pose(&mut rig, &mut self.upper, i, h, self.time, self.seed, self.left, self.sight, dt); self.swim.sling = damp(self.swim.sling, 0.0, 9.0, dt); self.lag = v; self.lean = Vec2::ZERO; self.reach = 0.0; self.gnd = 0.0; self.gait.hip_yaw = 0.0; for f in &mut self.gait.feet { f.planted = false } }
+        else if self.base == Base::Slide { self.slide.pose(&mut rig, &mut self.upper, i, v, self.time, self.left, self.sight, ground, dt); self.swim.sling = damp(self.swim.sling, 0.0, 9.0, dt); self.lag = v; self.lean = Vec2::ZERO; self.reach = 0.0; self.gnd = 0.0; self.gait.hip_yaw = self.slide.hip_yaw(); for f in &mut self.gait.feet { f.planted = false } }
         else if let (Base::Swim, Some(w)) = (self.base, self.water) {
             // hands free: the item is stowed and both arms swim. Aiming or acting: upright, the legs keep treading and the weapon layer has the arms
             let busy = self.upper.aimed > 0.25 || !matches!(i.action, ActionKind::None | ActionKind::Swap); let was = self.armed > 0.5; self.armed = damp(self.armed, busy as u8 as f32, if busy { 16.0 } else { 6.0 }, dt); let on = self.armed > 0.5; if on != was { self.soften(0.09) }
@@ -162,6 +191,7 @@ impl Animator {
         else { self.swim.sling = damp(self.swim.sling, 0.0, 9.0, dt); self.stand(&mut rig, i, v, v3, dyaw, dt, detail, ground, crouch, sq, sprint, grounded) }
         if self.swim.sling > 0.004 && (i.mode == MoveMode::Ground || self.base == Base::Seat) && i.hold != Hold::Empty { let (p, q) = self.swim.stow(&rig, i.hold); rig.wfree = Some((p, q, ease(self.swim.sling))) }
         self.solve(&rig, i, dt, detail);
+        if detail < 2 { if let Some(g) = &self.upper.gun { self.works.run(g, i, &self.joints[J::Weapon as usize], &self.joints[J::HandL as usize], self.spin, dt) } }
         if self.first { self.prev_palette.copy_from_slice(&self.palette); self.first = false; }
     }
 
@@ -175,36 +205,36 @@ impl Animator {
         if let Some(p) = p { let d = vec2(p.x - 0.12, p.z); let far = d.length(); let dy = p.y - self.gnd - 1.32; let arm = (1.10f32 * 1.10 - dy * dy).max(0.25).sqrt(); let want = if still && far > 0.05 { d / far * (far - arm).clamp(-MAX_SHIFT, MAX_SHIFT) } else if !still && far > 0.05 { let dy = dy + 0.16; d / far * (far - (0.94f32 * 0.94 - dy * dy).max(0.2).sqrt()).clamp(-0.24, MAX_SHIFT) } else { Vec2::ZERO }; self.gait_lunge = !still; if i.action_t < SWING_HIT_T { self.upper.strike.hold = if still { 0.37 } else { 0.305 } }
             if self.step <= 0.0 { self.lunge = want } else { self.lunge += (want - self.lunge) * (1.0 - (-26.0 * dt).exp()) } }
         self.step = if p.is_some() && i.grounded && self.base == Base::Ground { (self.step + dt / 0.13).min(1.0) } else if self.calm > 0.10 || !i.grounded { (self.step - dt / 0.26).max(0.0) } else { self.step };
-        if let Some(s) = self.given { self.lunge = s; self.step = if s == Vec2::ZERO { 0.0 } else { 1.0 } } let l = self.lunge * ease(self.step); self.upper.strike.led = self.given.is_some(); self.upper.strike.aim(p, vec3(l.x, self.gnd - if still { 0.0 } else { 0.14 }, l.y), dt, &{ use J::*; let j = |k: J| self.joints[k as usize].w_axis.truncate(); (j(Head) + Vec3::Y * 0.10, [(j(ThighL), j(ShinL)), (j(ShinL), j(FootL)), (j(ThighR), j(ShinR)), (j(ShinR), j(FootR))], if self.first { 0.0 } else { smoothstep(0.08, 0.22, i.action_t) }) });
+        if let Some(s) = self.given { self.lunge = s; self.step = if s == Vec2::ZERO { 0.0 } else { 1.0 } } let l = self.lunge * ease(self.step); self.upper.strike.led = self.given.is_some(); let (low, on) = if still { (0.0, 0.0) } else { let v = i.vel_local.length().min(5.6); (curve(&[(1.2, 0.05), (2.5, 0.08), (5.6, 0.18)], v), curve(&[(1.2, 0.02), (2.5, 0.035), (5.6, 0.09)], v) * i.vel_local.z.signum()) }; self.upper.strike.aim(p, vec3(l.x, self.gnd - low, l.y - on), dt, &{ use J::*; let j = |k: J| self.joints[k as usize].w_axis.truncate(); (j(Head) + Vec3::Y * 0.10, [(j(ThighL), j(ShinL)), (j(ShinL), j(FootL)), (j(ThighR), j(ShinR)), (j(ShinR), j(FootR))], if self.first { 0.0 } else { smoothstep(0.08, 0.22, i.action_t) }) });
     }
     fn stand(&mut self, rig: &mut Rig, i: &AnimInput, v: Vec2, v3: Vec3, dyaw: f32, dt: f32, detail: u8, ground: &dyn Fn(f32, f32) -> f32, crouch: f32, sq: f32, sprint: f32, grounded: bool) {
         let d = def(i.hold); let speed = v.length(); let aimed = self.upper.aimed; let bladed = if d.gun { lerp(0.45, 1.0, aimed) } else if i.hold == Hold::Pickaxe { lerp(0.35, 0.95, self.upper.brace) } else if i.hold == Hold::Throwable { 0.8 * self.upper.brace } else { 0.0 };
         let blade = lerp(d.blade * 0.45, d.blade * 0.95, aimed) + self.upper.hip_yaw; let before = self.gait.shown(); let was = self.gait.moving;
-        let st = self.gait.update(v, dyaw, dt, grounded, sprint, crouch, blade, bladed, i.yaw_rate); self.gait.settle(before, (was != self.gait.moving || self.gait.flip) && grounded, dt); self.gait.ground(if detail == 0 && grounded { Some(ground) } else { None }, dt);
+        self.gait.haste = self.upper.brace; let st = self.gait.update(v, dyaw, dt, grounded, sprint, crouch, blade, bladed, i.yaw_rate); self.gait.settle(before, (was != self.gait.moving || self.gait.flip) && grounded, dt); self.gait.ground(if detail == 0 && grounded { Some(ground) } else { None }, dt);
         if self.gait.flip { self.soften(0.06) }
         // --- stopping: the hips sink back over the planted feet while the chest carries on, then both settle
-        if was && !self.gait.moving && grounded { self.bdir = self.lag.normalize_or_zero(); self.brake.v += self.lag.length().min(8.0) * 0.50; } self.brake.update(0.0, 1.9, 0.62, dt); let brk = self.brake.x.clamp(-0.2, 0.35) * grounded as u8 as f32;
+        if was && !self.gait.moving && grounded { self.bdir = self.lag.normalize_or_zero(); self.brake.v += self.lag.length().min(8.0) * if self.modes.sky.alight > 0.0 { 0.12 } else { 0.50 }; } self.brake.update(0.0, 1.9, 0.62, dt); let brk = self.brake.x.clamp(-0.2, 0.35) * grounded as u8 as f32;
         // --- starting: the body loads over the standing foot and tips before the stride is up to speed
         if !was && self.gait.moving && grounded { self.fresh = 0.0; if self.squash.x < 0.05 { self.give = 2.7 } self.squash.v += lerp(2.6, 4.2, i.sprint as u8 as f32) } else { self.fresh += dt } self.rush = damp(self.rush, sprint * smoothstep(0.02, 0.16, self.fresh) * if i.action == ActionKind::Swing { 0.28 } else { 1.0 }, if i.action == ActionKind::Swing { 60.0 } else { 12.0 }, dt);
         // --- lean: into acceleration (lagged velocity), into speed, into turns, up slopes
         self.lag += (v - self.lag) * (1.0 - (-6.5 * dt).exp()); let slowing = v.length_squared() < self.lag.length_squared(); let acc = ((v - self.lag) * if slowing { 0.018 } else { 0.034 }).clamp_length_max(lerp(0.20, 0.12, sprint)); let dir = self.gait.dir; let ahead = st.fwd.max(0.0); // sideways and backwards he stays more upright, as the hit shapes do
-        let steady = dir * ((curve(&[(0.5, 0.0), (3.0, 0.05), (5.6, lerp(0.175, 0.246, ahead)), (7.8, lerp(0.195, 0.250, ahead))], self.gait.pose) + 0.300 * self.rush) * lerp(0.45, 1.0, saturate(st.fwd * 0.5 + 0.5)) * lerp(1.0, 0.55, aimed));
-        self.bank = damp(self.bank, (i.yaw_rate * speed * 0.011).clamp(-0.16, 0.16), 8.0, dt); let fwdv = vec2(0.0, -1.0); let slope = i.slope.clamp(-0.7, 0.7) * 0.22 * st.mv * -dir.y.min(0.0);
-        let air = !grounded as u8 as f32; let want = acc + self.bdir * brk + steady * lerp(1.0, 0.6 + 0.2 * self.upper.drive, air) + vec2(-self.bank, 0.0) + fwdv * (slope + air * 0.05); self.lean += (want - self.lean) * (1.0 - (-lerp(34.0, if i.action == ActionKind::Swing { 60.0 } else { 17.0 }, smoothstep(0.05, 0.20, self.fresh)) * dt).exp());
+        let steady = dir * ((curve(&[(0.5, 0.0), (3.0, 0.05), (5.6, lerp(0.175, 0.246, ahead)), (7.8, lerp(0.195, 0.250, ahead))], self.gait.pose) + 0.590 * self.rush) * lerp(0.45, 1.0, saturate(st.fwd * 0.5 + 0.5)) * lerp(1.0, 0.55, aimed));
+        self.bank = damp(self.bank, (i.yaw_rate * speed * 0.0145).clamp(-0.29, 0.29) * lerp(1.0, 0.45, aimed) * (1.0 - 0.8 * crouch), 9.0, dt); let fwdv = vec2(0.0, -1.0); let slope = i.slope.clamp(-0.7, 0.7) * 0.22 * st.mv * -dir.y.min(0.0);
+        let air = !grounded as u8 as f32; let want = acc + self.bdir * brk + steady * lerp(1.0, 0.6 + 0.32 * self.upper.drive, air) + vec2(-self.bank, 0.0) + fwdv * (slope + air * 0.05); self.lean += (want - self.lean) * (1.0 - (-lerp(34.0, if i.action == ActionKind::Swing { 60.0 } else { 17.0 }, smoothstep(0.05, 0.20, self.fresh)) * dt).exp());
         // --- pelvis
         let t = self.time; let idle = (1.0 - st.mv) * (1.0 - air); self.shift = damp(self.shift, { let x = (t * 0.55).sin() + (t * 0.31 + 1.7).sin() * 0.7; lerp(x / (0.35 + x.abs()) * 1.2, -1.25 + 0.10 * (t * 0.42).sin(), self.upper.ease) } * lerp(1.0, 0.25, aimed.max(crouch)), 2.5, dt); let sh = self.shift * idle * (1.0 - self.upper.brace) * !self.menu.on() as u8 as f32; let br = (t * TAU * 0.26).sin();
-        let base = lerp(lerp(lerp(0.018, 0.050, aimed.max(bladed * 0.4)), lerp(0.045, 0.085, st.run), st.mv), 0.095 + 0.02 * self.upper.drive, sprint); let drop = lerp(base, lerp(0.36, 0.35, st.mv), crouch) + sq * 0.31 * (1.0 - crouch * 0.6) + self.upper.drop + brk.max(0.0) * 0.36;
+        let base = lerp(lerp(lerp(0.018, 0.050, aimed.max(bladed * 0.4)), lerp(0.045, 0.085, st.run), st.mv), 0.080 + 0.045 * self.upper.drive, sprint); let drop = lerp(base, lerp(0.33, 0.218, st.mv), crouch) + sq * 0.31 * (1.0 - crouch * 0.6) + self.upper.drop + brk.max(0.0) * 0.36;
         let (cy, lift) = if self.celebrate > 0.001 { let c = celebrate_body(self.celebrate_t); (c.0 * ease(self.celebrate), c.1 * ease(self.celebrate)) } else { (0.0, 0.0) };
         let mid = (self.gait.feet[L].ball + self.gait.feet[R].ball) * 0.5; let hyaw = self.gait.hip_yaw; let mut hp = vec3(st.sway * hyaw.cos() + sh * (0.040 + 0.022 * self.upper.ease), 0.98 - drop + st.bob + 0.0035 * br * idle + cy - sh.abs() * 0.010, 0.0); { let w = 1.0 - 0.65 * st.mv; hp.x += self.upper.shift.x * w; hp.z -= self.upper.shift.y * w; }
         // idle: stand over the feet. moving: hips sit slightly behind the leaning chest
-        self.over += (vec2((mid.x * lerp(0.75, 0.15, crouch)).clamp(-0.12, 0.12), ((mid.y + 0.13) * 0.8).clamp(-0.14, 0.14)) * idle - self.over) * (1.0 - (-11.0 * dt).exp()); hp.x += self.over.x - self.bdir.x * brk * 0.30; hp.z += self.over.y - self.bdir.y * brk * 0.30 + 0.07 * crouch + 0.05 * sq; { let back = lerp(0.22, 0.08, st.run.max(sprint) * st.fwd.max(0.0)); hp.x -= self.lean.x * back; hp.z -= self.lean.y * back; { let f = 0.04 * self.upper.drive * st.mv * st.fwd.max(0.0) * (1.0 - air); hp.x += self.gait.dir.x * f; hp.z += self.gait.dir.y * f; } }
+        self.over += (vec2((mid.x * lerp(0.75, 0.15, crouch)).clamp(-0.12, 0.12), ((mid.y + 0.13) * 0.8).clamp(-0.14, 0.14)) * idle - self.over) * (1.0 - (-11.0 * dt).exp()); hp.x += self.over.x - self.bdir.x * brk * 0.30; hp.z += self.over.y - self.bdir.y * brk * 0.30 + lerp(0.13, lerp(0.13, 0.04, ahead), st.mv) * crouch + 0.05 * sq; { let back = lerp(0.22, 0.08, st.run.max(sprint) * st.fwd.max(0.0)); hp.x -= (self.lean.x + self.bank) * back; hp.z -= self.lean.y * back; hp.x -= self.bank * 0.36 * st.mv * (1.0 - air); { let f = 0.04 * self.upper.drive * st.mv * st.fwd.max(0.0) * (1.0 - air); hp.x += self.gait.dir.x * f; hp.z += self.gait.dir.y * f; } }
         if air > 0.0 { hp.y = 0.96 + smoothstep(-6.0, 6.0, v3.y) * 0.02 - crouch * 0.2; }
         // --- ground adaptation
         let g = if grounded { let (a, b) = (self.gait.feet[L].gy, self.gait.feet[R].gy); let lo = a.min(b); let hi = a.max(b); lo.max(hi - 0.42) } else { 0.0 }; self.gnd = damp(self.gnd, g, 16.0, dt); hp.y += self.gnd;
-        let mut feet = if grounded { let mut f = [L, R].map(|s| { let g = &mut self.gait.feet[s]; if !g.planted { g.roll *= (-13.0 * dt).exp() } else { let h = if s == R && !self.gait.moving { self.upper.heel } else { 0.0 }; g.roll = damp(g.roll, h, 30.0, dt) } let r = g.roll; self.gait.foot(s, r) }); for f in &mut f { f.p.y += lift.max(0.0); if lift > 0.0 { f.q = f.q * rx(-lift * 3.0); } } f } else { self.gait.air_feet(hp, v3.y, speed, self.base_t) };
+        let mut feet = if grounded { let mut f = [L, R].map(|s| { let g = &mut self.gait.feet[s]; if !g.planted { g.roll *= (if self.gait.moving { -13.0 } else { -40.0f32 } * dt).exp() } else { let h = if s == R && !self.gait.moving { self.upper.heel } else { 0.0 }; g.roll = damp(g.roll, h, 30.0, dt) } let r = g.roll; self.gait.foot(s, r) }); for f in &mut f { f.p.y += lift.max(0.0); if lift > 0.0 { f.q = f.q * rx(-lift * 3.0); } } f } else { self.gait.air_feet(hp, v3.y, speed, self.base_t) };
         // lower the hips until every loaded leg reaches; this is what makes long strides and steps look weighted
         if grounded { let b = binds(); let mut need = 0.0f32; for s in 0..2 { let f = &self.gait.feet[s]; let w = if f.planted { 1.0 } else { 0.0 }; if w == 0.0 { continue } let hj = hp + ry(hyaw + st.pel_yaw) * (bp([J::ThighL, J::ThighR][s]) - bp(J::Hips)); let r = vec2(hj.x - feet[s].p.x, hj.z - feet[s].p.z).length(); let m = b.leg[s].reach() * 0.985; let y = feet[s].p.y + (m * m - r * r).max(0.04).sqrt(); need = need.max(hj.y - y) }
-            let need = need.clamp(0.0, 0.40); { let next = damp(self.reach, need, if need > self.reach { 45.0 } else { 8.0 }, dt); self.reach = next.clamp(self.reach - 0.75 * MAX_SINK * dt, self.reach + MAX_SINK * dt); } hp.y -= self.reach;
+            let need = need.clamp(0.0, if self.modes.sky.alight > 0.0 { (0.13 - sq.max(0.0) * 0.31).max(0.0) } else { lerp(0.40, 0.05, smoothstep(0.0, 0.6, crouch)) /* bent low he rolls onto the ball of the foot instead of sinking further */ }); { let next = damp(self.reach, need, if need > self.reach { 45.0 } else { 8.0 }, dt); self.reach = next.clamp(self.reach - 0.75 * MAX_SINK * dt, self.reach + MAX_SINK * dt); } hp.y -= self.reach;
             // whatever is still missing comes from rolling further onto the ball of the foot, never from dragging it
             for s in 0..2 { if !self.gait.feet[s].planted || lift > 0.0 { continue } let hj = hp + ry(hyaw + st.pel_yaw) * (bp([J::ThighL, J::ThighR][s]) - bp(J::Hips)); let r = b.leg[s].reach() - 0.022; let mut x = self.gait.feet[s].roll; let top = (x + 24.0 * dt).min(0.8); for _ in 0..3 { let over = feet[s].p.distance(hj) - r; if over <= 0.0 { break } x = (x + over * 9.0).min(top); feet[s] = self.gait.foot(s, x); } self.gait.feet[s].roll = x; } } else { self.reach = damp(self.reach, 0.0, 12.0, dt) }
         for f in &mut feet { f.p.y = f.p.y.min(hp.y - 0.33) }
@@ -232,10 +262,10 @@ impl Animator {
             let (ax, th) = b.curl[s]; if detail >= 2 { let f = nlerp(Quat::IDENTITY, b.fist[s], h.curl); g[c0 + 4] = h.q * f; g[c0 + 5] = g[c0 + 4] * f; g[c0 + 6] = h.q; continue } let (f1, f2) = (Quat::from_axis_angle(ax, h.curl * 1.15 + 0.06), Quat::from_axis_angle(ax, h.curl * 1.30 + 0.10)); g[c0 + 4] = h.q * f1; g[c0 + 5] = g[c0 + 4] * f2; g[c0 + 6] = h.q * Quat::from_axis_angle(th, h.curl * 0.65); }
         for s in 0..2 { let t0 = [ThighL, ThighR][s] as usize; let f = &rig.foot[s]; let hj = rig.hp + rig.hq * (JOINTS[t0].2 - bp(Hips)); let (u, l, _, _) = b.leg[s].solve(hj, f.p, f.pole); g[t0] = u; g[t0 + 1] = if detail < 2 { share_twist(l, f.q, b.leg[s].axis, 0.35) } else { l }; g[t0 + 2] = f.q; g[t0 + 3] = f.q * rx(f.toe); }
         self.dangles(&mut g, rig, i, dt, detail);
-        trigger_finger(&mut g); g[Weapon as usize] = rig.hand[R].q * rig.wq;
+        trigger_finger(&mut g); if detail < 2 { if let Some([a, c, w]) = self.upper.trigger(rig.wt, rig.wq) { let x = b.curl[R].0; g[IndexR as usize] = g[HandR as usize] * finger_turn(a, w); g[Index2R as usize] = g[IndexR as usize] * Quat::from_axis_angle(x, c) } } g[Weapon as usize] = rig.hand[R].q * rig.wq;
         // --- to local space, absorb discontinuities
         let mut lq = [Quat::IDENTITY; NJ]; for j in 1..NJ { lq[j] = g[JOINTS[j].1 as usize].conjugate() * g[j]; }
-        let pend = self.pending.take(); let snap = self.first; let jump = (0.5 * (0.30 + 0.36 * (dt * 60.0).min(2.0))).cos(); let mut live = false; let inv = 1.0 / dt; let slew = (0.5 * MAX_SPIN * dt).min(1.57).cos(); let left = [7, 8, 9].map(|j: usize| self.out[j]); let right = [self.out[14], self.out[15]];
+        let pend = self.pending.take(); let snap = self.first; let jump = (0.5 * (0.30 + 0.36 * (dt * 60.0).min(2.0))).cos(); let mut live = false; let inv = 1.0 / dt; let slew = (0.5 * MAX_SPIN * dt).min(1.57).cos(); let left = [7, 8, 9].map(|j: usize| self.out[j]); let right = [self.out[14], self.out[15]]; let last = anim_sky::arms(&self.out);
         for j in 1..NJ { let mut t = lq[j];
             // first the direction, then the place: the right arm goes only as far as its wrist can turn against it, so the barrel comes round on the short way
             if self.upper.up && !snap && j == 16 { let mut q0 = Quat::IDENTITY; let mut p = JOINTS[14].1 as usize; while p > 0 { q0 = self.out[p] * q0; p = JOINTS[p].1 as usize } let lg = |q: Quat| (if q.w < 0.0 { -q } else { q }).to_scaled_axis(); let (new, was, m) = ([self.out[14], self.out[15]], lg(self.out[16]), MAX_SPIN * dt); let mut best = (99.0f32, 1.0f32, new);
@@ -245,11 +275,11 @@ impl Animator {
             if self.upper.up && !snap && matches!(j, 9 | 16) { let mut q = Quat::IDENTITY; let mut p = JOINTS[j].1 as usize; while p > 0 { q = self.out[p] * q; p = JOINTS[p].1 as usize } let t0 = (q.conjugate() * g[j]).normalize(); let v = (if t0.w < 0.0 { -t0 } else { t0 }).to_scaled_axis(); t = guard(j, Quat::from_scaled_axis(v.clamp_length_max(2.1))) }
             if snap { self.soled = false; self.out[j] = t; self.omega[j] = Vec3::ZERO; self.ofs[j] = Inert::ZERO; self.tgt[j] = t; continue }
             // a shot does not wait for the arms: they come up as fast as joints may turn, all on the direct way. Blended joint by joint the barrel would swing up to the sky first
-            if self.upper.up && matches!(j, 6..=19 | 33..) { self.ofs[j] = Inert::ZERO } else if j != Weapon as usize && (pend.is_some() || t.dot(self.tgt[j]).abs() < jump) { let o = &mut self.ofs[j]; let d = self.out[j] * t.conjugate(); let d = if d.w < 0.0 { -d } else { d }; o.x = d.to_scaled_axis(); o.k = pend.unwrap_or(26.0); let hinge = matches!(JOINTS[j].1 as usize, 7 | 14 | 20 | 24); o.v = if hinge { Vec3::ZERO } else { (self.omega[j] * 0.5).clamp_length_max(o.k * 0.3) }; }
+            if self.upper.up && matches!(j, 2 | 3 | 6..=19 | 33..) { self.ofs[j] = Inert::ZERO } else if j != Weapon as usize && (pend.is_some() || t.dot(self.tgt[j]).abs() < jump) { let o = &mut self.ofs[j]; let d = self.out[j] * t.conjugate(); let d = if d.w < 0.0 { -d } else { d }; o.x = d.to_scaled_axis(); o.k = pend.unwrap_or(26.0); let hinge = matches!(JOINTS[j].1 as usize, 7 | 14 | 20 | 24); o.v = if hinge { Vec3::ZERO } else { (self.omega[j] * 0.5).clamp_length_max(o.k * 0.3) }; }
             self.tgt[j] = t; let o = &mut self.ofs[j]; let r = if o.live() { live = true; o.decay(dt); (Quat::from_scaled_axis(o.x) * t).normalize() } else { t };
             // anatomical limits, then a slew limit far above any authored speed: whatever the inputs do, nothing can teleport
             let mut r = r; if matches!(j, 9 | 16 | 22 | 26) || (live && matches!(j, 8 | 15 | 21 | 25)) { let c = guard(j, r); if c.dot(r).abs() < 0.999_99 { live = true; r = c } }
-            if j != Weapon as usize && r.dot(self.out[j]).abs() < slew { let a = 2.0 * r.dot(self.out[j]).abs().min(1.0).acos(); let m = MAX_SPIN * dt; if a > m { live = true; r = if matches!(j, 9 | 16 | 22 | 26) { let lg = |q: Quat| (if q.w < 0.0 { -q } else { q }).to_scaled_axis(); let (x, y) = (lg(self.out[j]), lg(r)); Quat::from_scaled_axis(x + (y - x).clamp_length_max(m)) } else { nlerp(self.out[j], r, m / a) }; } }
+            if j != Weapon as usize && r.dot(self.out[j]).abs() < slew { let a = 2.0 * r.dot(self.out[j]).abs().min(1.0).acos(); let m = MAX_SPIN * dt * if self.upper.loose > 0.0 && matches!(j, 7..=9 | 14..=16) { 0.75 } else { 1.0 }; if a > m { live = true; r = if matches!(j, 9 | 16 | 22 | 26) { let lg = |q: Quat| (if q.w < 0.0 { -q } else { q }).to_scaled_axis(); let (x, y) = (lg(self.out[j]), lg(r)); Quat::from_scaled_axis(x + (y - x).clamp_length_max(m)) } else { nlerp(self.out[j], r, m / a) }; } }
             // a foot is judged by how it turns against the body: an ankle leaving its limit must not whip round while the leg folds
             if matches!(j, 22 | 26) { let k = (j > 22) as usize; let mut up = Quat::IDENTITY; let mut p = JOINTS[j].1 as usize; while p > 0 { up = self.out[p] * up; p = JOINTS[p].1 as usize; } let q = up * r; let a = 2.0 * q.dot(self.sole[k]).abs().min(1.0).acos(); let m = MAX_FOOT * dt; let q = if a > m && self.soled { live = true; nlerp(self.sole[k], q, m / a) } else { q }; r = guard(j, (up.conjugate() * q).normalize()); self.sole[k] = up * r; }
             if detail < 2 || live { let d = r * self.out[j].conjugate(); self.omega[j] = d.xyz() * (2.0 * inv * d.w.signum()); } self.out[j] = r; }
@@ -259,8 +289,11 @@ impl Animator {
         // --- forward kinematics (rotations are already known unless something is being blended)
         let mut p = [Vec3::ZERO; NJ]; if live { for j in 1..NJ { g[j] = (g[JOINTS[j].1 as usize] * self.out[j]).normalize(); } }
         p[Hips as usize] = hp; for j in 2..NJ { let a = JOINTS[j].1 as usize; p[j] = p[a] + g[a] * (JOINTS[j].2 - JOINTS[a].2); }
-        // while the gun flies up the left arm follows the gun as it is drawn, not the place where it will be
-        if self.upper.up && !snap && detail < 2 { let hr = HandR as usize; let plan = (rig.hand[R].q * rig.wq).normalize().conjugate(); let lp = plan * (rig.hand[L].p - rig.hand[R].p - rig.hand[R].q * rig.wt); let q = (g[hr] * rig.wq).normalize(); let hq = (q * (plan * rig.hand[L].q)).normalize(); let (u, l, _, _) = b.arm[L].solve(p[7], p[hr] + g[hr] * rig.wt + q * lp, rig.hand[L].pole); let want = [u, share_twist(l, hq, b.arm[L].axis, 0.5), hq]; let curls = [10, 11, 12].map(|j: usize| (g[JOINTS[j].1 as usize].conjugate() * g[j]).normalize());
+        // under the glider the hands have the bar from the first moment on, whatever the body still does
+        if self.base == Base::Mode(MoveMode::Glide) && !snap { let hands = anim_sky::hold_on(rig, self.base_t, dt, last, &mut g, &mut p, &mut self.out); self.modes.sky.take_out(hands, (p[Chest as usize], g[Chest as usize]), self.base_t) }
+        else if self.base != Base::Mode(MoveMode::Glide) { self.modes.sky.put_away((p[Chest as usize], g[Chest as usize]), dt) }
+        // the left arm follows the gun as it is drawn, not the place where it will be: at once while the gun flies up, softly otherwise
+        let keep = self.upper.keep(i, matches!(self.base, Base::Ground | Base::Air) && self.swim.sling < 0.004, dt); if keep > 0.0 && !snap && detail < 2 { let hr = HandR as usize; let plan = (rig.hand[R].q * rig.wq).normalize().conjugate(); let lp = plan * (rig.hand[L].p - rig.hand[R].p - rig.hand[R].q * rig.wt); let q = (g[hr] * rig.wq).normalize(); let hq = (q * (plan * rig.hand[L].q)).normalize(); let hq = nlerp(g[HandL as usize], hq, keep); let (u, l, _, _) = b.arm[L].solve(p[7], p[HandL as usize].lerp(p[hr] + g[hr] * rig.wt + q * lp, keep), rig.hand[L].pole); let want = [u, share_twist(l, hq, b.arm[L].axis, 0.5), hq]; let curls = [10, 11, 12].map(|j: usize| (g[JOINTS[j].1 as usize].conjugate() * g[j]).normalize());
             for n in 0..3 { let (j, up) = (7 + n, 6 + n); let x = guard(j, (g[up].conjugate() * want[n]).normalize()); let a = 2.0 * x.dot(left[n]).abs().min(1.0).acos(); let m = MAX_SPIN * dt; let lg = |q: Quat| (if q.w < 0.0 { -q } else { q }).to_scaled_axis(); let x = if a > m { if n == 2 { let (from, to) = (lg(left[n]), lg(x)); Quat::from_scaled_axis(from + (to - from).clamp_length_max(m)) } else { nlerp(left[n], x, m / a) } } else { x }; g[j] = (g[up] * x).normalize(); p[j] = p[up] + g[up] * (JOINTS[j].2 - JOINTS[up].2); self.out[j] = x }
             for (n, c) in curls.into_iter().enumerate() { let j = 10 + n; let par = JOINTS[j].1 as usize; g[j] = (g[par] * c).normalize(); p[j] = p[par] + g[par] * (JOINTS[j].2 - JOINTS[par].2) } }
         // The last word on a pickaxe swing is spoken on the pose as it is drawn, past all smoothing. From the moment the tool is wound up, hands and tool cover an even share of the way that is

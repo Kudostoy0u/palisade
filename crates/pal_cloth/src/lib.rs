@@ -12,6 +12,7 @@
 //! **Straps, pouches, tools, hair, packs**: `chain::Chain` (a string of links) and `chain::Bounce` (one stiff thing on a spring). Both give additive
 //! transforms: multiply them onto the animated bone or attachment matrix.
 pub mod body;
+pub mod canopy;
 pub mod chain;
 pub mod fabric;
 pub mod look;

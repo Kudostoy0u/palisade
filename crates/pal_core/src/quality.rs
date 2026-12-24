@@ -7,8 +7,8 @@
 pub enum Level { Low, Medium, High, Ultra }
 impl Level { pub const ALL: [Level; 4] = [Level::Low, Level::Medium, Level::High, Level::Ultra]; pub fn label(self) -> &'static str { ["Low", "Medium", "High", "Ultra"][self as usize] }
     /// Internal resolution of the level (upper limit while the dynamic resolution is on). Only Low goes under 0.67, where the picture gets soft.
-    pub fn scale(self) -> f32 { [0.6, 0.67, 0.67, 0.85][self as usize] }
-    pub fn quality(self) -> Quality { let q = Quality::default(); match self { Level::Low => Quality { detail: 0, shadows: 0, grass: 0, textures: 0, effects: 0, ambient: 0, water: 0, sky: 0, upscaler: 0, ..q }, Level::Medium => Quality { detail: 1, grass: 1, effects: 1, ambient: 0, sky: 0, ..q }, Level::High => q, Level::Ultra => Quality { detail: 3, shadows: 2, grass: 3, effects: 3, ambient: 2, ..q } } } }
+    pub fn scale(self) -> f32 { [0.5, 0.67, 0.67, 0.85][self as usize] }
+    pub fn quality(self) -> Quality { let q = Quality::default(); match self { Level::Low => Quality { detail: 0, shadows: 0, grass: 0, textures: 0, effects: 0, ambient: 0, water: 0, sky: 0, upscaler: 0, ..q }, Level::Medium => Quality { detail: 1, grass: 1, effects: 1, ambient: 0, sky: 0, upscaler: 0, ..q }, Level::High => q, Level::Ultra => Quality { detail: 3, shadows: 2, grass: 3, effects: 3, ambient: 2, ..q } } } }
 
 /// One step per item, 0 = least. The last four are taste, not cost: no level changes them.
 #[derive(Clone, Copy, PartialEq, Debug)]

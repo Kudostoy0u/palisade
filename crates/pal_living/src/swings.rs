@@ -1,6 +1,6 @@
 //! Hanging things that swing: playground seats, washing on its line, the swing in the farm's oak. A shot, a blast or somebody who brushes past sets them going;
 //! they sway to rest by themselves. The mesh is cut once, at start, into a frame that stands still and the parts that hang from it. Never solid beyond what the prop was.
-use crate::{loose::off, Drawn};
+use crate::{aim, loose::off, Drawn};
 use pal_core::*;
 use pal_sim::*;
 
@@ -38,25 +38,26 @@ struct Kind { frame: MeshId, parts: &'static [Part], mesh: Vec<MeshId> }
 pub struct Hung { pub a: f32, pub v: f32, was: f32 }
 pub struct Swing { pub object: u32, kind: usize, pub parts: [Hung; 2], /// has moved in this match: drawn by us from now on
     pub moved: bool, awake: bool }
-pub struct Swings { kinds: Vec<Kind>, pub all: Vec<Swing>, seen: Vec<u32> }
+pub struct Swings { kinds: Vec<Kind>, pub all: Vec<Swing>, seen: Vec<u32>, /// hang still again: the static copy is shown
+    back: Vec<u32> }
 impl Swings {
     pub fn new(sim: &Sim, reg: &MeshRegistry) -> Swings {
         let mut kinds = vec![]; let mut of = vec![usize::MAX; reg.meshes.len()];
         for (name, parts) in &SPECS { let ids: Option<Vec<MeshId>> = (0..=parts.len()).map(|k| reg.get(&piece(name, k))).collect(); if let (Some(id), Some(ids)) = (reg.get(name), ids) { of[id.0 as usize] = kinds.len(); kinds.push(Kind { frame: ids[0], parts, mesh: ids[1..].to_vec() }) } }
         let all: Vec<Swing> = sim.world.objects.iter().enumerate().filter_map(|(i, o)| { let k = *of.get(o.mesh.0 as usize)?; let parts = kinds.get(k)?.parts; let mut h = [Hung::default(); 2]; for (h, p) in h.iter_mut().zip(parts) { h.a = p.posed; h.was = p.posed } Some(Swing { object: i as u32, kind: k, parts: h, moved: false, awake: false }) }).collect();
-        let n = all.len(); Swings { kinds, all, seen: Vec::with_capacity(n) }
+        let n = all.len(); Swings { kinds, all, seen: Vec::with_capacity(n), back: vec![] }
     }
     /// After the sim's step. `from`: the first event of this tick.
-    pub fn step(&mut self, sim: &Sim, from: usize) {
-        let Swings { kinds, all, seen } = self;
+    pub fn step(&mut self, sim: &Sim, from: usize) { let lines = &aim::lines(sim, from);
+        let Swings { kinds, all, seen, .. } = self;
         for s in all.iter_mut() { let (Some(o), Some(k)) = (sim.world.objects.get(s.object as usize), kinds.get(s.kind)) else { continue }; if sim.objects.get(s.object as usize).is_none_or(|q| !q.alive) { continue }
             let back = o.rot.inverse(); let mut push = [0.0f32; 2];
             // +a carries the lower end towards -Z
             for (p, (h, push)) in k.parts.iter().zip(s.parts.iter().zip(&mut push)) {
                 let at = |f: f32| o.pos + o.rot * ((p.pivot + vec3(0.0, -h.a.cos(), -h.a.sin()) * p.len * f) * o.scale); let (mid, low) = (at(0.6), at(1.0)); let side = (p.hi.x - p.lo.x) * 0.5 * o.scale;
-                for e in sim.events.get(from..).unwrap_or(&[]) { match *e {
-                    GameEvent::Tracer { from: a, to: b, .. } => { if off(mid, a, b) > side + p.len { continue } let (la, lb) = (back * (a - o.pos) / o.scale, back * (b - o.pos) / o.scale); let d = lb - la; if d.z.abs() < 1e-4 { continue } let t = (p.pivot.z - la.z) / d.z; if !(0.0..=1.02).contains(&t) { continue } let q = la + d * t;
-                        if q.x > p.lo.x - MISS && q.x < p.hi.x + MISS && q.y > p.lo.y - MISS && q.y < p.hi.y { *push -= d.normalize().z * SHOT * p.light * ((p.pivot.y - q.y) / p.len).clamp(0.2, 1.2) } }
+                for (e, event) in sim.events.iter().enumerate().skip(from) { match *event {
+                    GameEvent::Tracer { from: a, to: b, .. } => for (a, b) in std::iter::once((a, b)).chain(aim::of(lines, e).filter(|l| l.on(&sim.phys, mid, side + p.len).is_some()).map(|l| l.far())) { if off(mid, a, b) > side + p.len { continue } let (la, lb) = (back * (a - o.pos) / o.scale, back * (b - o.pos) / o.scale); let d = lb - la; if d.z.abs() < 1e-4 { continue } let t = (p.pivot.z - la.z) / d.z; if !(0.0..=1.02).contains(&t) { continue } let q = la + d * t;
+                        if q.x > p.lo.x - MISS && q.x < p.hi.x + MISS && q.y > p.lo.y - MISS && q.y < p.hi.y { *push -= d.normalize().z * SHOT * p.light * ((p.pivot.y - q.y) / p.len).clamp(0.2, 1.2); break } }
                     GameEvent::Explosion { pos, radius } => { let d = mid - pos; let far = d.length(); let r = radius + GUST; if far < r { *push -= (back * d / far.max(0.3)).z * 6.0 * (1.0 - far / r) * p.light } }
                     _ => {} } }
                 for a in &sim.actors { let c = a.center(); if (c - low).length_squared() > (side + 1.6).powi(2) || !a.alive { continue } let l = back * (c - low) / o.scale; if l.x.abs() < side / o.scale + 0.25 && l.z.abs() < BRUSH && l.y.abs() < 1.1 { let v = (back * a.mv.vel).z; if v.abs() > 0.4 { *push += (-v / p.len * 0.7 - h.v) * 0.25 } } }
@@ -66,7 +67,15 @@ impl Swings {
             let mut still = true; for (p, (h, push)) in k.parts.iter().zip(s.parts.iter_mut().zip(push)) { h.was = h.a; h.v += push; h.v -= (9.81 / p.len * h.a.sin() + p.calm * h.v) * DT; h.a += h.v * DT; if h.a.abs() > MOST { h.a = h.a.clamp(-MOST, MOST); h.v *= -0.2 } still &= h.a.abs() < 0.008 && h.v.abs() < 0.02 }
             if still { s.awake = false } }
     }
-    pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } }
+    /// The Courier leaves: everything hangs as it was built.
+    pub(crate) fn restore(&mut self) {
+        for s in self.all.iter_mut().filter(|s| s.moved || s.awake) {
+            let Some(k) = self.kinds.get(s.kind) else { continue };
+            for (h, p) in s.parts.iter_mut().zip(k.parts) { *h = Hung { a: p.posed, v: 0.0, was: p.posed } }
+            s.moved = false; s.awake = false; self.back.push(s.object);
+        }
+    }
+    pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } for o in self.back.drain(..) { f(o, true) } }
     pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alpha: f32, alive: impl Fn(u32) -> bool, mut f: impl FnMut(Drawn)) {
         for s in self.all.iter().filter(|s| s.moved) { let (Some(o), Some(k)) = (w.objects.get(s.object as usize), self.kinds.get(s.kind)) else { continue }; if o.pos.distance_squared(eye) > range * range || !alive(s.object) { continue }
             f(Drawn { object: s.object, mesh: k.frame, pos: o.pos, rot: o.rot });

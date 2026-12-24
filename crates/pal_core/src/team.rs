@@ -73,6 +73,8 @@ pub struct HomeView {
     pub mode: MatchMode,
     /// Build and No Build can be chosen. False hides the switch.
     pub build_choice: bool,
+    /// Solo to Squad can be chosen. False hides the picker.
+    pub team_choice: bool,
     /// One entry per place of the chosen team size, the player first.
     pub places: Vec<PlaceView>,
     /// What the large button says, in capitals.
@@ -112,11 +114,11 @@ impl HomeView {
         let empty = places.iter().filter(|place| !place.kind.stands()).count() as u32;
         let full = mode.players(players);
         let hint = match mode.team {
-            TeamSize::Solo => format!("{full} players, everyone alone"),
+            TeamSize::Solo => format!("{full} players, no teams"),
             size => format!("{} players in {} teams", full - empty, full / size.people() as u32),
         };
         let play = format!("PLAY {}", mode.team.name().to_uppercase());
-        HomeView { mode, build_choice: false, places, play, can_play: true, hint }
+        HomeView { mode, build_choice: false, team_choice: true, places, play, can_play: true, hint }
     }
 
     /// Members the player's team starts with, himself included.
@@ -145,7 +147,7 @@ mod tests {
     fn the_default_is_a_solo_match_that_can_start() {
         let home = HomeView::default();
         assert_eq!((home.play.as_str(), home.can_play, home.places.len()), ("PLAY SOLO", true, 1));
-        assert_eq!(home.hint, "50 players, everyone alone");
+        assert_eq!(home.hint, "50 players, no teams");
     }
 
     #[test]

@@ -6,12 +6,16 @@
 //! carries the visual smoothing, so gameplay never lags and pictures never pop.
 //!
 //! App notes: draw the character at `visual_pos()` (interpolated between ticks); feed the CAMERA the interpolated raw `pos`, it does its own smoothing.
+mod air;
 mod camera;
 mod controller;
 mod probe;
+mod slide;
 mod swim;
+pub use air::{AirState, NEW_AIR};
 pub use camera::*;
 pub use controller::*;
+pub use slide::{SLIDE, SLIDE_END, SLIDE_FROM, SLIDE_KICK, SLIDE_REST, SLIDE_TOP};
 pub use swim::{CLIMB_OUT, SWIM_CYCLE, SWIM_HOLD};
 use pal_core::{phys::*, *};
 
@@ -41,6 +45,12 @@ pub struct MoveState { /// feet position
     pub see_over: bool,
     /// On ground too steep to stand on, sliding down (set by `step`).
     pub sliding: bool,
+    /// Seconds into a sprint slide (see `slide.rs`), 0 when there is none. Not `sliding`, which is losing hold on a steep slope.
+    pub slide: f32,
+    /// Seconds until the next slide may start.
+    pub slide_rest: f32,
+    /// Seconds a crouch press still waits for the landing, and seconds the slide has been off the ground. Public for whoever restores a state (online play).
+    pub slide_buf: f32, pub slide_air: f32,
     /// How far view and crosshair ray are lifted over that crop right now, metres: eased by `step`, gone while aiming down sights (see `raise`). Body, hit shapes and muzzle stay.
     pub raised: f32,
     /// How far the floor under this actor went in this tick, metres (moving machines, ferries). Add to it before `step`, which takes him along and clears it. Not part of `vel`.
@@ -49,6 +59,8 @@ pub struct MoveState { /// feet position
     pub floor_turn: f32,
     /// colliders of the vehicle this actor sits in: `aim` looks past them. Whoever seats him sets it, whoever lets him out clears it
     pub aboard: Option<Owner>,
+    /// free fall and glider: what carries over from tick to tick
+    pub air: AirState,
     pub(crate) wet: swim::Wet, pub(crate) step_vel: f32, pub(crate) climb: f32, pub(crate) wedged: f32,
     /// ticks spent caught inside or under something, and the overlap and displacement of the last tick
     pub(crate) caught: u8, pub(crate) overlap: f32, pub(crate) moved: f32,
@@ -59,7 +71,7 @@ pub struct MoveState { /// feet position
 pub struct MoveMods { pub speed_mul: f32, pub ads: f32, pub can_sprint: bool, pub max_y: f32 }
 impl Default for MoveMods { fn default() -> Self { MoveMods { speed_mul: 1.0, ads: 0.0, can_sprint: true, max_y: 1000.0 } } }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MoveEvent { Jumped, Landed { speed: f32, fall_height: f32 }, Footstep { loud: f32 }, GliderOpened, GliderClosed }
+pub enum MoveEvent { Jumped, Landed { speed: f32, fall_height: f32 }, Footstep { loud: f32 }, GliderOpened, GliderClosed, SlideStart { speed: f32 }, SlideEnd }
 
 pub const RADIUS: f32 = 0.38; pub const HEIGHT: f32 = 1.82; pub const CROUCH_HEIGHT: f32 = 1.25;
 pub const RUN: f32 = 5.6; pub const SPRINT: f32 = 7.8; pub const CROUCH: f32 = 3.0;

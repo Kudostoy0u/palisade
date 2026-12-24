@@ -2,6 +2,8 @@
 #[path = "../src/nav.rs"]
 #[allow(dead_code)]
 mod nav;
+#[path = "../src/nearby.rs"]
+mod nearby;
 use nav::*;
 use pal_core::{math::*, phys::*, *};
 use std::time::Instant;
@@ -195,4 +197,10 @@ fn floor(y: f32) -> Vec<Shape> { vec![bx(-9., 0., y - 0.2, y, -8., 8.), bx(0., 4
     let shell = |two: bool| { let mut v = vec![bx(-7., 7., 4.8, 5.0, -5., 5.), bx(-7., 7., 2., 5., -5.2, -4.8), bx(-7., 7., 2., 5., 4.8, 5.2), bx(6.8, 7.2, 2., 5., -5., -0.7), bx(6.8, 7.2, 2., 5., 0.7, 5.), bx(-7.2, -6.8, 2., 5., -5., -0.7), bx(-7.2, -6.8, 2., 5., 0.7, 5.)]; if !two { v.push(bx(-7.2, -6.8, 2., 5., -0.8, 0.8)) } v };
     let ids = w.add_all(&shell(false), Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(0)); let p = vec3(3., 2., 3.); let nav = NavGrid::build(&w, &[]); assert!(nav.sunken(&w, p) && !nav.sunken(&w, vec3(40., 5., 0.))); assert_eq!(nav.ways_out(&w, p), 1);
     for i in ids { w.remove(i) } w.add_all(&shell(true), Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(0)); let nav = NavGrid::build(&w, &[]); let t = Instant::now(); assert_eq!(nav.ways_out(&w, p), 2); println!("ways_out: {:.1} ms", t.elapsed().as_secs_f64() * 1e3); assert_eq!(nav.ways_out(&w, vec3(40., 5., 0.)), 2);
+}
+
+/// A 2 m face with a ledge half way up under an overhang, and a real way up 30 m along: one jump cannot be stacked on another.
+#[test] fn no_double_jump_up_a_face() {
+    let mut w = flat_world(); let v = vec![bx(-40., 30., 0., 1.1, -8., 0.), bx(-40., 30., 1.1, 2.0, -0.45, 0.), Shape::Box { c: vec3(33., 0.5, -4.), h: vec3(3.3, 0.1, 4.), rot: Quat::from_rotation_z(-0.35) }]; put(&mut w, &v, vec3(0., 5., 0.), 0.0); let nav = NavGrid::build(&w, &[]);
+    let (_, r) = solve(&nav, &w, vec3(-5., 5., 3.), vec3(-5., 7., -0.25)); let mut last = 5.0; for p in &r.pts { assert!(p.p.y - last <= 1.2, "rises {:.1} m in one go: {:?}", p.p.y - last, r.pts); last = p.p.y }
 }

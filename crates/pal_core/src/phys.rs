@@ -23,6 +23,9 @@ pub struct Near { pub shape: Shape, pub owner: Owner, pub lo: Vec3, pub hi: Vec3
 #[derive(Clone, Copy)]
 struct Col { shape: Shape, owner: Owner, lo: Vec3, hi: Vec3 }
 
+/// A primitive that `PhysWorld::lift` took out. Dropping it leaves its number unused.
+pub struct Lifted { id: ColliderId, col: Col }
+
 pub struct HeightField { /// samples per side
     pub n: usize, pub spacing: f32, pub origin: Vec2, pub h: Vec<f32> }
 impl HeightField {
@@ -82,6 +85,10 @@ impl PhysWorld {
     }
     pub fn add_all(&mut self, s: &[Shape], pos: Vec3, rot: Quat, scale: f32, owner: Owner) -> Vec<ColliderId> { s.iter().map(|s| self.add(s, pos, rot, scale, owner)).collect() }
     pub fn remove(&mut self, id: ColliderId) { if let Some(c) = self.cols[id.0 as usize].take() { for k in cells(c.lo, c.hi) { if let Some(v) = self.grid.get_mut(&k) { v.retain(|x| *x != id.0) } } self.free.push(id.0) } }
+    /// Take a primitive out for a while. Nothing meets it any more, but its number and its place in the order stay reserved for `put_back`.
+    pub fn lift(&mut self, id: ColliderId) -> Option<Lifted> { Some(Lifted { id, col: self.cols.get_mut(id.0 as usize)?.take()? }) }
+    /// Put back what `lift` took out: every query answers as if it had never been away.
+    pub fn put_back(&mut self, l: Lifted) -> ColliderId { if let Some(c) = self.cols.get_mut(l.id.0 as usize) { *c = Some(l.col) } l.id }
     pub fn ground(&self, x: f32, z: f32) -> f32 { self.hf.height(x, z) }
     /// Nearest hit against terrain + colliders. `d` must be unit length. `skip` returns true for owners to ignore.
     pub fn raycast(&self, o: Vec3, d: Vec3, max: f32, skip: impl Fn(Owner) -> bool) -> Option<RayHit> {

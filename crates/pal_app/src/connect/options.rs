@@ -17,21 +17,19 @@ enum Ask { /// a button that something else uses already: action, field, button,
     Taken(Act, usize, pal_input::Btn, String), /// window or display before the change, seconds left
     Trial((bool, u8), f32), Everything }
 
-pub struct Options { page: usize, ask: Option<Ask>, note: Option<String>, ring: SoundRing, humming: Vec<Vec3>, search: Option<String>, /// what the host knows about the machine
-    waits: &'static [&'static str], pub displays: usize, pub refresh: f32, pub best: Level, status: String, status_t: f32 }
-impl Default for Options { fn default() -> Self { Options { page: 0, ask: None, note: None, ring: SoundRing::default(), humming: vec![], search: None, waits: WAITS, displays: 1, refresh: 60.0, best: Level::High, status: String::new(), status_t: 0.0 } } }
+pub struct Options { page: usize, ask: Option<Ask>, note: Option<String>, ring: SoundRing, humming: Vec<Vec3>, running: Vec<VehicleId>, search: Option<String>, /// what the host knows about the machine
+    pub displays: usize, pub refresh: f32, pub best: Level, status: String, status_t: f32 }
+impl Default for Options { fn default() -> Self { Options { page: 0, ask: None, note: None, ring: SoundRing::default(), humming: vec![], running: vec![], search: None, displays: 1, refresh: 60.0, best: Level::High, status: String::new(), status_t: 0.0 } } }
 fn item(id: u16) -> Option<&'static Item> { ITEMS.get(id as usize) }
 fn bind(id: u16) -> Option<(Act, Device)> { let (d, i) = if id >= PADS { (Device::Pad, id - PADS) } else { (Device::Keys, id.checked_sub(KEYS)?) }; ACTS.get(i as usize).filter(|a| a.layers(d) != 0).map(|a| (*a, d)) }
 fn window(p: &Prefs) -> (bool, u8) { (p.base.fullscreen, p.base.display) }
-/// Options whose half in the renderer is still to land: not shown until they change something.
-const WAITS: &[&str] = &["graphics_level", "upscaler", "detail", "shadows", "grass", "textures", "effects", "ambient_shading", "water", "sky", "glow", "dark_corners", "sharpness", "vsync", "frame_limit", "brightness"];
 impl Options {
     fn tab(&self) -> Tab { TABS[self.page.min(TABS.len() - 1)] }
     /// Names on a controller's buttons follow the one in use; for keys they do not matter.
     fn family(i: &Input) -> Family { i.using().family() }
     /// Steps of a choice that change nothing on this machine, as bits.
     fn cannot(&self, o: &Item, p: &Prefs) -> u8 { match o.id { "display" => (0u8..5).filter(|i| *i as usize > self.displays).fold(0, |b, i| b | 1 << i), "frame_limit" if p.base.vsync => FRAME_LIMITS.iter().enumerate().filter(|(_, f)| **f as f32 > self.refresh + 2.0).fold(0, |b, (i, _)| b | 1 << i), _ => 0 } }
-    fn hidden(&self, o: &Item) -> bool { (o.id == "display" && self.displays < 2) || self.waits.contains(&o.id) }
+    fn hidden(&self, o: &Item) -> bool { o.id == "display" && self.displays < 2 }
     fn row(&self, i: usize, o: &'static Item, p: &Prefs) -> OptRow {
         let v = o.get(p); OptRow { id: i as u16, label: o.label, help: o.help, value: o.text(v), changed: !o.is_default(p), control: match o.kind { _ if o.id == "graphics_level" => OptControl::Levels(p.base.level().map(|l| l as u8), self.best as u8), Kind::Slider { lo, hi, .. } => OptControl::Slider(((v - lo) / (hi - lo)).clamp(0.0, 1.0)), Kind::Toggle => OptControl::Switch(v > 0.5), Kind::Choice(n) => OptControl::Choice(n, v as u8, self.cannot(o, p)) } }
     }
@@ -118,6 +116,12 @@ impl Options {
         let mut l: Vec<(Vec3, f32)> = lockers.iter().map(|p| (*p, pal_audio::locker_audible(*p, ear))).filter(|(p, a)| *a > EDGE || *a > 0.0 && self.humming.contains(p)).collect(); l.sort_by(|a, b| b.1.total_cmp(&a.1)); l.truncate(4);
         for (p, a) in &l { self.ring.steady(SoundKind::Locker, *p, a.max(EDGE * 1.05)) } self.humming.clear(); self.humming.extend(l.iter().map(|x| x.0));
     }
+    /// Every frame: engines that run, as loud as the mix plays them, the four nearest as there. `own` is the vehicle the player sits in: his own engine is no news.
+    pub fn engines(&mut self, all: &[VehicleSnapshot], own: Option<VehicleId>, ear: Vec3) {
+        let mut near: Vec<(&VehicleSnapshot, f32)> = all.iter().filter(|v| Some(v.id) != own).map(|v| (v, pal_audio::vehicle_audible(v, ear))).filter(|(v, a)| *a > EDGE || *a > 0.0 && self.running.contains(&v.id)).collect();
+        near.sort_by(|a, b| a.0.pos.distance_squared(ear).total_cmp(&b.0.pos.distance_squared(ear))); near.truncate(4);
+        for (v, a) in &near { self.ring.steady(SoundKind::Engine, v.pos, a.max(EDGE * 1.05)) } self.running.clear(); self.running.extend(near.iter().map(|x| x.0.id));
+    }
     /// Every frame: a thrown charge or a leaking tank that ticks near the player, as loud as the mix plays it.
     pub fn ticking(&mut self, pos: Vec3, heard: f32) { self.ring.steady(SoundKind::Alarm, pos, heard) }
     pub fn hud(&mut self, s: &Settings, cam: &Camera, dt: f32, h: &mut HudState) {
@@ -125,18 +129,34 @@ impl Options {
         if s.sound_ring { h.sounds.extend(self.ring.marks().iter().map(|m| SoundMark { angle: m.angle, strength: m.strength, level: m.level, threat: match m.kind { SoundKind::Shot | SoundKind::Explosion | SoundKind::Alarm => 2, SoundKind::Locker | SoundKind::Supply => 0, _ => 1 } })) }
         if s.captions { h.captions.extend(self.ring.captions().iter().map(|c| (c.text.clone(), c.age))) }
     }
-    pub fn new_match(&mut self) { self.ring.clear(); self.humming.clear() }
+    pub fn new_match(&mut self) { self.ring.clear(); self.humming.clear(); self.running.clear() }
 }
 #[cfg(test)]
 mod t { use super::*; use pal_input::Btn;
     fn id(a: Act) -> u16 { KEYS + ACTS.iter().position(|x| *x == a).unwrap() as u16 } fn it(s: &str) -> u16 { ITEMS.iter().position(|i| i.id == s).unwrap() as u16 }
-    fn new() -> (Options, Prefs, Input) { (Options { waits: &[], displays: 4, refresh: 120.0, ..Default::default() }, Prefs::default(), Input::new()) }
+    fn new() -> (Options, Prefs, Input) { (Options { displays: 4, refresh: 120.0, ..Default::default() }, Prefs::default(), Input::new()) }
     #[test] fn the_ring_shows_what_the_mix_plays_and_nothing_else() {
         let shown = |e: &GameEvent, occ: f32| { let mut o = Options::default(); let mut h = HudState::default(); let s = Settings { sound_ring: true, captions: true, ..Settings::default() }; o.heard(e, 0, Vec3::ZERO, occ); o.hud(&s, &Camera::default(), 0.0, &mut h); assert_eq!(h.sounds.is_empty(), h.captions.is_empty()); !h.sounds.is_empty() };
         let step = |d: f32| GameEvent::Footstep { actor: 1, pos: Vec3::X * d, surface: Surface::Grass, loud: 1.0 }; let shot = |d: f32| GameEvent::Shot { actor: 1, item: ItemKind::AssaultRifle, muzzle: Vec3::X * d, dir: Vec3::X };
         for occ in [0.0, 0.8] { let mut far = [0.0f32; 2]; for d in 1..700 { let d = d as f32; for (k, e) in [step(d), shot(d)].iter().enumerate() { let a = pal_audio::audible(e, Vec3::ZERO, 0, occ); assert_eq!(shown(e, occ), a > 0.02, "{d} m, loudness {a}"); if a > 0.02 { far[k] = d } } } println!("wall {occ}: last step shown at {} m, last rifle shot at {} m", far[0], far[1]); assert!(far[0] > 5.0 && far[1] > far[0]) }
         println!("wall 0: locker hum to {} m", (1..60).rev().find(|d| pal_audio::locker_audible(Vec3::X * *d as f32, Vec3::ZERO) > EDGE).unwrap_or(0)); let mut o = Options::default(); o.hum(&[vec3(4.0, 0.0, 0.0), vec3(400.0, 0.0, 0.0)], Vec3::ZERO); assert_eq!(o.ring.marks().len(), 1);
         let mut o = Options::default(); for _ in 0..60 { o.ticking(vec3(3.0, 0.0, 0.0), 0.5) } assert_eq!(o.ring.marks().len(), 1);
+    }
+    #[test] fn engines_of_others_are_marked_while_they_can_be_heard() {
+        let car = |id: VehicleId, x: f32, engine: bool| { let pos = Vec3::X * x; VehicleSnapshot { id, kind: VehicleKind::Truck, pos, rot: Quat::IDENTITY, vel: Vec3::ZERO, occupied: true, driver: None, engine, rpm: 0.6, load: 0.7, gear: 1, wheels: Default::default(), airborne: false, brake: false, horn: false, lights: false, wade: 0.0, plane: 0.0, health: 1.0, fuel: 1.0, stage: 0, fuse: None, exhaust: pos, bonnet: pos } }; let marks = |all: &[VehicleSnapshot], own| { let mut o = Options::default(); o.engines(all, own, Vec3::ZERO); o.ring.marks().len() };
+        assert_eq!(marks(&[car(1, 12.0, true)], None), 1); assert_eq!(marks(&[car(1, 12.0, true)], Some(1)), 0, "my own"); assert_eq!(marks(&[car(1, 12.0, false)], None), 0, "parked");
+        let far = (1..900).rev().find(|d| marks(&[car(1, *d as f32, true)], None) > 0).unwrap_or(0); println!("a truck under load is shown up to {far} m"); assert!(far > 30 && far < 899); for d in 1..900 { let c = car(1, d as f32, true); assert_eq!(marks(&[c], None) > 0, pal_audio::vehicle_audible(&c, Vec3::ZERO) > EDGE, "{d} m") }
+        let mut o = Options::default(); let s = Settings { sound_ring: true, captions: true, ..Settings::default() }; let mut h = HudState::default(); o.engines(&[car(1, 12.0, true)], None, Vec3::ZERO); o.hud(&s, &Camera::default(), 0.0, &mut h); assert_eq!((h.sounds.len(), h.sounds[0].threat), (1, 1)); assert!(h.captions[0].0.starts_with("Engine, "), "{:?}", h.captions);
+    }
+    /// The chosen colour vision and the chosen colour reach the picture: the list of mates is drawn in the colours the table promises.
+    #[test] fn mates_are_drawn_in_the_colours_of_the_setting() {
+        use pal_input::palette::palette; use pal_ui::soft::{composite, SoftTex}; use pal_core::scene::UiDrawList; let (w, hh) = (1280u32, 832u32);
+        for v in [Vision::Normal, Vision::Red, Vision::Green, Vision::Blue] { for chosen in 0..=4u8 { for place in 1..4u8 {
+            let mut s = HudState { screen: Screen::Playing, size: vec2(w as f32, hh as f32), scale: 1.0, dt: 1.0 / 60.0, health: 100.0, mouse: vec2(-9.0, -9.0), team: vec![MateHud { name: "Rook".into(), place, health: 80.0, pos: vec3(0.0, 0.0, 60.0), ..Default::default() }], ..Default::default() }; s.settings.mate_colour = chosen;
+            let mut ui = pal_ui::Ui::new().0; ui.recolour = crate::game::recolour(v); let mut l = UiDrawList::default(); for _ in 0..60 { ui.frame(&s, &mut l); } let mut im = Image::new(w, hh); im.px.fill([0x8F, 0xA8, 0x90, 255]); composite(&mut im, &l, &SoftTex::default());
+            // the stakes stand left of the name in the first line of the list
+            let count = |want: [u8; 3]| (320..358).flat_map(|y| (0..120).map(move |x| (y * w + x) as usize)).filter(|i| (0..3).all(|c| im.px[*i][c].abs_diff(want[c]) <= 12)).count();
+            let own = if chosen == 0 { place } else { chosen - 1 }; let got = palette(v).mates.map(count); assert!(got[own as usize] >= 20, "{v:?}, setting {chosen}, place {place}: {got:?}"); for (i, n) in got.iter().enumerate() { assert!(i == own as usize || i == 1 || *n < 8, "{v:?}, setting {chosen}, place {place}: also {i}, {got:?}") } } } }
     }
     /// Measured on the drawn picture, through the eyes the set is made for: not on the table of colours.
     #[test] fn colours_stay_apart_on_the_finished_picture() {
@@ -162,6 +182,12 @@ mod t { use super::*; use pal_input::Btn;
             let by = if matches!(r.control, OptControl::Slider(t) if t > 0.99) || matches!(r.control, OptControl::Choice(n, v, _) if v as usize + 1 == n.len()) || matches!(r.control, OptControl::Switch(true)) { -1 } else { 1 }; o.act(OptAction::Step(r.id, by), &mut p, &mut i); if o.ask.is_some() { o.act(OptAction::Answer(0), &mut p, &mut i) } let now = get(&p, &i, &o); assert!(now.value != was && now.changed, "{} did not move", r.label);
             o.act(OptAction::Reset(r.id), &mut p, &mut i); if o.ask.is_some() { o.act(OptAction::Answer(0), &mut p, &mut i) } assert!(!get(&p, &i, &o).changed, "{}", r.label) } }
         assert_eq!(seen, ITEMS.iter().filter(|x| !o.hidden(x)).count()); assert_eq!(p, Prefs::default());
+    }
+    /// As the game starts it, on one display: the Graphics page once went out empty because all its rows were held back.
+    #[test] fn no_page_is_empty_for_the_player() {
+        let (mut o, mut p, mut i) = (Options::default(), Prefs::default(), Input::new());
+        for (n, tab) in TABS.iter().enumerate() { o.act(OptAction::Page(n as u8), &mut p, &mut i); let rows = o.view(&p, &i).rows.into_iter().filter(|r| r.id < HEADS || r.id >= KEYS).count(); assert!(rows > 0, "page {n} {tab:?} is empty") }
+        o.act(OptAction::Page(0), &mut p, &mut i); let g = o.view(&p, &i).rows; for want in ["graphics_level", "shadows", "grass", "frame_limit"] { let on_graphics = g.iter().any(|r| r.id == it(want)); let item = &ITEMS[it(want) as usize]; assert!(on_graphics || item.page != Page::Graphics, "{want} is missing") }
     }
     #[test] fn a_shared_or_missing_button_stays_marked_until_it_is_solved() {
         let (mut o, mut p, mut i) = new(); let note = |o: &Options, p: &Prefs, i: &Input, a: Act| o.view(p, i).rows.into_iter().find(|r| r.id == id(a)).unwrap().value;

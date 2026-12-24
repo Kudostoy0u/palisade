@@ -52,7 +52,7 @@ fn all() -> Vec<(&'static str, Option<MenuGesture>)> { std::iter::once(("stand",
         prev = Some((l, w)); }
     println!("menu: feet move {:.2} mm, turn {:.3} deg; fastest joint {:.2} rad/s ({} frame {}), hardest change {:.0} rad/s2 ({} frame {}); hips {:.2} m/s, {:.1} m/s2; hands above the shoulder: left {:.2}, right {:.2} m; straightest knee {:.1} deg", slide * 1000.0, twist.to_degrees(), spin[0].0, JOINTS[spin[0].1].0, spin[0].2, spin[1].0, JOINTS[spin[1].1].0, spin[1].2, hip[0], hip[1], hand[0], hand[1], knee.to_degrees());
     println!("menu order: {}", seen.iter().map(|(t, g)| format!("{t:.1} {}", g.name())).collect::<Vec<_>>().join(", "));
-    assert!(slide < 0.003 && twist < 0.01, "feet"); assert!(spin[0].0 < 4.0 && spin[1].0 < 60.0 && hip[1] < 2.0, "pop"); assert!(hand[0] < 0.05 && hand[1] < -0.10, "raised arms"); for g in MenuGesture::ALL { assert!(seen.iter().filter(|s| s.1 == g).count() >= if g == MenuGesture::React { 2 } else { 4 }, "{g:?} is too rare") } for w in seen.windows(2) { assert!(w[0].1 != w[1].1, "twice the same") }
+    assert!(slide < 0.003 && twist < 0.01, "feet"); assert!(spin[0].0 < 4.0 && spin[1].0 < 60.0 && hip[1] < 2.0, "pop"); assert!(hand[0] < 0.05 && hand[1] < -0.10, "raised arms"); for g in MenuGesture::ALL { let (n, asked) = (seen.iter().filter(|s| s.1 == g).count(), matches!(g, MenuGesture::CheckTool | MenuGesture::Straighten)); if asked { assert_eq!(n, 0, "{g:?} without being asked") } else { assert!(n >= if g == MenuGesture::React { 2 } else { 4 }, "{g:?} is too rare") } } for w in seen.windows(2) { assert!(w[0].1 != w[1].1, "twice the same") }
     let two = [0, 1].map(|_| { let mut a = menu(); for _ in 0..3000 { a.update(&still(), DT, 0, &flat) } a.palette }); assert_eq!(two[0], two[1]); }
 
 /// Switched off nothing is different: a match never sees any of this. And a reset keeps the menu on.
@@ -69,10 +69,10 @@ fn all() -> Vec<(&'static str, Option<MenuGesture>)> { std::iter::once(("stand",
     println!("click: fastest {:.2} rad/s ({} cut at {:.1}, {}), hardest change {:.0} rad/s2 ({} cut at {:.1}, {}); tool to head {:.1} cm ({} {:.1}), legs {:.1} cm ({} {:.1})", top[0].0, top[0].1, top[0].2, JOINTS[top[0].3].0, top[1].0, top[1].1, top[1].2, JOINTS[top[1].3].0, near[0].0 * 100.0, near[0].1, near[0].2, near[1].0 * 100.0, near[1].1, near[1].2);
     assert!(top[0].0 < 6.0 && top[1].0 < 100.0, "pop"); assert!(near[0].0 > 0.15 && near[1].0 > 0.13, "tool"); }
 
-/// Ten minutes in every outfit: the hand goes to the collar only where there is a sling to hold. Not known = nobody. Changing the outfit in the middle of it takes the hand down softly.
-#[test] fn only_datum_touches_his_collar() {
+/// Ten minutes in every outfit: by himself nobody puts a hand to his collar or holds the pickaxe up. Changing the outfit in the middle of the first takes the hand down softly.
+#[test] fn nobody_touches_his_collar_by_himself() {
     for o in [None, Some(0u8), Some(1), Some(2), Some(3)] { let mut a = Animator::new(); a.set_item(Some(ItemKind::Pickaxe)); a.set_menu(true); let (mut n, mut others) = (0, [false; 5]); for _ in 0..36_000 { if let Some(o) = o { a.menu.wear(o) } a.update(&still(), DT, 2, &flat); if let Some(g) = a.menu_gesture() { others[g as usize] = true; if g == MenuGesture::Straighten { n += 1 } } }
-        println!("collar, outfit {o:?}: {n} frames in ten minutes"); assert_eq!(n > 0, o == Some(0), "{o:?}"); assert!(others[..3].iter().all(|x| *x), "{o:?} {others:?}"); }
+        println!("collar, outfit {o:?}: {n} frames in ten minutes"); assert_eq!((n, &others[..4]), (0, &[true, true, false, false][..]), "{o:?}"); }
     for cut in [0.4f32, 1.0, 1.6, 2.4, 3.2] { let mut a = menu(); a.menu_play(MenuGesture::Straighten); let mut last = [Quat::IDENTITY; 3]; let mut top = 0.0f32; for k in 0..240 { a.menu.wear(if (k as f32) * DT < cut { 0 } else { 2 }); a.update(&still(), DT, 0, &flat); let now = [J::UpArmL, J::ForeArmL, J::HandL].map(|j| rot(&a.joints[j as usize])); if k > 0 { for (x, y) in now.iter().zip(&last) { top = top.max(2.0 * x.dot(*y).abs().min(1.0).acos() / DT) } } last = now }
         println!("collar, outfit changed at {cut}: fastest {top:.2} rad/s"); assert!(top < 8.0, "{top}"); assert_ne!(a.menu_gesture(), Some(MenuGesture::Straighten)); }
 }

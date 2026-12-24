@@ -14,6 +14,9 @@ pub(crate) fn grid_ref(p: Vec2) -> String { let f = |v: f32| (((v + WORLD_HALF) 
 pub(crate) fn sides(cx: &Cx) -> (f32, f32) { let m = (cx.w - cx.w.min(cx.hh * 2.1)) * 0.5; ((m + 24.0).max(cx.s[0] + 16.0), (cx.w - m - 24.0).min(cx.w - cx.s[2] - 16.0)) }
 pub(crate) fn swaps(p: &WorldPrompt) -> bool { p.item.is_some() && p.sub.to_ascii_lowercase().contains("swap") }
 
+/// Where the progress plank stands: 72 % of the height, or just above the line of the captions when they are switched on.
+fn progress_y(cx: &Cx) -> f32 { if cx.h.settings.captions { cx.hh * 0.68 } else { cx.hh * 0.72 } }
+
 impl Ui {
     /// Animation state that must advance on every screen.
     pub(crate) fn track(&mut self, cx: &mut Cx) {
@@ -54,9 +57,9 @@ impl Ui {
 
     pub(crate) fn hud(&mut self, cx: &mut Cx) {
         let h = cx.h; let inv = h.screen == Screen::Inventory; let playing = h.screen == Screen::Playing; let k = if inv { 1.0 } else { ease(self.screen_t / SLOW) }; let sv = cx.p.alpha; let end = ease(self.an.end_k); let lost = h.ending.as_ref().is_some_and(|e| !e.won); let won = h.ending.as_ref().is_some_and(|e| e.won);
-        self.vignettes(cx); if playing { self.edit_cells(cx); self.strengths(cx); self.numbers(cx); if h.scope > 0.01 { self.scope(cx) } self.finds(cx); self.tackle(cx); self.wheel_alarm(cx); self.cost(cx); self.blows(cx); self.sound_marks(cx); self.captions(cx); if h.ending.is_none() { self.crosshair(cx) } if h.edit.is_none() && !won { self.prompt(cx) } self.progress(cx); self.hint(cx); if !lost { self.danger(cx) } }
+        self.vignettes(cx); if playing { self.edit_cells(cx); self.strengths(cx); self.numbers(cx); if h.scope > 0.01 { self.scope(cx) } self.finds(cx); self.tackle(cx); self.wheel_alarm(cx); self.cost(cx); self.blows(cx); self.sound_marks(cx); self.captions(cx); if h.ending.is_none() { self.team_heads(cx) } if h.ending.is_none() { self.crosshair(cx) } if h.edit.is_none() && !won { self.prompt(cx) } self.progress(cx); self.hint(cx); if !lost { self.danger(cx) } }
         // the instruments leave first when the match is decided
-        if end < 0.99 { cx.p.alpha = sv * k * (1.0 - end); self.minimap(cx) } cx.p.alpha = sv * k * if won { 1.0 - end } else { 1.0 }; self.feed(cx); cx.p.alpha = sv * k; if !inv { self.bottom(cx, end, h.ending.is_some() && h.spectating.is_none()); if !lost { self.spectate(cx) } } if playing { if h.ending.is_none() { self.banners(cx) } else if lost { self.ending_live(cx) } else { self.ending_won(cx) } self.altitude(cx); self.legend(cx); self.earned(cx) } cx.p.alpha = sv;
+        if end < 0.99 { cx.p.alpha = sv * k * (1.0 - end); self.minimap(cx); self.team_list(cx) } cx.p.alpha = sv * k * if won { 1.0 - end } else { 1.0 }; self.feed(cx); cx.p.alpha = sv * k; if !inv { self.bottom(cx, end, h.ending.is_some() && h.spectating.is_none()); if !lost { self.spectate(cx) } } if playing { if h.ending.is_none() { self.banners(cx) } else if lost { self.ending_live(cx) } else { self.ending_won(cx) } self.altitude(cx); self.legend(cx); self.earned(cx) } cx.p.alpha = sv;
     }
 
     fn vignettes(&mut self, cx: &mut Cx) {
@@ -82,7 +85,7 @@ impl Ui {
     /// One-line key legend above the bottom edge: editing, aboard the Courier, free fall.
     fn legend(&mut self, cx: &mut Cx) {
         let k = ease(self.an.legend_k); if k < 0.01 { return } let ks = self.keys.clone(); let kind = self.an.edit.as_ref().map_or("", |e| ["wall", "floor", "ramp", "pyramid"][(e.kind as usize).min(3)]);
-        let (title, items): (String, Vec<(&str, &str)>) = match self.an.legend { 1 => (format!("Editing {kind}"), vec![(&ks.fire, "Mark"), (&ks.edit, "Cut"), (&ks.aim, "Reset")]), 2 => ("Aboard the Courier".into(), vec![(&ks.jump, "Jump")]), _ => ("Free fall".into(), vec![(&ks.forward, "Dive"), (&ks.jump, "Open glider")]) };
+        let (title, items): (String, Vec<(&str, &str)>) = match self.an.legend { 1 => (format!("Editing {kind}"), vec![(&ks.fire, "Mark"), (&ks.edit, "Cut"), (&ks.aim, "Reset")]), 2 => ("Aboard the Courier".into(), vec![(&ks.jump, "Jump")]), _ => ("Free fall".into(), vec![(&ks.forward, "Fly forward, look down to dive"), (&ks.jump, "Open glider")]) };
         let (t, l) = (T::label(LAB).col(pal::AMBER), T::ui(CAP + 0.5)); let mut w = cx.p.tw(t, &title) + 34.0; for (k, s) in &items { w += key_w(&cx.p, 20.0, k) + cx.p.tw(l, s) + 26.0 } let y = cx.hh - 118.0 + if self.still { 0.0 } else { 8.0 * (1.0 - k) }; let q = r(cx.w * 0.5 - w * 0.5, y - 18.0, w, 36.0); let sv = cx.p.alpha; cx.p.alpha = sv * k; cx.p.panel(q, 10.0, Cut::Tr, 1.0);
         let mut x = q.x + 17.0; x += cx.p.textc(t, x, y, &title) + 20.0; for (k, s) in &items { let kw = key_w(&cx.p, 20.0, k); cx.p.key(vec2(x + kw * 0.5, y), 20.0, k, 0.0); x += kw + 7.0; x += cx.p.textc(l, x, y, s) + 19.0 } cx.p.alpha = sv;
     }
@@ -102,15 +105,6 @@ impl Ui {
         let x = (s.x / u + 34.0 * near).min(cx.w - 60.0); let y = s.y / u - 26.0; let land = if self.still { 1.0 } else { 1.0 + 0.30 * (1.0 - ease(first.age / FAST)) }; let size = if head { 36.0 } else { 30.0 } * near; let col = if first.shield { pal::SHIELD } else if head { pal::AMBER } else { pal::TEXT }; let a = ease((LIFE - first.age) / BASE); let txt = format!("{}", sum(&live[..split]).round().max(0.0) as i32);
         let w = cx.p.textc(T::disp(size * land).col(col).world().a(a), x, y - rise(first.age), &txt); let tick = vec2(x + w + 11.0 * near, y - rise(first.age)); if head { cx.p.icon_w(Icon::Stake, tick, 20.0 * near, fade(pal::AMBER, a)) } else if first.shield { cx.p.icon_w(Icon::Shield, tick, 17.0 * near, fade(pal::SHIELD, a)) }
         if let Some(n) = rest.first() { cx.p.textc(T::label(20.0 * near).col(pal::DIM).world().a(ease((LIFE - n.age) / BASE)), x, y - rise(first.age) + size * 0.42 + 13.0, &format!("+{}", sum(rest).round().max(0.0) as i32)); }
-    }
-
-    fn scope(&mut self, cx: &mut Cx) {
-        let a = cx.h.scope.clamp(0., 1.); let c = vec2(cx.w, cx.hh) * 0.5; let rad = cx.hh * 0.38 * if self.still { 1.0 } else { 1.18 - 0.18 * ease(a) }; let far = (c.length() + 40.0).max(rad + 50.0); let ink = hex(0x05080D); let sv = cx.p.alpha; cx.p.alpha = sv * ease(a);
-        cx.p.mask_ring(c, rad - 3.0, far, 3.0, 96, ink); cx.p.mask_ring(c, rad * 0.72, rad, rad * 0.26, 96, fade(ink, 0.50)); cx.p.arc(c, rad - 5.0, 2.0, 0., TAU, 96, |_| fade(pal::SHIELD, 0.22));
-        let l = fade(hex(0x0A0F16), 0.92); let g = rad * 0.10; for (dx, dy) in [(1f32, 0f32), (-1., 0.), (0., 1.)] { let d = vec2(dx, dy); cx.p.line(c + d * g, c + d * rad * 0.99, 1.3, l); cx.p.line(c + d * rad * 0.62, c + d * rad * 0.99, 4.0, l) }
-        // holdover marks: where a shot fired along the centre lands at 100..500 m, from the projectile's drop and the live zoom
-        let per_rad = cx.hh * 0.5 / (cx.h.cam.fov_y * 0.5).tan().max(0.01); for i in 1..=5 { let y = c.y + self.scope_drop * i as f32 * 100.0 * per_rad; if y > c.y + 7.0 && y < c.y + rad * 0.9 { let hw = if i % 2 == 0 { 14.0 } else { 8.0 }; cx.p.line(vec2(c.x - hw, y), vec2(c.x + hw, y), 1.4, l); if i % 2 == 0 { cx.p.textc(T::ui(11.0).col(l).halo(fade(pal::WHITE, 0.35), 0.6, 1.2), c.x + 20.0, y, &format!("{}", i * 100)); } } for s in [-1.0f32, 1.0] { let x = c.x + s * (g + i as f32 * rad * 0.09); cx.p.line(vec2(x, c.y - 5.0), vec2(x, c.y + 5.0), 1.3, l) } }
-        cx.p.circle(c, 3.2, fade(pal::WHITE, 0.6)); cx.p.circle(c, 2.2, pal::CORAL); cx.p.alpha = sv;
     }
 
     fn crosshair(&mut self, cx: &mut Cx) {
@@ -137,8 +131,9 @@ impl Ui {
     }
 
     /// Reloading, mending, charging: a plank in four parts that fills left to right.
+    /// Reloading, mending, charging: a plank low in the middle, clear of the hands and the gun.
     fn progress(&mut self, cx: &mut Cx) {
-        let k = ease(self.an.prog_k); if k < 0.01 { return } let Some((label, t)) = self.an.prog.clone() else { return }; let t = t.clamp(0., 1.); let sv = cx.p.alpha; cx.p.alpha = sv * k; let (w, x, y) = (168.0, cx.w * 0.5 - 84.0, cx.hh * 0.5 + 100.0 + if self.still { 0.0 } else { 5.0 * (1.0 - k) }); let done = t >= 1.0; let q = r(x - 12.0, y - 24.0, w + 24.0, 44.0); cx.p.panel(q, 10.0, Cut::Tr, 1.0);
+        let k = ease(self.an.prog_k); if k < 0.01 { return } let Some((label, t)) = self.an.prog.clone() else { return }; let t = t.clamp(0., 1.); let sv = cx.p.alpha; cx.p.alpha = sv * k; let (w, x, y) = (168.0, cx.w * 0.5 - 84.0, progress_y(cx) + if self.still { 0.0 } else { 5.0 * (1.0 - k) }); let done = t >= 1.0; let q = r(x - 12.0, y - 24.0, w + 24.0, 44.0); cx.p.panel(q, 10.0, Cut::Tr, 1.0);
         cx.p.textc(T::label(LAB - 1.0), x, y - 9.0, &label); cx.p.textc(T::ui(CAP).col(pal::DIM).right(), x + w, y - 8.5, &format!("{}%", (t * 100.0) as i32)); let (g, cw) = (3.0, (w - 9.0) / 4.0); for i in 0..4 { let b = r(x + i as f32 * (cw + g), y + 5.0, cw, 7.0); cx.p.rect(b, 0.0, fade(pal::TEXT, 0.16)); let f = (t * 4.0 - i as f32).clamp(0., 1.); if f > 0.0 { cx.p.rect(r(b.x, b.y, b.w * f, b.h), 0.0, if done { pal::CHALK } else { pal::AMBER }) } } cx.p.alpha = sv;
     }
 
@@ -149,6 +144,7 @@ impl Ui {
         let (tt, st) = (T::label(21.0), T::ui(CAP).col(if swap { pal::AMBER } else { pal::DIM })); let kw = key_w(&cx.p, 28.0, &pr.key); let tx = 14.0 + kw + 13.0; let rn = pr.rarity.filter(|_| pr.item.is_some()).map(rar_name); let rw = rn.map_or(0.0, |n| cx.p.tw(T::ui(CAP), n) + pips_w(pr.rarity) + 14.0); let l2 = rn.is_some() || !sub.is_empty(); let icw = if swap { 18.0 } else { 0.0 };
         let has = pr.item.is_some(); let body = cx.p.tw(tt, &pr.title).max(rw + icw + cx.p.tw(st, &sub)); let w = tx + body + 20.0 + if has { 66.0 } else { 0.0 }; let hh = if l2 { 58.0 } else { 44.0 }; let (lo, hi) = (24.0, (cx.w - w - 24.0).max(24.0));
         let y = (s.y / u - hh - 18.0 + if self.still { 0.0 } else { 7.0 * (1.0 - k) }).clamp(96.0 + cx.s[1], (cx.hh - 230.0 - hh).max(97.0 + cx.s[1])); let mut q = r((s.x / u + 28.0).clamp(lo, hi), y, w, hh); if q.x < cx.w * 0.5 + 50.0 && q.r() > cx.w * 0.5 - 50.0 && q.y < cx.hh * 0.5 + 84.0 && q.b() > cx.hh * 0.5 - 50.0 { q.x = (cx.w * 0.5 + 54.0).min(hi) } /* the player stands left of the middle, and close to the camera at a locker: the card goes to the right of the crosshair instead of over his head */ if q.x < cx.w * 0.50 && q.r() > cx.w * 0.18 && q.b() > cx.hh * 0.42 { q.x = (cx.w * 0.5 + 54.0).min(hi) } let (ml, _) = sides(cx); if q.y < 330.0 && q.x < ml + 220.0 { q.x = (ml + 232.0).min(hi) }
+        if ease(self.an.prog_k) > 0.01 && q.x < cx.w * 0.5 + 104.0 && q.r() > cx.w * 0.5 - 104.0 { q.y = q.y.min(progress_y(cx) - 34.0 - q.h) } // the plank of a reload keeps its place, the card moves up
         let sv = cx.p.alpha; cx.p.alpha = sv * k; let a = vec2(s.x / u, s.y / u); if (a - q.c()).length() < 280.0 { let e = vec2(q.x + 16.0, q.b()); let m = vec2(e.x, a.y.max(q.b() + 6.0)); if (m - a).length() > 3.0 { cx.p.strip(&[e, m, a], 1.6, false, |_| fade(pal::TEXT, 0.9)) } cx.p.shape(r(a.x - 3.0, a.y - 3.0, 6.0, 6.0), Bx { cut: 2.0, top: pal::TEXT, bot: pal::TEXT, ..Bx::S }); }
         cx.p.panel(q, 14.0, Cut::Tr, 1.12); if has { let c = crate::rack::field(&SlotView { item: pr.item, rarity: pr.rarity, count: 0, is_gun: false }); cx.p.shape(r(q.r() - q.h, q.y, q.h, q.h), Bx { top: c, bot: mix(c, pal::DEEP, 0.12), cut: 14.0, ..Bx::S }) }
         cx.p.key(vec2(q.x + 15.0 + kw * 0.5, q.cy()), 28.0, &pr.key, if pr.progress > 0.0 { 1.0 } else { 0.0 }); let x = q.x + tx; if !l2 { cx.p.textc(tt, x, q.cy(), &pr.title); } else { cx.p.textc(tt, x, q.y + 20.0, &pr.title); let y = q.y + 41.0; let mut bx = x; if let Some(n) = rn { bx += pips(&mut cx.p, bx, y + 4.5, pr.rarity) + 4.0; bx += cx.p.textc(T::ui(CAP).col(mix(rc, pal::TEXT, 0.45)), bx, y, n) + 10.0 } if swap { cx.p.icon(Icon::Bag, vec2(bx + 6.0, y - 0.5), 14.0, pal::AMBER); bx += icw } cx.p.textc(st, bx, y, &sub); }

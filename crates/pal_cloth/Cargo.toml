@@ -11,3 +11,4 @@ pal_core.workspace = true
 rayon.workspace = true
 pal_preview.workspace = true
 pal_character.workspace = true
+pal_gear.workspace = true

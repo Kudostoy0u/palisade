@@ -17,7 +17,8 @@ pub struct Dig { pub at: Vec3, pub owner: Owner, /// edit mask of a piece when w
 pub struct Travel {
     who: u32,
     goal: Vec3, has: bool, /// long-range corridor
-    coarse: Vec<NavPt>, ci: usize, path: Vec<NavPt>, pi: usize, partial: bool, /// request outstanding: (its end is the real goal)
+    coarse: Vec<NavPt>, ci: usize, path: Vec<NavPt>, pi: usize, partial: bool, /// the corridor is the way round to something close (up a stair, over a bridge): walk it to its end
+    round: bool, /// request outstanding: (its end is the real goal)
     asked: Option<bool>, next_ask: f32, fails: u32,
     // blocked / stuck detection
     slow: f32, mark: Vec3, mark_t: f32, pub level: u32, side: f32, side_t: f32, dig: Option<Dig>, dig_t: f32, ramp_t: f32, detour: Option<(Vec2, f32)>, hop_t: f32, idle: f32, sealed: bool, swim: (Vec2, f32),
@@ -27,7 +28,7 @@ pub struct Travel {
 fn h(v: Vec3) -> Vec2 { vec2(v.x, v.z) }
 
 impl Travel {
-    pub fn new(who: u32) -> Self { Travel { who, goal: Vec3::ZERO, has: false, coarse: vec![], ci: 0, path: vec![], pi: 0, partial: false, asked: None, next_ask: 0.0, fails: 0, slow: 0.0, mark: Vec3::ZERO, mark_t: 0.0, level: 0, side: 1.0, side_t: 0.0, dig: None, dig_t: 0.0, ramp_t: 0.0, detour: None, hop_t: 0.0, idle: 0.0, sealed: false, swim: (Vec2::ZERO, 0.0), stuck: 0.0 } }
+    pub fn new(who: u32) -> Self { Travel { who, goal: Vec3::ZERO, has: false, coarse: vec![], ci: 0, path: vec![], pi: 0, partial: false, round: false, asked: None, next_ask: 0.0, fails: 0, slow: 0.0, mark: Vec3::ZERO, mark_t: 0.0, level: 0, side: 1.0, side_t: 0.0, dig: None, dig_t: 0.0, ramp_t: 0.0, detour: None, hop_t: 0.0, idle: 0.0, sealed: false, swim: (Vec2::ZERO, 0.0), stuck: 0.0 } }
     pub fn stop(&mut self, me: u32, paths: &mut PathService) { if self.has { self.has = false; self.path.clear(); self.coarse.clear(); self.asked = None; paths.cancel(me); } self.slow = 0.0; self.mark_t = 0.0; self.dig = None; }
     fn clear(&mut self) { self.path.clear(); self.pi = 0; self.coarse.clear(); self.ci = 0; self.partial = false; self.asked = None; self.fails = 0; self.next_ask = 0.0; }
     fn clear_path(&mut self) { let f = self.fails; self.clear(); self.fails = f; }
@@ -74,23 +75,23 @@ impl Travel {
         if let Some(final_leg) = self.asked { if let Some((kind, r)) = paths.take(self.who) {
             self.asked = None;
             match kind {
-                PathKind::Coarse => { if r.pts.is_empty() { self.fails += 1; self.next_ask = now + 1.5 } else { self.coarse = r.pts; self.ci = 0; self.next_ask = now } }
+                PathKind::Coarse => { if r.pts.is_empty() { self.fails += 1; self.next_ask = now + 1.5 } else { self.round = final_leg && d < 46.0; self.coarse = r.pts; self.ci = 0; self.next_ask = now } }
                 PathKind::Fine => { if r.pts.is_empty() { self.fails += 1; self.next_ask = now + 1.0; if !final_leg { self.ci += 1 } } else { self.partial = !r.complete && final_leg; self.sealed = !r.complete && r.pts.last().map_or(true, |q| h(q.p - p).length() < 4.5); if !r.complete && !final_leg { self.fails += 1; self.ci += 1 } self.path = r.pts; self.pi = 0; self.next_ask = now + 0.6 } }
             }
         } }
         if self.asked.is_some() || now < self.next_ask { return }
         let left: f32 = if self.pi < self.path.len() { let mut l = h(self.path[self.pi].p - p).length(); for w in self.path[self.pi..].windows(2) { l += h(w[1].p - w[0].p).length(); if l > 14.0 { break } } l } else { 0.0 };
         // skip corridor points already behind us
-        while self.ci + 1 < self.coarse.len() && h(self.coarse[self.ci].p - p).length() < 9.0 { self.ci += 1 }
+        while self.ci + 1 < self.coarse.len() && h(self.coarse[self.ci].p - p).length() < 9.0 && (!self.round || (self.coarse[self.ci].p.y - p.y).abs() < 2.2) { self.ci += 1 }
         let corridor = self.ci < self.coarse.len();
         if left > 12.0 || (left > 0.0 && !corridor && !self.partial_end(d)) { return }
-        if !corridor || d < 38.0 {
+        if !corridor || (d < 38.0 && !self.round) {
             if d < 30.0 && nav.line_walk(&sim.phys, p, self.goal) { self.path = vec![NavPt { p: self.goal, hop: false }]; self.pi = 0; self.partial = false; self.coarse.clear(); self.next_ask = now + 0.8; return }
             if left > 0.0 && self.partial { return }
             self.coarse.clear(); paths.request(self.who, p, self.goal); self.asked = Some(true); self.next_ask = now + 0.4;
         } else {
             // farthest corridor point within reach of a fine search
-            let mut k = self.ci; while k + 1 < self.coarse.len() && h(self.coarse[k + 1].p - p).length() < 36.0 { k += 1 }
+            let mut k = self.ci; let mut l = h(self.coarse[k].p - p).length(); while k + 1 < self.coarse.len() && h(self.coarse[k + 1].p - p).length() < 36.0 { if self.round { l += h(self.coarse[k + 1].p - self.coarse[k].p).length(); if l > 30.0 || (self.coarse[k].p.y - p.y).abs() > 2.2 { break } } k += 1 }
             self.ci = k; let q = self.coarse[k].p;
             if h(q - p).length() < 30.0 && nav.line_walk(&sim.phys, p, q) { self.path = vec![NavPt { p: q, hop: false }]; self.pi = 0; self.ci = k + 1; self.next_ask = now + 0.3; if self.ci >= self.coarse.len() { self.coarse.clear() } return }
             paths.request(self.who, p, q); self.asked = Some(false); self.ci = k + 1; self.next_ask = now + 0.4;

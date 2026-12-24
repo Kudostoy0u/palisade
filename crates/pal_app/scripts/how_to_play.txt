@@ -1,6 +1,6 @@
-PALISADE  -  release 6A, 23 December
+PALISADE  -  release 7C, 24 December
 ====================================
-Double-click PALISADE.app, choose "Play solo". 50 players, you and 49 bots. Esc opens the pause menu; "Drop again" after a match starts the next one.
+Double-click PALISADE.app, choose Solo, Duo, Trio or Squad, then the large Play button. 50 players, you and 49 bots. Esc opens the pause menu; "Drop again" after a match starts the next one.
 All of it is inside the app, nothing is downloaded. It needs an Apple Silicon Mac with macOS 14.
 
 KEYS (a controller works too)
@@ -18,6 +18,30 @@ KEYS (a controller works too)
   In a car: W and S drive, A and D steer, E gets out.
 
 NEW IN THIS BUILD
+  - A plane you can fly, with a gun on each side. Three stand beside the runway at Windsock Field, which is an air station with a fair now.
+  - A salvage rig in the sea to the south-west, with lockers and a diving deck.
+  - Zenith: a camp in the snow, a frozen lake and a cable car. Port Ballast has a container yard. Seven beaches have things on them.
+  - While you wait for the Courier you can harvest, build and edit; at departure the island is as it was.
+  - The launch pad: found in supply crates and lockers, throws you high enough to glide again.
+  - He crouches lower, with a walk of his own.
+  - Slide: press Crouch while you sprint. Longer strides, and he leans forward when he sprints.
+  - Cars have a handbrake, and bots drive them.
+  - The east coast has a new beach with a wrecked ship. Quillhaven, Gritstone, Kerfwood and the Slipway are rebuilt.
+  - The Low Road: a way just under the water, down the river from the dam to the sea.
+  - A new gun: the Heavy Assault Rifle, from Epic up. The pump shotgun and the bolt-action sniper are new models.
+  - Guns hold more rounds, and a gun you find comes with a full magazine and spare rounds.
+  - In the air: Forward flies on, look down to dive. The body follows, and the glider's canopy fills.
+  - Marks show where your mates are, and the scope has true marks.
+  - A new outfit: Davit.
+  - You hear enemy steps and far shots better, and a mark shows the weak spot when you harvest.
+  - Solo, Duo, Trio or Squad, chosen on the first screen. Bots play as your mates; under each of them you choose bot or empty place.
+    Mates cannot hurt each other, the last team wins, and your marker on the map tells them where to go.
+  - Settings, Graphics: Low, Medium, High and Ultra, and the single options below them.
+  - One click builds one piece.
+  - Bonded lockers: rare, with better loot.
+  - Gulls, crows and sparrows fly up when you come near.
+  - The dam at Sluicegate has a low wall, and painted rocks hide lockers.
+  - The runway and the wheat look better. The cargo winch has its own sound.
   - The farm at Barrowmead: farmhouse, barns, fields, a pond and carts.
   - Balls and buckets roll when you kick or shoot them, swings move.
   - Roads end in broken asphalt, cables hang between the poles, cliffs have loose rocks.
@@ -28,13 +52,15 @@ NEW IN THIS BUILD
   - A car on its side shows how to put it back on its wheels.
 
 KNOWN TO BE WRONG
-  - Solo only. Squads and online play are being built and are not in this game yet.
-  - The pickaxe swings the same way every time, and before the flight you cannot harvest or build yet.
-  - Bots hit too well at a distance and stay too long inside their boxes. Their steps are hard to hear.
+  - The big city and the new Lanternmouth are not in this game yet; you can walk through both in PALISADE Preview.
+  - Some bots stand a little inside furniture or a new object for a moment; none of them is trapped.
+  - Bots react a little later to hits from far away than in the build before.
+  - Teams play with bots only; online play is not in this game yet. A mate who is down is out, there is no reviving yet.
+  - The pickaxe swings the same way every time.
+  - Bots hit too well at a distance and stay too long inside their boxes.
   - Hanging from a cargo line does not look right yet: the body does not hang from the handle.
   - In a corner of a small built box the camera can lose sight of you.
   - In tall wheat, grass close to the camera can hide much of the picture.
   - Under water the swimmer can look too white.
-  - After you are eliminated the view can end up inside a tree for a moment.
-  - The Graphics page in Settings is still empty; low, medium and high come next. Sharpness is under Display, keys under Key bindings.
-  - Six more guns (SCAR, SPAS-12, minigun and others) and most outfits are not finished and not in this build.
+  - After you are eliminated the view can end up inside a tree, behind leaves, for about a second.
+  - More guns (SPAS-12, minigun and others) and most outfits are not finished and not in this build.

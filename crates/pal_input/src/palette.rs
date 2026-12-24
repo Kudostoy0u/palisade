@@ -7,12 +7,13 @@ pub struct Palette { /// outlines, damage arcs, map marks of opponents
     pub enemy: Rgb, /// Common .. Legendary
     pub rarity: [Rgb; 5], /// the Squall's edge on map, compass and in the world
     pub squall: Rgb, /// the next safe circle
-    pub safe: Rgb, pub health: Rgb, pub shield: Rgb }
+    pub safe: Rgb, pub health: Rgb, pub shield: Rgb, /// team mates by place: amber (follows Legendary), the colour of the shield, violet, pink
+    pub mates: [Rgb; 4] }
 impl Palette { pub fn rarity(&self, r: Rarity) -> Rgb { self.rarity[r as usize] } }
-const NORMAL: Palette = Palette { enemy: [0xFF, 0x6B, 0x4A], rarity: [[158, 166, 173], [88, 184, 72], [58, 142, 230], [160, 86, 222], [240, 160, 48]], squall: [0xFF, 0x6B, 0x4A], safe: [0xFB, 0xFA, 0xF4], health: [0x9B, 0xD3, 0x6A], shield: [0x58, 0xD6, 0xE8] };
-const RED: Palette = Palette { enemy: [0xFE, 0x4F, 0x28], rarity: [[133, 143, 151], [17, 219, 157], [20, 170, 255], [158, 87, 222], [243, 153, 29]], squall: [0xFF, 0x4D, 0x14], health: [0x9E, 0xCF, 0x64], shield: [0x57, 0xD8, 0xE4], ..NORMAL };
-const GREEN: Palette = Palette { enemy: [0xBA, 0x34, 0x26], rarity: [[179, 192, 198], [71, 155, 46], [59, 156, 204], [127, 54, 207], [247, 165, 47]], squall: [0xC0, 0x29, 0x1C], health: [0xA4, 0xD1, 0x57], shield: [0x3C, 0xD6, 0xEB], ..NORMAL };
-const BLUE: Palette = Palette { enemy: [0xFF, 0x55, 0x3C], rarity: [[183, 177, 151], [62, 231, 62], [66, 141, 236], [161, 86, 223], [250, 137, 33]], squall: [0xFF, 0x55, 0x3C], health: [0xAE, 0xCA, 0x58], shield: [0x37, 0xDF, 0xF0], ..NORMAL };
+const NORMAL: Palette = Palette { enemy: [0xFF, 0x6B, 0x4A], rarity: [[158, 166, 173], [88, 184, 72], [58, 142, 230], [160, 86, 222], [240, 160, 48]], squall: [0xFF, 0x6B, 0x4A], safe: [0xFB, 0xFA, 0xF4], health: [0x9B, 0xD3, 0x6A], shield: [0x58, 0xD6, 0xE8], mates: [[0xFF, 0xB5, 0x47], [0x58, 0xD6, 0xE8], [0xB7, 0x9C, 0xFF], [0xF2, 0x9C, 0xC3]] };
+const RED: Palette = Palette { enemy: [0xFE, 0x4F, 0x28], rarity: [[133, 143, 151], [17, 219, 157], [20, 170, 255], [158, 87, 222], [243, 153, 29]], squall: [0xFF, 0x4D, 0x14], health: [0x9E, 0xCF, 0x64], shield: [0x57, 0xD8, 0xE4], mates: [[255, 174, 53], [0x57, 0xD8, 0xE4], [165, 120, 255], [255, 135, 180]], ..NORMAL };
+const GREEN: Palette = Palette { enemy: [0xBA, 0x34, 0x26], rarity: [[179, 192, 198], [71, 155, 46], [59, 156, 204], [127, 54, 207], [247, 165, 47]], squall: [0xC0, 0x29, 0x1C], health: [0xA4, 0xD1, 0x57], shield: [0x3C, 0xD6, 0xEB], mates: [[255, 186, 70], [0x3C, 0xD6, 0xEB], [180, 120, 255], [210, 105, 150]], ..NORMAL };
+const BLUE: Palette = Palette { enemy: [0xFF, 0x55, 0x3C], rarity: [[183, 177, 151], [62, 231, 62], [66, 141, 236], [161, 86, 223], [250, 137, 33]], squall: [0xFF, 0x55, 0x3C], health: [0xAE, 0xCA, 0x58], shield: [0x37, 0xDF, 0xF0], mates: [[255, 159, 57], [0x37, 0xDF, 0xF0], [150, 135, 255], [195, 90, 180]], ..NORMAL };
 pub fn palette(v: Vision) -> &'static Palette { match v { Vision::Normal => &NORMAL, Vision::Red => &RED, Vision::Green => &GREEN, Vision::Blue => &BLUE } }
 
 fn linear(c: Rgb) -> [f32; 3] { c.map(|c| { let c = c as f32 / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }) }
@@ -41,6 +42,15 @@ mod t { use super::*;
     #[test] fn every_set_works_for_the_eyes_it_is_made_for() {
         for v in ALL { let p = palette(v); let r = [rar(p, v), ground(p.enemy, v), ground(p.squall, v), difference(p.squall, p.safe, v), difference(p.health, p.shield, v)]; println!("{v:?}: rarities {:.3} enemy {:.3} squall {:.3} squall/safe {:.3} health/shield {:.3}", r[0], r[1], r[2], r[3], r[4]);
             assert!(r[0] >= 0.11 && r[1] >= 0.12 && r[2] >= 0.12 && r[3] >= 0.12 && r[4] >= 0.12, "{v:?} {r:?}") }
+    }
+    /// Mates are told apart by their stakes first; the colours still have to differ from each other and from an opponent.
+    #[test] fn mates_keep_apart_from_each_other_and_from_opponents() {
+        let worst = |mates: &[Rgb; 4], v: Vision| { let mut m = 9f32; for i in 0..4 { for j in 0..i { m = m.min(difference(mates[i], mates[j], v)) } } m };
+        for v in ALL {
+            let p = palette(v); let foe = p.mates.iter().map(|c| difference(*c, p.enemy, v)).fold(9.0, f32::min); let pair = worst(&p.mates, v); println!("{v:?}: mates {pair:.3}, mate/opponent {foe:.3}");
+            assert!(pair >= 0.12 && foe >= 0.115, "{v:?}: {pair} {foe}");
+            if v != Vision::Normal { assert!(worst(&NORMAL.mates, v) < 0.1, "otherwise the extra colours are pointless") }
+        }
     }
     #[test] fn the_normal_set_would_not_do() { for v in [Vision::Red, Vision::Green] { assert!(rar(&NORMAL, v) < 0.05, "otherwise the extra sets are pointless") } }
     #[test] fn normal_matches_the_rest_of_the_game() { for (i, r) in [Rarity::Common, Rarity::Uncommon, Rarity::Rare, Rarity::Epic, Rarity::Legendary].into_iter().enumerate() { assert_eq!(NORMAL.rarity[i], r.color()) } }

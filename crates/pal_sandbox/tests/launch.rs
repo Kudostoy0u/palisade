@@ -28,6 +28,8 @@ fn a_blowhole_gurgles_blows_and_rests() {
 #[test]
 fn a_pad_needs_room_and_goes_with_what_it_stands_on() {
     let (mut s, mut sb) = rig(vec3(0.0, 0.0, 0.0), None); arm(&mut s, 0, ItemKind::LaunchPad); let a = s.actors[0].clone(); assert!(sb.pad_spot(&s, &a, 0.0, -0.5).2);
+    // a wall in the way: the picture of the pad stays on his side of it, and it may not stand there
+    let wall = s.phys.add_all(&[Shape::boxy(vec3(0.0, 1.5, -1.2), vec3(6.0, 3.0, 0.1))], Vec3::Y * Y, Quat::IDENTITY, 1.0, phys::Owner::Piece(6)); for look in [-0.05, -0.3, -0.5, -0.9] { let (p, _, ok) = sb.pad_spot(&s, &a, 0.0, look); assert!(!ok && p.z > -1.2, "look {look}: {p} {ok}") } for c in wall { s.phys.remove(c) } assert!(sb.pad_spot(&s, &a, 0.0, -0.5).2);
     let roof = s.phys.add_all(&[Shape::boxy(vec3(0.0, 3.0, -2.0), vec3(6.0, 0.2, 6.0))], Vec3::Y * Y, Quat::IDENTITY, 1.0, phys::Owner::Piece(5)); assert!(!sb.pad_spot(&s, &a, 0.0, -0.5).2, "a roof is in the way"); for c in roof { s.phys.remove(c) }
     let floor = s.phys.add_all(&[Shape::boxy(vec3(0.0, 0.3, -2.0), vec3(5.0, 0.2, 5.0))], Vec3::Y * Y, Quat::IDENTITY, 1.0, phys::Owner::Piece(6)); play(&mut sb, &mut s, 30, |_, _, t, i| { i[0].pitch = -0.5; i[0].fire = t == 20; i[0].fire_pressed = t == 20 }); assert_eq!(sb.springs.list.iter().filter(|d| !d.dead).count(), 1); for c in floor { s.phys.remove(c) }
     let e = play(&mut sb, &mut s, 40, |_, _, _, _| {}); assert_eq!(ev(&e, |x| matches!(x, SandboxEvent::PadBroken { .. })), 1); assert!(sb.springs.list[0].dead);

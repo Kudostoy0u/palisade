@@ -3,8 +3,11 @@ use crate::*;
 use pal_build::{BuildWorld, PIECE_COST};
 
 const TURBO: f32 = 0.05;
-/// A click lasts 60 to 150 ms. Until this long after the press, the slot the target falls through to when the first one fills is not built.
+/// A click lasts 60 to 150 ms. Until this long after the press only turning the view builds a second piece, not a target that moves by itself: it falls
+/// through to another slot when the first one fills, and again when the new piece pushes the body and the feet end up on another level.
 const CLICK: f32 = 0.17;
+/// Radians the view has to turn after a piece before a click may build the next one. A full spin in 0.8 s does that in one tick.
+const TURNED: f32 = 0.1;
 const EDIT_REACH: f32 = 7.5;
 const RES: [Resource; 3] = [Resource::Wood, Resource::Brick, Resource::Metal];
 
@@ -40,7 +43,9 @@ impl Sim {
         let mut t = self.aim_build(i, k);
         let a = &mut self.actors[i];
         a.press_t += DT; if a.input.fire_pressed { a.place_cd = 0.0; a.press_t = 0.0; a.next_slot = None }
-        a.fire_buf = 0.0; let click = a.press_t < CLICK && a.next_slot == Some(t.key);
+        a.fire_buf = 0.0; let look = vec2(a.mv.yaw, a.mv.pitch);
+        if let Some((slot, from)) = &mut a.next_slot { if slot.kind == k && vec2(math::wrap_angle(look.x - from.x), look.y - from.y).length() < TURNED { *slot = t.key } }
+        let click = a.press_t < CLICK && a.next_slot.is_some_and(|n| n.0 == t.key);
         if a.input.fire && !a.fire_lock || a.input.fire_pressed {
             if a.place_cd <= 1e-4 && !click {
                 let mat = next_mat(&a.res, a.build_mat, true); let id = i as ActorId;
@@ -49,7 +54,7 @@ impl Sim {
                     let pos = BuildWorld::placement_xform(&t).w_axis.truncate();
                     let a = &mut self.actors[i]; a.res[res as usize] -= PIECE_COST; a.build_mat = res; a.place_cd = TURBO; a.begin(ActionKind::PlacePiece, 0.2);
                     self.events.push(GameEvent::PiecePlaced { actor: id, piece, kind: k, res, pos });
-                    t = self.aim_build(i, k); self.actors[i].next_slot = Some(t.key); // the preview already shows the next free slot
+                    t = self.aim_build(i, k); self.actors[i].next_slot = Some((t.key, look)); // the preview already shows the next free slot
                 } else if self.actors[i].input.fire_pressed { self.events.push(GameEvent::BuildDenied { actor: id }) }
             }
         }
@@ -69,10 +74,10 @@ impl Sim {
     }
 
     // ---------------- editing ----------------
-    /// Own piece under the crosshair, looking through cells that are already open.
+    /// Own or mate's piece under the crosshair, looking through cells that are already open.
     fn edit_target(&self, i: usize) -> Option<u32> {
         let (o, d, _) = self.aim_ray(i); let eye = self.actors[i].mv.eye(); let me = i as ActorId;
-        let own = |id: u32| self.build.pieces.get(&id).is_some_and(|p| p.owner == me);
+        let own = |id: u32| self.our_piece(me, id);
         let first = self.phys.raycast(o, d, EDIT_REACH, |_| false);
         if let Some(RayHit { owner: Owner::Piece(id), .. }) = first { if own(id) { return Some(id) } }
         let limit = first.map_or(EDIT_REACH, |h| h.t);

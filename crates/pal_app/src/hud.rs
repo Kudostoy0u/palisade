@@ -85,7 +85,7 @@ impl HudTrack {
         let key = label(b, Act::Use); let mk = |pos, title: String, sub: String, rarity, item| Some(WorldPrompt { pos, title, sub, rarity, key: key.clone(), progress: a.interact_t, item });
         match i {
             Interact::Pickup(id) => { let p = m.sim.pickups.iter().find(|p| p.id == id)?; let full = !p.stack.item.is_ammo_or_res() && a.slots.iter().all(|s| s.is_some()); mk(p.pos + Vec3::Y * 0.75, item_name(p.stack.item).into(), if full { "Swap".into() } else if p.stack.count > 1 { format!("x{}", p.stack.count) } else { "Pick up".into() }, Some(p.stack.rarity), Some(p.stack.item)) }
-            Interact::Chest(id) => { let c = m.sim.chests.get(id as usize)?; mk(c.pos + Vec3::Y * 1.0, if c.ammo { "Ammo case" } else { "Salvage locker" }.into(), "Open".into(), None, None) }
+            Interact::Chest(id) => { let c = m.sim.chests.get(id as usize)?; mk(c.pos + Vec3::Y * 1.0, if c.ammo { "Ammo case" } else if c.bonded { "Bonded locker" } else { "Salvage locker" }.into(), "Open".into(), None, None) }
             Interact::Supply(id) => { let s = m.sim.supplies.get(id as usize)?; mk(s.pos + Vec3::Y * 1.7, "Supply crate".into(), "Open".into(), Some(Rarity::Legendary), None) }
             Interact::Other(_) => { let o = a.offer?; let (title, pos) = m.extra.vehicle.as_ref().and_then(|v| v.sign(&o)).unwrap_or((o.title, o.pos)); Some(WorldPrompt { pos, title: title.into(), sub: o.verb.into(), rarity: o.rarity, key: if o.enabled { key } else { String::new() }, progress: if o.enabled && o.hold.is_finite() && o.hold > 0.0 { a.interact_t } else { 0.0 }, item: None }) }
         }

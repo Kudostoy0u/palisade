@@ -1,5 +1,5 @@
 #!/bin/sh
-# rustc wrapper on the laptop. OWNER'S RULE (said twice): no Rust is compiled on this Mac. Everything compiles on the AWS box, the macOS game included.
+# rustc wrapper for our laptop: no Rust is compiled there, so that it stays quiet and free. Everything compiles on the AWS box, the macOS game included.
 # Only cargo's harmless questions (-vV, --print) pass. The Director alone may set PAL_LOCAL_OK=director for a build the box cannot do.
 case " $* " in *" -vV "*|*" --print"*|*" --version "*) exec "$@";; esac
 if [ "$PAL_LOCAL_OK" != director ]; then

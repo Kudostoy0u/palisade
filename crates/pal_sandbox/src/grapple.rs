@@ -131,10 +131,11 @@ impl Sandbox {
     pub(crate) fn hook_draw(&self, eye: Vec3, range: f32, f: &mut impl FnMut(usize, Vec3, Quat, f32)) {
         for i in 0..self.bodies.len() { let (Some(s), Some(from)) = (self.hooked(i as u32), self.gun_end(i)) else { continue }; if from.distance_squared(eye) > range * range * 4.0 { continue }
             let p = if s.stage == Hook::Back { s.at.lerp(from, smoothstep(0.0, HOME, s.t)) } else { s.at }; let l = from.distance(p); if l < 0.05 { continue } f(models::HOOK, p, pool::along(s.dir), 1.0);
-            // slack while it flies, a ripple when it bites, then straight
-            let slack = match s.stage { Hook::Out(_) => 0.012 * l, Hook::Bite(_) => 0.05 * (-s.t * 9.0).exp(), Hook::Back => 0.03 * l, Hook::Over(_) => 0.0 }; let n = ((l / 2.5).ceil() as usize).clamp(4, 24); let side = pool::along(p - from) * Vec3::X;
-            let at = |k: usize| { let t = k as f32 / n as f32; let w = (t * std::f32::consts::PI).sin(); from.lerp(p, t) + side * ((t * 26.0 - s.t * 60.0).sin() * slack * w) - Vec3::Y * slack * 1.5 * w };
-            for k in 0..n { let (a, b) = (at(k), at(k + 1)); let d = a.distance(b); let m = (d / 0.5).round().max(1.0) as usize; for j in 0..m { f(models::CORD, a.lerp(b, j as f32 / m as f32), pool::along(b - a), d / m as f32 / 0.5) } } }
+            // a wave in the first 0.15 s of the flight, never more than one and a half in all (from behind, more of them look like a spring), then straight
+            let (wave, sag) = match s.stage { Hook::Out(left) => { let k = 1.0 - smoothstep(0.04, 0.15, (LINE - left) / FLY); ((0.012 * l + 0.06 * k).min(0.22) * k, 0.004 * l) } Hook::Bite(_) => { let k = (-s.t * 14.0).exp(); (0.05 * k, 0.004 * l * k) } Hook::Back => ((0.012 * l).min(0.30), 0.022 * l), Hook::Over(_) => (0.0, 0.0) };
+            let n = if wave + sag < 0.004 { 1 } else { ((l / 0.8).ceil() as usize).clamp(4, 100) }; let side = pool::along(p - from) * Vec3::X;
+            let at = |k: usize| { let t = k as f32 / n as f32; let w = (t * std::f32::consts::PI).sin(); from.lerp(p, t) + side * ((t * (l * 0.35).clamp(5.0, 9.5) - s.t * 22.0).sin() * wave * w) - Vec3::Y * sag * w };
+            for k in 0..n { let (a, b) = (at(k), at(k + 1)); let d = a.distance(b); let m = (d / 0.8).round().max(1.0) as usize; /* longer pieces are thicker: it must be seen past the body */ for j in 0..m { f(models::CORD, a.lerp(b, j as f32 / m as f32), pool::along(b - a), d / m as f32 / 0.5) } } }
     }
     pub(crate) fn hook_ambience(&self, eye: Vec3, range: f32, f: &mut impl FnMut(Ambience)) {
         for i in 0..self.bodies.len() { let (Some(s), Some(p)) = (self.hooked(i as u32), self.gun_end(i)) else { continue }; if matches!(s.stage, Hook::Bite(_) | Hook::Over(_)) && p.distance_squared(eye) < range * range { f(Ambience { key: 0x7200_0000 + i as u32, kind: AmbienceKind::Winch, pos: p, dir: (s.at - p).normalize_or(Vec3::Y), size: 1.0, k: saturate(s.v.length() / PULL) }) } }

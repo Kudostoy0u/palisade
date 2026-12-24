@@ -5,15 +5,20 @@
 //!   places and at small landmarks. Skiffs lie alongside low docks with water under the whole hull.
 //! * Never in front of a door, never on loot, never so that a road is shut: a truck still gets past on one side.
 //! * Level enough to stay (12 degrees), dry, nothing solid within 0.9 m, on land with room to drive (no islets), room to get in on the driver's side, and 9 m of free way ahead or behind.
+//! * Never where no road leads out: from a truck or buggy one can drive to most places on the island (a quarry's benches are level enough, but there is no way down).
 //! * Not two of a kind within [`APART`], so that a landing finds one and not five.
 //!
 //! Same island and seed, same places. Runs once, after `Sim::new` and before `Vehicles::new`.
-use crate::{tune::spec, Spot};
+use crate::{bot::DriveMap, tune::spec, Spot};
 use pal_core::{math::*, phys::*, *};
 use pal_sim::Sim;
 
 /// How many of truck, buggy, skiff at most.
 pub const COUNT: [usize; 3] = [12, 10, 8];
+/// Planes at the air station, beside its runway and facing it. 0 = none are placed: the switch until Integration opens them.
+pub const PLANES: usize = 3;
+/// The runway of Windsock Field: from, to (x, z), and how far beside its middle a plane stands, m.
+const RUNWAY: (Vec2, Vec2, f32) = (vec2(-785.0, 363.0), vec2(-542.0, 363.0), 17.0);
 /// Metres between two of a kind, and between any two.
 pub const APART: (f32, f32) = (95.0, 22.0);
 /// Free depth under a skiff.
@@ -90,9 +95,13 @@ fn along(sim: &Sim, p: Vec3) -> Option<f32> {
     let (mut a, mut b, mut c) = (0.0f32, 0.0f32, 0.0f32); for j in -4..=4 { for i in -4..=4 { let q = p + vec3(i as f32 * 1.5, 0.0, j as f32 * 1.5); let gx = paved(sim, q + Vec3::X) - paved(sim, q - Vec3::X); let gz = paved(sim, q + Vec3::Z) - paved(sim, q - Vec3::Z); a += gx * gx; b += gz * gz; c += gx * gz } }
     (a + b > 0.6).then(|| { let n = 0.5 * (2.0 * c).atan2(a - b); let d = vec3(-n.sin(), 0.0, n.cos()); dir_to_yaw_pitch(d).0 }) }
 
+/// Room for the wings, which the box of the body in [`Ground::check`] does not know.
+fn wings(sim: &Sim, s: &Spot) -> bool { let r = yaw_right(s.yaw) * 5.0; let mut near = vec![]; let reach = Vec3::splat(8.0); sim.phys.gather(s.pos - reach, s.pos + reach, &mut near); near.retain(|n| n.owner != Owner::Terrain); [1.2, 2.7].iter().all(|y| [-1.4, 0.4].iter().all(|z| { let m = s.pos + Vec3::Y * *y - yaw_dir(s.yaw) * *z; near.iter().all(|n| capsule_shape(&n.shape, m - r, m + r, 0.6).is_none()) })) }
 /// Places for a whole match, trucks first. Fewer than [`COUNT`] when the island has no more good ones.
-pub fn plan(seed: u64, sim: &Sim, reg: &MeshRegistry) -> Vec<Spot> {
-    let g = Ground::new(sim, reg); let mut rng = Rng::new(seed ^ 0x7665_6869); let mut out: Vec<Spot> = vec![];
+pub fn plan(seed: u64, sim: &Sim, reg: &MeshRegistry) -> Vec<Spot> { plan_on(seed, sim, reg, &DriveMap::build(sim)) }
+/// The same with the map the drivers use, for a caller that has built it already.
+pub fn plan_on(seed: u64, sim: &Sim, reg: &MeshRegistry, map: &DriveMap) -> Vec<Spot> {
+    let main = map.mainland(); let g = Ground::new(sim, reg); let mut rng = Rng::new(seed ^ 0x7665_6869); let mut out: Vec<Spot> = vec![];
     let free = |out: &[Spot], s: &Spot| out.iter().all(|o| o.pos.distance(s.pos) > if o.kind == s.kind { APART.0 } else { APART.1 });
     // ---- land: candidates around every place, a round for each place in turn so that no town takes all
     for kind in [VehicleKind::Truck, VehicleKind::Buggy] {
@@ -103,12 +112,16 @@ pub fn plan(seed: u64, sim: &Sim, reg: &MeshRegistry) -> Vec<Spot> {
                 let fit = match kind { VehicleKind::Truck => match line { Some(_) => 1.0 - 2.2 * (pave - 0.5).abs(), None if pave > 0.5 => 0.2, None => continue }, _ => { if pave > 0.3 { continue } if line.is_some() { 0.9 } else { 0.5 } } };
                 let yaw = line.unwrap_or(a) + if rng.chance(0.5) { std::f32::consts::PI } else { 0.0 } + rng.range(-0.05, 0.05) * if kind == VehicleKind::Truck { 1.0 } else { 5.0 };
                 let score = fit + rng.range(0.0, 0.35); if best.as_ref().is_some_and(|b| b.0 >= score) { continue }
-                let s = Spot { kind, pos: vec3(q.x, sim.phys.ground(q.x, q.z), q.z), yaw: wrap_angle(yaw) }; if free(&out, &s) && g.check(sim, &s).is_ok() { best = Some((score, s)) } }
+                let s = Spot { kind, pos: vec3(q.x, sim.phys.ground(q.x, q.z), q.z), yaw: wrap_angle(yaw) }; if free(&out, &s) && map.part_at(s.pos) == main && g.check(sim, &s).is_ok() { best = Some((score, s)) } }
             if let Some((_, s)) = best { out.push(s); have += 1 } } }
     }
     // ---- water: beside low docks
     let mut docks: Vec<(Vec3, f32)> = g.docks.iter().copied().filter(|(p, _)| sim.water_level(p.x, p.z).is_some_and(|l| (0.3..2.0).contains(&(p.y - l)))).collect(); for i in (1..docks.len()).rev() { docks.swap(i, rng.below(i + 1)) }
     let mut have = 0; let off = 2.5 + spec(VehicleKind::Skiff).size.x * 0.5 + 0.35;
     for (p, yaw) in docks { if have >= COUNT[2] { break } for k in 0..8 { let side = yaw + (k % 4) as f32 * std::f32::consts::FRAC_PI_2; let q = p + yaw_right(side) * off; let s = Spot { kind: VehicleKind::Skiff, pos: vec3(q.x, sim.water_level(q.x, q.z).unwrap_or(0.0), q.z), yaw: wrap_angle(side + if k > 3 { std::f32::consts::PI } else { 0.0 }) }; if free(&out, &s) && g.check(sim, &s).is_ok() { out.push(s); have += 1; break } } }
+    // ---- planes, last, so that nothing above moves: both sides of the runway, nose towards it and half along it, so that one rolls out in a curve and away
+    let (a, b, off) = RUNWAY; let d = (b - a).normalize(); let side = d.perp(); let mut spots: Vec<(f32, f32)> = (0..10).flat_map(|k| [(k as f32, 1.0), (k as f32, -1.0)]).collect(); for i in (1..spots.len()).rev() { spots.swap(i, rng.below(i + 1)) }
+    let mut have = 0; for (k, s) in spots { if have >= PLANES { break } let q = a + d * (18.0 + k * 23.0) + side * s * off; let west = if k < 5.0 { 1.0 } else { -1.0 }; let n = d * west - side * s; let yaw = dir_to_yaw_pitch(vec3(n.x, 0.0, n.y)).0;
+        let s = Spot { kind: VehicleKind::Plane, pos: vec3(q.x, sim.phys.ground(q.x, q.y), q.y), yaw: wrap_angle(yaw) }; if out.iter().all(|o| o.pos.distance(s.pos) > if o.kind == s.kind { 40.0 } else { APART.1 }) && g.check(sim, &s).is_ok() && wings(sim, &s) { out.push(s); have += 1 } }
     out
 }

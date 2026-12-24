@@ -11,7 +11,7 @@ use pal_vehicle::tune;
 use std::f32::consts::PI;
 const DIR: &str = "shots/pal_vehicle";
 
-fn kind(s: &str) -> VehicleKind { match s { "buggy" => VehicleKind::Buggy, "skiff" => VehicleKind::Skiff, _ => VehicleKind::Truck } }
+fn kind(s: &str) -> VehicleKind { match s { "buggy" => VehicleKind::Buggy, "skiff" => VehicleKind::Skiff, "plane" => VehicleKind::Plane, _ => VehicleKind::Truck } }
 fn tinted(m: &MeshData, p: ([f32; 3], [f32; 3])) -> MeshData { let f = |c: u8, k: f32| (((c as f32 / 255.0).powf(2.2) * k).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8; m.clone().map(|v| for i in 0..3 { if v.flags & 1 != 0 { v.col[i] = f(v.col[i], p.0[i]) } if v.flags & 2 != 0 { v.col[i] = f(v.col[i], p.1[i]) } }) }
 struct Built { solid: MeshData, glass: MeshData, tris: usize }
 fn assemble(reg: &MeshRegistry, r: &Rig, pose: &Pose, lod: usize, paint: usize) -> Built {
@@ -41,6 +41,7 @@ fn cams(k: VehicleKind) -> Vec<(&'static str, Vec3, Vec3, f32, bool)> {
     let v = Vec3::new; match k {
         VehicleKind::Truck => vec![("game", v(0.0, 3.9, 8.0), v(0.0, 1.4, -0.5), 50.0, false), ("rear34", v(4.6, 2.9, 5.6), v(0.0, 1.0, 0.1), 40.0, false), ("front34", v(4.6, 2.3, -6.4), v(0.0, 1.05, -0.3), 38.0, true), ("side", v(9.5, 1.5, 0.0), v(0.0, 1.15, 0.0), 36.0, false), ("left", v(-5.6, 2.0, -4.2), v(0.0, 1.05, -0.2), 40.0, true), ("top", v(-2.4, 6.6, 4.0), v(0.0, 1.0, 0.2), 44.0, false)],
         VehicleKind::Buggy => vec![("game", v(0.0, 3.2, 6.2), v(0.0, 0.9, -0.4), 50.0, false), ("rear34", v(3.0, 1.9, 3.7), v(0.0, 0.75, 0.1), 42.0, false), ("front34", v(3.0, 1.6, -3.9), v(0.0, 0.75, -0.1), 42.0, true), ("side", v(6.2, 1.1, 0.0), v(0.0, 0.85, 0.0), 36.0, false), ("left", v(-3.4, 1.3, -2.6), v(0.0, 0.75, -0.1), 42.0, true), ("top", v(-1.6, 4.4, 2.6), v(0.0, 0.7, 0.1), 44.0, false)],
+        VehicleKind::Plane => vec![("game", v(0.0, 5.2, 12.0), v(0.0, 1.6, -0.5), 50.0, false), ("rear34", v(6.6, 4.4, 8.2), v(0.0, 1.5, 0.3), 45.0, false), ("front34", v(5.6, 3.0, -8.2), v(0.0, 1.5, -0.6), 45.0, true), ("side", v(12.5, 1.9, 0.4), v(0.0, 1.5, 0.4), 38.0, false), ("front", v(0.0, 1.9, -13.0), v(0.0, 1.5, 0.0), 44.0, true), ("top", v(0.0, 15.0, 0.5), v(0.0, 1.5, 0.3), 42.0, false)],
         VehicleKind::Skiff => vec![("game", v(0.0, 3.2, 7.6), v(0.0, 0.6, -0.4), 50.0, false), ("rear34", v(3.5, 2.3, 5.0), v(0.0, 0.45, 0.2), 42.0, false), ("front34", v(3.6, 1.7, -5.0), v(0.0, 0.5, -0.1), 40.0, true), ("side", v(8.0, 0.9, 0.0), v(0.0, 0.55, 0.0), 38.0, false), ("left", v(-3.8, 1.8, -3.6), v(0.0, 0.5, -0.2), 44.0, true), ("top", v(-1.9, 5.6, 3.0), v(0.0, 0.4, 0.2), 46.0, false)] }
 }
 /// Plain outline of a mesh, `PX` pixels per cm, seen from far away (as good as parallel light).
@@ -57,6 +58,7 @@ fn diff(a: &Image, b: &Image) -> (Image, f32, usize) { let mut o = a.clone(); le
 /// Six fixed close views, always the same so that two versions can be laid side by side.
 fn close(k: VehicleKind) -> [(Vec3, Vec3, f32); 6] {
     let v = Vec3::new; match k {
+        VehicleKind::Plane => [(v(-1.5, 3.1, 1.0), v(0.0, 1.9, -0.4), 62.0), (v(3.4, 2.3, -5.4), v(0.7, 1.3, -2.0), 40.0), (v(-3.2, 2.4, -4.6), v(-0.4, 1.5, -2.3), 38.0), (v(3.6, 2.2, -3.6), v(1.2, 1.2, -1.5), 36.0), (v(2.6, 4.2, 4.8), v(0.0, 2.0, 1.0), 44.0), (v(2.0, -2.4, 2.4), v(0.0, 1.2, -0.4), 60.0)],
         VehicleKind::Truck => [(v(-0.95, 2.05, 0.2), v(-0.35, 1.45, -1.5), 62.0), (v(1.6, 2.1, -4.4), v(0.1, 1.2, -2.4), 42.0), (v(0.0, 3.0, 2.6), v(0.0, 1.3, -0.2), 52.0), (v(3.2, 1.2, 2.9), v(1.0, 0.8, 1.6), 42.0), (v(-3.0, 1.3, -0.4), v(-1.0, 1.0, -0.9), 48.0), (v(2.2, -2.6, 2.6), v(0.0, 0.6, 0.0), 58.0)],
         VehicleKind::Buggy => [(v(-0.35, 1.55, 0.35), v(-0.2, 0.9, -0.7), 70.0), (v(1.2, 1.6, -3.0), v(0.0, 0.75, -1.2), 42.0), (v(0.5, 2.0, 3.0), v(0.0, 0.8, 1.0), 42.0), (v(2.3, 0.9, 2.1), v(0.7, 0.6, 1.0), 42.0), (v(-2.2, 1.5, -0.6), v(-0.3, 0.8, 0.1), 46.0), (v(1.5, -1.9, 1.8), v(0.0, 0.5, 0.0), 58.0)],
         VehicleKind::Skiff => [(v(0.0, 1.9, 1.2), v(0.0, 0.5, -1.2), 60.0), (v(1.5, 1.8, -4.0), v(0.0, 0.8, -2.0), 42.0), (v(0.9, 1.9, 4.2), v(0.0, 0.7, 2.3), 42.0), (v(2.8, 0.9, 1.2), v(0.8, 0.6, 0.4), 42.0), (v(-1.6, 1.8, 0.2), v(0.0, 0.4, 0.8), 52.0), (v(1.8, -1.9, 2.2), v(0.0, 0.3, 0.0), 58.0)] }

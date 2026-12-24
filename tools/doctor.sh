@@ -22,6 +22,7 @@ if xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1; then
 for t in cargo rustc; do if command -v $t >/dev/null; then ok "$($t --version)"; else fail "$t missing"; fi; done
 if cargo clippy --version >/dev/null 2>&1; then ok "$(cargo clippy --version)"; else warn "clippy missing: check.sh needs --no-clippy"; fi
 if xcrun --show-sdk-path >/dev/null 2>&1; then ok "SDK $(xcrun --show-sdk-version)"; else fail "no macOS SDK (needed to link)"; fi
+for l in libmeshopt_cpp.a libring_core_0_17_14_.a; do if [ -s ~/.palisade/maclib/$l ]; then ok "$l is there (the Mac program needs it to link)"; else fail "~/.palisade/maclib/$l is missing: the Mac program does not link (ring: tools/ring_mac.sh)"; fi; done
 if (NEED_IMG=1; py -c 'import sys, numpy, PIL; print("  ok   python", sys.version.split()[0], "numpy", numpy.__version__, "Pillow", PIL.__version__)'); then :; else warn "shots.sh and image_diff.py need numpy and Pillow"; fi
 
 free=$(df -g . | awk 'NR==2{print $4}')

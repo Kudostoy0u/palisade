@@ -86,11 +86,11 @@ fn count(l: &Ledger, k: LineKind) -> u32 { l.lines.iter().find(|x| x.kind == k).
     let mut p = new(8); let t = p.commissions()[1].title.clone(); assert!(p.set_aside(1)); assert_ne!(p.commissions()[1].title, t); assert!(!p.set_aside(0)); start(&mut p); assert!(!p.can_set_aside()); p.finish(&end(30)); assert!(p.set_aside(0)); assert!(!p.set_aside(7));
 }
 #[test] fn ranks_and_unlocks_line_up() {
-    assert_eq!(UNLOCKS.len() as u32, RANKS - 1); let mut ids: Vec<_> = UNLOCKS.iter().map(|u| u.id).collect(); ids.sort(); ids.dedup(); assert_eq!(ids.len(), UNLOCKS.len()); for o in 0..8 { assert_eq!(UNLOCKS.iter().filter(|u| u.outfit == Some(o)).count(), 1) }
+    assert_eq!(UNLOCKS.len() as u32, RANKS - 1); let mut ids: Vec<_> = UNLOCKS.iter().map(|u| u.id).collect(); ids.sort(); ids.dedup(); assert_eq!(ids.len(), UNLOCKS.len()); for o in 0..8 { assert_eq!(UNLOCKS.iter().filter(|u| u.outfit == Some(o)).count(), (o < 4) as usize, "only outfits that are in the game") } assert!(unlock("outfit.floe.ember").is_some_and(|u| !UNLOCKS.contains(u)));
     assert_eq!((rank_of(0), rank_of(119), rank_of(120), rank_of(u64::MAX)), (1, 1, 2, RANKS)); for r in 2..RANKS { assert!(rank_cost(r) >= rank_cost(r - 1)); assert_eq!(rank_of(rank_start(r)), r); assert_eq!(unlock_rank(unlock_at(r).unwrap()), r) }
     // every unlock can be worn once earned and only then; the top rank keeps counting
     let mut p = new(1); assert!(!p.equip(UNLOCKS[0].id)); let mut n = 0; while p.rank().rank < RANKS || p.rank().bars == 0 { start(&mut p); for i in 0..6 { stay(&mut p, 300.0 * i as f32, 0.0, 2.1, 7) } for i in 0..12 { p.event(&elim(i + 1, Some(ME))) } p.event(&E::MatchWon { actor: ME }); p.finish(&end(1)).unwrap(); n += 1; assert!(n < 200) }
-    for u in &UNLOCKS { assert!(p.equip(u.id)) } let l = *p.loadout(); assert!(l.outfit.iter().all(|o| o.is_some()) && l.glider.is_some_and(|g| g.kind == UnlockKind::Glider)); p.unequip(UnlockKind::Glider, 0); assert!(p.loadout().glider.is_none()); assert!(p.rank().next.is_none()); assert_eq!(p.results().len(), HISTORY); assert!(!p.stat_rows().is_empty());
+    for u in &UNLOCKS { assert!(p.equip(u.id)) } let l = *p.loadout(); assert!(l.outfit[..4].iter().all(|o| o.is_some()) && l.glider.is_some_and(|g| g.kind == UnlockKind::Glider)); p.unequip(UnlockKind::Glider, 0); assert!(p.loadout().glider.is_none()); assert!(p.rank().next.is_none()); assert_eq!(p.results().len(), HISTORY); assert!(!p.stat_rows().is_empty());
     assert_eq!(p.unseen().len(), UNLOCKS.len()); p.mark_seen(); assert!(p.unseen().is_empty());
 }
 #[test] fn opened_events_pay_the_opener_once() {
@@ -99,4 +99,39 @@ fn count(l: &Ledger, k: LineKind) -> u32 { l.lines.iter().find(|x| x.kind == k).
     let none = run(&|_| {}); let called = run(&|p| for f in [Found::Locker, Found::SupplyCrate, Found::AmmoCase] { p.opened(f) });
     assert!(called > none); assert_eq!(run(&|p| for c in [Container::Locker, Container::SupplyCrate, Container::AmmoCase] { p.event(&ev(ME, c)) }), called);
     assert_eq!(run(&|p| for c in [Container::Locker, Container::SupplyCrate] { p.event(&ev(ME + 5, c)) }), none); // a bot's locker is the bot's
+}
+
+// ------------------------------------------------ teams
+fn start_mode(p: &mut Profile, players: u32, team: TeamSize) { p.begin_mode(MatchInfo { local: ME, players, ..Default::default() }, MatchMode { team, build: true }); p.event(&E::TransportStart); p.event(&E::TransportJump { actor: ME, pos: Vec3::ZERO }) }
+#[test] fn out_first_and_the_team_wins_is_first_place() {
+    // the player lies out for minutes, then the team wins; the events of the winners come by rising id or with a mate's first
+    for order in [[ME, 1, 2, 3], [2, 1, ME, 3]] {
+        let mut p = new(3); start_mode(&mut p, 48, TeamSize::Squad); p.event(&elim(9, Some(ME))); p.event(&elim(ME, Some(12))); stay(&mut p, 0.0, 0.0, 90.0, 3); assert!(p.watching()); for a in order { p.event(&E::MatchWon { actor: a }) }
+        // even if the caller only knows how many teams were left
+        let l = p.finish(&MatchEnd { place: 2, by: "Ode", with: "Pistol", ..Default::default() }).unwrap();
+        assert_eq!((l.result.ending, l.result.place, l.result.team, l.result.by.as_str()), (Fate::Won, 1, TeamSize::Squad, "")); assert_eq!((l.lines[0].to_string().as_str(), l.lines[0].marks), ("Last team standing", placement(1, 48))); assert_eq!((p.wins(), p.bests().streak), (1, 1)); assert!(l.result.line().ends_with("Last team standing"));
+        assert_eq!((l.result.places, l.result.elims), (0, 1), "nothing is earned while others play on");
+    }
+    // another team wins: not a win for me
+    let mut p = new(3); start_mode(&mut p, 48, TeamSize::Squad); p.event(&elim(ME, Some(12))); p.event(&E::MatchWon { actor: 12 }); let l = p.finish(&end(2)).unwrap(); assert_eq!((l.result.ending, l.result.place, p.wins()), (Fate::Beaten, 2, 0)); assert_eq!(l.lines[0].to_string(), "Finished 2nd of 12 teams");
+}
+#[test] fn every_place_of_every_team_size_is_paid_by_the_people_ahead() {
+    for team in TeamSize::ALL {
+        let (players, people) = (team.most_players(), team.people() as u32); let teams = players / people; let mut last = u32::MAX;
+        for place in 1..=teams {
+            let mut p = new(4); start_mode(&mut p, players, team); p.event(&elim(ME, Some(players - 1))); let l = p.finish(&end(place)).unwrap(); let ahead = (place - 1) * people;
+            assert_eq!(l.lines[0].marks, placement(ahead + 1, players), "{team:?} {place}"); assert!(l.lines[0].marks <= last); last = l.lines[0].marks; assert_eq!((l.lines[0].n, l.lines[0].of, l.result.place), (place, teams, place));
+            assert_eq!((p.total(Metric::Halves), p.total(Metric::Tens)), (((ahead + 1) * 2 <= players) as u64, (ahead + 1 <= 10) as u64), "{team:?} {place}");
+        }
+    }
+    let pay = |team, place| { let mut p = new(4); start_mode(&mut p, 48, team); p.event(&elim(ME, None)); p.finish(&end(place)).unwrap().lines[0].marks };
+    assert_eq!([1, 2, 3, 4, 7, 12].map(|n| pay(TeamSize::Squad, n)), [240, 96, 96, 57, 20, 20]); assert_eq!([1, 2, 5, 6, 12, 24].map(|n| pay(TeamSize::Duo, n)), [240, 144, 96, 57, 57, 20]);
+}
+#[test] fn a_team_place_sets_no_record_and_survives_the_file() {
+    let mut p = new(6); start(&mut p); p.event(&elim(ME, Some(3))); p.finish(&end(9)).unwrap(); start_mode(&mut p, 48, TeamSize::Trio); p.event(&elim(ME, Some(7))); let l = p.finish(&end(2)).unwrap();
+    assert_eq!(p.bests().place, 9); assert!(l.records.is_empty(), "{:?}", l.records); let mut v = LogView::default(); p.fill_log(Some(&l), &mut v); assert_eq!((v.recent[0].0, v.recent[0].1, v.recent[1].0, v.recent[1].1), (2, 16, 9, 50)); assert_eq!(v.lines[0].text, "Finished 2nd of 16 teams");
+}
+#[test] fn a_match_alone_is_what_it_was() {
+    let run = |mode: Option<MatchMode>| { let mut p = new(8); let info = MatchInfo { local: ME, players: 50, ..Default::default() }; match mode { Some(m) => p.begin_mode(info, m), None => p.begin(info) } p.event(&E::TransportStart); p.event(&E::TransportJump { actor: ME, pos: Vec3::ZERO }); stay(&mut p, 0.0, 0.0, 70.0, 1); p.event(&elim(ME, Some(4))); format!("{:?}", p.finish(&end(6)).unwrap()) };
+    assert_eq!(run(None), run(Some(MatchMode::default()))); assert_eq!(run(None), run(Some(MatchMode { build: false, ..Default::default() }))); assert!(run(None).contains("Placement"));
 }

@@ -72,3 +72,12 @@ fn near(what: &str, got: f32, want: f32) { println!("{what:<34} {got:8.2}   tune
         println!("{c:?} climbs in 5 s from a standstill (slope, metres along the map): {:?}", up.iter().map(|u| (u.0, u.1.round())).collect::<Vec<_>>()); println!("{c:?} across (slope, metres on, metres slid down, least up): {:?}", across.iter().map(|u| (u.0, u.1.round(), u.2.round(), (u.3 * 100.0).round() / 100.0)).collect::<Vec<_>>());
         assert!(up[0].1 > 20.0, "{c:?} does not climb 15 degrees"); /* the truck's push is less than the pull of 27 degrees, whatever holds its wheels */ assert!(across.iter().filter(|u| u.0 <= 35.0).all(|u| u.3 > 0.6), "{c:?} tips over on 35 degrees") }
 }
+/// The handbrake held on grass, 10 degrees downhill at 18 m/s, no gas: slower after 1.5 s, and it stands in the end.
+#[test] fn a_long_pull_on_the_handbrake_stops_it_downhill() {
+    for k in [VehicleKind::Truck, VehicleKind::Buggy] {
+        let r = reg(); let w = world(&r, 32.0, |_, z| 300.0 + z * 10f32.to_radians().tan(), false, &[]); let mut s = arena_in(&r, w, &[vec3(4.0, 0.0, 800.0), vec3(80.0, 0.0, 800.0)]); let at = spot(&s, k, 0.0, 800.0, 0.0); let mut v = Vehicles::new(&mut s, &[at]); assert!(v.board(&mut s, 0, 0, Some(0)));
+        while v.cars[0].speed() < 18.0 { hold(&mut v, &mut s, 1, 0.0, 1.0, false); } let from = v.cars[0].speed(); let at = v.cars[0].body.pos; let mut log = vec![]; let mut stood = None;
+        for t in 1..=900 { hold(&mut v, &mut s, 1, 0.0, 0.0, true); let c = &v.cars[0]; let sp = c.body.vel.length(); if t % 30 == 0 { log.push((sp * 10.0).round() / 10.0) } if t == 90 { assert!(sp < from - 1.0, "{k:?}: {from:.1} then {sp:.1} m/s") } if stood.is_none() && sp < 0.1 { stood = Some((t as f32 / 60.0, c.body.pos.distance(at))) } }
+        println!("{k:?}: every half second {log:?}, stands after {stood:.1?} (s, m)"); assert!(stood.is_some(), "{k:?} never stands"); assert!(v.cars[0].body.vel.length() < 0.1, "{k:?} creeps away");
+    }
+}

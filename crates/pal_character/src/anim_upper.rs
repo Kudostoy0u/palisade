@@ -2,6 +2,7 @@
 //! The weapon pose is solved first (relaxed / sprint / shouldered / sights) and both hands are IK'd onto it, so hands never leave the weapon unless an action says so.
 use super::anim_gait::Stride;
 use super::anim_math::*;
+use super::anim_guns::*;
 use pal_core::math::*;
 use pal_core::*;
 use std::f32::consts::TAU;
@@ -13,28 +14,25 @@ pub enum Grip2 { /// palm up under a fore-end
     Handle, /// flat against the left edge of a board
     Edge }
 /// Authored data for one way of holding an item. `[x, y, z, yaw, pitch, roll]` poses are relative to the chest joint, in the chest's yaw/lean frame.
+#[derive(Clone, Copy)]
 pub struct HoldDef {
     pub gun: bool, /// both hands on the item while relaxed / while sprinting
     pub two: bool, pub two_run: bool, /// chest yaw when shouldered (negative = right shoulder back)
-    pub blade: f32, /// grip relative to the right shoulder, aim frame
+    pub blade: f32, /// chest yaw while the item is only carried: at rest, and on top of the hips at a run
+    pub turn: [f32; 2], /// in the sights: how far the head tilts onto the stock and how far the chin goes down
+    pub cheek: [f32; 2], /// how much further up the grip the hand closes than on a pistol grip
+    pub seat: f32, /// chest frame, while it is being loaded
+    pub work: [f32; 6], /// grip relative to the right shoulder, aim frame
     pub aim: [f32; 3], /// eye -> grip: x offset, distance ahead
     pub ads: [f32; 2], pub sight: f32,
     pub relax: [f32; 6], pub sprint: [f32; 6], pub left: [f32; 3], pub grip2: Grip2, /// palm-to-axis distance (item half thickness)
     pub thick: f32, /// recoil peaks: back (m), pitch, yaw, roll (rad); spring frequency
     pub kick: [f32; 4], pub freq: f32,
 }
-/// Long guns are carried at the high ready beside the right shoulder: from the camera behind him the player sees about two thirds of the gun past the body
-/// (muzzle down across the chest showed 12 %), and it stays 3 degrees clear of the crosshair. Found by a search over 1080 poses, see the test.
-const RIFLE: HoldDef = HoldDef { gun: true, two: true, two_run: true, blade: -0.55, aim: [-0.055, -0.045, -0.315], ads: [0.0, -0.215], sight: 0.18, relax: [0.20, -0.10, -0.150, -0.20, 0.72, -0.12], sprint: [0.20, -0.07, -0.150, -0.25, 0.98, -0.14], left: [0.0, 0.03, -0.27], grip2: Grip2::Cradle, thick: 0.024, kick: [0.045, 0.032, 0.012, 0.03], freq: 6.5 };
-const SHOTGUN: HoldDef = HoldDef { left: [0.0, 0.03, -0.31], kick: [0.136, 0.127, 0.03, 0.06], freq: 5.6, relax: [0.20, -0.12, -0.155, -0.18, 0.70, -0.12], ..RIFLE };
-const SMG: HoldDef = HoldDef { blade: -0.42, aim: [-0.075, -0.04, -0.335], ads: [0.0, -0.25], sight: 0.13, relax: [0.20, -0.06, -0.190, -0.20, 0.74, -0.10], sprint: [0.20, -0.04, -0.180, -0.25, 0.95, -0.12], left: [0.0, 0.0, -0.18], kick: [0.023, 0.017, 0.010, 0.02], freq: 7.5, ..RIFLE };
-const PISTOL: HoldDef = HoldDef { two_run: false, blade: -0.22, aim: [-0.145, 0.015, -0.455], ads: [0.0, -0.40], sight: 0.085, relax: [0.045, -0.10, -0.29, 0.15, -0.62, 0.0], sprint: [0.2, -0.1, -0.2, 0.2, 0.3, 0.0], left: [-0.02, -0.02, 0.0], grip2: Grip2::Wrap, kick: [0.034, 0.080, 0.015, 0.04], freq: 5.5, ..RIFLE };
-const SNIPER: HoldDef = HoldDef { blade: -0.62, left: [0.0, 0.03, -0.30], kick: [0.136, 0.111, 0.02, 0.05], freq: 5.2, ..RIFLE };
-const LAUNCHER: HoldDef = HoldDef { blade: -0.42, aim: [-0.02, -0.055, -0.20], ads: [0.05, -0.17], sight: 0.13, relax: [0.15, -0.02, -0.19, 0.40, 0.22, -0.1], sprint: [0.16, -0.06, -0.18, 0.75, 0.30, -0.2], kick: [0.114, 0.080, 0.02, 0.05], freq: 3.4, ..RIFLE };
-const TOOL: HoldDef = HoldDef { gun: false, two: false, two_run: false, blade: -0.12, left: [0.0, -0.15, 0.0], grip2: Grip2::Handle, thick: 0.022, kick: [0.0; 4], ..RIFLE };
+const TOOL: HoldDef = HoldDef { gun: false, two: false, two_run: false, blade: -0.12, turn: [-0.042, 0.0], cheek: [0.16, 0.10], aim: [-0.055, -0.045, -0.315], ads: [0.0, -0.215], relax: [0.20, -0.10, -0.150, -0.20, 0.72, -0.12], sprint: [0.20, -0.07, -0.150, -0.25, 0.98, -0.14], work: [0.13, -0.045, -0.20, 0.30, 0.34, -0.38], left: [0.0, -0.15, 0.0], grip2: Grip2::Handle, thick: 0.022, kick: [0.0; 4], ..RIFLE };
 const THROW: HoldDef = HoldDef { thick: 0.036, ..TOOL };
 const USE: HoldDef = HoldDef { thick: 0.040, ..TOOL };
-const PLAN: HoldDef = HoldDef { two: true, two_run: true, blade: -0.05, relax: [0.11, -0.05, -0.31, 0.0, -0.45, 0.0], sprint: [0.11, -0.08, -0.26, 0.15, -0.35, 0.1], left: [-0.215, 0.0, 0.0], grip2: Grip2::Edge, thick: 0.012, ..TOOL };
+const PLAN: HoldDef = HoldDef { two: true, two_run: true, blade: -0.05, turn: [-0.0175, 0.0], cheek: [0.16, 0.10], relax: [0.11, -0.05, -0.31, 0.0, -0.45, 0.0], sprint: [0.11, -0.08, -0.26, 0.15, -0.35, 0.1], left: [-0.215, 0.0, 0.0], grip2: Grip2::Edge, thick: 0.012, ..TOOL };
 pub fn def(h: Hold) -> &'static HoldDef { match h { Hold::Empty | Hold::Pickaxe => &TOOL, Hold::Rifle => &RIFLE, Hold::Shotgun => &SHOTGUN, Hold::Smg => &SMG, Hold::Pistol => &PISTOL, Hold::Sniper => &SNIPER, Hold::Throwable => &THROW, Hold::Consumable => &USE, Hold::BuildPlan => &PLAN, _ => &LAUNCHER } }
 
 /// How the pick is carried: low beside the right thigh, head forward, maul down and away from him. One row each at rest (and walking), at a run, at a sprint and crouched:
@@ -44,9 +42,12 @@ type Carry = [f32; 12];
 const CARRY: [Carry; 4] = [
     [0.17, -0.57, 0.07, -0.01, -1.38, -0.18, 0.01, 0.01, 0.09, 0.01, -0.10, -0.08],
     [0.18, -0.55, 0.01, 0.15, -1.20, -0.32, 0.01, 0.02, 0.16, 0.07, -0.30, -0.08],
-    [0.19, -0.48, -0.09, 0.27, -1.24, -0.39, 0.00, 0.00, 0.21, 0.04, -0.25, 0.02],
-    [0.20, -0.56, -0.02, -0.34, -1.56, 0.15, 0.01, 0.01, 0.07, 0.01, -0.25, 0.02],
+    [0.22, -0.48, -0.09, -0.45, -1.20, 0.12, 0.00, 0.00, 0.21, 0.04, -0.25, 0.02],
+    [0.27, -0.49, -0.16, -0.42, -0.72, -0.20, 0.01, 0.01, 0.07, 0.01, -0.25, -0.02],
 ];
+/// How far he bends over when he crouches, radians on top of the ordinary lean: standing still, sneaking, behind a raised weapon; and the part of it the pelvis takes.
+const HUNCH: [f32; 3] = [1.08, 1.08, 0.56];
+const HUNCH_HIPS: f32 = 0.56;
 /// Fraction of a `Swing` at which the pick connects. The simulation decides this (0.15 s of 0.50 s, pal_sim combat.rs); a test keeps the two equal.
 pub const SWING_HIT_T: f32 = 0.30;
 /// Fraction of a `Throw` at which the grenade leaves the hand (0.10 s of 0.45 s).
@@ -93,7 +94,7 @@ impl Strike {
         if !self.on { *self = Strike { at: p, on: true, fresh: true, lie: Vec3::ZERO, over: 0.0, hold: self.hold, slide: 0.0, slid: self.slid, up: self.up, age: 0.0, led: self.led } } else { let d = p - self.at; self.at += d.clamp_length_max(14.0 * dt) }
         self.over = ((self.at.distance(BLOW_SH + foot) - 0.84) * 1.15).clamp(0.0, 0.42); self.slide += (SLIDE * saturate((self.over - 0.12) / 0.16) - self.slide) * (1.0 - (-24.0 * dt).exp()); let (cost, mut want) = Self::choose(self.at, foot, self.over, self.slide, body, if self.fresh { None } else { Some(self.lie) });
         // running and stepping up to it the way he picked can become a bad one (hand at the shoulder): while the tool still goes back he may take the best of all
-        if self.led && !self.fresh && self.age < WOUND && cost > 1.0 { let all = Self::choose(self.at, foot, self.over, self.slide, body, None); if all.0 < cost - 0.6 { want = all.1 } } self.age += dt;
+        if (self.led || self.hold < 0.35 && self.age < 0.06) && !self.fresh && self.age < WOUND && cost > 1.0 { let all = Self::choose(self.at, foot, self.over, self.slide, body, None); if all.0 < cost - 0.6 { want = all.1 } } self.age += dt;
         self.lie = if self.fresh { want } else { self.lie + (want - self.lie) * (1.0 - (-30.0 * dt).exp()) }; self.fresh = false }
     /// How much of the pose belongs to the target at time `t` of the swing.
     pub fn weight(&self, t: f32) -> f32 { let h = self.hold; { let u = saturate((t - WOUND) / (0.283 - WOUND)); (u * 0.65 + u * u * (3.0 - 2.0 * u) * 0.35) * (1.0 - smoothstep(h, h + 0.23, t)) } }
@@ -101,15 +102,6 @@ impl Strike {
     pub fn pin(&self, t: f32) -> f32 { smoothstep(0.19, SWING_HIT_T - 0.03, t) * (1.0 - smoothstep(self.hold, self.hold + 0.15, t)) }
 }
 /// Where the left hand should be during hand-off actions.
-#[derive(Clone, Copy)]
-enum At { /// weapon space offset from the default socket
-    Fore(f32, f32, f32), /// weapon space, palm toward the weapon
-    W(f32, f32, f32), /// chest space
-    C(f32, f32, f32) }
-const MAG_RIFLE: &[(f32, At)] = &[(0.0, At::Fore(0.0, 0.0, 0.0)), (0.08, At::Fore(0.0, 0.0, 0.0)), (0.22, At::W(-0.01, -0.09, -0.115)), (0.28, At::W(-0.01, -0.09, -0.115)), (0.38, At::W(-0.05, -0.24, -0.08)), (0.50, At::C(-0.20, -0.30, -0.06)), (0.56, At::C(-0.20, -0.30, -0.06)), (0.68, At::W(-0.03, -0.20, -0.10)), (0.75, At::W(-0.01, -0.09, -0.115)), (0.79, At::W(-0.01, -0.085, -0.115)), (0.86, At::W(-0.045, 0.105, -0.095)), (0.91, At::W(-0.05, 0.105, -0.01)), (1.0, At::Fore(0.0, 0.0, 0.0))];
-const MAG_PISTOL: &[(f32, At)] = &[(0.0, At::Fore(0.0, 0.0, 0.0)), (0.18, At::W(-0.03, -0.17, 0.02)), (0.42, At::C(-0.18, -0.30, -0.08)), (0.52, At::C(-0.18, -0.30, -0.08)), (0.68, At::W(-0.01, -0.20, 0.03)), (0.75, At::W(0.0, -0.125, 0.025)), (0.80, At::W(0.0, -0.125, 0.025)), (0.87, At::W(-0.015, 0.075, 0.03)), (0.92, At::W(-0.015, 0.075, 0.075)), (1.0, At::Fore(0.0, 0.0, 0.0))];
-const TUBE_LAUNCHER: &[(f32, At)] = &[(0.0, At::Fore(0.0, 0.0, 0.0)), (0.12, At::Fore(0.0, 0.0, 0.0)), (0.32, At::C(-0.24, 0.10, 0.12)), (0.42, At::C(-0.24, 0.10, 0.12)), (0.60, At::W(-0.03, 0.06, -0.50)), (0.76, At::W(-0.03, 0.06, -0.40)), (0.84, At::W(-0.05, 0.05, -0.38)), (1.0, At::Fore(0.0, 0.0, 0.0))];
-const SHELL: &[(f32, At)] = &[(0.0, At::W(-0.02, -0.035, -0.10)), (0.12, At::W(-0.01, -0.005, -0.15)), (0.22, At::W(-0.03, -0.06, -0.10)), (0.50, At::C(-0.17, -0.28, -0.10)), (0.60, At::C(-0.17, -0.28, -0.10)), (0.88, At::W(-0.03, -0.06, -0.09)), (1.0, At::W(-0.02, -0.035, -0.10))];
 
 /// Right-hand grip pose keys: grip position (chest space), handle axis (thumb side), strike axis (knuckle side).
 type K9 = [(f32, [f32; 9])];
@@ -163,13 +155,16 @@ const THROW_BODY: &K7 = &[
 pub struct Upper { /// what this swing will hit, if anything
     pub strike: Strike,
     /// 0 low-ready .. 1 shouldered
-    pub aimed: f32, pub since_fire: f32, pub act_time: f32, two: f32, back: Spring, pitch: Spring, yaw: Spring, roll: Spring, /// persistent "working on the weapon" weight, survives shell-by-shell restarts
+    pub aimed: f32, pub since_fire: f32, pub act_time: f32, pub two: f32, back: Spring, pitch: Spring, yaw: Spring, roll: Spring, /// persistent "working on the weapon" weight, survives shell-by-shell restarts
     work: f32, look: f32, flip: bool,
     /// outputs for the lower body: extra hip yaw and drop requested by the action, weight transfer (right, forward), rear heel lift, 0..1 stance widening
     pub hip_yaw: f32, pub drop: f32, pub shift: Vec2, pub heel: f32, pub brace: f32,
     /// which item is in hand (tells the consumables and the two shotguns apart)
     /// how far he is in the full lean of the sprint; a blow takes him out of it at once
-    pub drive: f32, pub item: Option<ItemKind>, /// the gun is being thrown up for a shot
+    pub drive: f32, pub item: Option<ItemKind>, /// its grip points and moving parts, when the app knows them
+    pub gun: Option<GunRig>, /// trigger the finger was fitted to, and the bends that reach it
+    finger: Option<(Vec3, [f32; 3])>, kept: f32, /// seconds left in which the arms move softly: he has just let go of a line
+    pub loose: f32, ads_was: f32, sinks: bool, fast: f32, /// the gun is being thrown up for a shot
     pub up: bool,
     /// action progress as posed: runs behind the simulation's clock during a hit-stop, then catches up
     pub t: f32, last_t: f32, stop: f32, late: f32, jar: Spring,
@@ -213,6 +208,10 @@ impl Upper {
         // the eyes settle on one spot, then jump to the next; about half the time straight ahead
         let n = (self.rest / 1.9 + self.seed * 3.0) as i32; let g = if calm && hash2(n, s, 8) > 0.45 { vec2((hash2(n, s, 9) * 2.0 - 1.0) * 0.62, (hash2(n, s, 10) - 0.55) * 0.22) } else { Vec2::ZERO }; self.gaze += (g - self.gaze) * (1.0 - (-7.0 * dt).exp());
     }
+    /// Trigger finger, angles of its two joints: straight along the housing while the gun is carried, on the trigger while aiming, a pull with every shot.
+    /// How firmly the support hand is kept on the gun as it is drawn, 0..1.
+    pub fn keep(&mut self, i: &AnimInput, stands: bool, dt: f32) -> f32 { let d = def(i.hold); let on = stands && d.gun && d.two && self.two > 0.98 && self.ease < 0.01 && matches!(i.action, ActionKind::None | ActionKind::Fire); self.kept = if self.up { 1.0 } else if on { (self.kept + 6.0 * dt).min(1.0) } else { 0.0 }; smoothstep(0.0, 1.0, self.kept) }
+    pub fn trigger(&mut self, wt: Vec3, wq: Quat) -> Option<[f32; 3]> { let at = self.gun.as_ref()?.find(Role::Trigger).map_or(TRIGGER_USUAL, |t| t.1.pivot); if self.finger.is_none_or(|f| f.0 != at) { self.finger = Some((at, finger_on(wt + wq * (at + TRIGGER_FACE)))) } let f = self.finger?.1; let k = smoothstep(0.3, 0.9, self.aimed * (1.0 - self.work)); let pull = (1.0 - smoothstep(0.03, 0.10, self.since_fire)) * k; Some([f[0] * k + 0.04 * pull, lerp(0.15, f[1], k) + 0.22 * pull, f[2]]) }
     pub fn tick(&mut self, i: &AnimInput, sprint: f32, dt: f32) {
         self.strike.up = (self.strike.up - 1.6 * dt).max(0.0); let blow = i.action == ActionKind::Swing; self.drive = damp(self.drive, if blow { 0.0 } else { sprint }, if blow { 60.0 } else { 12.0 }, dt);
         let step = (i.action_t - self.last_t).max(0.0); self.last_t = i.action_t;
@@ -220,10 +219,12 @@ impl Upper {
         self.t = (i.action_t - self.late).max(0.0); self.brace = damp(self.brace, matches!(i.action, ActionKind::Swing | ActionKind::Throw) as u8 as f32, if matches!(i.action, ActionKind::Swing | ActionKind::Throw) { 16.0 } else { 2.2 }, dt); self.idle(i, dt);
         let d = def(i.hold); self.since_fire += dt; self.act_time += dt;
         self.up = d.gun && self.since_fire < 0.12; let want = d.gun && i.mode == MoveMode::Ground && (i.ads > 0.05 || self.since_fire < if sprint > 0.5 { 0.35 } else { 1.8 } || i.action == ActionKind::Fire || matches!(i.action, ActionKind::PumpCycle | ActionKind::BoltCycle));
+        // leaving the sights the gun sinks with them, not only when they are gone
+        self.loose = if self.up { 0.0 } else { (self.loose - dt).max(0.0) }; self.sinks = self.since_fire > 1.8 && (i.ads < self.ads_was || self.sinks && i.ads == self.ads_was); self.ads_was = i.ads;
         // a shot brings the gun up in three pictures, the whole arm on one straight way; faster than that the joints cannot follow and the barrel swings aside
-        self.aimed = if want && self.up { (self.aimed + 20.0 * dt).min(1.0) } else { damp(self.aimed, want as u8 as f32, if want { 34.0 } else { lerp(5.5, 17.0, if i.crouch { 1.0 } else { 0.0 }) }, dt) };
+        self.aimed = if want && self.up { (self.aimed + dt * if self.fast < 0.5 { 20.0 } else if matches!(i.hold, Hold::Shotgun | Hold::Sniper) { 26.0 } else { 17.5 }).min(1.0) } else { damp(self.aimed, if want && self.sinks { i.ads } else { want as u8 as f32 }, if want { 34.0 } else { lerp(5.5, 20.0, if i.crouch { 1.0 } else { 0.0 }) }, dt) };
         let work = matches!(i.action, ActionKind::Reload | ActionKind::ReloadShell); let edge = if i.action == ActionKind::Reload { smoothstep(0.0, 0.10, i.action_t) * (1.0 - smoothstep(0.90, 1.0, i.action_t)) } else { 1.0 };
-        self.work = damp(self.work, if work { edge } else { 0.0 }, if work { 16.0 } else { 11.0 }, dt);
+        self.work = damp(self.work, if work { edge } else { 0.0 }, if work { 16.0 } else if i.action == ActionKind::Fire { 60.0 } else { 11.0 }, dt);
         let busy = matches!(i.action, ActionKind::Swing | ActionKind::Consume | ActionKind::Open); let off = matches!(i.action, ActionKind::Throw) || (i.action == ActionKind::Swap && i.action_t < 0.5);
         let two = if off { false } else if busy { true } else if self.aimed > 0.35 { true } else if sprint > 0.4 { d.two_run } else { d.two }; self.two = damp(self.two, two as u8 as f32, if busy { 40.0 } else { 14.0 }, dt);
         // a big step (hitch) must not explode the springs: substep once if needed
@@ -243,9 +244,12 @@ impl Upper {
         let (i, st, d) = (c.i, c.st, def(c.i.hold)); let t = self.t; let aimed = self.aimed * (1.0 - self.work); let ads = saturate(i.ads) * aimed; let pitch = i.aim_pitch.clamp(-1.5, 1.5);
         let steady = 1.0 - 0.75 * ads - 0.35 * aimed * (1.0 - ads); let br = (c.time * TAU * lerp(0.26, 0.55, st.mv)).sin(); let breath = br * lerp(1.0, 0.45, ads) * (1.0 + 0.7 * self.ease); let idle = self.idle; let fid = if self.fid >= 0.0 { self.fid } else { 0.0 }; let fw = window(fid, 0.0, 0.22, 0.74, 1.0) * idle * (self.fid >= 0.0) as u8 as f32 * (1.0 - self.ease);
         // --- torso
-        let mut chest_yaw = lerp(lerp(d.blade * 0.35, c.hip_yaw * 0.42, st.mv), d.blade, aimed.max(self.work * 0.5)); chest_yaw = lerp(chest_yaw, c.hip_yaw * 0.75, st.sprint * (1.0 - aimed));
-        let counter = -st.pel_yaw * lerp(lerp(1.25, 1.50, st.sprint), 0.95, self.drive) * lerp(if d.two { 0.75 } else { 1.0 }, 0.25, aimed); let mut lean_fwd = lerp(0.02, 0.10, aimed) + lerp(0.03, 0.14, st.crouch) * (1.0 + aimed) + c.squash * 0.35; let mut twist = 0.0;
-        let mut head_pitch = 0.0; let mut head_yaw = 0.0; let mut shrug = [0.0f32; 2]; let head_roll = -0.16 * ads - 0.07 * aimed;
+        let mut chest_yaw = lerp(lerp(d.turn[0], c.hip_yaw * 0.42 + d.turn[1], st.mv), d.blade, aimed.max(self.work * 0.5)); chest_yaw = lerp(chest_yaw, c.hip_yaw * 0.75, st.sprint * (1.0 - aimed));
+        // how much further than an unarmed man he turns his shoulders for this gun: the trunk still bends the way he faces, and both hands on a lid need him square to it
+        let mut spare = if d.gun { lerp(lerp((d.turn[0] + 0.19).min(0.0), d.turn[1], st.mv), (d.blade + 0.55).min(0.0), aimed.max(self.work * 0.5)) * (1.0 - st.sprint * (1.0 - aimed)) } else { 0.0 };
+        if i.action == ActionKind::Open { let w = window(t, 0.0, 0.25, 0.75, 1.0); chest_yaw -= spare * w; spare *= 1.0 - w }
+        let counter = -st.pel_yaw * lerp(lerp(1.25, 1.50, st.sprint), 0.95, self.drive) * lerp(if d.two { 0.75 } else { 1.0 }, 0.25, aimed); let mut lean_fwd = lerp(0.02, 0.10, aimed) + 0.03 * (1.0 + aimed) + c.squash * 0.35; let mut twist = 0.0;
+        let mut head_pitch = 0.0; let mut head_yaw = 0.0; let mut shrug = [0.0f32; 2]; let head_roll = -d.cheek[0] * ads * (1.0 - if d.blade < -0.5 { 0.7 } else if i.hold == Hold::Launcher { 0.3 } else { 0.0 } * saturate(self.look.abs() / 0.3)) - 0.07 * aimed; // whipping round, the cheek comes off the stock
         match i.action {
             ActionKind::Swing => { let b = curve_n(SWING_BODY, t); twist = b[0] * if self.flip { 0.88 } else { 1.0 }; lean_fwd += b[1] - self.jar.x * 0.16; if self.strike.on { let a = self.strike.at; let w = smoothstep(0.10, 0.28, t) * (1.0 - smoothstep(0.40, 0.85, t)); lean_fwd += w * (self.strike.over * LEAN + -0.06  + 0.40 * saturate((1.05 - a.y) / 0.8) - 0.20 * saturate((a.y - 1.6) / 0.6) * saturate((1.0 - vec2(a.x, a.z).length()) / 0.3)) } head_pitch -= 0.30 * window(t, 0.10, 0.28, 0.45, 0.85); shrug[R] = 0.18 * window(t, 0.0, 0.12, 0.20, 0.32) }
             ActionKind::Throw => { let b = curve_n(THROW_BODY, t); twist = b[0]; lean_fwd += b[1] }
@@ -261,30 +265,32 @@ impl Upper {
         chest_yaw = (chest_yaw + twist).clamp(c.hip_yaw - 1.15, c.hip_yaw + 1.15);
         let kick_p = self.pitch.x * 0.30 + self.back.x * 0.6; let kick_y = -self.back.x * 0.9;
         let ap = pitch * lerp(0.26, 0.42, aimed); let lean = tilt(c.lean + vec2(self.fl[0].x, -self.fl[1].x) * lerp(1.0, 0.55, aimed)); if self.idle > 0.01 { let (y, p) = (self.gaze.x * idle, self.gaze.y * idle); head_yaw += y; head_pitch += p; chest_yaw += y * 0.16; } let f = &self.fl; chest_yaw += f[2].x * lerp(0.6, 0.3, aimed); if fw > 0.001 { let h = self.fidget_body(i.hold, fid, fw); head_pitch += h[0]; head_yaw += h[1]; chest_yaw += h[2]; lean_fwd += h[3]; shrug = [shrug[L] + h[4], shrug[R] + h[5]]; } let face = ry(chest_yaw + counter + kick_y);
-        let cq = lean * rx(ap + kick_p) * face * rx(-lean_fwd + lerp(0.010, 0.020, idle) * breath) * rz(-c.hip_roll * 0.6 + st.sway * 0.4);
-        let hq = tilt(c.lean * lerp(0.45, 0.78, self.drive)) * ry(c.hip_yaw + st.pel_yaw) * rx(-0.05 - lean_fwd * 0.30 - 0.20 * st.crouch - c.squash * 0.25 + ap * 0.10) * rz(c.hip_roll);
-        let look_y = (self.look * (1.0 - aimed) + head_yaw).clamp(-0.75, 0.75); let head_roll = head_roll - self.fl[0].x * 0.5; let head_pitch = head_pitch - self.fl[1].x * 0.7; let hd = ry(look_y + kick_y * 0.3) * rx((pitch * 0.86 + head_pitch + kick_p * 0.5 - 0.10 * ads).clamp(-1.25, 1.2)) * rz(head_roll) * rx(0.012 * breath);
-        rig.set_torso(hq, cq, tilt(c.lean * lerp(0.15, 0.04, self.drive)) * hd); let to = rig.torso(); let air = c.air;
+        // crouched he is bent over with a round back, and comes up out of it for a blow or a throw; what an action adds to the lean counts less, he is down already
+        let hunch = st.crouch * lerp(lerp(HUNCH[0], HUNCH[1], st.mv), HUNCH[2], self.aimed) * (1.0 - 0.55 * if matches!(i.action, ActionKind::Swing | ActionKind::Throw) { smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.60, 1.0, t)) } else { 0.0 }); let hunch = (hunch - (-c.lean.y - 0.06).max(0.0)).max(0.0); /* out of a sprint he is leaning already */ let own = lean_fwd * (1.0 - 0.55 * hunch.min(1.0)); let ap = if pitch < 0.0 { ap * (1.0 - 0.55 * hunch.min(1.0)) } else { ap };
+        let cq = lean * rx(ap + kick_p) * rx(-hunch) * face * ry(-spare) * rx(-own + lerp(0.010, 0.020, idle) * breath) * ry(spare) * rz(-c.hip_roll * 0.6 + st.sway * 0.4);
+        let hq = tilt(c.lean * lerp(lerp(0.45, 0.68, st.sprint), 0.48, self.drive)) * rx(-hunch * HUNCH_HIPS) * ry(c.hip_yaw + st.pel_yaw) * rx(-0.05 - own * 0.30 - c.squash * 0.25 + ap * 0.10) * rz(c.hip_roll);
+        let look_y = (self.look * (1.0 - aimed) + head_yaw).clamp(-0.75, 0.75); let head_roll = head_roll - self.fl[0].x * 0.5; let head_pitch = head_pitch - self.fl[1].x * 0.7; let hd = ry(look_y + kick_y * 0.3) * rx((pitch * 0.86 - 0.05 * hunch + head_pitch + kick_p * 0.5 - d.cheek[1] * ads).clamp(-1.25, 1.2)) * rz(head_roll) * rx(0.012 * breath);
+        rig.set_torso(hq, cq, tilt(c.lean * lerp(0.15, 0.16, self.drive)) * hd); let to = rig.torso(); let air = c.air;
         rig.shrug = [vec2(0.02 + lerp(0.012, 0.026, idle) * breath + 0.10 * ads + air * 0.10 + shrug[L], 0.06 * aimed), vec2(0.02 + lerp(0.012, 0.026, idle) * breath + 0.13 * ads + air * 0.10 + shrug[R], 0.0)];
         // --- free arms: swing opposite to the legs, elbows close up on the forward stroke
-        let sw = st.arm; let run = st.fold; let amp = lerp(lerp(0.24, 0.52, run), 1.22 + 0.28 * self.drive, st.sprint) * st.mv; let frame = nlerp(cq, lean * ry(lerp(chest_yaw, c.hip_yaw, 0.3)), 0.45);
-        let tool = i.hold == Hold::Pickaxe; let free = |s: usize| { let k = if s == R { sw } else { -sw }; let carry = if s == R && i.hold != Hold::Empty { 1.0 } else { 0.0 }; let a = amp * (1.0 - lerp(0.42, 0.22, self.drive) * carry);
-            let idle_flex = lerp(0.30 + 0.02 * breath, match i.hold { Hold::Pickaxe => 1.05, Hold::Empty => 0.3, _ => 1.45 }, carry); let flex = lerp(idle_flex, lerp(1.35, 1.58, st.sprint), run) + k * a * lerp(0.42, 0.24, st.sprint);
-            let bias = lerp(lerp(0.03, 0.16, carry), lerp(-0.02, lerp(0.20, -0.02, carry), st.sprint), run); let (mut swing, mut abd, mut flex, mut inw) = (k * a + bias, lerp(0.15, 0.25, run) + st.crouch * 0.12, flex, lerp(0.12, 0.38, run));
+        let sw = st.arm; let run = st.fold; let amp = lerp(lerp(0.24, 0.52, run), 1.30 + 0.28 * self.drive, st.sprint) * st.mv; let frame = nlerp(cq, lean * ry(lerp(chest_yaw, c.hip_yaw, 0.3)), 0.45);
+        let tool = i.hold == Hold::Pickaxe; let free = |s: usize| { let k = if s == R { sw } else { -sw }; let carry = if s == R && i.hold != Hold::Empty { 1.0 } else { 0.0 }; let fore = k.max(0.0) * self.drive; let a = amp * (1.0 - lerp(0.42, 0.22, self.drive) * carry) * (1.0 - 0.34 * fore);
+            let idle_flex = lerp(0.30 + 0.02 * breath, match i.hold { Hold::Pickaxe => 1.05, Hold::Empty => 0.3, _ => 1.45 }, carry); let flex = lerp(idle_flex, lerp(1.35, 1.58, st.sprint), run) + k * a * lerp(0.42, 0.24, st.sprint) - 0.40 * fore;
+            let bias = lerp(lerp(0.03, 0.16, carry), lerp(-0.02, lerp(0.20, -0.02, carry), st.sprint), run); let low = st.crouch * (1.0 - carry); let (mut swing, mut abd, mut flex, mut inw) = (k * a * (1.0 - 0.35 * low) + bias + 0.42 * low, lerp(0.15, 0.25, run) + st.crouch * 0.12, flex + 0.75 * low, lerp(0.12, 0.38, run) + 0.10 * low);
             // airborne: opposite arm drives through on a running jump, both arms swing up on a standing one, then spread for balance on the way down
             if air > 0.0 { let up = smoothstep(-4.0, 4.0, c.vy); let drive = if s == R { c.lead } else { -c.lead }; let damp_ = 1.0 - 0.5 * carry; swing = lerp(swing, lerp(0.10 + 0.25 * drive * c.go, lerp(0.95, 0.15 + 0.85 * drive, c.go), up) * damp_, air); abd = lerp(abd, lerp(0.85, 0.32, up) * damp_ + 0.1, air); flex = lerp(flex, lerp(0.75, 1.15, up) + 0.3 * carry, air); inw = lerp(inw, 0.1, air); }
             arm_fk(s, to.sh[s], frame, swing, abd, flex.clamp(0.08, 2.2), inw, if carry > 0.0 { 1.0 } else { lerp(0.30, 0.72, run) }) };
         // --- weapon pose
-        let rel = lean * ry(chest_yaw + counter * 0.8) * rx(-lean_fwd * 0.6) * rx(pitch * 0.42); let from6 = |p: &[f32; 6]| (to.chest + rel * vec3(p[0], p[1], p[2]), rel * ry(-chest_yaw * 0.6) * ypr(p[3], p[4], p[5]));
+        let rel = lean * ry(chest_yaw + counter * 0.8) * rx(-own * 0.6 - hunch * 0.30) * rx(pitch * 0.42); let from6 = |p: &[f32; 6]| (to.chest + rel * vec3(p[0], p[1], p[2]), rel * ry(-chest_yaw * 0.6) * ypr(p[3], p[4], p[5]));
         let bobv = vec3((TAU * st.ph).sin() * 0.012, -(2.0 * TAU * st.ph).cos() * 0.009, 0.0) * run * steady + vec3(0.0, 0.0035 * breath, 0.0) * steady;
-        let (mut wp, mut wq) = from6(&d.relax);
-        if st.sprint > 0.001 && (d.two_run || d.gun) { let (p, q) = from6(&d.sprint); let sway = (TAU * st.ph).cos() * st.mv; let q = q * ypr(sway * (0.10 + 0.10 * self.drive), sway * (0.05 + 0.04 * self.drive), sway * (0.08 + 0.05 * self.drive)); let p = p + rel * vec3(sway * (0.045 + 0.030 * self.drive), (2.0 * TAU * st.ph).cos() * -(0.012 + 0.010 * self.drive), sway * (0.02 + 0.025 * self.drive)); wp = wp.lerp(p, st.sprint); wq = nlerp(wq, q, st.sprint); }
+        let (mut wp, mut wq) = from6(&d.relax); wp += ry(chest_yaw) * match i.hold { Hold::Launcher => vec3(0.0, -0.03, 0.02), Hold::Sniper => vec3(0.05, -0.16, -0.04), Hold::Shotgun => vec3(0.08, -0.12, 0.0), _ if d.two => vec3(0.09, -0.07, -0.05), _ => vec3(0.0, -0.05, -0.05) } * hunch; if i.hold == Hold::Shotgun { wq = wq * rx(-0.30 * hunch) } /* its long barrel would point at the crosshair */ if !self.up { self.fast = st.sprint } let fast = self.fast; // a shot out of a sprint starts from where the gun is, not on its way down to the walking hold
+        if fast > 0.001 && (d.two_run || d.gun) { let (p, q) = from6(&d.sprint); let sway = (TAU * st.ph).cos() * st.mv; let q = q * ypr(sway * (0.10 + 0.10 * self.drive), sway * (0.05 + 0.04 * self.drive), sway * (0.08 + 0.05 * self.drive)); let p = p + rel * vec3(sway * (0.045 + 0.030 * self.drive), (2.0 * TAU * st.ph).cos() * -(0.012 + 0.010 * self.drive), sway * (0.02 + 0.025 * self.drive)); wp = wp.lerp(p, fast); wq = nlerp(wq, q, fast); }
         // at ease: the gun hangs from one hand beside the leg, muzzle to the ground; a launcher stays on the shoulder
         let low = if d.gun && i.hold != Hold::Launcher { ease(self.ease) } else { 0.0 };
         if low > 0.0 { let (p, y) = match i.hold { Hold::Sniper => (-0.72, 0.03), Hold::Pistol => (-1.05, -0.02), Hold::Smg => (-1.0, 0.0), _ => (-0.88, 0.0) }; wp = wp.lerp(to.sh[R] + frame * vec3(0.115, -0.50 + y + 0.003 * breath, -0.13), low); wq = nlerp(wq, frame * ypr(-0.10, p, 0.10), low); }
         let aim_q = rx(pitch);
         if aimed > 0.001 {
-            let hip = to.sh[R] + aim_q * vec3(d.aim[0], d.aim[1], d.aim[2]); let eye = to.eye + aim_q * vec3(d.ads[0], -c.sight.unwrap_or(d.sight), d.ads[1]); let p = hip.lerp(eye, ads); let a = if self.up { aimed } else { ease(aimed) }; wp = wp.lerp(p, a); wq = nlerp(wq, aim_q, a);
+            let hip = to.sh[R] + aim_q * vec3(d.aim[0], d.aim[1], d.aim[2] + 0.05 * st.crouch * saturate(pitch / 0.5)); /* bent low and shooting upward the left arm is short: the gun comes closer */ let eye = to.eye + aim_q * vec3(d.ads[0], -c.sight.unwrap_or(d.sight), d.ads[1]); let p = hip.lerp(eye, ads); let a = if self.up { aimed } else { ease(aimed) }; wp = wp.lerp(p, a); wq = nlerp(wq, aim_q, a);
         }
         wp += aim_q * bobv;
         // recoil: straight back along the barrel, muzzle climbs about the shoulder
@@ -292,7 +298,7 @@ impl Upper {
         let frame_c = |v: Vec3| to.chest + rel * v;
         if self.work > 0.001 {
             let w = ease(self.work); let bump = if i.action == ActionKind::Reload { window(t, 0.72, 0.765, 0.775, 0.84) * 0.030 + window(t, 0.88, 0.915, 0.92, 0.97) * 0.012 } else { window(t, 0.02, 0.12, 0.13, 0.25) * 0.012 }; let jolt = if i.action == ActionKind::Reload { window(t, 0.24, 0.32, 0.34, 0.44) * 0.10 } else { 0.0 };
-            let (o, r) = match i.hold { Hold::Pistol => (vec3(0.07, 0.03, -0.33), ypr(0.15, 0.42 - jolt, -0.30)), Hold::Launcher => (vec3(0.16, -0.14, -0.14), ypr(0.42, 0.55, -0.1)), _ if i.action == ActionKind::ReloadShell => (vec3(0.13, -0.035, -0.20), ypr(0.42, 0.18, 0.55)), _ => (vec3(0.13, -0.045, -0.20), ypr(0.30, 0.34 - jolt, -0.38)) };
+            let (o, r) = match i.hold { Hold::Pistol => (vec3(0.07, 0.03, -0.33), ypr(0.15, 0.42 - jolt, -0.30)), _ if i.action == ActionKind::ReloadShell => (vec3(0.13, -0.035, -0.20), ypr(0.42, 0.18, 0.55)), _ => (vec3(d.work[0], d.work[1], d.work[2]), ypr(d.work[3], d.work[4] - jolt, d.work[5])) };
             wp = wp.lerp(frame_c(o) + Vec3::Y * bump, w); wq = nlerp(wq, rel * ry(-chest_yaw * 0.6) * r, w);
         }
         match i.action {
@@ -305,16 +311,17 @@ impl Upper {
         if fw > 0.001 && d.gun { let (o, r) = self.fidget_gun(i.hold, fid); wp += rel * (o * fw); wq = nlerp(wq, wq * r, fw); }
         // --- strong hand
         let b = binds(); let href = if d.gun { hand_rot(R, vec3(-0.13, -0.17, -0.97), vec3(-1.0, 0.0, 0.10)) } else { hand_rot(R, vec3(-0.08, -0.05, -1.0), vec3(-1.0, 0.0, 0.05)) };
-        rig.wq = href.conjugate(); rig.wt = b.h0[R] * 0.078 + b.p0[R] * d.thick; { let k = if i.action == ActionKind::Swing && self.strike.on { self.strike.slide * smoothstep(0.02, 0.16, t) * (1.0 - smoothstep(0.42, 0.80, t)) } else { 0.0 }; self.strike.slid += (k - self.strike.slid).clamp(-0.012, 0.018); rig.wt += rig.wq * Vec3::Y * self.strike.slid } let wt = rig.wt;
+        let low = self.gun.as_ref().and_then(|g| g.find(Role::Trigger)).map_or(0.0, |t| smoothstep(0.035, 0.0, t.1.pivot.y)); let href = Quat::from_rotation_x(-0.52 * low) * href; rig.wq = href.conjugate(); rig.wt = b.h0[R] * 0.078 + b.p0[R] * d.thick - rig.wq * Vec3::Y * grip_rise(d, self.gun.as_ref()); { let k = if i.action == ActionKind::Swing && self.strike.on { self.strike.slide * smoothstep(0.02, 0.16, t) * (1.0 - smoothstep(0.42, 0.80, t)) } else { 0.0 }; self.strike.slid += (k - self.strike.slid).clamp(-0.012, 0.018); rig.wt += rig.wq * Vec3::Y * self.strike.slid } let wt = rig.wt;
         let mut held = None;
         if tool { // carried on its own path beside the stride, not hung from the pumping forearm: a forearm that folds up brings the blade to his mouth
             let g = if i.action == ActionKind::Swing { smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.78, 1.0, t)) } else { 0.0 };
             let mut k = [0.0; 12]; for (n, v) in k.iter_mut().enumerate() { *v = lerp(lerp(lerp(CARRY[0][n], CARRY[1][n], st.fold), CARRY[2][n], st.sprint), CARRY[3][n], saturate(st.crouch)) }
             rig.wq = rig.wq * rx(k[10] * (1.0 - g)); rig.wt += rig.wq * vec3(0.0, k[11] * (1.0 - g), 0.0); let go = sw * st.mv; let p = vec3(k[0] + k[6] * go, k[1] + k[7] * go.abs() + 0.004 * breath, k[2] - k[8] * go) + vec3(0.05, 0.10 * smoothstep(-4.0, 4.0, c.vy) + 0.03, -0.03) * air;
             let turn = if self.kind == 0 { fw * 0.20 * curve(&[(0.0, 0.0), (0.34, 1.0), (0.50, 1.0), (0.74, -0.5), (1.0, 0.0)], fid) } else { 0.0 }; let up = if self.kind == 0 { fw } else { fw * 0.6 };
-            held = Some((to.sh[R] + frame * (p + vec3(0.02, 0.05, -0.02) * up), frame * ypr(k[3], k[4] + k[9] * go, k[5]) * ry(turn)));
+            let level = (c.lean.length() - 0.50).max(0.0) * self.drive; held = Some((to.sh[R] + frame * (p + vec3(0.02, 0.05, -0.02) * up + vec3(0.0, 0.08, 0.0) * level), frame * ypr(k[3], k[4] + k[9] * go + level, k[5]) * ry(turn)));
         }
-        let on = |wp: Vec3, wq: Quat| { let q = (wq * href).normalize(); HandT { p: wp - q * wt, q, pole: rel * vec3(0.62, -0.75, 0.30), curl: 1.0 } };
+        let tuck = if d.gun { lerp(0.8, 1.0, smoothstep(0.25, 0.80, pitch)) * aimed } else { 0.0 }; // the elbow stays under the gun, so that he does not hide it from his own camera
+        let on = |wp: Vec3, wq: Quat| { let q = (wq * href).normalize(); HandT { p: wp - q * wt, q, pole: rel * vec3(lerp(0.62, 0.10, tuck), -0.75, 0.30), curl: 1.0 } };
         let one_hand = !d.gun && !d.two || (d.gun && !d.two_run); // carried in the swinging arm when nothing else is going on
         let mut rh = if one_hand { let w = if d.gun { st.sprint * (1.0 - aimed) * (1.0 - self.work) } else { 1.0 }; on(wp, wq).mix(&free(R), w) } else { on(wp, wq) };
         if let Some((p, q)) = held { let q = (q * rig.wq.conjugate()).normalize(); rh = HandT { p: p - q * rig.wt, q, pole: frame * vec3(0.55, -0.35, 0.75), curl: 1.0 } }
@@ -347,25 +354,26 @@ impl Upper {
             rig.wfree = Some((hp_w, hq_w, w)); rh = rh.mix(&HandT { p: hp_w + hq_w * vec3(o[0], o[1], o[2]) - q * (b.h0[R] * 0.085 + b.p0[R] * 0.018), q, pole: rel * vec3(0.85, -0.6, 0.35), curl: 0.6 }, w);
         }
         // --- support hand
-        let lsh = to.sh[L] + cq * vec3(0.0, 0.0, -0.03); let sock = c.left.unwrap_or(vec3(d.left[0], d.left[1], d.left[2])); let sock = sock - Vec3::Y * if i.hold == Hold::Pickaxe { self.strike.slid } else { 0.0 }; if i.action == ActionKind::Swing { grip2 = Grip2::Handle }
+        let lsh = to.sh[L] + cq * vec3(0.0, 0.0, -0.03); let sock = c.left.unwrap_or(vec3(d.left[0], d.left[1], d.left[2])); let sock = within_reach(i.hold, sock); let sock = sock - Vec3::Y * if i.hold == Hold::Pickaxe { self.strike.slid } else { 0.0 }; if i.action == ActionKind::Swing { grip2 = Grip2::Handle }
         // a two-handed blow: how far up the haft this hand must be to reach it; it goes there at once and glides back
         let up = { let mut need = 0.0f32; if grip2 == Grip2::Handle && i.action == ActionKind::Swing { let q = hand_rot(L, hq_w * vec3(0.12, -0.05, -1.0), hq_w * vec3(1.0, 0.0, 0.10)); let ax = hq_w * Vec3::Y; let max = b.arm[L].reach() * 0.94; let r = hp_w + hq_w * sock - q * (b.h0[L] * 0.072 + b.p0[L] * d.thick) - lsh; let hb = r.dot(ax); let disc = hb * hb - (r.length_squared() - max * max); if r.length() > max { need = (-hb - disc.max(0.0).sqrt()).clamp(0.0, 0.33) } } self.strike.up = need.max(self.strike.up); self.strike.up };
-        let place = |at: At| -> HandT { match at {
+        let place = |at: At| -> HandT { let at = self.gun.as_ref().filter(|_| d.gun).map_or(at, |g| g.support(at)); match at {
             At::Fore(x, y, z) => { let (h, n) = match grip2 { Grip2::Cradle => (vec3(0.50, 0.24, -0.83), vec3(0.30, 0.93, 0.22)), Grip2::Wrap => (vec3(0.34, -0.12, -0.93), vec3(0.92, 0.05, 0.30)), Grip2::Handle => (vec3(0.12, -0.05, -1.0), vec3(1.0, 0.0, 0.10)), Grip2::Edge => (vec3(0.35, 0.05, -0.93), vec3(0.93, 0.0, 0.35)) };
-                let q = hand_rot(L, hq_w * h, hq_w * n); let off = q * (b.h0[L] * 0.072 + b.p0[L] * if grip2 == Grip2::Handle { d.thick } else { 0.020 }); let mut p = hp_w + hq_w * (sock + vec3(x, y, z)) - off;
+                let round = self.gun.as_ref().is_some_and(|g| g.fore == Fore::Round); let q = hand_rot(L, hq_w * h, hq_w * n); let off = q * (b.h0[L] * 0.072 + b.p0[L] * if grip2 == Grip2::Handle { d.thick } else if round { 0.038 } else { 0.020 }); let mut p = hp_w + hq_w * (sock + vec3(x, y, z)) - off;
                 // a two-handed blow: slide along the haft to the nearest place this arm can reach, never let go
                 if grip2 == Grip2::Handle && i.action == ActionKind::Swing { p += hq_w * Vec3::Y * up }
                 // if the fore-end is out of reach, choke up on it rather than letting go
-                let max = b.arm[L].reach() * 0.965; if (p - lsh).length() > max && grip2 == Grip2::Cradle { let ax = hq_w * Vec3::Z; let r = p - lsh; let hb = r.dot(ax); let disc = hb * hb - (r.length_squared() - max * max); let s = if disc > 0.0 { (-hb - disc.sqrt()).max(0.0) } else { (-hb).max(0.0) }; p += ax * s.min(-(sock.z + z) - 0.10).max(0.0); }
-                HandT { p, q, pole: rel * match grip2 { Grip2::Cradle => vec3(-0.50, -0.85, 0.10), _ => vec3(-0.70, -0.75, 0.15) }, curl: match grip2 { Grip2::Cradle => 0.62, Grip2::Wrap => 0.85, Grip2::Handle => 1.0, Grip2::Edge => 0.7 } } }
+                let max = b.arm[L].reach() * 0.98; if (p - lsh).length() > max && grip2 == Grip2::Cradle { let ax = hq_w * Vec3::Z; let r = p - lsh; let hb = r.dot(ax); let disc = hb * hb - (r.length_squared() - max * max); let s = if disc > 0.0 { (-hb - disc.sqrt()).max(0.0) } else { (-hb).max(0.0) }; p += ax * s.min(-(sock.z + z) - 0.10).max(0.0); }
+                HandT { p, q, pole: rel * match grip2 { Grip2::Cradle => vec3(-0.50, -0.85, 0.10), _ => vec3(-0.70, -0.75, 0.15) }, curl: match grip2 { Grip2::Cradle => if round { 0.46 } else { 0.62 }, Grip2::Wrap => 0.85, Grip2::Handle => 1.0, Grip2::Edge => 0.7 } } }
             At::W(x, y, z) => { let v = vec3(x, y, z); let q = hand_rot(L, hq_w * vec3(0.45, 0.35, -0.82), hq_w * vec3(0.85, 0.30, 0.35)); HandT { p: hp_w + hq_w * v - q * (b.h0[L] * 0.075 + b.p0[L] * 0.028), q, pole: rel * vec3(-0.75, -0.75, 0.15), curl: 0.75 } }
+            At::P(_, _, _, _, curl) => { let (p, q) = grip_frame(at); HandT { p: hp_w + hq_w * p, q: (hq_w * q).normalize(), pole: rel * vec3(-0.75, -0.75, 0.15), curl } }
             At::C(x, y, z) => { let q = hand_rot(L, rel * vec3(0.25, -0.65, -0.55), rel * vec3(0.9, -0.1, 0.35)); HandT { p: frame_c(vec3(x, y, z)), q, pole: rel * vec3(-0.75, -0.2, 0.9), curl: 0.6 } }
         } };
         if lw > 0.001 {
             let path = |k: &[(f32, At)]| { let mut n = 0; while n + 2 < k.len() && t > k[n + 1].0 { n += 1 } let u = ease((t - k[n].0) / (k[n + 1].0 - k[n].0).max(1e-3)); place(k[n].1).mix(&place(k[n + 1].1), u) };
             let tg = match i.action {
-                ActionKind::Reload if d.gun => path(match i.hold { Hold::Pistol => MAG_PISTOL, Hold::Launcher => TUBE_LAUNCHER, _ => MAG_RIFLE }), ActionKind::ReloadShell if d.gun => path(SHELL),
-                ActionKind::PumpCycle if d.gun => place(At::Fore(0.0, 0.0, 0.105 * curve(&[(0.0, 0.0), (0.10, 0.0), (0.36, 1.0), (0.46, 1.0), (0.74, 0.0), (1.0, 0.0)], t))),
+                ActionKind::Reload if d.gun => match self.gun.as_ref().and_then(|g| mag_reload(g).map(|k| path(&k)).or_else(|| rocket_reload(g).map(|k| path(&k)))) { Some(h) => h, None => path(match i.hold { Hold::Pistol => MAG_PISTOL, Hold::Launcher => TUBE_LAUNCHER, _ => MAG_RIFLE }) }, ActionKind::ReloadShell if d.gun => match self.gun.as_ref().and_then(shell_reload) { Some(k) => path(&k), None => path(SHELL) },
+                ActionKind::PumpCycle if d.gun => place(At::Fore(0.0, 0.0, self.gun.as_ref().and_then(|g| g.find(Role::Pump)).map_or(0.105, |(_, p)| p.travel) * pump_at(t))),
                 ActionKind::PlacePiece => { let w = window(t, 0.0, 0.25, 0.35, 0.95); let q = hand_rot(L, af * vec3(0.2, 0.55, -0.8), af * vec3(0.15, -0.55, -0.8)); place(At::Fore(0.0, 0.0, 0.0)).mix(&HandT { p: to.chest + af * vec3(-0.14, 0.10, -0.46), q, pole: af * vec3(-0.8, -0.6, 0.2), curl: 0.15 }, w) }
                 ActionKind::EditPiece => { let a = self.act_time * TAU * 0.8; let w = window(self.act_time, 0.0, 0.12, 1e6, 2e6) * (1.0 - smoothstep(0.92, 1.0, t)); let q = hand_rot(L, af * vec3(0.25, 0.45, -0.85), af * vec3(0.1, -0.8, -0.55)); place(At::Fore(0.0, 0.0, 0.0)).mix(&HandT { p: to.chest + af * vec3(-0.10 + 0.11 * a.sin(), 0.10 + 0.05 * (a * 2.0).cos(), -0.42), q, pole: af * vec3(-0.8, -0.6, 0.2), curl: 0.45 }, w) }
                 _ => place(At::Fore(0.0, 0.0, 0.0)),

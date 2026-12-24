@@ -18,9 +18,10 @@ pub enum Emitter {
     LightShaft { half: Vec3 },
 }
 #[derive(Clone, Copy)]
-pub struct State { kind: Emitter, pos: Vec3, prev: Vec3, fade: f32, acc: f32, seen: bool, age: f32 }
+pub struct State { kind: Emitter, pos: Vec3, prev: Vec3, fade: f32, acc: f32, seen: bool, age: f32, /// weak point: the side it was picked from
+    face: Vec3 }
 impl State {
-    pub fn new(kind: Emitter, pos: Vec3) -> State { State { kind, pos, prev: pos, fade: 0.0, acc: 0.0, seen: true, age: 0.0 } }
+    pub fn new(kind: Emitter, pos: Vec3) -> State { State { kind, pos, prev: pos, fade: 0.0, acc: 0.0, seen: true, age: 0.0, face: Vec3::ZERO } }
     pub fn is_mark_in(&self, c: Vec3, h: Vec3) -> Option<Vec3> { let d = (self.pos - c).abs(); (matches!(self.kind, Emitter::WeakPoint) && d.cmple(h + Vec3::splat(0.4)).all()).then_some(self.pos) }
     pub fn touch(&mut self, kind: Emitter, pos: Vec3) { self.kind = kind; self.pos = pos; self.seen = true }
 }
@@ -72,11 +73,13 @@ impl Fx {
             Emitter::Heal(sh) => { let c = if sh { hex(CYAN, 3.2) } else { hex(LEAF, 1.5) }; if d < 60.0 { for _ in 0..tick(11.0) { let a = self.r(0.0, TAU); let o = vec3(a.cos(), 0.0, a.sin()) * self.r(0.35, 0.55); let z = self.r(0.1, 0.2); let e = Spawn { pos: p + o + up * self.r(0.1, 0.8), vel: up * self.r(0.7, 1.4) + o.cross(up) * 0.8, size: (z, z * 0.5), life: 0.9, col: (c, c), sprite: if sh { *self.rng.pick(&[spr::SHIELD_SHARD_B, spr::SPARKLE]) } else { *self.rng.pick(&[spr::STAKE, spr::STAKE, spr::SPARKLE]) }, rot: if sh { 0.0 } else { self.r(-0.12, 0.12) }, additive: if sh { 0.9 } else { 0.15 }, fade: (0.15, 0.5), ..Default::default() }; self.pool.add(&e) } } }
             Emitter::WeakPoint => {
                 if self.mark_off.is_some_and(|q| q.distance_squared(p) < 0.01) { return }
-                // a chalk mark on the surface: redrawn a few times a second like a hand-drawn frame, never glowing, no ring
-                if s.prev.distance_squared(p) > 0.01 { s.age = 0.0; let c = hex(CHALK, 1.0); for _ in 0..4 { let v = self.sph() * 0.5; self.dust(p, v, (0.05, 0.24), 0.4, c, 0.4) } }
-                let to = ((self.cam.pos - p) * vec3(1.0, 0.4, 1.0)).normalize_or(up); let hand = (t * 5.0).floor(); let w = |k: f32| (hand * k).sin(); let pop = 1.0 + 0.2 * (1.0 - (s.age * 8.0).min(1.0)).powi(2); let z = (0.46 * (d / 3.5).clamp(0.85, 1.08)) * pop /* its strokes stay inside the 0.2 m the sim checks to each side of the point */ * (1.0 + 0.025 * w(7.3));
-                // projected onto the bark for this one frame, so no part of it can hang in the air beside the trunk
-                self.decals.once.push(Decal { pos: p, nrm: to, size: z, rot: 0.07 + 0.035 * w(12.9), sprite: spr::CHALK, color: hex(CHALK, 1.5).extend(smoothstep(0.55, 0.85, f)) });
+                let to = (self.cam.pos - p).normalize_or(up);
+                if s.prev.distance_squared(p) > 0.01 || s.face == Vec3::ZERO { s.age = 0.0; let who = self.traces.iter().map(|t| t.feet).filter(|q| q.distance(p) < 4.5).min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p))); let u = who.map_or(self.cam.pos, |q| q) - p; s.face = vec3(u.x, 0.0, u.z).normalize_or(to); }
+                // Paint on the surface, from the side of the one who strikes; it stays there when the camera goes round. On top of it the same mark once more, facing the camera and unlit: the renderer
+                // keeps decals off everything that moves, and a tree shakes for 0.18 s after every blow; and in the shade paint alone turns grey. From the side only the paint is left, so nothing hangs beside the trunk.
+                let pop = 1.0 + 0.45 * (1.0 - (s.age * 7.0).min(1.0)).powi(2); let z = 0.46 * (d / 3.5).clamp(0.9, 1.25) * pop; let a = smoothstep(0.0, 0.4, f);
+                self.decals.once.push(Decal { pos: p, nrm: s.face, size: z, rot: 0.1, sprite: spr::CHALK, color: Vec3::ONE.extend(a) });
+                let at = p + to * 0.1; let front = smoothstep(0.55, 0.8, vec3(to.x, 0.0, to.z).normalize_or(s.face).dot(s.face)); if front > 0.0 { if let Some(q) = self.view.depth(at, z) { self.now.push((q, Particle { pos: at.to_array(), size: z, color: [0.95, 0.95, 0.95, a * front], stretch: [0.0; 3], rot: 0.1, sprite: spr::CHALK, additive: 0.0, lit: 0.0, soft: 0.0 })) } }
             }
             Emitter::Campfire => {
                 if d > 110.0 { return } let k = 1.0 + 0.18 * (t * 11.0).sin() + 0.1 * (t * 23.0).sin(); self.held.push(PointLight { pos: p + up * 0.55, radius: 6.0, color: hex(0xFF9A4A, 3.2) * k * f }); self.draw(p + up * 0.45, 1.6, spr::GLOW, hex(0xFF8A3A, 1.2), 0.4 * f * k, 1.0, Vec3::ZERO, 0.0);

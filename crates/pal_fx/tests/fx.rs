@@ -54,7 +54,7 @@ fn loudness(e: GameEvent) -> f32 { let mut fx = Fx::without_atlas(); fx.set_biom
     for (_, i) in &still { let p = i.xform.w_axis; let g = ground(p.x, p.z); let k = i.xform.z_axis.truncate().length(); assert!((p.y - g - half.z * k).abs() < 0.03, "rests on the ground: {} over {g}", p.y); assert!(i.xform.z_axis.y.abs() > 0.99 * k, "lies flat"); assert!(p.z < 0.5, "driven away from the blow") }
     assert!(run(&mut fx, 130).is_empty());
     // bad input, cap, floor
-    // 240 = `CROWDED` in chunks.rs. It was 180 until 23 Dec: the Art director asked for smaller and more pieces instead of big plates, so one wall gives more of them; Production agreed to the number
+    // 240 = `CROWDED` in chunks.rs. It was 180 until 23 Dec: the Art director asked for smaller and more pieces instead of big plates, so one wall gives more of them
     let nan = Chunk { rot: Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0), ..mk(Vec3::ZERO) }; fx.shatter(&sh, &[nan, mk(Vec3::splat(f32::NAN))], &c); assert!(run(&mut fx, 1).is_empty()); for _ in 0..30 { fx.shatter(&Shatter { floor: Some(3.0), from: None, ..sh }, &list, &c) } assert_eq!(run(&mut fx, 1).len(), MAX_CHUNKS); let left = run(&mut fx, 40).len(); println!("crowd after 40 steps: {left}"); assert!(left <= 240, "the crowd thins out by itself: {left} left after 40 steps, 240 was the count on 23 Dec");
     for (_, i) in run(&mut fx, 170) { assert!((i.xform.w_axis.y - 3.0 - half.z * i.xform.z_axis.truncate().length()).abs() < 0.03) } fx.clear(); assert!(run(&mut fx, 1).is_empty());
 }
@@ -83,7 +83,7 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
 #[test] fn vehicle_input_is_checked() {
     use VehicleEvent as V; for p in [Vec3::Y, Vec3::ZERO, Vec3::splat(f32::NAN), Vec3::splat(1e9), Vec3::splat(f32::INFINITY)] { let mut fx = Fx::without_atlas(); let mut s = scene(); let c = s.cam; let x = p.x; let (vehicle, actor) = (1, 1); let mut ev = vec![V::Enter { vehicle, actor, seat: 0, pos: p }, V::Exit { vehicle, actor, pos: p }, V::SeatChange { vehicle, actor, seat: 1 }, V::EngineStart { vehicle, pos: p }, V::EngineStop { vehicle, pos: p }, V::EngineStall { vehicle, pos: p }, V::Shift { vehicle, gear: 1, pos: p }, V::Horn { vehicle, on: true, pos: p }, V::Splash { vehicle, pos: p, speed: 9.0 }, V::Splash { vehicle, pos: Vec3::Y, speed: x }, V::Ram { vehicle, actor, by: None, pos: p, dir: p, speed: 9.0 }, V::FireWarning { vehicle, secs: 3.0, pos: p }, V::Recover { vehicle, pos: p }, V::Refuelled { vehicle, fuel: 1.0, pos: p }];
         for surface in [Surface::Rock, Surface::Metal, Surface::Water, Surface::Grass, Surface::Flesh] { ev.extend([V::Impact { vehicle, pos: p, nrm: p, speed: 15.0, surface }, V::Impact { vehicle, pos: Vec3::Y, nrm: Vec3::X, speed: x, surface }, V::Smash { vehicle, pos: p, dir: p, speed: 12.0, surface }, V::Land { vehicle, pos: p, speed: 8.0, air: x, surface }]) } for stage in 0..6 { ev.push(V::Condition { vehicle, stage, pos: p }) } for kind in VehicleKind::ALL { ev.push(V::WreckBlast { vehicle, kind, pos: p }) }
-        for (k, e) in ev.iter().enumerate() { fx.event(&GameEvent::Vehicle(*e), &c, 0); let g = car(VehicleKind::ALL[k % 3], Vec3::ZERO, Vec3::X * 9.0, Surface::Water, 1.0, 1.0); fx.vehicle(&VehicleSnapshot { vel: p, stage: (k % 6) as u8, wade: x, ..g }); fx.vehicle(&VehicleSnapshot { id: 2, wade: 0.4, stage: (k % 6) as u8, ..g }); step(&mut fx, &mut s, DT, k as f32 * DT) } step(&mut fx, &mut s, 0.0, 5.0); fx.clear(); step(&mut fx, &mut s, DT, 5.0) }
+        for (k, e) in ev.iter().enumerate() { fx.event(&GameEvent::Vehicle(*e), &c, 0); let g = car(VehicleKind::ALL[k % VehicleKind::ALL.len()], Vec3::ZERO, Vec3::X * 9.0, Surface::Water, 1.0, 1.0); fx.vehicle(&VehicleSnapshot { vel: p, stage: (k % 6) as u8, wade: x, ..g }); fx.vehicle(&VehicleSnapshot { id: 2, wade: 0.4, stage: (k % 6) as u8, ..g }); step(&mut fx, &mut s, DT, k as f32 * DT) } step(&mut fx, &mut s, 0.0, 5.0); fx.clear(); step(&mut fx, &mut s, DT, 5.0) }
 }
 
 #[test] fn people_in_the_water() {
@@ -116,7 +116,7 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
 }
 #[test] fn the_weak_point_is_a_mark_on_the_surface() {
     let mut fx = Fx::without_atlas(); let mut s = scene(); for i in 0..60 { fx.emitter(1, Emitter::WeakPoint, vec3(0.0, 2.0, 6.0)); s.decals.clear(); step(&mut fx, &mut s, if i < 30 { DT } else { 0.0 }, i as f32 * DT); }
-    assert!(s.decals.iter().filter(|d| d.sprite == pal_fx::spr::CHALK).count() == 1 && s.decals.iter().all(|d| d.size.is_finite()));
+    assert!(s.particles.iter().filter(|d| d.sprite == pal_fx::spr::CHALK).count() == 1 && s.decals.iter().all(|d| d.size.is_finite()));
 }
 
 #[test] fn loot_shows_its_rarity_as_a_count() {
@@ -137,7 +137,7 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
     assert!(n(true) > n(false) + 12, "{} {}", n(true), n(false));
 }
 #[test] fn the_chalk_mark_goes_with_its_tree() {
-    let mut fx = Fx::without_atlas(); let mut s = scene(); let c = s.cam; let p = c.pos + c.fwd() * 4.0; let marks = |s: &FrameScene| s.decals.iter().filter(|d| d.sprite == pal_fx::spr::CHALK).count();
+    let mut fx = Fx::without_atlas(); let mut s = scene(); let c = s.cam; let p = c.pos + c.fwd() * 4.0; let marks = |s: &FrameScene| s.particles.iter().filter(|d| d.sprite == pal_fx::spr::CHALK).count();
     for i in 0..30 { fx.emitter(7, Emitter::WeakPoint, p); step(&mut fx, &mut s, DT, i as f32 * DT) } assert_eq!(marks(&s), 1);
     fx.event(&GameEvent::ObjectDestroyed { object: 0, pos: p + vec3(0.3, 2.0, 0.0), half: vec3(2.0, 4.0, 2.0), surface: pal_core::Surface::Wood }, &c, 1);
     fx.emitter(7, Emitter::WeakPoint, p); step(&mut fx, &mut s, DT, 0.6); assert_eq!(marks(&s), 0);
@@ -208,6 +208,29 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
 #[test] fn only_a_fast_tool_draws_a_trace() {
     let run = |speed: f32, walk: f32| { let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); fx.update(DT, 0.0, &ground, &mut s); let mut n = 0; for i in 0..20 { let a = i as f32 * DT * speed / 0.9; let feet = vec3(i as f32 * DT * walk, 0.0, 0.0); fx.tool_head(0, feet, feet + vec3(0.9 * a.sin(), 1.2 + 0.9 * a.cos(), -0.4)); step(&mut fx, &mut s, DT, i as f32 * DT); n += s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL).count() } for i in 0..12 { step(&mut fx, &mut s, DT, 1.0 + i as f32 * DT) } assert!(!s.particles.iter().any(|p| p.sprite == pal_fx::spr::VEIL), "it must be gone"); n };
     let (fast, slow, walking) = (run(14.0, 0.0), run(3.0, 0.0), run(0.0, 7.0)); assert!(fast > 60 && slow == 0 && walking == 0, "{fast} {slow} {walking}");
+}
+
+/// A pickaxe blow as it is drawn: from the hip up behind the shoulder, over it, down in front. The trace belongs to the last part only and stays clear of the body.
+#[test] fn a_blow_leaves_its_trace_in_front_of_the_body() {
+    // seen from the side: x = forward, y = height above the feet
+    let way = [(0.25, 0.95), (0.0, 1.1), (-0.3, 1.5), (-0.42, 1.9), (-0.38, 2.1), (-0.1, 2.25), (0.25, 2.2), (0.6, 2.0), (0.9, 1.65), (0.95, 1.6), (0.95, 1.6), (0.95, 1.6)]; let mut n = [0; 2];
+    let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); step(&mut fx, &mut s, DT, 0.0);
+    for (i, (x, y)) in way.into_iter().enumerate() { fx.tool_head(0, Vec3::ZERO, vec3(x, y, 0.0)); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL) { n[(i > 6) as usize] += 1; assert!(p.pos[0] > 0.2, "picture {i}: trace at {:?}", p.pos) } }
+    println!("trace pieces: {} before the blow, {} in it", n[0], n[1]); assert!(n[0] == 0 && n[1] >= 4, "{n:?}");
+}
+
+/// The same blow as the game really draws it at 60 Hz: three pictures from the back to the bark. The piece that jumps from behind the shoulder to the front must not be drawn.
+#[test] fn a_blow_in_three_pictures_draws_nothing_past_the_head() {
+    let way = [(0.2, 0.9), (-0.3, 0.8), (-0.75, 1.3), (-0.8, 1.9), (0.1, 2.05), (0.75, 1.95), (0.95, 1.5), (0.95, 1.45)]; let mut n = 0; let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); step(&mut fx, &mut s, DT, 0.0);
+    for (i, (x, y)) in way.into_iter().enumerate() { fx.tool_head(0, Vec3::ZERO, vec3(x, y, 0.35)); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL) { n += 1; assert!(p.pos[0] > 0.05, "picture {i}: trace at {:?}", p.pos) } }
+    println!("trace pieces in a fast blow: {n}"); assert!(n > 0);
+}
+
+/// A sweep round his side, as the game swings: he looks along +X, the tool comes from behind on his right. The trace begins in front of him.
+#[test] fn a_sideways_blow_is_traced_in_front_only() {
+    let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 5.0); step(&mut fx, &mut s, DT, 0.0); let mut n = 0; let look = pal_fx::Swimmer { actor: 0, pos: Vec3::ZERO, vel: Vec3::ZERO, yaw: -std::f32::consts::FRAC_PI_2, swim: Default::default(), hands: None };
+    for i in 0..9 { let a = (150.0 - 25.0 * i.min(6) as f32).to_radians(); fx.swimmer(&look); fx.tool_head(0, Vec3::ZERO, vec3(1.15 * a.cos(), 1.7 - 0.05 * i as f32, 0.85 * a.sin())); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL) { n += 1; assert!(p.pos[0] > 0.6, "picture {i}: trace beside or behind him at {:?}", p.pos) } }
+    println!("trace pieces of a sideways blow: {n}"); assert!(n > 0);
 }
 
 #[test] fn a_broken_wall_clears_the_view() {

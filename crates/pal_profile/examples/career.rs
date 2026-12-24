@@ -37,6 +37,50 @@ fn replay(p: &mut Profile, s: &Seat, me: u32) -> Ledger {
     p.begin(MatchInfo { local: me, players: 50, outfit: 0, when: 0, ground_start: false }); for x in &s.steps { match x { Step::Event(e) => p.event(e), Step::Found(f) => p.opened(*f), Step::Tick(t) => p.tick(t) } }
     p.finish(&MatchEnd { place: s.place, shots: s.shots, hits: s.hits, by: "", with: "" }).unwrap_or_else(|| panic!("seat {me} never left the Courier"))
 }
+/// Runs of careers per row, and matches in each: enough for the dearest thing.
+const CHIT_RUNS: u64 = 200;
+const CHIT_MATCHES: usize = 80;
+
+/// What one kind of player gets for the shop, first matches included, and how long things take to earn.
+fn chit_row(name: &str, pool: &[&(u32, Seat)], group: u64, fresh: &(dyn Fn(u64) -> Profile + Sync)) {
+    let runs: Vec<Vec<(u32, bool)>> = (0..CHIT_RUNS)
+        .into_par_iter()
+        .map(|run| {
+            let mut rng = math::Rng::new(run * 31 + group);
+            let mut profile = fresh(run);
+            let mut one = || {
+                let (me, seat) = pool[rng.below(pool.len())];
+                let ledger = replay(&mut profile, seat, *me);
+                (ledger.chits, ledger.lines.iter().any(|line| line.kind == LineKind::Commission))
+            };
+            (0..CHIT_MATCHES).map(|_| one()).collect()
+        })
+        .collect();
+    let mean = |values: &[u32]| values.iter().sum::<u32>() as f32 / values.len().max(1) as f32;
+    let mut all: Vec<u32> = runs.iter().flatten().map(|m| m.0).collect();
+    let with: Vec<u32> = runs.iter().flatten().filter(|m| m.1).map(|m| m.0).collect();
+    let without: Vec<u32> = runs.iter().flatten().filter(|m| !m.1).map(|m| m.0).collect();
+    all.sort_unstable();
+    let at = |share: usize| all[(all.len() * share / 100).min(all.len() - 1)];
+    let matches_to = |price: u32| {
+        let mut needed: Vec<usize> = runs.iter().map(|run| reached(run, price)).collect();
+        needed.sort_unstable();
+        format!("{} / {}", needed[needed.len() / 2], needed[needed.len() * 9 / 10])
+    };
+    let share = with.len() as f32 / all.len() as f32 * 100.0;
+    println!(
+        "| {name} | {} | {:.0} | {} | {} to {} | {share:.0} % | {:.0} / {:.0} | {} | {} | {} |",
+        all.len(), mean(&all), at(50), at(10), at(90), mean(&with), mean(&without),
+        matches_to(200), matches_to(300), matches_to(2500)
+    );
+}
+
+/// Matches until a career has earned `price` chits; one more than it has if it never does.
+fn reached(run: &[(u32, bool)], price: u32) -> usize {
+    let mut sum = 0;
+    run.iter().position(|m| { sum += m.0; sum >= price }).map_or(run.len() + 1, |index| index + 1)
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect(); let num = |i: usize, d: u64| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d); let (n, first) = (num(0, 12), num(1, 1)); let t = std::time::Instant::now();
     let mut reg = MeshRegistry::new(); pal_build::register(&mut reg); pal_world::proxy::fill(&mut reg); let w = Arc::new(pal_world::generate(1, &reg)); println!("island {} places, {:.0} s", w.pois.iter().filter(|p| p.named).count(), t.elapsed().as_secs_f32());
@@ -71,5 +115,8 @@ fn main() {
         println!("| {name} | {:.0} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.2} | median {} |", runs.iter().map(|r| r.1).sum::<u64>() as f32 / c / 50.0, at(1), at(3), at(5), at(10), at(20), at(30), at(50), 9.0 / (at(10) - at(1)), 40.0 / (at(50) - at(10)), runs.iter().map(|r| r.2).sum::<usize>() as f32 / c / 50.0, w[w.len() / 2]);
         if g == 1 { diary = runs[0].4.clone() } }
     println!("\nOne regular player, 50 matches:\n| match | finish | knockouts | marks | rank | unlocked | commissions done |\n|---|---|---|---|---|---|---|"); for d in diary { println!("{d}") }
+    println!("\n| player | matches | chits per match, mean | median | p10 to p90 | with a task done | mean with / without | matches to 200 | 300 | 2500, median and p90 |\n|---|---|---|---|---|---|---|---|---|---|");
+    for (g, name) in ["beginner", "regular", "strong"].iter().enumerate() { chit_row(name, &by_skill[g * third..(g + 1) * third], g as u64, &fresh) }
+    chit_row("all", &by_skill, 3, &fresh);
     println!("\n{:.0} s in total", t.elapsed().as_secs_f32());
 }

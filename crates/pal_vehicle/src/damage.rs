@@ -49,6 +49,7 @@ impl Vehicles {
     pub(crate) fn smash(&mut self, sim: &mut Sim, c: &mut Car, touch: &[Touch]) -> bool {
         let mut gone = false; let mut done: [Option<Owner>; 6] = [None; 6]; let mut n = 0;
         for t in touch { if t.vn < 3.0 || t.n.y > 0.8 || n >= done.len() || done[..n].contains(&Some(t.owner)) || c.smash_cool > 0.0 && c.dented == Some(t.owner) { continue }
+            if sim.spares(c.driver(), t.owner) { continue } // a mate's wall stands like a rock
             let hp = match t.owner { Owner::Piece(id) => match sim.build.pieces.get(&id) { Some(p) => p.hp, None => continue }, Owner::Object(o) => match (sim.world.objects.get(o as usize).and_then(|w| w.harvest), sim.objects.get(o as usize)) { (Some(h), Some(s)) if h.hp < LIGHT && s.alive => s.hp, _ => continue }, _ => continue };
             // the whole front counts, not the corner that happened to touch first
             let v = touch.iter().filter(|q| q.owner == t.owner).map(|q| q.vn).fold(0.0, f32::max).max(-c.body.vel.dot(t.n)); done[n] = Some(t.owner); n += 1; let blow = c.spec().ram * v * v; let surface = sim.surface_at(t.owner, t.p); let dir = c.body.vel.normalize_or(c.body.fwd());

@@ -62,13 +62,15 @@ fn patch(k: Crop, half: f32) -> Built {
 
 // ---------- the plants on top of the curtains (lod 1 keeps only the part that shows from above) ----------
 
-/// Straw with a nodding ear; `long` = ear length, `fat` = its half width.
-fn ear(p: &mut Patch, q: Vec3, long: f32, fat: f32, c: [Rgb; 3]) {
-    let d = p.any(); let s = hdir(p.r.f() * TAU); let y = p.k.h * p.r.range(0.88, 1.0) - long * 0.42; let g = if p.lod == 0 { 1.0 } else { 2.1 }; let neck = q + Vec3::Y * y + d * 0.06; let tip = neck + d * long * 0.55 + Vec3::Y * long * p.r.range(0.25, 0.75);
-    if p.lod == 0 { p.sliver(q, neck, s, 0.012, [c[0], c[1]]) } p.kite(neck - Vec3::Y * 0.03, neck.lerp(tip, 0.42) + Vec3::Y * long * 0.10, tip, s, fat * g, [c[1], c[2], c[2]]);
+/// Straw with a small nodding ear: a slim blade and a second narrow one across it, dark where it sits on the straw, light at the tip, every ear in its own tone.
+/// `long` = ear length, `fat` = its half width; `up` keeps the tips as high as before the ears became small (the crop's height is read by the fade and by `CropMap`).
+fn ear(p: &mut Patch, q: Vec3, long: f32, fat: f32, up: f32, c: [Rgb; 4]) {
+    let d = p.any(); let s = hdir(p.r.f() * TAU); let y = p.k.h * p.r.range(0.88, 1.0) + up - long * 0.42; let g = if p.lod == 0 { 1.0 } else { 2.0 }; let neck = q + Vec3::Y * y + d * 0.06; let tip = neck + d * long * 0.55 + Vec3::Y * long * p.r.range(0.25, 0.75); let t = p.r.range(0.82, 1.08); let c = c.map(|c| mul_rgb(c, t));
+    p.kite(neck - Vec3::Y * 0.01, neck.lerp(tip, 0.42) + Vec3::Y * long * 0.06, tip, s, fat * g, [c[1], c[2], c[3]]);
+    if p.lod == 0 { /* widest at the ear, so no ear floats */ p.sliver(neck, q, s, 0.005, [c[1], c[0]]); p.sliver(neck, tip, s.cross((tip - neck).normalize_or(Vec3::Y)), fat * 0.9, [c[1], c[3]]) }
 }
-fn wheat(p: &mut Patch, q: Vec3) { ear(p, q, 0.24, 0.026, [[168, 138, 62], [214, 164, 70], [244, 190, 84]]) }
-fn barley(p: &mut Patch, q: Vec3) { ear(p, q, 0.32, 0.026, [[176, 160, 92], [214, 196, 122], [250, 236, 168]]) }
+fn wheat(p: &mut Patch, q: Vec3) { ear(p, q, 0.13, 0.009, 0.036, [[168, 138, 62], [146, 104, 46], [204, 154, 68], [236, 190, 98]]) }
+fn barley(p: &mut Patch, q: Vec3) { ear(p, q, 0.15, 0.009, 0.056, [[176, 160, 92], [160, 138, 80], [212, 190, 118], [242, 224, 160]]) }
 /// Tall green stem, broad arching leaves in two ranks, a cob and a pale tassel.
 fn maize(p: &mut Patch, q: Vec3) {
     let h = p.k.h * p.r.range(0.84, 0.95); let a0 = p.r.f() * TAU; let t = p.r.range(0.92, 1.06); let c = [[62, 104, 50], [92, 146, 54], [150, 186, 78]].map(|c| mul_rgb(c, t)); let n = if p.lod == 0 { 6 } else { 2 };
@@ -92,7 +94,7 @@ fn poppy(p: &mut Patch, q: Vec3) {
 }
 fn stubble(p: &mut Patch, q: Vec3) { let d = p.any(); let s = hdir(p.r.f() * TAU); let h = p.k.h * p.r.range(0.6, 1.0); p.sliver(q, q + Vec3::Y * h + d * 0.04, s, if p.lod == 0 { 0.018 } else { 0.05 }, [[172, 138, 82], [240, 212, 142]]) }
 
-const WHEAT: Crop = Crop { seed: 701, h: 1.2, rows: 4, curtain: 1.18, body: [[150, 122, 58], [226, 180, 84]], sheet: [[176, 138, 60], [236, 192, 92]], wind: 120.0, near: wheat, step: 0.24, scatter: 0.42, dist: [28.0, 75.0, 1100.0] };
+const WHEAT: Crop = Crop { seed: 701, h: 1.2, rows: 4, curtain: 1.18, body: [[150, 122, 58], [226, 180, 84]], sheet: [[176, 138, 60], [236, 192, 92]], wind: 120.0, near: wheat, step: 0.34, scatter: 0.42, dist: [28.0, 75.0, 1100.0] };
 const BARLEY: Crop = Crop { seed: 709, h: 1.0, curtain: 0.99, body: [[160, 146, 82], [224, 208, 134]], sheet: [[184, 166, 96], [234, 218, 146]], near: barley, ..WHEAT };
 const MAIZE: Crop = Crop { seed: 719, h: 2.2, rows: 3, curtain: 2.12, body: [[56, 92, 48], [98, 150, 58]], sheet: [[70, 112, 50], [122, 164, 66]], wind: 130.0, near: maize, step: 0.66, scatter: 0.12, dist: [30.0, 80.0, 1100.0] };
 const SUNFLOWER: Crop = Crop { seed: 727, h: 1.9, rows: 3, curtain: 1.72, body: [[58, 92, 48], [104, 148, 60]], sheet: [[86, 118, 52], [206, 178, 62]], wind: 110.0, near: sunflower, step: 0.80, scatter: 0.12, dist: [30.0, 80.0, 1100.0] };
@@ -113,7 +115,7 @@ mod t {
     /// Budgets per 4 m patch, no colliders, height as World scales it, and nothing that would show a seam: foliage may overhang the edge a little, never by half a row or more.
     #[test]
     fn crops() {
-        for (n, f) in entries() { let b = f(); let tr: Vec<usize> = b.lods.iter().map(|l| l.0.tris()).collect(); let big = n.ends_with("_a"); println!("{n} {tr:?}");
+        for (n, f) in entries() { let b = f(); let tr: Vec<usize> = b.lods.iter().map(|l| l.0.tris()).collect(); let big = n.ends_with("_a"); println!("{n} {tr:?}, {} m high", b.lods[0].0.verts.iter().map(|v| v.p().y).fold(0.0, f32::max));
             assert!(b.shapes.is_empty() && tr.len() == 3 && b.lods[2].1 >= 900.0); assert!(tr[0] <= if big { 1350 } else { 420 } && tr[1] <= if big { 300 } else { 80 } && tr[2] <= 24 && tr[2] < tr[1] && tr[1] < tr[0], "{n} {tr:?}");
             let full = match n.split('_').nth(1).unwrap() { "wheat" => 1.2, "maize" => 2.2, "sunflower" => 1.9, "barley" => 1.0, "reed" => 2.0, "lavender" | "poppy" => 0.6, _ => 0.2f32 }; let half = if big { 2.0 } else { 1.0 };
             let top = b.lods[0].0.verts.iter().map(|v| v.p().y).fold(0.0, f32::max); assert!((top / full - 1.0).abs() < 0.16, "{n} is {top} m tall, not {full}"); let lo = b.lods[2].0.verts.iter().map(|v| v.p().y).filter(|y| *y > 0.0).fold(f32::MAX, f32::min); assert!(lo >= full * COVER - 1e-3, "{n}: far canopy drops to {lo}, players would stick out");

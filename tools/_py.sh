@@ -5,6 +5,7 @@ cd "$ROOT" || exit 2
 export PYTHONDONTWRITEBYTECODE=1
 # During a measuring window (tools/quiet.sh, tools/hold.sh quiet) every new start of our tools on this Mac waits here, before any Python starts: long sleeps, hardly any programs.
 # Not for the job that is being measured (PAL_HOLD=<its name>) nor for quiet.sh and hold.sh themselves (PAL_NO_WAIT=1).
+case "${1:-}" in -h|--help|--status) PAL_NO_WAIT=1 ;; esac      # a question starts no work: it is answered at once, whatever this Mac is doing (sourced without arguments, so $1 is the caller's)
 quiet_wait() {
   local h="${PAL_TEST_HOLD:-$HOME/.palisade/hold.json}" t n u told=
   while [ -z "${PAL_NO_WAIT:-}" ] && [ -f "$h" ]; do

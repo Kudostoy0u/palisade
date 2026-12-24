@@ -56,7 +56,7 @@ pub fn load(path: &Path, reg: &MeshRegistry) -> Option<WorldData> {
         let mesh = *table.get(r.u()?)?; let pos = r.v3()?; let rot = Quat::from_xyzw(r.f()?, r.f()?, r.f()?, r.f()?); let scale = r.f()?; let tint = r.take(4)?.try_into().ok()?; let b = r.take(4)?; let hp = r.f()?; let y = r.u()?;
         objects.push(WorldObject { mesh, pos, rot, scale, tint, harvest: if b[2] == 255 { None } else { Some(Harvest { res: resource(b[2])?, hp, yield_: y as u16 }) }, surface: surface(b[0])?, solid: b[1] != 0 })
     }
-    let mut loot = vec![]; for _ in 0..r.u()? { loot.push(LootSpot { pos: r.v3()?, yaw: r.f()?, kind: *[LootKind::Floor, LootKind::Chest, LootKind::AmmoBox].get(r.u()?)? }) }
+    let mut loot = vec![]; for _ in 0..r.u()? { loot.push(LootSpot { pos: r.v3()?, yaw: r.f()?, kind: *[LootKind::Floor, LootKind::Chest, LootKind::AmmoBox, LootKind::Bonded].get(r.u()?)? }) }
     let mut pois = vec![]; for _ in 0..r.u()? { pois.push(Poi { name: r.s()?, pos: r.v2()?, radius: r.f()?, named: r.u()? != 0 }) }
     let mut water = vec![]; for _ in 0..r.u()? { water.push(WaterBody { center: r.v2()?, half: r.v2()?, level: r.f()? }) }
     let map = Image { w: r.u()? as u32, h: r.u()? as u32, px: r.px()? }; let lobby = r.v3()?;

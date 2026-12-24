@@ -90,6 +90,13 @@ impl Crown {
     /// Opaque low-poly filler so distant canopies stay solid; `k` shrinks the blobs. 20 tris per blob (8 when `coarse`).
     pub fn cores(&self, k: f32, pal: &Palette, coarse: bool) -> MeshData { let mut o = MeshData::new(); for b in &self.blobs { let m = if coarse { octa() } else { ico() }.map(|v| { let d = v.p(); let p = b.c + d * b.r * k; let li = self.light(p + d * b.r * 0.4); let c = pal.at(saturate(li * 0.6 + d.y * 0.22 - 0.05)); let c = if pal.snow > 0.0 && d.y > 0.3 { mix_rgb(c, [238, 244, 251], pal.snow) } else { c }; v.set_n((d / b.r + (p - self.c) / self.r * 0.3).normalize_or(Vec3::Y)); v.pos = p.into(); v.mat = Mat::Flat as u8; v.uv = [d.x + d.z, d.y]; v.col = [c[0], c[1], c[2], 200]; v.wind = wind_at(p, self.c.y + self.r.y, self.r.x) as u8; }); o.append(&m); } o }
 }
+/// The same shell with the middle of the leaf card on every face (`ur` = radius on the card). It takes the leaf colour as leaves do and thins out with them
+/// right before the camera; as plain solid colour it stayed behind in the air as mint lumps (BASICS 110).
+pub fn leafy(m: &MeshData, ur: f32) -> MeshData {
+    let mut o = MeshData::new();
+    for (i, t) in m.idx.chunks(3).enumerate() { let id = o.verts.len() as u32; for q in 0..3 { let a = (i * 5) as f32 + q as f32 * TAU / 3.0; let mut v = m.verts[t[q] as usize]; v.uv = [0.49 + a.cos() * ur, 0.46 + a.sin() * ur]; v.mat = Mat::Leaves as u8; o.verts.push(v) } o.idx.extend([id, id + 1, id + 2]) }
+    o
+}
 /// Canopy sway weight for a point: height squared plus reach.
 pub fn wind_at(p: Vec3, top: f32, reach: f32) -> f32 { let h = saturate(p.y / top.max(0.1)); (30.0 + 110.0 * h * h + 70.0 * saturate(vec2(p.x, p.z).length() / reach.max(0.1)) * h).min(230.0) }
 

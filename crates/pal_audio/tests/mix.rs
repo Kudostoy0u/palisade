@@ -80,7 +80,7 @@ fn pitch(v: &[f32]) -> f32 { let n = v.len().min(24_000); let mut best = (0.0f32
     println!("bed {bed:.1} dB; reach = metres until a sound drops to the bed: measured/predicted"); let (mut worst, mut over) = (0f32, 0f32);
     for (n, ev) in &evs { let mut out = format!("  {n:<14}"); for occ in [0.0f32, 0.8] {
         let mut reach = [0f32; 2]; let (mut err, mut near0) = (vec![], vec![]); for d in [5.0f32, 8.0, 12.0, 16.0, 20.0, 25.0, 30.0, 36.0, 44.0, 60.0, 80.0, 110.0, 150.0, 200.0, 260.0, 320.0, 400.0, 500.0, 620.0] {
-            let e = ev(vec3(0.0, 1.6, -d)); let mut x: Vec<f32> = (0..3).map(|_| { run(&mut a, 0.6, &l, &st(0.0), MusicMood::None, &still()); a.event_occluded(&e, 0, occ); dsp::loudness(&mono(&run(&mut a, 1.0, &l, &st(0.0), MusicMood::None, &still())), 0.05) - bed }).collect(); x.sort_by(f32::total_cmp); let p = audible(&e, l.pos, 0, occ) * 30.0;
+            let e = ev(vec3(0.0, 1.6, -d)); let mut x: Vec<f32> = (0..3).map(|_| { run(&mut a, 0.6, &l, &st(0.0), MusicMood::None, &still()); a.event_occluded(&e, 0, occ); let way = if n.starts_with("step") || n.starts_with("place") { 0.0 } else { d / 343.0 }; run(&mut a, (way - 0.05).max(0.0), &l, &st(0.0), MusicMood::None, &still()); dsp::loudness(&mono(&run(&mut a, 1.05, &l, &st(0.0), MusicMood::None, &still())), 0.05) - bed }).collect(); x.sort_by(f32::total_cmp); let p = audible(&e, l.pos, 0, occ) * 30.0;
             if x[1] > 0.0 { reach[0] = d } if p > 0.0 { reach[1] = d } if x[1] > 0.0 && x[1] < 29.0 { err.push(p - x[1]) } if p > 0.0 && x[1] < 10.0 { near0.push(p - x[1]) } } // near the threshold is where a wrong answer shows something nobody hears
         let m = err.iter().sum::<f32>() / err.len().max(1) as f32; let w = err.iter().fold(0f32, |a, x| a.max(x.abs())); worst = worst.max(w); over = near0.iter().fold(over, |a, x| a.max(*x)); out += &format!("  occ {occ}: {:>3.0}/{:<3.0} m, error mean {m:+.1} worst {w:.1} dB", reach[0], reach[1]) } println!("{out}") }
     assert!(worst < 5.0, "{worst}"); assert!(over < 2.5, "overstates by {over}");
@@ -91,4 +91,33 @@ fn pitch(v: &[f32]) -> f32 { let n = v.len().min(24_000); let mut best = (0.0f32
     let mut go = |item: ItemKind, indoors: f32, from: f32, to: f32| { let amb = Ambient { indoors, ..still() }; run(&mut a, 3.0, &l, &st(0.0), MusicMood::None, &amb); a.event(&GameEvent::Shot { actor: 0, item, muzzle: l.pos, dir: Vec3::Z }, 0); let m = mono(&run(&mut a, 1.3, &l, &st(0.0), MusicMood::None, &amb)); let w = |x: f32, y: f32| dsp::to_db(rms(&m[(x * 48e3) as usize..(y * 48e3) as usize])); w(from, to) - w(0.0, 0.03) };
     let early = [go(ItemKind::Smg, 0.0, 0.05, 0.15), go(ItemKind::Smg, 1.0, 0.05, 0.15)]; let late = [go(ItemKind::PumpShotgun, 0.0, 0.75, 1.1), go(ItemKind::PumpShotgun, 1.0, 0.75, 1.1)];
     println!("dB under the shot, outdoors/indoors: 50-150 ms {early:.1?}, 750-1100 ms {late:.1?}"); assert!(early[1] > early[0] + 3.0, "walls answer"); assert!(late[1] < late[0] - 10.0, "no valley echo indoors");
+}
+/// O10: a runner is clear at 30 m, a walker at 15 m, somebody crouched at 5 m, over wind, leaves, music and the own steps; twice as far off a crouched one is not heard.
+/// Loudness falls with distance all the way, so near and far can be told apart.
+#[test] fn enemy_steps_are_clear_as_far_as_they_should_be() {
+    const BANDS: usize = 12; let l = Listener { pos: vec3(0.0, 3.2, 4.0), ..Listener::default() }; let amb = Ambient { forest: 0.6, near_water: 0.2, ..still() }; let set = Settings::default();
+    // `q`: which 50 ms stretch counts in each band, 0.5 the middle one (what lasts), 0.93 the loud ones (the steps themselves)
+    let bands = |v: &[f32], q: f32| -> [f32; BANDS] { std::array::from_fn(|k| { let b = dsp::S(v.to_vec()).bp(350.0 * 2f32.powf(k as f32 / 3.0), 3.0).0; let mut e: Vec<f32> = b.chunks(2400).map(rms).collect(); e.sort_by(f32::total_cmp); e[((e.len() - 1) as f32 * q) as usize] }) };
+    let take = |step: Option<(f32, f32, Surface)>, music: MusicMood, bed: f32| -> Vec<f32> { let mut a = Audio::offline_shared(true); a.set_ambience(bed); run(&mut a, 3.0, &l, &set, music, &amb); let mut o = vec![];
+        for _ in 0..8 { if bed > 0.0 { a.event(&GameEvent::Footstep { actor: 0, pos: vec3(0.0, 0.0, 0.0), surface: Surface::Grass, loud: 0.6 }, 0) } if let Some((d, loud, surface)) = step { a.event(&GameEvent::Footstep { actor: 7, pos: vec3(d * 0.6, 0.0, -d * 0.8), surface, loud }, 0) } o.extend(mono(&run(&mut a, 0.35, &l, &set, music, &amb))) } o };
+    let mut bad = vec![]; for (name, music) in [("quiet", MusicMood::None), ("music", MusicMood::Tension)] { let rest = bands(&take(None, music, 1.0), 0.75); println!("steps over the rest, {name}:");
+        for surface in [Surface::Grass, Surface::Dirt, Surface::Rock, Surface::Wood] { let over = |d: f32, loud: f32| { let s = bands(&take(Some((d, loud, surface)), MusicMood::None, 0.0), 0.90); s.iter().zip(&rest).map(|(a, b)| dsp::to_db(a / b.max(1e-6))).fold(-99.0, f32::max) };
+            let run30 = over(30.0, 0.6); let sprint30 = over(30.0, 1.0); let walk15 = over(15.0, 0.35); let crouch = [over(5.0, 0.15), over(14.0, 0.15)]; let fall: Vec<f32> = [3.0, 6.0, 10.0, 15.0, 20.0, 30.0, 40.0].iter().map(|d| over(*d, 0.6)).collect();
+            println!("  {surface:?}: running 30 m {run30:.1}, sprinting 30 m {sprint30:.1}, walking 15 m {walk15:.1}, crouched 5 and 14 m {crouch:.1?}; running at 3 6 10 15 20 30 40 m {fall:.1?}");
+            if !(run30 > 4.0 && sprint30 > 6.0 && walk15 > 4.0 && crouch[0] > 1.0 && crouch[1] < 0.0 && fall.windows(2).all(|w| w[1] < w[0] + 0.8) && fall[0] > fall[5] + 5.0) { bad.push(surface) }
+        } }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+/// O10: the sound of a far shot comes late by the speed of sound, loses its highs, still carries 600 m, and what stands around decides the echo.
+#[test] fn far_shots_come_late_dull_and_with_the_echo_of_the_place() {
+    let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() }; let amb = still();
+    let shot = |d: f32, place: &dyn Fn(Vec3) -> Option<(Vec3, bool)>| -> Vec<f32> { let mut a = Audio::offline_shared(false); a.set_ambience(0.0); run(&mut a, 0.5, &l, &st(0.0), MusicMood::None, &amb); for _ in 0..48 { a.look_around(|_, dir, _| place(dir)) }
+        a.event(&GameEvent::Shot { actor: 7, item: ItemKind::AssaultRifle, muzzle: vec3(0.0, 1.6, -d), dir: Vec3::Z }, 0); mono(&run(&mut a, 4.0, &l, &st(0.0), MusicMood::None, &amb)) };
+    let open = |_: Vec3| None; let mut last = (f32::MAX, f32::MAX); let mut bad = false;
+    for d in [50.0f32, 100.0, 200.0, 350.0, 600.0] { let v = shot(d, &open); let peak = v.iter().fold(0f32, |a, x| a.max(x.abs())); let at = v.iter().position(|x| x.abs() > peak * 0.15).unwrap_or(0) as f32 / 48e3; let s = dsp::S(v[(at * 48e3) as usize..].to_vec()); let hi = dsp::to_db(rms(&s.clone().hp(2000.0).0) / rms(&s.0).max(1e-9)); let lev = dsp::loudness(&s.0, 0.05);
+        println!("shot at {d} m: {at:.2} s late (sound needs {:.2}), {lev:.1} dB, highs {hi:.1} dB", d / 343.0); assert!((at - d / 343.0).abs() < 0.08, "{d}: {at}"); bad |= lev >= last.0 || hi >= last.1 + 1.0 || lev < -46.0; last = (lev, hi) } assert!(!bad, "louder or brighter than nearer, or lost");
+    let hill = |dir: Vec3| (dir.x > 0.3).then_some((dir * 220.0, false)); let town = |dir: Vec3| (dir.x < -0.3).then_some((dir * 80.0, true)); let part = |v: &[f32], a: f32, b: f32| rms(&v[(a * 48e3) as usize..(b * 48e3) as usize]);
+    let (o, h, t) = (shot(200.0, &open), shot(200.0, &hill), shot(200.0, &town)); let e = |v: &[f32]| { let k = (v.len() / 48) as usize; (0..k).map(|i| rms(&v[i * 48..i * 48 + 48])).collect::<Vec<_>>() }; let differ = |a: &[f32], b: &[f32]| { let (a, b) = (e(a), e(b)); (a.iter().zip(&b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.iter().map(|x| x * x).sum::<f32>()).sqrt() };
+    println!("200 m, 1.1-2.4 s after the shot: open {:.5}, hill {:.5}, town {:.5}; hill against town {:.2}", part(&o, 1.1, 2.4), part(&h, 1.1, 2.4), part(&t, 1.1, 2.4), differ(&h, &t));
+    assert!(part(&h, 1.1, 2.4) > 1.5 * part(&o, 1.1, 2.4), "a hill answers"); assert!(differ(&h, &t) > 0.1, "places sound different");
 }

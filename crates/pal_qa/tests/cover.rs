@@ -5,7 +5,7 @@ use pal_core::phys::{HeightField, Owner, PhysWorld};
 use pal_core::*;
 use pal_qa::*;
 
-/// The Director's limit: a lower wall that ends less than this above the feet hides less than half of a standing player.
+/// A lower wall that ends less than this above the feet hides less than half of a standing player.
 const HALF: f32 = 0.91;
 
 #[test] #[ignore] fn one_click_cover() { for square in [false, true] { cover(square) } }

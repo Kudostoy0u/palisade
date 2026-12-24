@@ -117,6 +117,8 @@ impl Movers {
     }
     pub fn by_object(&self, object: u32) -> Option<&Mover> { self.all.binary_search_by_key(&object, |m| m.object).ok().map(|k| &self.all[k]) }
     pub fn offers(&self, a: &Actor, mut f: impl FnMut(UseOffer)) { if a.alive && a.mv.mode == MoveMode::Ground { for m in &self.all { if let Some(o) = m.lever() { if o.pos.distance_squared(a.center()) < 9.0 { f(o) } } } } }
+    /// The Courier leaves: what was broken runs again from where it stood.
+    pub(crate) fn restore(&mut self) { for m in &mut self.all { m.gone = false } }
     /// Somebody pulled the lever.
     pub fn pull(&mut self, sim: &mut Sim, actor: ActorId, object: u32) { let Ok(k) = self.all.binary_search_by_key(&object, |m| m.object) else { return }; let m = &mut self.all[k]; let what = m.spec.what; if m.lever().is_none() { return } let Way::Hinge { stops, .. } = m.spec.way else { return }; m.stop = (m.stop + 1) % stops.len() as u8; m.moving = true; m.held = false; m.clear = CLEAR; let pos = m.middle(); sim.events.push(GameEvent::Living(LivingEvent::MoverStart { object, what, pos, actor: Some(actor) })) }
     /// Before the sim's step, so that everybody meets it where it is.

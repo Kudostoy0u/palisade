@@ -110,8 +110,11 @@ fn casing_ext(g: &mut G, o: &Op, p: &Pal) {
 }
 /// Wall lamp: bracket, cap and a warm emissive body.
 pub fn lantern(g: &mut G, p: Vec3) {
-    if g.lod > 1 { return } g.board(p + vec3(-0.05, -0.12, 0.0), p + vec3(0.05, 0.12, -0.05), 0.0, PZ, 0, DARK); g.board(p + vec3(-0.02, 0.09, -0.04), p + vec3(0.02, 0.13, -0.17), 0.0, PZ, 0, DARK); g.board(p + vec3(-0.08, 0.05, -0.09), p + vec3(0.08, 0.085, -0.25), 0.0, 0, 0, DARK);
-    let mut e = fixed(Mat::Emissive, 255, 200, 120); e.emis = 40; g.board(p + vec3(-0.055, -0.13, -0.115), p + vec3(0.055, 0.05, -0.225), 0.0, PY, 0, e); g.board(p + vec3(-0.07, -0.155, -0.1), p + vec3(0.07, -0.13, -0.24), 0.0, 0, 0, DARK)
+    if g.lod > 1 { return } let c = p + vec3(0.0, 0.0, -0.17); // back plate, arm, cap, warm glass in a cage, foot
+    g.board(p + vec3(-0.075, -0.2, 0.0), p + vec3(0.075, 0.2, -0.03), 0.0, PZ, 0, DARK); g.board(p + vec3(-0.02, 0.12, -0.03), p + vec3(0.02, 0.16, -0.17), 0.0, NZ | PZ, 0, DARK);
+    let mut slab = |r: f32, y0: f32, y1: f32, q: Paint, omit: u8| g.board(c + vec3(-r, y0, -r), c + vec3(r, y1, r), 0.0, omit, 0, q); slab(0.115, 0.085, 0.125, DARK, 0); slab(0.085, -0.17, -0.135, DARK, PY);
+    let mut e = fixed(Mat::Emissive, 255, 186, 96); e.emis = 14; slab(0.062, -0.135, 0.085, e, NY | PY | PZ);
+    if g.lod == 0 { for x in [-0.066f32, 0.066] { let q = c + vec3(x, 0.0, -0.066); g.board(q - vec3(0.011, 0.135, 0.011), q + vec3(0.011, 0.085, 0.011), 0.0, NY | PY | PZ, 0, DARK) } }
 }
 /// Guard post with coral / cream / ink 3:1:1 ranging bands.
 fn bollard(g: &mut G, p: Vec3) { let seg = 8u32; for (a, b, q) in [(0.0, 0.54, CORAL), (0.54, 0.72, CREAM.mat(Mat::MetalPainted)), (0.72, 0.9, INK)] { let mut m = mesh::cylinder(0.085, 0.085, b - a, seg, 0.0).paint(q.mat, q.col).flag(q.flag).at(p + Vec3::Y * a); if b < 0.89 { m.idx.retain({ let v: Vec<f32> = m.verts.iter().map(|v| v.n().y).collect(); let mut k = 0; let mut keep = true; let idx = m.idx.clone(); move |_| { if k % 3 == 0 { keep = v[idx[k] as usize].abs() < 0.9 } k += 1; keep } }) } g.m.append(&m.compact()); } }
@@ -142,13 +145,48 @@ pub fn cladding(p: &Pal, lod: u8, x0: f32, x1: f32) -> (bool, Vec<Seg>) {
 }
 pub(super) fn room_occluders() -> MeshData { occluder(-7.0, 7.0, 0.0, 4.0, 0.0).with(occluder(-7.0, 7.0, 0.0, 4.0, 3.75)) }
 
+/// Off switch for what fills a panel without openings (bricked-up window, louvre, hay hatch): false gives back the bare field.
+const FILL_BLANKS: bool = true;
+/// How far the bricked-up field lies behind the wall face. Shallow, because the collider stays flat.
+const BLIND_DEPTH: f32 = 0.045;
+/// A window somebody bricked up long ago: keystone lintel and sill of the real ones, the opening filled half a brick out of bond. Lines up with the windows
+/// beside, above and below it, so a side wall without openings still has the rhythm of the front.
+fn blind_window(g: &mut G, r: Rect, x0: f32, p: &Pal) {
+    let (a, b) = (-T, -T + BLIND_DEPTH); let side = p.ext.k(0.78);
+    for (x, n) in [(r.x0, 1.0), (r.x1, -1.0)] { g.quad([vec3(x, r.y0, a), vec3(x, r.y1, a), vec3(x, r.y1, b), vec3(x, r.y0, b)], Vec3::X * n, side) }
+    for (y, n) in [(r.y0, 1.0), (r.y1, -1.0)] { g.quad([vec3(r.x0, y, a), vec3(r.x1, y, a), vec3(r.x1, y, b), vec3(r.x0, y, b)], Vec3::Y * n, side) }
+    let n = g.m.verts.len(); g.quad([vec3(r.x0, r.y0, b), vec3(r.x1, r.y0, b), vec3(r.x1, r.y1, b), vec3(r.x0, r.y1, b)], -Vec3::Z, p.ext.k(0.95)); on_grid(g, n, x0 + 2.5 / 18.0);
+    casing_ext(g, &op(K::Win, r, 2, 3, 0), p);
+}
+
+/// Ventilation louvre in a blank workshop panel, at window height and clear of the add-ons `vent_wall` and `cooler`.
+fn louvre(g: &mut G, p: &Pal) {
+    let r = rect(-0.62, 0.62, 1.55, 2.4); let w = 0.09; tb(g, -1.0, r, T, 0.05, 0.0, 0, DARK.k(0.55));
+    for q in [rect(r.x0 - w, r.x0, r.y0 - w, r.y1 + w), rect(r.x1, r.x1 + w, r.y0 - w, r.y1 + w), rect(r.x0, r.x1, r.y1, r.y1 + w), rect(r.x0, r.x1, r.y0 - w, r.y0)] { tb(g, -1.0, q, T, 0.11, 0.01, 0, p.trim) }
+    if g.lod < 2 { let n = 6; let d = (r.y1 - r.y0) / n as f32; for i in 0..n { let y = r.y0 + d * i as f32; g.quad([vec3(r.x0, y, -T - 0.1), vec3(r.x1, y, -T - 0.1), vec3(r.x1, y + d * 0.8, -T - 0.052), vec3(r.x0, y + d * 0.8, -T - 0.052)], vec3(0.0, 0.3, -0.95), p.trim.k(1.12)) } }
+}
+/// Closed hay hatch with a cross brace in a blank barn panel, level with the barn windows.
+fn hatch(g: &mut G, p: &Pal) {
+    let r = rect(-0.7, 0.7, 1.15, 2.55); tb(g, -1.0, r, T, 0.03, 0.0, 0, p.ext.k(0.86)); if g.lod < 2 { brace(g, r, 0.11, 0.045, p.trim) } else { for q in [rect(r.x0, r.x0 + 0.11, r.y0, r.y1), rect(r.x1 - 0.11, r.x1, r.y0, r.y1), rect(r.x0, r.x1, r.y0, r.y0 + 0.11), rect(r.x0, r.x1, r.y1 - 0.11, r.y1)] { tb(g, -1.0, q, T, 0.05, 0.0, 0, p.trim) } }
+    if g.lod == 0 { for y in [r.y0 + 0.3, r.y1 - 0.38] { tb(g, -1.0, rect(r.x0 - 0.09, r.x0 + 0.2, y, y + 0.08), T + 0.05, 0.025, 0.0, 0, DARK) } }
+}
+
+/// Window of a room that stays dark: the frame of the real ones with both shutters closed over it.
+fn shuttered(g: &mut G, p: &Pal) {
+    let o = op(K::Win, window(St::Cabin)[0].r, 2, 2, 0); casing_ext(g, &o, p); let c = o.r.cx();
+    for (a, b) in [(o.r.x0, c - 0.006), (c + 0.006, o.r.x1)] { shutter(g, rect(a, b, o.r.y0, o.r.y1), p) }
+    if g.lod == 0 { let y = (o.r.y0 + o.r.y1) * 0.5; tb(g, -1.0, rect(c - 0.2, c + 0.2, y - 0.035, y + 0.035), T + 0.045, 0.03, 0.0, 0, DARK) }
+}
+
 /// Exterior wall panel, x0..x1. `rise`: Some(+-1) builds the triangular gable rising toward that X sign.
 pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) -> MeshData {
     let p = pal(st); let mut g = G::new(lod); let holes: Vec<Rect> = ops.iter().map(|o| o.r).collect(); let fit = vec2(x1 - x0, H); let cw = casing_w(st);
     // gable top line y = 1.25 + 0.5*s*x, lifted into the roof thickness so no light leaks
     let clip = rise.map(|s| (vec2(-0.5 * s, 1.0), 1.25 + 0.06));
     let (ay, segs) = cladding(&p, lod, x0, x1); let (c0, c1) = if ay { (x0, x1) } else { (0.0, H) };
-    g.sheet(&Sheet { side: -1.0, off: T, along_y: ay, segs: &segs, c0, c1, holes: &holes, cw, clip, fit });
+    let blind = (FILL_BLANKS && st == St::Brick && ops.is_empty() && rise.is_none() && x1 - x0 > 3.0).then(|| window(st)[0].r);
+    g.sheet(&Sheet { side: -1.0, off: T, along_y: ay, segs: &segs, c0, c1, holes: if let Some(r) = &blind { std::slice::from_ref(r) } else { &holes }, cw, clip, fit });
+    if let Some(r) = blind { blind_window(&mut g, r, x0, &p) }
     let inn = if rise.is_none() && matches!(st, St::Suburb | St::Brick | St::Industrial) { let y = if st == St::Brick { 1.1 } else { 0.95 }; vec![seg(0.0, 0.0, y, 0.0, p.low_in), seg(y, 0.0, FRIEZE, 0.0, p.wall_in), seg(FRIEZE, 0.0, H, 0.0, if st == St::Industrial { p.wall_in } else { p.ceil.mat(Mat::Plaster) })] } else { flat(0.0, H, p.wall_in) };
     g.sheet(&Sheet { side: 1.0, off: T, along_y: true, segs: &inn, c0: x0, c1: x1, holes: &holes, cw: 0.12, clip, fit });
     // caps (slightly inside the storey line: never coplanar with a neighbour's visible faces)
@@ -162,29 +200,32 @@ pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) ->
             let q = if st == St::Suburb { CREAM } else { p.trim_in }; g.board(vec3(o.r.x0 - 0.1, o.r.y1 + 0.13, T), vec3(o.r.x1 + 0.1, o.r.y1 + 0.55, T + 0.36), 0.06, NZ, 0, q); for x in [o.r.x0 - 0.15, o.r.x1 + 0.07] { g.board(vec3(x, 0.0, T), vec3(x + 0.08, o.r.y1 + 0.13, T + 0.07), 0.008, NZ | NY, 0, DARK) } } }
     let gap = |k: f32| cw + k; let bands = |g: &mut G| match st {
         St::Suburb => { band(g, -1.0, x0, x1, 0.0, 0.2, T, 0.034, 0.012, ops, gap(0.0), p.base); band(g, -1.0, x0, x1, 3.76, H, T, 0.034, 0.012, ops, 0.0, p.trim); if lod == 0 { band(g, -1.0, x0, x1, 3.7, 3.76, T, 0.046, 0.012, ops, 0.0, p.trim) } }
-        St::Brick => { let shop = ops.iter().any(|o| o.k == K::Wide || o.mx == 3); let gp = if shop { 0.26 } else if ops.iter().any(|o| o.k == K::Door) { 0.18 } else { 0.0 }; if !shop { band(g, -1.0, x0, x1, 0.0, 0.24, T, 0.036, 0.014, ops, gp, p.base) } band(g, -1.0, x0, x1, 3.78, H, T, 0.042, 0.014, ops, 0.0, p.trim); if lod == 0 { band(g, -1.0, x0, x1, 3.68, 3.78, T, 0.024, 0.01, ops, 0.0, p.ext.k(0.9)) }
-            if ops.is_empty() && lod < 2 && x1 - x0 > 3.0 { for x in [x0, x1 - 0.32] { tb(g, -1.0, rect(x, x + 0.32, 0.24, 3.68), T, 0.03, 0.01, NX | PX | NY | PY, p.ext) } } }
-        St::Barn => { band(g, -1.0, x0, x1, 0.0, 0.16, T, 0.036, 0.012, ops, gap(0.0), p.base); band(g, -1.0, x0, x1, 3.82, H, T, 0.036, 0.012, ops, 0.0, p.trim) }
+        St::Brick => { let shop = ops.iter().any(|o| o.k == K::Wide || o.mx == 3); let gp = if shop { 0.26 } else if ops.iter().any(|o| o.k == K::Door) { 0.18 } else { 0.0 }; if !shop { band(g, -1.0, x0, x1, 0.0, 0.24, T, 0.036, 0.014, ops, gp, p.base) } band(g, -1.0, x0, x1, 3.78, H, T, 0.042, 0.014, ops, 0.0, p.trim); if lod == 0 { band(g, -1.0, x0, x1, 3.68, 3.78, T, 0.024, 0.01, ops, 0.0, p.ext.k(0.9)) } }
+        St::Barn => { band(g, -1.0, x0, x1, 0.0, 0.16, T, 0.036, 0.012, ops, gap(0.0), p.base); band(g, -1.0, x0, x1, 3.82, H, T, 0.036, 0.012, ops, 0.0, p.trim); if FILL_BLANKS && ops.is_empty() && x1 - x0 > 3.0 { hatch(g, &p) } }
         St::Modern => { band(g, -1.0, x0, x1, 0.0, 0.12, T, 0.016, 0.006, ops, gap(0.0), p.base); band(g, -1.0, x0, x1, 3.7, H, T, 0.04, 0.012, ops, 0.0, p.trim); if ops.is_empty() { let (a, b) = if x1 - x0 > 3.0 { (0.55, 2.12) } else { (x0 + 0.3, x1 - 0.3) }; tb(g, -1.0, rect(a, b, 0.12, 3.7), T, 0.026, 0.008, 0, p.accent) } }
-        St::Industrial => { band(g, -1.0, x0, x1, 0.0, 0.9, T, 0.04, 0.02, ops, gap(0.0), p.base); if lod < 2 { band(g, -1.0, x0, x1, 0.9, 0.96, T, 0.048, 0.008, ops, gap(0.0), p.trim) } band(g, -1.0, x0, x1, 3.82, H, T, 0.044, 0.01, ops, 0.0, p.trim)
-            ; if ops.is_empty() && lod < 2 && x1 - x0 > 3.0 { let z = -T - 0.11; let path = [vec3(-1.72, 0.42, -T + 0.02), vec3(-1.72, 0.42, z + 0.06), vec3(-1.72, 0.48, z), vec3(-1.72, 3.38, z), vec3(-1.72, 3.44, z + 0.06), vec3(-1.72, 3.44, -T + 0.02)]; let m = mesh::tube(&path, &[0.055], if lod == 0 { 8 } else { 5 }).paint(CORAL.mat, CORAL.col).flag(2).compact(); g.m.append(&m); for y in [0.42f32, 3.44] { tb(g, -1.0, rect(-1.82, -1.62, y - 0.1, y + 0.1), T + 0.03, 0.022, 0.006, 0, DARK) } for y in [1.1, 1.95, 2.8] { g.board(vec3(-1.8, y, -T), vec3(-1.64, y + 0.06, -T - 0.18), 0.0, PZ, 0, DARK) } } }
-        St::Cabin => {}
+        St::Industrial => { band(g, -1.0, x0, x1, 0.0, 0.9, T, 0.04, 0.02, ops, gap(0.0), p.base); if lod < 2 { band(g, -1.0, x0, x1, 0.9, 0.96, T, 0.048, 0.008, ops, gap(0.0), p.trim) } band(g, -1.0, x0, x1, 3.82, H, T, 0.044, 0.01, ops, 0.0, p.trim);
+            if FILL_BLANKS && ops.is_empty() && x1 - x0 > 3.0 { louvre(g, &p) } }
+        St::Cabin => { if FILL_BLANKS && ops.is_empty() && x1 - x0 > 3.0 { shuttered(g, &p) } }
     };
     if rise.is_none() { bands(&mut g) }
     if let Some(s) = rise { // rake board following the slope under the roof edge
         let l = |x: f32, d: f32| vec2(x, 1.25 + 0.5 * s * x - d); let w = if st == St::Modern { 0.12 } else { 0.24 }; let lo = -2.5 * s; let hi = 2.5 * s; g.plate(&[vec2(lo, 0.03), l(hi, -0.03), l(hi, w), vec2(lo + s * (w + 0.0) * 2.0, 0.0), vec2(lo, 0.0)], -1.0, T - if st == St::Cabin { 0.03 } else { 0.0 }, if st == St::Cabin { 0.085 } else { 0.036 }, 0.01, if st == St::Barn { p.trim } else if st == St::Industrial { p.trim } else { p.trim }); }
     else if lod == 0 { interior_trim(&mut g, st, &p, x0, x1, ops, 1.0, T, true) }
     if lod > 1 { return g.m }
-    let sills: Vec<Rect> = ops.iter().filter(|o| o.k == K::Win).map(|o| o.r).collect();
+    let sills: Vec<Rect> = ops.iter().filter(|o| o.k == K::Win).map(|o| o.r).chain(blind).collect();
     let mut m = g.bake(0.6, &if rise.is_some() { MeshData::new() } else { room_occluders() });
     // courses between two windows only have vertices under the casings: same treatment, or the whole strip between them goes dark
     if ops.len() == 2 { for v in &mut m.verts { if v.pos[2] < -T + 0.06 && v.flags & 1 != 0 && ops.iter().any(|o| v.pos[1] > o.r.y0 - 0.4 && v.pos[1] < o.r.y1 + 0.4 && ((v.pos[0] - o.r.x0).abs() < 2e-3 || (v.pos[0] - o.r.x1).abs() < 2e-3)) { v.col[3] = v.col[3].max(222) } } }
+    // the shallow bricked-up field would bake as dark as a hole
+    if blind.is_some() { for v in &mut m.verts { if (v.pos[2] + T - BLIND_DEPTH).abs() < 1e-4 && v.nrm[2] < -100 { v.col[3] = if v.pos[1] > 2.0 { 205 } else { 236 } } } }
     // long ribs and boards only have vertices at their buried ends: keep those open so the whole strip does not go dark
     for v in &mut m.verts { if v.pos[2] < -T + 0.04 && v.nrm[1].unsigned_abs() < 60 && (v.pos[1] < 0.005 || v.pos[1] > H - 0.005) && v.flags & 1 != 0 { v.col[3] = v.col[3].max(228) } }
     even_seams(&mut m, T); if segs.len() <= 5 && rise.is_none() { even_front(&mut m) }
     if rise.is_none() { weather(&mut m, &sills, if st == St::Industrial { 0.9 } else { 0.1 }, H, 0.21) }
     m
 }
+/// Puts the front faces made since vertex `from` on the brick grid of the panel that starts at `x0` (18 bricks in 5 m, 32 courses in 4 m), so that courses run through from the wall behind.
+pub(super) fn on_grid(g: &mut G, from: usize, x0: f32) { for v in g.m.verts.iter_mut().skip(from) { if v.n().z < -0.7 { v.uv = [-(v.pos[0] - x0) * 0.6, -v.pos[1] * 0.5] } } }
 pub(super) fn band_gaps(x0: f32, x1: f32, ops: &[Op], out: &mut Vec<(f32, f32)>) { let mut at = x0; let mut d: Vec<Rect> = ops.iter().map(|o| o.r).filter(|r| r.y0 <= 0.0).collect(); d.sort_by(|a, b| a.x0.total_cmp(&b.x0)); for r in d { out.push((at, r.x0)); at = r.x1 } out.push((at, x1)) }
 /// Framed panelling between skirting and chair rail: stiles on a 1.25 m rhythm that meets the next wall, one fielded panel per bay, shorter under windows.
 #[allow(clippy::too_many_arguments)]

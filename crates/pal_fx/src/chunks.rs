@@ -21,7 +21,8 @@ const PLATE: f32 = 0.45;
 const YIELD: f32 = 0.15;
 
 pub(crate) struct Flying { c: Chunk, /// of the mesh; and what is left of the piece while it gives way to the camera
-    scale: f32, room: f32, vel: Vec3, spin: Vec3, age: f32, stay: f32, floor: Option<f32>, bounce: f32, rest: bool, prev: Option<Mat4> }
+    scale: f32, room: f32, vel: Vec3, spin: Vec3, age: f32, stay: f32, floor: Option<f32>, bounce: f32, rest: bool, prev: Option<Mat4>, /// middle of the mesh in its own axes; a fragment has it at its origin
+    mid: Vec3 }
 impl Flying {
     /// Height of the centre above the lowest corner in the current attitude.
     fn support(&self) -> f32 { let m = Mat3::from_quat(self.c.rot); (m.x_axis.y * self.c.half.x).abs() + (m.y_axis.y * self.c.half.y).abs() + (m.z_axis.y * self.c.half.z).abs() }
@@ -54,7 +55,7 @@ impl Fx {
             // the part gives way from the top: the higher a piece sat, the faster it starts downwards, so that the view is free after a third of a second
             let up = (c.pos.y - s.pos.y) / s.half.y.max(0.1); if up > -0.6 { vel.y = -(1.2 + 4.6 * up.clamp(0.0, 1.0)) * self.r(0.85, 1.2) }
             let spin = self.sph() * self.r(1.0, 5.5) * k; let stay = STAY + self.r(-0.6, 0.6);
-            self.chunks.push(Flying { c: Chunk { rot: c.rot.normalize(), ..c }, scale, room: 1.0, vel, spin, age: 0.0, stay, floor, bounce, rest: false, prev: None });
+            self.chunks.push(Flying { c: Chunk { rot: c.rot.normalize(), ..c }, scale, room: 1.0, vel, spin, age: 0.0, stay, floor, bounce, rest: false, prev: None, mid: Vec3::ZERO });
         }
         let over = self.chunks.len().saturating_sub(CROWDED); for f in self.chunks.iter_mut().take(over) { f.stay = f.stay.min(f.age) }
     }
@@ -80,8 +81,10 @@ impl Fx {
     /// One real mesh that somebody lets go, for example an empty magazine: it falls, bounces, lies flat and leaves after some seconds. `floor` = top of the slab below it when he does not stand on the terrain.
     pub fn drop_part(&mut self, c: Chunk, vel: Vec3, spin: Vec3, floor: Option<f32>) {
         if !(good(&c) && ok(vel) && ok(spin)) || self.dist(c.pos) > 60.0 { return } if self.chunks.len() >= MAX_CHUNKS { self.chunks.remove(0); } let stay = STAY + self.r(-0.6, 0.6);
-        self.chunks.push(Flying { c: Chunk { rot: c.rot.normalize(), ..c }, scale: 1.0, room: 1.0, vel, spin, age: 0.0, stay, floor: floor.filter(|f| f.is_finite()), bounce: 0.3, rest: false, prev: None })
+        self.chunks.push(Flying { c: Chunk { rot: c.rot.normalize(), ..c }, scale: 1.0, room: 1.0, vel, spin, age: 0.0, stay, floor: floor.filter(|f| f.is_finite()), bounce: 0.3, rest: false, prev: None, mid: Vec3::ZERO })
     }
+    /// The same for a mesh that does not lie round its origin, like a part modelled in the space of its gun. `mid` = its middle in its own axes; `c.pos` is where that middle is in the world.
+    pub fn drop_mesh(&mut self, c: Chunk, mid: Vec3, vel: Vec3, spin: Vec3, floor: Option<f32>) { self.drop_part(c, vel, spin, floor); if mid.is_finite() { if let Some(f) = self.chunks.last_mut().filter(|f| f.age == 0.0 && f.c.mesh == c.mesh && f.c.pos == c.pos) { f.mid = mid } } }
     pub(crate) fn step_chunks(&mut self, dt: f32, ground: &dyn Fn(f32, f32) -> f32, out: &mut Vec<(MeshId, Instance)>) {
         if self.chunks.is_empty() { return } let mut list = std::mem::take(&mut self.chunks); let view = self.view; let cam = self.cam;
         list.retain_mut(|f| {
@@ -96,7 +99,7 @@ impl Fx {
                     let flat = f.flat(); f.c.rot = f.c.rot.slerp(flat, (dt * 9.0).min(1.0)).normalize(); f.c.pos.y = y + f.support(); if f.vel.length_squared() < 0.01 && f.c.rot.angle_between(flat) < 0.02 { f.rest = true }
                 }
             }
-            let k = ((f.stay + LEAVE - f.age) / LEAVE).clamp(0.0, 1.0); let k = k * k * (3.0 - 2.0 * k) * f.room * f.room * (3.0 - 2.0 * f.room); let m = Mat4::from_scale_rotation_translation(Vec3::splat((k * f.scale).max(0.01)), f.c.rot, f.c.pos - Vec3::Y * (1.0 - k) * f.support()); let prev = f.prev.replace(m).unwrap_or(m);
+            let k = ((f.stay + LEAVE - f.age) / LEAVE).clamp(0.0, 1.0); let k = k * k * (3.0 - 2.0 * k) * f.room * f.room * (3.0 - 2.0 * f.room); let m = Mat4::from_scale_rotation_translation(Vec3::splat((k * f.scale).max(0.01)), f.c.rot, f.c.pos - Vec3::Y * (1.0 - k) * f.support()) * Mat4::from_translation(-f.mid); let prev = f.prev.replace(m).unwrap_or(m);
             if view.depth(f.c.pos, f.c.half.length() + 6.0).is_some() { out.push((f.c.mesh, Instance { prev, tint: f.c.tint, tint2: f.c.tint2, ..Instance::new(m) })) } true
         });
         self.chunks = list;

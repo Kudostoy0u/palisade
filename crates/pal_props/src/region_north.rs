@@ -19,6 +19,7 @@ const ORANGE: S = s(Mat::MetalPainted, 0xE0702E);
 const WHITE_E: S = s(Mat::MetalPainted, 0xF1EADB);
 const PLANK: S = s(Mat::WoodRough, 0xB79C7C);
 const PLANK_D: S = s(Mat::WoodRough, 0x7F6650);
+const CLAY: S = s(Mat::Plaster, 0xB98D6B);
 const FIRE_O: S = s(Mat::Emissive, 0xF26A1E).glow(90);
 const FIRE_Y: S = s(Mat::Emissive, 0xFFA832).glow(110);
 const EMBER: S = s(Mat::Emissive, 0xE8602A).glow(90);
@@ -66,6 +67,31 @@ fn holes() -> Vec<Hole> {
     for a in [45.0, 90.0, 135.0, 225.0, 315.0] { holes.push(Hole { a, n: 1, y0: 13.0, y1: 14.7 }) } for a in [105.0, 285.0] { holes.push(Hole { a, n: 1, y0: 4.2, y1: 6.0 }) } for i in 0..8 { holes.push(Hole { a: i as f32 * 45.0 + 15.0, n: 1, y0: 28.4, y1: 33.2 }) }
     holes
 }
+/// Balustrade round a stair opening: along the floor's edge at `r` from `a0` to `a1` degrees, and across the ring out to `r1` at `a0`. Without it one can hang on the bare edge.
+fn guard(k: &mut K, r: f32, a0: f32, a1: f32, r1: f32, y: f32) {
+    let at = |a: f32, r: f32, h: f32| { let q = a.to_radians(); vec3(q.cos() * r, y + h, q.sin() * r) }; let n = ((a1 - a0) / 15.0).ceil() as i32; let st = (a1 - a0) / n as f32; let ri = r - 0.08;
+    if k.lod < 2 { for h in [1.0f32, 0.52] { let mut path: Vec<Vec3> = vec![at(a0 - 1.0, r1, h)]; path.extend((0..=n).map(|i| at(a0 - 1.0 + i as f32 * (a1 - a0 + 1.0) / n as f32, ri, h))); k.tube(&path, &[if h > 0.9 { 0.035 } else { 0.02 }], 4, CHAR) } for i in 0..=n { k.b(at(a0 - 1.0 + i as f32 * (a1 - a0 + 1.0) / n as f32, ri, 0.5), vec3(0.06, 1.0, 0.06), 0.0, PLANK_D) } }
+    for i in 0..n { let a = a0 + (i as f32 + 0.5) * st; k.sbr(at(a, ri, 0.5), vec3(0.08, 1.0, 2.0 * ri * (st * 0.5).to_radians().tan() + 0.06), Quat::from_rotation_y(-a.to_radians())) }
+    k.sbr(at(a0 - 1.0, (ri + r1) * 0.5, 0.5), vec3(r1 - ri, 1.0, 0.08), Quat::from_rotation_y(-(a0 - 1.0).to_radians()));
+}
+/// The stoker's stair: from the gallery once and a quarter round the outside to the lip, where a grate lies over the fire. Whoever lands up there walks down.
+fn stoker_stair(k: &mut K) {
+    let (y0, y1) = (17.6f32, 40.0f32); let wall = |y: f32| (rt(y) + 0.02).max(3.1); let out = |y: f32| wall(y) + 1.25; // colliders of the neck are 3.1 m round
+    let turn = |y: f32| 230.0f32.to_radians() + (0..40).map(|i| { let u = y0 + (y - y0) * (i as f32 + 0.5) / 40.0; (y - y0) / 40.0 / ((wall(u) + 0.62) * 0.7) }).sum::<f32>();
+    let at = |r: f32, y: f32, up: f32| { let a = turn(y); vec3(a.cos() * r, y + up, a.sin() * r) };
+    let m = match k.lod { 0 => 56, 1 => 32, _ => 18 }; let line = |r: f32, up: f32| -> Vec<Vec3> { (0..=m).map(|i| { let y = lerp(y0, y1, i as f32 / m as f32); at(out(y) - r, y, up) }).collect() };
+    k.tube(&line(0.05, -0.1), &[0.08], 4, CHAR); k.tube(&line(0.05, 0.98), &[0.035], 4, CHAR); if k.lod < 2 { k.tube(&line(0.05, 0.5), &[0.02], 4, CHAR) }
+    if k.lod < 2 { let n = 88; for i in 0..n { let y = lerp(y0, y1, (i + 1) as f32 / n as f32); let ym = y - 0.5 * (y1 - y0) / n as f32; let a = turn(ym); let r0 = if y > 34.0 { 2.95 } else { rt(y) - 0.02 }; let r1 = out(y) - 0.03; let c = (r0 + r1) * 0.5; let run = (turn(y) - turn(y - (y1 - y0) / n as f32)) * r1;
+        block(k, vec3(a.cos() * c, y - 0.04, a.sin() * c), vec3(r1 - r0, 0.08, run + 0.04), Quat::from_rotation_y(-a), [false, true, true, true, true, true], PLANK.k(0.8 + 0.16 * h2(i, 81)));
+        if i % 7 == 3 { let (p, q) = (vec3(a.cos() * r1, y - 0.1, a.sin() * r1), vec3(a.cos() * r1, y + 0.98, a.sin() * r1)); k.rod(p, q, 0.025, 4, CHAR); let w = (y - 1.0).max(y0); k.rod(vec3(a.cos() * (rt(w) - 0.05), w, a.sin() * (rt(w) - 0.05)), p, 0.045, 4, CHAR) } } }
+    let b = 34; for i in 0..b { let (u, v) = (i as f32 / b as f32, (i + 1) as f32 / b as f32); let f = |t: f32| { let y = lerp(y0, y1, t); at(wall(y) + 0.6, y, 0.0) }; let (p, q) = (f(u - 0.002), f(v + 0.002)); k.sramp(p, q, 1.3, 0.16);
+        let g = |t: f32| { let y = lerp(y0, y1, t); at(out(y) - 0.05, y, 0.5) }; let (p, q) = (g(u), g(v)); let z = (q - p).normalize(); let x = Vec3::Y.cross(z).normalize(); k.sbr((p + q) * 0.5, vec3(0.07, 1.0, p.distance(q) + 0.05), Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z))) }
+    // landing at the lip, and the grate
+    let a = turn(y1).to_degrees(); let r1 = out(y1); sector(k, 2.9, r1, a - 1.0, a + 30.0, y1, 0.1, PLANK); sector_box(k, 2.9, r1, a - 1.0, a + 30.0, y1, 0.16);
+    let deg = |a: f32, r: f32, h: f32| { let q = a.to_radians(); vec3(q.cos() * r, y1 + h, q.sin() * r) }; if k.lod < 2 { k.tube(&[deg(a, r1 - 0.05, 0.98), deg(a + 15.0, r1 - 0.05, 0.98), deg(a + 30.0, r1 - 0.05, 0.98), deg(a + 30.0, 3.1, 0.98)], &[0.035], 4, CHAR); for (q, r) in [(15.0f32, r1 - 0.05), (30.0, r1 - 0.05), (30.0, 3.1)] { k.rod(deg(a + q, r, 0.0), deg(a + q, r, 0.98), 0.025, 4, CHAR) } k.rod(deg(a + 15.0, 2.9, -1.2), deg(a + 15.0, r1 - 0.1, -0.1), 0.05, 4, CHAR) }
+    for i in 0..2 { let q = a + 7.5 + 15.0 * i as f32; k.sbr(deg(q, r1 - 0.05, 0.5), vec3(0.07, 1.0, 1.2), Quat::from_rotation_y(-q.to_radians())) } k.sbr(deg(a + 30.0, (3.1 + r1) * 0.5, 0.5), vec3(r1 - 3.1, 1.0, 0.07), Quat::from_rotation_y(-(a + 30.0).to_radians()));
+    if k.lod < 2 { for i in -4..=4 { let z = i as f32 * 0.55; let h = (2.6f32 * 2.6 - z * z).sqrt(); k.rod(vec3(-h, 39.96, z), vec3(h, 39.96, z), 0.04, 4, CHAR) } for x in [-1.2f32, 1.2] { k.rod(vec3(x, 39.92, -2.3), vec3(x, 39.92, 2.3), 0.05, 4, CHAR) } }
+}
 /// The kiln tower that would not go out. Floor 0 stands at 12 m, water at +8.6, dry floor at +9.2, gallery at +17.6, lip at +40.
 /// Openings: base door W, water arches W and E at +9.2, gallery door S; a gap in the rail N to jump from.
 fn stay_lit(k: &mut K) {
@@ -109,6 +135,7 @@ fn stay_lit(k: &mut K) {
     for (y0, y1) in [(17.6f32, 20.2f32), (20.2, 23.0), (23.0, 26.5)] { for i in 0..12 { if i == 3 && y0 < 18.0 { for q in [74.5f32, 105.5] { let q = q.to_radians(); let r = rt(18.9) - 0.27; k.sbr(vec3(q.cos() * r, 18.9, q.sin() * r), vec3(0.5, 2.6, 0.95), Quat::from_rotation_y(-q)) } continue } let a = i as f32 * TAU / 12.0; let (r0, r1) = (rt(y0) - 0.27, rt(y1) - 0.27); let (p, q) = (vec3(a.cos() * r0, y0, a.sin() * r0), vec3(a.cos() * r1, y1, a.sin() * r1)); let up = (q - p).normalize(); let side = vec3(-a.sin(), 0.0, a.cos()); let out = up.cross(side); k.sbr((p + q) * 0.5, vec3(0.5, p.distance(q), 2.0 * r0 * (PI / 12.0).tan() + 0.1), Quat::from_mat3(&Mat3::from_cols(out, up, side))) } }
     k.sc(vec3(0.0, 26.5, 0.0), 3.1, 13.5);
     sector_box(k, 5.85, g1, 0.0, 360.0, gy, 0.2);
+    stoker_stair(k);
 }
 /// Rooms of the Stay-Lit, a mesh of their own at the same place: seen only through its openings, so they need not be drawn from the far shore. The lining stands 3 cm before the tower's own inner face and gives the rooms their corner shade.
 fn stay_lit_rooms(k: &mut K) {
@@ -119,6 +146,7 @@ fn stay_lit_rooms(k: &mut K) {
     if k.lod < 2 { k.c(vec3(0.0, 0.0, 0.0), 0.5, 0.42, 9.0, 8, 0.0, FIRED_D); k.c(vec3(0.0, 9.2, 0.0), 0.42, 0.36, 8.2, 10, 0.0, FIRED_D); k.lathe(vec3(0.0, 17.6, 0.0), &[(1.45, 0.0), (1.5, 0.5), (1.3, 0.62), (1.1, 0.5), (0.0, 0.42)], 16, FIRED); k.c(vec3(0.0, 18.05, 0.0), 1.1, 0.9, 0.22, 12, 0.0, EMBER); for i in 0..5 { let a = i as f32 * 1.257; flame(k, vec3(a.cos() * 0.5, 18.2, a.sin() * 0.5), 0.34, 1.0 + 0.4 * h2(i, 4), 0.12, FIRE_O) } flame(k, vec3(0.0, 18.2, 0.0), 0.42, 1.6, 0.1, FIRE_Y) }
     k.sc(vec3(0.0, -0.16, 0.0), 7.2, 0.16); k.sc(vec3(0.0, 8.98, 0.0), 5.55, 0.22); k.sc(vec3(0.0, 17.38, 0.0), 4.15, 0.22); k.sc(vec3(0.0, 0.0, 0.0), 0.5, 17.4); k.sc(vec3(0.0, 17.6, 0.0), 1.45, 0.6);
     sector_box(k, 5.5, 7.3, 100.0, 400.0, 9.2, 0.22); sector_box(k, 4.1, 5.9, 70.0, 365.0, 17.6, 0.22);
+    guard(k, 5.55, 40.0, 94.0, 7.2, 9.2); guard(k, 4.15, 5.0, 64.0, 5.7, 17.6);
 }
 fn j(i: i32) -> f32 { h2(i, 41) * 2.0 - 1.0 }
 /// One pointed leaf from a to b.
@@ -136,7 +164,7 @@ numbers!(no_1 "1", no_2 "2", no_3 "3", no_4 "4", no_5 "5", no_6 "6", no_7 "7", n
 fn plank_walk(k: &mut K) {
     k.jit = 0.07; let n = match k.lod { 0 => 15, 1 => 5, _ => 1 }; let w = 5.0 / n as f32; for i in 0..n { let z = -2.5 + (i as f32 + 0.5) * w; let e = 0.09 * j(i + 3); k.br(vec3(e * 0.6, -0.03 - 0.006 * h2(i, 6), z), vec3(1.7 + e * 0.8, 0.055, w - if n > 1 { 0.025 } else { 0.0 }), 0.0, Quat::from_rotation_y(0.02 * j(i + 40)), if i % 6 == 4 { WHITE_E.mat(Mat::WoodRough).k(0.9) } else { PLANK.k(0.86 + 0.24 * h2(i, 8)) }) }
     for x in [-0.6f32, 0.6] { k.b(vec3(x, -0.17, 0.0), vec3(0.13, 0.22, 5.0), 0.01, PLANK_D) }
-    k.b(vec3(0.0, -0.36, 0.0), vec3(2.3, 0.18, 0.2), 0.012, PLANK_D); for x in [-1.0f32, 1.0] { k.rod(vec3(x * 0.86, 0.02, 0.0), vec3(x * 1.35, -9.6, 0.0), 0.12, 9, PLANK_D.k(0.9)); if k.lod < 2 { k.c(vec3(x * 0.86, 0.0, 0.0), 0.16, 0.13, 0.07, 9, 0.0, WHITE_E) } }
+    k.b(vec3(0.0, -0.36, 0.0), vec3(2.3, 0.18, 0.2), 0.012, PLANK_D); for x in [-1.0f32, 1.0] { k.rod(vec3(x * 0.86, 0.02, 0.0), vec3(x * 1.35, -9.6, 0.0), 0.12, 9, PLANK_D.k(0.9)); if k.lod < 2 { k.c(vec3(x * 0.86, 0.0, 0.0), 0.15, 0.12, 0.06, 16, 0.02, PLANK_D.k(1.12)) } }
     if k.lod < 2 { k.beam(vec3(-1.15, -3.6, 0.13), vec3(0.93, -0.7, 0.13), 0.06, 0.14, 0.008, PLANK_D); k.beam(vec3(1.15, -3.6, -0.13), vec3(-0.93, -0.7, -0.13), 0.06, 0.14, 0.008, PLANK_D) }
     for z in [-2.4f32, 0.0] { let top = vec3(0.9, 1.0, z); k.rod(vec3(0.88, -0.3, z), top, 0.05, 7, PLANK_D); if k.hi() { k.bands(top - Vec3::Y * 0.2, top + Vec3::Y * 0.02, 0.055, 8) } } if k.lod < 2 { for (a, b) in [(-2.4f32, 0.0f32), (0.0, 2.6)] { let q: Vec<Vec3> = (0..=6).map(|i| { let u = i as f32 / 6.0; vec3(0.9, 0.88 - 0.16 * (u * PI).sin(), lerp(a, b, u)) }).collect(); k.tube(&q, &[0.02], 5, s(Mat::Fabric, 0xD8C7A2)) } }
     k.sb(vec3(0.0, -0.14, 0.0), vec3(1.74, 0.28, 5.0)); for x in [-1.0f32, 1.0] { k.sb(vec3(x * 1.1, -5.0, 0.0), vec3(0.3, 9.4, 0.26)) } }
@@ -151,17 +179,56 @@ fn hearth_stack(k: &mut K) { k.jit = 0.05; let br = FIRED; for x in [-0.95f32, 0
     k.put(cyl(1.62, 1.02, 1.5, 4, 0.0, 0).ry(PI * 0.25).scaled(vec3(1.0, 1.0, 0.62)).at(vec3(0.0, 1.94, 0.02)), br); k.b(vec3(0.0, 5.9, 0.02), vec3(1.4, 5.2, 0.88), 0.02, br); for (y, w, h, p) in [(5.2f32, 0.12f32, 0.16f32, BIRCH), (7.7, 0.1, 0.12, br.k(0.9)), (8.25, 0.16, 0.18, br), (8.45, 0.28, 0.2, br.k(0.93)), (8.63, 0.36, 0.14, BIRCH)] { k.b(vec3(0.0, y, 0.02), vec3(1.4 + w, h, 0.88 + w), 0.015, p) }
     for x in [-0.38f32, 0.38] { k.lathe(vec3(x, 8.7, 0.02), &[(0.22, 0.0), (0.24, 0.1), (0.18, 0.2), (0.16, 0.55), (0.22, 0.66), (0.22, 0.74), (0.14, 0.74), (0.12, 0.3)], if k.lod == 2 { 6 } else { 10 }, if x < 0.0 { ORANGE.mat(Mat::Plaster) } else { FIRED_D }) }
     for x in [-0.95f32, 0.95] { k.sb(vec3(x, 0.75, 0.0), vec3(0.5, 1.5, 0.9)) } k.sb(vec3(0.0, 0.75, 0.38), vec3(1.42, 1.5, 0.14)); k.sb(vec3(0.0, 1.72, -0.08), vec3(2.7, 0.44, 1.1)); k.sb(vec3(0.0, 5.3, 0.02), vec3(1.45, 6.8, 0.95)) }
-/// Numbered bricks on a pallet, tied, one corner already taken: 1.3 x 1.1 m, chest-high cover.
-fn brick_stack(k: &mut K) { k.jit = 0.1; for z in [-0.42f32, 0.0, 0.42] { k.b(vec3(0.0, 0.06, z), vec3(1.3, 0.12, 0.12), 0.008, PLANK_D) } if k.lod == 2 { k.b(vec3(0.0, 0.62, 0.0), vec3(1.26, 1.0, 1.06), 0.0, FIRED) } else { 
-        for c in 0..5 { let y = 0.12 + (c as f32 + 0.5) * 0.2; for i in 0..10 { let flip = c % 2 == 0; let (a, b) = ((i % 5) as f32, (i / 5) as f32); let (x, z, sx, sz) = if flip { (-0.63 + (a + 0.5) * 0.252, -0.53 + (b + 0.5) * 0.53, 0.24, 0.515) } else { (-0.63 + (b + 0.5) * 0.63, -0.53 + (a + 0.5) * 0.212, 0.615, 0.2) }; if c == 4 && x > 0.1 && z < 0.1 || c == 3 && x > 0.35 && z < -0.2 { continue } let id = c * 10 + i; k.br(vec3(x + 0.008 * j(id), y, z + 0.008 * j(id + 90)), vec3(sx, 0.188, sz), if c == 4 { 0.012 } else { 0.0 }, Quat::from_rotation_y(0.02 * j(id + 50)), if h2(id, 31) > 0.86 { LIME.k(0.92) } else { FIRED.k(0.9 + 0.2 * h2(id, 33)) }) } }
-        for x in [-0.35f32, 0.2] { k.pipe(&[vec3(x, 0.1, -0.545), vec3(x, 1.0, -0.545), vec3(x, 1.13, -0.4), vec3(x, 1.13, 0.4), vec3(x, 1.0, 0.545), vec3(x, 0.1, 0.545)], 0.04, 0.012, 4, WHITE_E) } k.text(vec3(-0.12, 0.62, -0.552), "4-112", 0.2, 0.006, WHITE_E); k.text_b(vec3(0.0, 0.62, 0.552), "4-112", 0.2, 0.006, WHITE_E) } k.sb(vec3(0.0, 0.56, 0.0), vec3(1.3, 1.12, 1.1)) }
+/// Numbered bricks on a pallet, tied, one corner already taken: 1.3 x 1.1 m, 1.26 m high. The number stands on a board of its own, clear of straps and corner.
+fn brick_stack(k: &mut K) { k.jit = 0.1; for z in [-0.42f32, 0.0, 0.42] { k.b(vec3(0.0, 0.06, z), vec3(1.3, 0.12, 0.12), 0.008, PLANK_D) } let ch = 0.228;
+    if k.lod == 2 { k.b(vec3(0.0, 0.69, 0.0), vec3(1.26, 1.14, 1.06), 0.0, FIRED) } else {
+        for c in 0..5 { let y = 0.12 + (c as f32 + 0.5) * ch; for i in 0..10 { let flip = c % 2 == 0; let (a, b) = ((i % 5) as f32, (i / 5) as f32); let (x, z, sx, sz) = if flip { (-0.63 + (a + 0.5) * 0.252, -0.53 + (b + 0.5) * 0.53, 0.24, 0.515) } else { (-0.63 + (b + 0.5) * 0.63, -0.53 + (a + 0.5) * 0.212, 0.615, 0.2) }; if c == 4 && x > 0.1 && z < 0.1 || c == 3 && x > 0.35 && z < -0.2 { continue }
+            let id = c * 10 + i; k.br(vec3(x + 0.008 * j(id), y, z + 0.008 * j(id + 90)), vec3(sx, ch - 0.012, sz), if c == 4 { 0.012 } else { 0.0 }, Quat::from_rotation_y(0.02 * j(id + 50)), if h2(id, 31) > 0.86 { LIME.k(0.92) } else { FIRED.k(0.9 + 0.2 * h2(id, 33)) }) } }
+        for x in [-0.42f32, 0.27] { let e = if x > 0.0 { 1.04 } else { 1.27 }; k.pipe(&[vec3(x, 0.1, -0.545), vec3(x, e, -0.545), vec3(x, 1.27, if x > 0.0 { 0.0 } else { -0.4 }), vec3(x, 1.27, 0.4), vec3(x, 1.14, 0.545), vec3(x, 0.1, 0.545)], 0.04, 0.012, 4, WHITE_E) }
+        for (z, y) in [(-0.565f32, 0.55f32), (0.565, 0.62)] { k.b(vec3(-0.075, y, z), vec3(0.6, 0.27, 0.025), 0.004, WHITE_E.mat(Mat::WoodRough)) } k.text(vec3(-0.075, 0.55, -0.58), "4-112", 0.125, 0.006, CHAR); k.text_b(vec3(-0.075, 0.62, 0.58), "4-112", 0.125, 0.006, CHAR) }
+    k.sb(vec3(0.0, 0.63, 0.0), vec3(1.3, 1.26, 1.1)) }
 /// The notice on the dam. Reads from -Z.
 fn moved_board(k: &mut K) { for x in [-1.15f32, 1.15] { k.b(vec3(x, 1.35, 0.1), vec3(0.13, 2.7, 0.13), 0.012, PLANK_D); k.b(vec3(x, 2.74, 0.1), vec3(0.19, 0.08, 0.19), 0.012, CHAR) } k.beam(vec3(-1.15, 0.5, 0.17), vec3(1.15, 1.0, 0.17), 0.05, 0.1, 0.008, PLANK_D); k.board(vec3(0.0, 1.85, 0.0), 2.7, 1.4, 0.06, WHITE_E, Some(CHAR));
-    k.text(vec3(0.0, 2.25, -0.032), "UNDERQUILL", 0.265, 0.012, CHAR); k.text(vec3(0.0, 1.86, -0.032), "HAS MOVED HOUSE", 0.17, 0.01, ORANGE); k.b(vec3(0.0, 1.66, -0.034), vec3(2.2, 0.018, 0.01), 0.0, CHAR); k.text(vec3(0.1, 1.42, -0.032), "QUILLHAVEN 630 M", 0.145, 0.01, CHAR); k.at(t(-1.17, 1.42, -0.036), |k| { k.ex(&[vec2(0.1, -0.1), vec2(0.1, 0.1), vec2(-0.09, 0.0)], 0.02, 0.0, Mat4::IDENTITY, ORANGE) }); if k.hi() { for (x, y) in [(-1.2f32, 1.25f32), (1.2, 1.25), (1.2, 2.45), (-0.95, 2.45)] { k.bolt(vec3(x, y, -0.034), -Vec3::Z, 0.025, CHAR) } }
+    k.text(vec3(0.0, 2.25, -0.032), "UNDERQUILL", 0.22, 0.012, CHAR); k.text(vec3(0.0, 1.86, -0.032), "HAS MOVED HOUSE", 0.145, 0.01, ORANGE); k.b(vec3(0.0, 1.66, -0.034), vec3(1.9, 0.018, 0.01), 0.0, CHAR); k.text(vec3(0.1, 1.42, -0.032), "QUILLHAVEN 630 M", 0.125, 0.01, CHAR); k.at(t(-1.0, 1.42, -0.036), |k| { k.ex(&[vec2(0.1, -0.1), vec2(0.1, 0.1), vec2(-0.09, 0.0)], 0.02, 0.0, Mat4::IDENTITY, ORANGE) }); if k.hi() { for (x, y) in [(-1.2f32, 1.25f32), (1.2, 1.25), (1.2, 2.45), (-0.95, 2.45)] { k.bolt(vec3(x, y, -0.034), -Vec3::Z, 0.025, CHAR) } }
     k.sb(vec3(0.0, 1.85, 0.03), vec3(2.7, 1.4, 0.14)); for x in [-1.15f32, 1.15] { k.sb(vec3(x, 0.6, 0.1), vec3(0.13, 1.2, 0.13)) } }
+
+// ---------------------------------------------------------------------------------------------------------------- the new brickworks at Emberside
+// Four houses came to Quillhaven a few thousand bricks short, so Emberside dug clay again. Everything here is cover: 1.25 m and more, and nothing over 1.35 m has no step beside it.
+/// Green bricks drying in a row, 6 m along X, under a cap of old boards; the east end is still being laid.
+fn brick_hack(k: &mut K) { k.jit = 0.12; let full = |x: f32| x < 1.75;
+    for z in [-0.24f32, 0.24] { k.b(vec3(0.0, -0.05, z), vec3(6.0, 0.3, 0.16), 0.008, PLANK_D) }
+    if k.lod == 2 { k.b(vec3(-0.6, 0.65, 0.0), vec3(4.8, 1.1, 0.6), 0.0, CLAY); k.b(vec3(2.4, 0.32, 0.0), vec3(1.2, 0.44, 0.6), 0.0, CLAY) } else { let n = if k.hi() { 24 } else { 12 }; let w = 6.0 / n as f32; for c in 0..5 { let y = 0.1 + (c as f32 + 0.5) * 0.22; for i in 0..n { let x = -3.0 + (i as f32 + 0.5) * w; if !full(x) && (c > 2 || c == 2 && x > 2.3) { continue } let id = c * 31 + i; k.br(vec3(x, y, 0.012 * j(id)), vec3(w * 0.8, 0.205, 0.6 - 0.03 * h2(id, 8)), 0.0, Quat::from_rotation_y(0.05 * j(id + 7)), CLAY.k(0.86 + 0.24 * h2(id, 9))) } } }
+    for (i, x) in [-2.25f32, -0.75, 0.75].into_iter().enumerate() { let i = i as i32; for q in [-1.0f32, 1.0] { k.br(vec3(x - 0.08, 1.245 + 0.012 * h2(i, 3), q * 0.24), vec3(1.62, 0.035, 0.56), 0.006, Quat::from_rotation_x(q * 0.13) * Quat::from_rotation_y(0.02 * j(i + 60)), PLANK.k(0.84 + 0.22 * h2(i, 5 + q as i32))) } if k.lod < 2 { k.br(vec3(x + 0.3 * j(i + 4), 1.3, 0.0), vec3(0.24, 0.09, 0.115), 0.006, Quat::from_rotation_y(0.7 * j(i)), FIRED) } }
+    if k.hi() { k.b(vec3(2.55, 0.57, 0.02), vec3(0.62, 0.025, 0.22), 0.004, PLANK); k.b(vec3(2.55, 0.65, 0.02), vec3(0.24, 0.13, 0.11), 0.006, CLAY.k(1.06)) } // the board he carries them on
+    k.sb(vec3(-0.62, 0.65, 0.0), vec3(4.76, 1.3, 0.74)); k.sb(vec3(2.38, 0.29, 0.0), vec3(1.24, 0.58, 0.64)) }
+/// Half-built clamp, a kiln made of its own bricks: 4.0 x 2.8 m, west half 1.95 m high, east half 1.25 m as its step; three fire holes under the long sides, laid and never lit.
+fn clamp(k: &mut K) { k.jit = 0.06; let (l, w) = (4.0f32, 2.8f32);
+    for (x, sx) in [(-1.7f32, 0.6f32), (-0.6, 0.5), (0.6, 0.5), (1.7, 0.6)] { k.b(vec3(x, 0.1, 0.0), vec3(sx, 1.0, w), 0.012, FIRED_D) } k.b(vec3(0.0, 0.1, 0.0), vec3(l - 0.2, 1.0, w - 1.1), 0.0, SOOT.k(0.5));
+    k.b(vec3(0.0, 0.92, 0.0), vec3(l, 0.66, w), 0.015, FIRED); k.b(vec3(-1.05, 1.52, 0.0), vec3(1.9, 0.54, w - 0.14), 0.015, FIRED.k(0.95));
+    if k.lod < 2 { for x in [-1.12f32, 0.0, 1.12] { for z in [-1.0f32, 1.0] { for i in 0..3 { k.rod(vec3(x - 0.2 + 0.2 * i as f32, 0.09 + 0.12 * (i % 2) as f32, z * 1.5), vec3(x - 0.18 + 0.18 * i as f32, 0.1 + 0.1 * (i % 2) as f32, z * 0.85), 0.06, 7, if i == 1 { BIRCH } else { PLANK_D }) } } }
+        if k.hi() { for i in 0..64 { let long = i % 3 != 0; let side = if i % 2 == 0 { 1.0f32 } else { -1.0 }; let y = 0.69 + 0.11 * (h2(i, 71) * 9.0).floor(); let u = 2.0 * h2(i, 72) - 1.0; if y > 1.2 && (u > -0.1 || !long && side > 0.0) { continue } let out = 0.012 + 0.02 * h2(i, 73); let c = FIRED.k(0.78 + 0.4 * h2(i, 74)); if long { let hw = if y > 1.24 { w * 0.5 - 0.07 } else { w * 0.5 }; k.b(vec3(u * 1.86, y, side * hw), vec3(0.24, 0.095, out * 2.0), 0.0, c) } else { k.b(vec3(side * 2.0, y, u * 1.2), vec3(out * 2.0, 0.095, 0.24), 0.0, c) } } } // bricks that stand proud
+        // the course being laid: bricks on edge, with gaps for the heat
+        let id = |a: i32, b: i32| a * 17 + b; for (x0, n, y, zz) in [(-2.0f32, 7, 1.87f32, w - 0.3), (0.0, 5, 1.3, w * 0.55)] { let rows = (zz / 0.36) as i32; for a in 0..n { for b in 0..rows { if h2(id(a, b), 61) > if y > 1.5 { 0.86 } else { 0.4 } { continue } let x = x0 + 0.2 + a as f32 * 0.27; let z = -zz * 0.5 + (b as f32 + 0.5) * 0.36; k.br(vec3(x, y - 0.0, z), vec3(0.12, 0.17, 0.33), if k.hi() { 0.008 } else { 0.0 }, Quat::from_rotation_y(0.08 * j(id(a, b))), if h2(id(a, b), 5) > 0.8 { CLAY } else { FIRED.k(0.9 + 0.2 * h2(id(a, b), 6)) }) } } }
+        k.board(vec3(-1.05, 1.45, -w * 0.5 + 0.02), 0.95, 0.5, 0.04, WHITE_E.mat(Mat::WoodRough), None); k.text(vec3(-1.05, 1.56, -w * 0.5 - 0.004), "NO FIRE", 0.13, 0.006, ORANGE); k.text(vec3(-1.05, 1.37, -w * 0.5 - 0.004), "BEFORE 9000", 0.085, 0.006, CHAR) }
+    k.sb(vec3(-1.05, 0.96, 0.0), vec3(1.9, 1.92, w)); k.sb(vec3(0.95, 0.625, 0.0), vec3(2.1, 1.25, w)) }
+/// Garden wall of the first kiln, broken off at the east end: 5 m along X, 1.25 m high for 3.7 m.
+fn low_wall(k: &mut K) { k.jit = 0.08; let b = FIRED.k(0.96); let seg = [(-2.5f32, 1.2f32, 1.14f32), (1.2, 1.68, 0.92), (1.68, 2.1, 0.62), (2.1, 2.5, 0.32)]; for (x0, x1, h) in seg { k.b(vec3((x0 + x1) * 0.5, h * 0.5 - 0.2, 0.0), vec3(x1 - x0, h + 0.4, 0.36), 0.012, b) } k.b(vec3(-0.65, 0.1, 0.0), vec3(3.74, 0.24, 0.46), 0.012, FIRED_D);
+    k.b(vec3(-2.38, 0.66, 0.0), vec3(0.5, 1.36, 0.5), 0.015, FIRED_D); k.b(vec3(-2.38, 1.375, 0.0), vec3(0.6, 0.07, 0.6), 0.015, BIRCH);
+    if k.lod == 2 { k.b(vec3(-0.45, 1.19, 0.0), vec3(3.3, 0.12, 0.44), 0.0, FIRED_D) } else { let n = if k.hi() { 26 } else { 13 }; let w = 3.3 / n as f32; for i in 0..n { if k.hi() && (i == 9 || i == 17 || i == 18) { continue } k.br(vec3(-2.1 + (i as f32 + 0.5) * w, 1.2, 0.0), vec3(w * 0.86, 0.13, 0.44), if k.hi() { 0.01 } else { 0.0 }, Quat::from_rotation_z(0.05 * j(i)), if h2(i, 14) > 0.85 { LIME.k(0.9) } else { FIRED_D.k(0.9 + 0.25 * h2(i, 15)) }) }
+        for i in 0..11 { let q = vec3(1.5 + 1.5 * h2(i, 16), 0.05, 0.75 * j(i + 20)); if q.z.abs() < 0.26 { continue } k.br(q, vec3(0.24, 0.1, 0.115), if k.hi() { 0.008 } else { 0.0 }, Quat::from_rotation_y(3.0 * h2(i, 17)) * Quat::from_rotation_z(0.2 * j(i + 30)), FIRED.k(0.85 + 0.25 * h2(i, 18))) } }
+    k.sb(vec3(-0.65, 0.63, 0.0), vec3(3.7, 1.26, 0.42)); k.sb(vec3(1.44, 0.46, 0.0), vec3(0.48, 0.92, 0.36)); k.sb(vec3(1.89, 0.31, 0.0), vec3(0.42, 0.62, 0.36)) }
+/// Clay cart with solid wheels, shafts on the ground to -Z, stuck in the load that ran out under it. 1.45 m high.
+fn clay_cart(k: &mut K) { k.jit = 0.1; let tilt = Mat4::from_translation(vec3(0.0, 0.62, 0.15)) * Mat4::from_rotation_x(-0.13);
+    k.at(tilt, |k| { for i in 0..5 { k.b(vec3(-0.56 + 0.28 * i as f32, 0.1, 0.0), vec3(0.27, 0.05, 2.3), 0.006, PLANK.k(0.84 + 0.2 * h2(i, 70))) } for x in [-0.72f32, 0.72] { for i in 0..2 { k.b(vec3(x, 0.24 + 0.23 * i as f32, 0.0), vec3(0.045, 0.215, 2.3), 0.006, if i == 1 { ORANGE.mat(Mat::WoodRough) } else { PLANK.k(0.95) }) } for z in [-1.0f32, 0.0, 1.0] { k.b(vec3(x * 1.05, 0.3, z), vec3(0.05, 0.56, 0.08), 0.006, PLANK_D) } k.beam(vec3(x * 0.8, 0.02, 1.1), vec3(x * 0.62, 0.02, -2.75), 0.08, 0.1, 0.01, PLANK_D) }
+        k.b(vec3(0.0, 0.33, -1.13), vec3(1.44, 0.42, 0.045), 0.006, PLANK); k.rod(vec3(-0.95, -0.02, 0.0), vec3(0.95, -0.02, 0.0), 0.05, 8, CHAR);
+        k.at(Mat4::from_scale(vec3(1.0, 0.62, 1.55)), |k| k.dome(vec3(0.0, 0.5, 0.0), 0.68, 0.7, 14, CLAY)); if k.lod < 2 { k.beam(vec3(0.25, 0.6, 0.35), vec3(0.62, 1.35, 0.75), 0.035, 0.035, 0.0, PLANK); k.br(vec3(0.2, 0.52, 0.3), vec3(0.24, 0.3, 0.03), 0.0, Quat::from_rotation_z(-0.4), CHAR) } });
+    for x in [-0.88f32, 0.88] { k.at(Mat4::from_translation(vec3(x, 0.6, 0.15)) * Mat4::from_rotation_z(PI * 0.5), |k| { k.c(vec3(0.0, -0.045, 0.0), 0.6, 0.6, 0.09, 18, 0.01, PLANK_D.k(1.15)); k.c(vec3(0.0, -0.06, 0.0), 0.12, 0.12, 0.12, 10, 0.01, CHAR); if k.lod < 2 { k.ring(Vec3::ZERO, 0.6, 0.03, 20, CHAR); for z in [-0.28f32, 0.28] { k.b(vec3(0.0, 0.0, z), vec3(1.0, 0.13, 0.09), 0.006, PLANK) } } }) }
+    for (x, z, r, h) in [(0.0f32, 0.9f32, 0.95f32, 0.62f32), (0.25, 0.0, 0.8, 0.5), (-0.35, 1.55, 0.6, 0.3)] { k.at(Mat4::from_scale(vec3(1.0, 1.0, 1.0)), |k| k.dome(vec3(x, -0.04, z), r, h, 12, CLAY.k(0.92))) }
+    k.sb(vec3(0.0, 0.7, 0.15), vec3(1.85, 1.4, 2.35)) }
 
 pub const PROPS: &[Prop] = &[
     px("stay_lit", stay_lit, 23.0, 7.0, false, true), px("stay_lit_rooms", stay_lit_rooms, 8.0, 7.0, false, false),
     px("no_1", no_1, 0.9, 9.0, false, true), px("no_2", no_2, 0.9, 9.0, false, true), px("no_3", no_3, 0.9, 9.0, false, true), px("no_4", no_4, 0.9, 9.0, false, true), px("no_5", no_5, 0.9, 9.0, false, true), px("no_6", no_6, 0.9, 9.0, false, true), px("no_7", no_7, 0.9, 9.0, false, true), px("no_8", no_8, 0.9, 9.0, false, true),
     px("plank_walk", plank_walk, 4.0, 2.0, false, false), px("plank_steps", plank_steps, 2.0, 2.0, false, false), px("truss", truss, 5.2, 3.0, false, false), p("brick_stack", brick_stack, 0.9), px("hearth_stack", hearth_stack, 5.0, 3.0, false, true), px("moved_board", moved_board, 1.7, 1.0, true, false),
+    px("brick_hack", brick_hack, 3.0, 1.5, true, false), px("clamp", clamp, 2.4, 1.2, true, false), px("low_wall", low_wall, 2.6, 1.3, true, false), px("clay_cart", clay_cart, 1.9, 0.9, true, false),
 ];

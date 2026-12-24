@@ -42,7 +42,7 @@ pub struct CameraRig { /// eased 0..1
     pub house: Option<(f32, f32)>,
     /// house walls on their way out or back, 0..1
     gone: [Option<(Owner, f32)>; 4],
-    veils: [(u32, f32); VEILS], head: Vec3, eye: Vec3, lens: Vec3, turn: f32, yaw: f32, open: f32, calm: f32, push: Kick, roll: Kick, zoom: Kick, dip: Kick, trail: [Kick; 2], vel: Vec3, room: f32,
+    veils: [(u32, f32); VEILS], head: Vec3, eye: Vec3, lens: Vec3, turn: f32, yaw: f32, open: f32, calm: f32, push: Kick, roll: Kick, zoom: Kick, dip: Kick, trail: [Kick; 2], vel: Vec3, room: f32, lean: f32,
     live: bool, last: Vec3, y: f32, vy: f32, climb: f32, h: f32, pub(crate) back: f32, side: f32, near: f32, up: f32, want: Frame, fov_mul: f32, t: f32 }
 #[derive(Clone, Copy, Debug)]
 pub struct CamInput { /// interpolated raw feet position (`MoveState::pos`, NOT `visual_pos()`)
@@ -94,6 +94,8 @@ const RUSH_MIN: f32 = 14.0;
 const SHAKE_ROLL: f32 = 0.0244;
 const SHAKE_OFS: f32 = 0.03;
 const MAX_ROLL: f32 = 0.0262;
+/// Share of the glider's own bank that the picture takes over (at most about 5 degrees).
+const LEAN: f32 = 0.13;
 /// Pieces that can be faded at a time, and how far.
 const VEILS: usize = 8;
 const VEIL: f32 = 0.82;
@@ -258,26 +260,29 @@ impl CameraRig {
     /// Draw that object with `Instance::fx.z = -veil_object`, and rivals by the same rule as ever: only if `shows`.
     pub fn update_through(&mut self, i: &CamInput, phys: &PhysWorld, through: &dyn Fn(Owner) -> bool, dt: f32) -> Camera {
         let dt = dt.clamp(0.0, 0.1); let ads_in = saturate(i.ads); self.cut = !self.live || (i.pos - self.last).length() > 6.0 + i.vel.length() * dt * 2.0;
-        let mut goal = framing(i.mode, i.crouch, 0.0); let fov_goal = match i.mode { MoveMode::Ground => (if i.sprint { 1.06 } else { 1.0 }) * if i.building { 1.03 } else { 1.0 } * (1.0 + 0.08 * saturate(self.ride)), MoveMode::Skydive => 1.0 + 0.16 * remap(-i.vel.y, 28.0, 50.0, 0.25, 1.0), MoveMode::Glide => 1.05, _ => 1.0 };
+        let mut goal = framing(i.mode, i.crouch, 0.0); let fov_goal = match i.mode { MoveMode::Ground => (if i.sprint { 1.06 } else { 1.0 }) * if i.building { 1.03 } else { 1.0 } * (1.0 + 0.08 * saturate(self.ride)), MoveMode::Skydive => 1.0 + 0.16 * remap(i.vel.length(), 26.0, 52.0, 0.2, 1.0), MoveMode::Glide => 1.02 + 0.10 * smoothstep(12.0, 24.0, i.vel.with_y(0.0).length()), _ => 1.0 };
         if i.building && i.mode == MoveMode::Ground { goal.back += 0.6 }
         let scope_goal = if i.scoped { 1.0 } else { 0.0 };
         if self.cut { *self = CameraRig { see_through: self.see_through, house: self.house, indoor: self.indoor, aboard: self.aboard, raised: self.raised, ads_fov: self.ads_fov, ride: self.ride, bank: self.bank, water: self.water, calm: self.calm, vel: i.vel, room: f32::NAN, ads: ads_in, scope: scope_goal * ads_in, shake: self.shake, cut: true, live: true, last: i.pos, y: i.pos.y, vy: i.vel.y, h: goal.h, want: goal, fov_mul: fov_goal, back: f32::MAX, side: f32::MAX, near: f32::MAX, up: f32::MAX, t: self.t, ..Default::default() } }
         // ---- easing
         let lin = dt / ADS_TIME; self.ads += (ads_in - self.ads).clamp(-lin, lin); self.scope += (scope_goal * ads_in - self.scope).clamp(-lin, lin); let ads = ease(self.ads);
+        let air = matches!(i.mode, MoveMode::Skydive | MoveMode::Glide); // there the body is thrown about and the camera follows softly: it sinks past when the canopy pulls him up, then comes back
         // vertical: critically damped towards the feet with velocity feed-forward, so there is no lag on slopes or jumps, only steps and kinks are rounded
         if !self.cut && dt > 1e-6 { let raw = (i.pos.y - self.last.y) / dt; self.climb = damp(self.climb, (raw - i.vel.y).clamp(-6.0, 6.0), 12.0, dt); let v = i.vel.y + self.climb;
-            let w = 24.0; let y0 = i.pos.y - i.vel.y * dt - self.climb * dt; let e = self.y - y0; let k = (self.vy - v) + w * e; let x = (-w * dt).exp(); let e1 = (e + k * dt) * x; self.vy = v + ((self.vy - v) - w * k * dt) * x; self.y = i.pos.y + e1.clamp(-0.6, 0.6) }
-        if i.mode != MoveMode::Ground { self.y = i.pos.y; self.vy = i.vel.y; self.climb = 0.0 }
+            let (w, most) = if air { (11.0, 1.0) } else { (24.0, 0.6) }; let y0 = i.pos.y - i.vel.y * dt - self.climb * dt; let e = self.y - y0; let k = (self.vy - v) + w * e; let x = (-w * dt).exp(); let e1 = (e + k * dt) * x; self.vy = v + ((self.vy - v) - w * k * dt) * x; self.y = i.pos.y + e1.clamp(-most, most) }
+        if i.mode != MoveMode::Ground && !air { self.y = i.pos.y; self.vy = i.vel.y; self.climb = 0.0 }
         self.last = i.pos; let ground = i.mode == MoveMode::Ground; self.h = damp(self.h, goal.h, 18.5, dt); let slow = if ground { 10.0 } else { 3.5 };
         self.want.right = damp(self.want.right, goal.right, slow, dt); self.want.up = damp(self.want.up, goal.up, slow, dt); self.want.back = damp(self.want.back, goal.back, slow, dt); self.fov_mul = damp(self.fov_mul, fov_goal, if ground { 13.5 } else { 6.0 }, dt);
         // ---- recoil turns the boom with the view, so the shot goes where the picture says
         let (yaw, pitch) = (i.yaw + i.kick.y, (i.pitch + i.kick.x).clamp(-1.56, 1.56)); let look = look_dir(yaw, pitch); self.turn = if self.cut || dt < 1e-6 { 0.0 } else { damp(self.turn, wrap_angle(yaw - self.yaw) / dt, 30.0, dt) }; self.yaw = yaw; let (fwd, side_dir) = (yaw_dir(yaw), yaw_right(yaw)); let up_dir = side_dir.cross(look);
         // ---- cosmetic motion, all of it scaled by the player's setting
-        let amount = 1.0 - self.calm; let dv = if ground { (i.vel - self.vel).with_y(0.0).clamp_length_max(14.0) } else { Vec3::ZERO }; self.vel = i.vel;
-        for (t, d) in self.trail.iter_mut().zip([fwd, side_dir]) { t.w = 18.0; t.v -= dv.dot(d); t.update(dt); t.x = t.x.clamp(-0.18, 0.18) }
+        let amount = 1.0 - self.calm; let dv = if ground || air { (i.vel - self.vel).with_y(0.0).clamp_length_max(14.0) } else { Vec3::ZERO }; self.vel = i.vel; let give = if air { 0.5 } else { 0.18 };
+        // it leans into the turns of the glider, a little into sideways falling
+        let tip = if air && dt > 1e-6 && !self.cut { (dv.dot(side_dir) / dt / GRAVITY).atan().clamp(-0.8, 0.8) * if i.mode == MoveMode::Glide { LEAN } else { LEAN * 0.4 } } else { 0.0 }; self.lean = damp(self.lean, tip, if air { 5.0 } else { 9.0 }, dt);
+        for (t, d) in self.trail.iter_mut().zip([fwd, side_dir]) { t.w = 18.0; t.v -= dv.dot(d); t.update(dt); t.x = t.x.clamp(-give, give) }
         self.t += dt; self.shake = (self.shake - 1.5 * dt).max(0.0); let s = self.shake * self.shake; let n = |k: u32| noise2(vec2(self.t * 17.0, k as f32 * 7.3 + 0.5), 90 + k);
         let roll = ((self.roll.update(dt) + n(2) * s * SHAKE_ROLL + self.bank) * amount).clamp(-MAX_ROLL, MAX_ROLL); let zoom = (self.zoom.update(dt) * amount).clamp(-0.02, 0.02); let tight = lerp(1.0, 0.35, ads);
-        let away = ((self.push.update(dt).clamp(-0.05, 0.12) * tight - self.trail[0].x * tight) * amount).clamp(-0.18, 0.2);
+        let away = ((self.push.update(dt).clamp(-0.05, 0.12) * tight - self.trail[0].x * tight) * amount).clamp(-give, give.max(0.2));
         let slide = vec2(n(3), n(4)).clamp_length_max(1.0) * s * SHAKE_OFS; let ofs = vec2(slide.x + self.trail[1].x * 0.4 * tight, slide.y - self.dip.update(dt).clamp(0.0, 0.16) * tight) * amount;
         // ---- collision: whatever is behind the player wins at once, but whiskers see it coming and the way back is gentle
         let rise = if ground && self.raised.is_finite() { self.raised.max(0.0) * (1.0 - ads) } else { 0.0 }; let f = Frame { h: self.h + rise, right: self.want.right, up: self.want.up, back: self.want.back }; let (mut lo, mut hi) = near_box(i.pos, look, &Frame { back: f.back + 0.25, ..f }); if ground { let m = vec3(0.35, 0.0, 0.35) * f.back + vec3(1.0, 0.0, 1.0) * 12.0 * AHEAD; lo -= m; hi += m; hi.y = hi.y.max(i.pos.y + 5.2) }
@@ -343,7 +348,7 @@ impl CameraRig {
         if ofs.length_squared() > 1e-9 { let d = phys.raycast(aimed, look, 150.0, |o| own == Some(o)).map_or(150.0, |h| h.t).max(1.5); let to = (aimed + look * d - pos).normalize_or(look);
             // (`from_rotation_arc` rounds angles of a pixel or less to nothing)
             let axis = look.cross(to); let l = axis.length(); if l > 1e-7 { rot = Quat::from_axis_angle(axis / l, l.atan2(look.dot(to))) * rot } }
-        if roll != 0.0 { rot *= Quat::from_rotation_z(roll) }
+        let roll = roll - self.lean * amount; if roll != 0.0 { rot *= Quat::from_rotation_z(roll) }
         let hfov = (i.fov_deg.clamp(40.0, 120.0) * self.fov_mul * (1.0 - zoom)).to_radians(); let base = 2.0 * ((hfov * 0.5).tan() / 1.6).atan(); let gun = if self.ads_fov > 0.05 { self.ads_fov.min(1.0) } else { 0.78 }; let zoomed = ease(self.scope);
         Camera { pos, rot: rot.normalize(), fov_y: base * lerp(1.0, lerp(gun, 0.78, zoomed), ads) * lerp(1.0, 0.3, zoomed), near: NEAR }
     }

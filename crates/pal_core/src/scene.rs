@@ -85,6 +85,46 @@ pub struct UiCmd { pub tex: UiTex, pub first: u32, pub count: u32, /// x,y,w,h p
 #[derive(Clone, Default, Debug)]
 pub struct UiDrawList { pub verts: Vec<UiVertex>, pub cmds: Vec<UiCmd> }
 
+/// The light of a staged picture: opening scene, loading pictures. `FrameScene::light = None` is the ordinary day of a match.
+/// Start from [`SceneLight::day`] and change what the picture needs. All colours are linear, not sRGB.
+/// Meant to stand still during a shot: a visible jump redraws the whole cloud dome once, which costs one slow frame.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SceneLight {
+    /// towards the sun or moon; any length. The renderer keeps it between 2 and 85 degrees above the horizon
+    pub dir: Vec3,
+    /// colour times strength of the direct light. Also scales the disc in the sky, the lit side of clouds and glints
+    pub sun: Vec3,
+    /// light from the open sky on surfaces that face up. Its brightness also scales what is not lit: water body, Squall
+    pub sky: Vec3,
+    /// light from below, bounced off the ground
+    pub ground: Vec3,
+    /// sky colour overhead, half way up and at the horizon
+    pub zenith: Vec3, pub middle: Vec3, pub horizon: Vec3,
+    /// wide glow around the sun
+    pub glow: Vec3,
+    /// what distant land fades into, and the same looking towards the sun
+    pub haze: Vec3, pub haze_sun: Vec3,
+    /// 1/m near sea level, at most 0.02. The day has 0.00062: about 35 % haze at 500 m
+    pub haze_density: f32,
+    /// 0 = the eye adapts (a dark picture is lifted by up to 1.75); above 0 = this fixed exposure, 1 = as outdoors by day
+    pub exposure: f32,
+}
+impl Default for SceneLight { fn default() -> Self { SceneLight::day() } }
+impl SceneLight {
+    /// The light of every match.
+    pub fn day() -> SceneLight {
+        SceneLight {
+            dir: vec3(0.52, 0.58, 0.40).normalize(), sun: vec3(1.0, 0.90, 0.74) * 2.85, sky: vec3(0.50, 0.62, 0.84) * 1.34, ground: vec3(0.40, 0.37, 0.28) * 1.15,
+            zenith: vec3(0.036, 0.205, 0.66), middle: vec3(0.15, 0.43, 0.86), horizon: vec3(0.56, 0.77, 0.93), glow: vec3(1.0, 0.72, 0.42),
+            haze: vec3(0.50, 0.735, 0.90), haze_sun: vec3(0.90, 0.77, 0.56), haze_density: 0.00062, exposure: 0.0,
+        }
+    }
+    /// The same light with the sun `degrees` above the horizon, in the same compass direction.
+    pub fn at_height(mut self, degrees: f32) -> SceneLight {
+        let flat = vec2(self.dir.x, self.dir.z).normalize_or(Vec2::X); let (up, along) = degrees.to_radians().sin_cos();
+        self.dir = vec3(flat.x * along, up, flat.y * along); self
+    }
+}
 #[derive(Clone, Default)]
 pub struct FrameScene {
     pub cam: Camera, pub time: f32, pub dt: f32,
@@ -104,4 +144,6 @@ pub struct FrameScene {
     pub clear: f32,
     /// radius around whoever is watched of the cone from the lens that holds nothing solid: lamps, rails and posts in it fade out. 0 = off
     pub open: f32,
+    /// light of a staged picture; None = the day of a match
+    pub light: Option<SceneLight>,
 }

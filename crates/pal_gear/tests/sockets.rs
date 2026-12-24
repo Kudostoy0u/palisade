@@ -39,7 +39,7 @@ fn moving_parts_are_real() {
             if m.tris() == 0 { bad.push(format!("{} {}: empty", g.mesh, p.name)); continue } tris += m.tris(); if (p.axis.length() - 1.0).abs() > 1e-3 { bad.push(format!("{} {}: axis", g.mesh, p.name)); }
             if (p.moves == pal_gear::Moves::Spin) != (p.travel == 0.0) { bad.push(format!("{} {}: travel", g.mesh, p.name)); }
             if let Some(h) = p.hand { let d = near(&m, h); println!("{} {} hand {:.1} mm", g.mesh, p.name, d * 1000.0); if d > 0.005 { bad.push(format!("{} {}: hand {:.1} mm off the part", g.mesh, p.name, d * 1000.0)); } } }
-        if g.entries.len() != g.parts.len() + 2 { bad.push(format!("{}: entries and PARTS differ", g.mesh)); }
+        if g.entries.iter().filter(|e| e.0 != g.mesh).count() != g.parts.len() + 1 { bad.push(format!("{}: entries and PARTS differ", g.mesh)); }
         if (tris as f32 / whole.tris() as f32 - 1.0).abs() > 0.02 { bad.push(format!("{}: body + parts {tris}, whole {}", g.mesh, whole.tris())); }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));

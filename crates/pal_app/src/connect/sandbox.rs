@@ -13,14 +13,16 @@ const HEARD: f32 = 120.0;
 
 pub struct Link { pub sb: Sandbox, assist: Assist, /// objects of the island that the sandbox took over
     pub hidden: Vec<u32>, /// (mesh, radius around its origin) by `models::NAMES`
-    meshes: Vec<Option<(MeshId, f32)>>, /// what lasts near the camera this frame, for effects and sound
+    meshes: Vec<Option<(MeshId, f32)>>, /// the grappler without its hook: body, trigger, drum
+    gun: Option<[MeshId; 3]>, /// what lasts near the camera this frame, for effects and sound
     pub amb: Vec<Ambience> }
 impl Link {
     pub fn new(sim: &mut Sim, reg: &MeshRegistry, seed: u64) -> Link {
         let t = std::time::Instant::now(); let sites = Sites::plan(&sim.world, reg, &sim.phys, seed); let hidden = sites.tanks.iter().filter_map(|t| t.object).collect(); let sb = Sandbox::with_sites(sim, sites, seed);
         let meshes = models::NAMES.iter().map(|n| { let i = reg.get(n); if i.is_none() { crate::warn!("sandbox", "missing mesh {n}") } i.map(|i| { let a = reg.asset(i); (i, a.min.abs().max(a.max.abs()).length()) }) }).collect();
         crate::info!("sandbox", "{} food, {} tanks, {} pools in {:.2}s", sb.food.items.len(), sb.fuel.tanks.len(), sb.pools.pools.len(), t.elapsed().as_secs_f32());
-        Link { assist: Assist::new(sim), sb, hidden, meshes, amb: Vec::with_capacity(32) }
+        let part = |n: &str| reg.get(n); let gun = part("gear/grappler_body").zip(part("gear/grappler_trigger")).zip(part("gear/grappler_drum")).map(|((a, b), c)| [a, b, c]);
+        Link { assist: Assist::new(sim), sb, hidden, meshes, gun, amb: Vec::with_capacity(32) }
     }
     pub fn think(&mut self, sim: &Sim, inputs: &mut [InputFrame], ai: &AiDirector) { self.assist.run(&mut self.sb, sim, inputs, &|id| ai.is_calm(id)) }
     pub fn after(&mut self, sim: &mut Sim, ai: Option<&mut AiDirector>) { self.sb.after(sim); if let Some(ai) = ai { for (lo, hi) in &self.sb.changed { ai.mark_dirty(*lo, *hi) } } self.sb.changed.clear() }
@@ -28,6 +30,19 @@ impl Link {
         let meshes = &self.meshes; self.sb.draw(cam.pos, RANGE, |k, p, q, s| if let Some((mesh, r)) = meshes.get(k).copied().flatten() { if v.sees(p, r * s) { out.instances.push((mesh, Instance::new(Mat4::from_scale_rotation_translation(Vec3::splat(s), q, p)))) } });
         self.amb.clear(); let amb = &mut self.amb; self.sb.ambience(cam.pos, HEARD, |a| amb.push(a));
         fx.sandbox(&self.amb);
+    }
+    /// The parts of a grappler whose hook is out, and the drum's turn: it unwinds and winds up with the line.
+    pub fn open_gun(&self, a: &pal_sim::Actor) -> Option<([MeshId; 3], Mat4)> {
+        if a.held() != Some(ItemKind::Grappler) { return None } let s = self.sb.hooked(a.id)?; let at = vec3(0.0, -0.017, -0.133); let turn = (s.at.distance(a.mv.pos) / 0.05).rem_euclid(std::f32::consts::TAU);
+        Some((self.gun?, Mat4::from_translation(at) * Mat4::from_rotation_x(turn) * Mat4::from_translation(-at)))
+    }
+    /// After `Stage::build`, before `draw`: the line starts at the muzzle that was drawn.
+    pub fn hands(&mut self, sim: &Sim, stage: &crate::scene::Stage) {
+        for a in &sim.actors { if a.held() == Some(ItemKind::Grappler) && self.sb.hooked(a.id).is_some() { if let Some(x) = stage.held_at(a.id as usize) { self.sb.set_muzzle(a.id, x.transform_point3(pal_gear::sockets(ItemKind::Grappler).muzzle)) } } }
+    }
+    /// For the player's own eyes only: where the pad in hand would stand, as a hologram like the building pieces.
+    pub fn own(&self, sim: &Sim, id: ActorId, yaw: f32, pitch: f32, out: &mut FrameScene) {
+        let meshes = &self.meshes; let mut ok = true; self.sb.draw_own(sim, id, yaw, pitch, |k, p, q, s| if let Some((mesh, _)) = meshes.get(k).copied().flatten() { let mut i = Instance::new(Mat4::from_scale_rotation_translation(Vec3::splat(s), q, p)); ok &= k != models::RING_NO; if k == models::PAD { i.fx.y = if ok { 1.0 } else { 2.0 } } out.instances.push((mesh, i)) });
     }
     /// Somebody on a cargo line: the view widens with the speed and leans with the swing. Before `CameraRig::update`.
     pub fn camera(&self, id: ActorId, rig: &mut pal_move::CameraRig) { let r = self.sb.ride(id); rig.ride = r.map_or(0.0, |r| (r.speed / pal_sandbox::line::TOP).clamp(0.0, 1.0)); rig.bank = r.map_or(0.0, |r| r.sway) }

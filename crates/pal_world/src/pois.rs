@@ -11,7 +11,10 @@ pub fn author(seed: u64) -> Plan { author_with(seed, places::NEW_ON) }
 pub fn author_with(seed: u64, on: &[&str]) -> Plan {
     let mut p = Plan::default(); water(&mut p); country_roads(&mut p); use places::*;
     for (_, region) in layout(on) { region(&mut p, seed) }
+    beaches::all(&mut p, seed);
     sites::all(&mut p, seed);
+    if towns::ON && !on.contains(&"south") { towns::dress(&mut p, seed) } // the new south brings its own port
+    landmarks::all(&mut p);
     footings(&mut p); road_ends(&mut p);
     p
 }

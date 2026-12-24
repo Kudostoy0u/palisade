@@ -16,11 +16,12 @@ pub const MAX_SEATS: usize = 4;
 pub enum VehicleKind { /// "Stevedore": flatbed work truck, 4 seats
     #[default] Truck, /// "Sandhopper": light buggy, 2 seats
     Buggy, /// "Dabchick": open motor boat, 3 seats
-    Skiff }
+    Skiff, /// "Turnstone": two-seat biplane with a gun in each root of the lower wing
+    Plane }
 impl VehicleKind {
-    pub const ALL: [VehicleKind; 3] = [VehicleKind::Truck, VehicleKind::Buggy, VehicleKind::Skiff];
-    pub fn name(self) -> &'static str { ["Stevedore", "Sandhopper", "Dabchick"][self as usize] }
-    pub fn seats(self) -> usize { [4, 2, 3][self as usize] }
+    pub const ALL: [VehicleKind; 4] = [VehicleKind::Truck, VehicleKind::Buggy, VehicleKind::Skiff, VehicleKind::Plane];
+    pub fn name(self) -> &'static str { ["Stevedore", "Sandhopper", "Dabchick", "Turnstone"][self as usize] }
+    pub fn seats(self) -> usize { [4, 2, 3, 2][self as usize] }
 }
 /// What the body of an occupant does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
@@ -61,6 +62,12 @@ pub enum VehicleEvent {
     Condition { vehicle: VehicleId, stage: u8, pos: Vec3 }, /// blows up in `secs`
     FireWarning { vehicle: VehicleId, secs: f32, pos: Vec3 }, /// `GameEvent::Explosion` is sent too
     WreckBlast { vehicle: VehicleId, kind: VehicleKind, pos: Vec3 }, Recover { vehicle: VehicleId, pos: Vec3 }, Refuelled { vehicle: VehicleId, fuel: f32, pos: Vec3 },
+    /// a plane leaves the ground
+    LiftOff { vehicle: VehicleId, pos: Vec3, speed: f32 },
+    /// a fixed gun of a plane begins to turn (`on`), or stops; the first shot comes 0.4 s later: the warning for those in front of it
+    GunSpin { vehicle: VehicleId, on: bool, pos: Vec3 },
+    /// one shot of it, tracer from `muzzle` to `to`
+    Gun { vehicle: VehicleId, actor: ActorId, left: bool, muzzle: Vec3, to: Vec3 },
 }
 
 /// One wheel, or for the skiff: 0 bow left, 1 bow right, 2 stern, 3 screw.

@@ -2,12 +2,15 @@
 //! the test `every_pose_is_hit_where_it_is_seen` of the animator holds the two together to 10 cm, crouched to 3. The step and the lean of a pickaxe blow come on top (strike_step.rs).
 use glam::Vec3;
 use crate::game::ActionKind;
+#[path = "carried_air.rs"] mod air;
+pub use air::Air;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Way { #[default] Foot, /// metres of water above his feet (`SwimState::depth`) and `SwimState::effort`, which both the body and the shapes lie down with
     Swim(f32, f32), Dive, Glide, /// under a cargo line: the way he goes (world axes) and m/s, from `BodyPose::Ride`
     Ride(Vec3, f32), /// in a vehicle: `SeatPose::hip`, height of the soles, `enter`, `side`. Seats tilt, so ask in the seat's own space (`fwd` = -Z, `vel` = 0) and turn the answer by `SeatPose::rot`
-    Seat(Vec3, f32, f32, f32) }
+    Seat(Vec3, f32, f32, f32), /// the sprint slide (`MoveState::slide` > 0): on the hips, one leg ahead the way he goes
+    Slide }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Posture { pub way: Way, /// 0..1
@@ -37,6 +40,53 @@ pub fn climb(hip: Vec3, floor: f32, enter: f32, side: f32) -> Vec3 {
 fn duck(enter: f32, side: f32) -> (Vec3, f32) { if !enter.is_finite() || enter >= 0.999 { return (Vec3::ZERO, 0.0) } let side = if side.is_finite() { side.clamp(-1.0, 1.0) } else { 0.0 }; let s = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }; let a = s(s((enter - 0.08) / 0.84));
     (if side.abs() < 0.3 { -Vec3::Z } else { -Vec3::new(side * 0.85, 0.0, 0.10).normalize_or(Vec3::X) }, 0.42 * (a * std::f32::consts::PI).sin() + 0.10 * (1.0 - a)) }
 
+/// What a blow or a throw adds to [`sneaking`]: head to the right, up and ahead, chest up and ahead (m), at `t` = 0..1 of the action; `go` = 0..1 he moves, `back` = 0..1 he backs away.
+fn sneaking_blow(swing: bool, t: f32, go: f32, back: f32) -> [f32; 5] {
+    let busy = at(&[(0.0, 0.0), (0.1, 1.0), (0.9, 1.0), (1.0, 0.4)], t);
+    let (up, ahead) = (0.02 * go * busy, -0.025 * back * busy);
+    if swing {
+        [
+            at(&[(0.0, 0.0), (0.03, -0.01), (0.10, -0.042), (0.17, -0.044), (0.23, -0.006), (0.30, 0.013), (0.43, 0.036), (0.57, 0.037), (0.70, 0.030), (0.77, 0.019), (0.90, 0.003)], t),
+            up + at(&[(0.0, 0.0), (0.03, 0.002), (0.10, 0.021), (0.17, 0.050), (0.23, 0.044), (0.30, 0.018), (0.37, 0.0), (0.90, 0.0)], t),
+            ahead + at(&[(0.0, 0.0), (0.03, 0.008), (0.10, 0.032), (0.17, 0.010), (0.23, -0.045), (0.30, -0.085), (0.37, -0.097), (0.50, -0.087), (0.70, -0.070), (0.77, -0.046), (0.83, -0.018), (0.90, -0.005), (1.0, 0.0)], t),
+            at(&[(0.0, 0.005), (0.10, 0.014), (0.17, 0.021), (0.23, 0.005), (0.30, -0.024), (0.40, -0.040), (0.57, -0.026), (0.70, -0.015), (0.83, -0.002), (1.0, 0.007)], t),
+            at(&[(0.0, 0.0), (0.03, -0.004), (0.10, -0.025), (0.17, -0.052), (0.23, -0.055), (0.43, -0.044), (0.57, -0.037), (0.70, -0.015), (0.83, 0.0)], t),
+        ]
+    } else {
+        [
+            at(&[(0.0, 0.0), (0.03, -0.017), (0.10, -0.045), (0.17, -0.010), (0.23, 0.030), (0.30, 0.050), (0.43, 0.057), (0.57, 0.040), (0.70, 0.013), (0.83, -0.005), (1.0, 0.0)], t),
+            up + at(&[(0.0, 0.0), (0.03, 0.004), (0.10, 0.012), (0.17, -0.018), (0.23, -0.007), (0.50, 0.0), (0.77, 0.012), (0.90, 0.003), (1.0, 0.0)], t),
+            ahead + at(&[(0.0, 0.0), (0.10, -0.018), (0.17, -0.020), (0.23, 0.0), (0.43, 0.004), (0.63, -0.018), (0.77, -0.010), (0.90, 0.0)], t),
+            0.007 * busy,
+            0.010 * at(&[(0.10, 0.0), (0.23, 1.0), (0.50, 1.0), (0.70, 0.0)], t),
+        ]
+    }
+}
+
+/// Head height, head ahead of his feet, chest height, chest ahead (m) of a man who crouches: bent over by about 50 degrees, half of it behind a raised weapon and in a blow.
+/// `v` = his velocity along his view and in all (m/s), `up` = 0..1 how far he has come up for the weapon or the blow, `eye` = 0..1 the weapon is at the eye, `a` = pitch (+ up).
+/// Every number is a mean measured on the drawn body (pal_character, `crouched_he_is_hit_where_he_is_seen` prints them); the terms add up within 2 cm.
+fn sneaking(v: (f32, f32), up: f32, eye: f32, a: f32) -> [f32; 4] {
+    let go = (v.1 / 1.5).min(1.0);
+    let ahead = (v.0 / 3.0).clamp(-1.0, 1.0);
+    let (high, low) = (a.max(0.0), (-a).max(0.0));
+    let part = |free: f32, aimed: f32| free + (aimed - free) * eye;
+    [
+        1.15 + 0.09 * go - 0.02 * ahead.max(0.0) + 0.015 * eye * (-ahead).max(0.0) + 0.145 * up + part(0.067, 0.045) * high - part(0.11, 0.145) * low,
+        0.34 + 0.065 * go + 0.04 * ahead - 0.15 * up - part(0.19, 0.275) * high + part(0.133, 0.19) * low,
+        0.85 + 0.095 * go + 0.05 * up,
+        0.06 + 0.055 * go + 0.04 * ahead - 0.075 * up - 0.03 * high + 0.02 * low * eye,
+    ]
+}
+
+/// The way his legs point in a slide (level, no further from where he looks than the spine turns) and the right of it.
+fn slide_way(p: &Posture) -> (Vec3, Vec3) {
+    let right = p.fwd.cross(Vec3::Y); let v = if p.vel.is_finite() { p.vel } else { Vec3::ZERO }; let (f, r) = (v.dot(p.fwd), v.dot(right)); let a = if f * f + r * r > 0.25 { r.atan2(f).clamp(-1.25, 1.25) } else { 0.0 };
+    let d = p.fwd * a.cos() + right * a.sin(); (d, d.cross(Vec3::Y))
+}
+/// Hips and front ankle in a slide, from the point under him: the capsule of the leg that goes ahead.
+pub fn slide_leg(p: &Posture) -> (Vec3, Vec3) { let (d, right) = slide_way(p); (Vec3::Y * 0.33 + d * 0.05, Vec3::Y * 0.15 + d * 0.92 + right * 0.12) }
+
 /// (centre of the head, upper end of the upper body), both from the point between his feet.
 pub fn carried(p: Posture) -> (Vec3, Vec3) {
     let v = if p.vel.is_finite() { p.vel } else { Vec3::ZERO }; let v = if p.action == ActionKind::Swing && p.way == Way::Foot { v.clamp_length_max(6.4) } else { v }; let fast = Vec3::new(v.x, 0.0, v.z).length(); let c = p.crouch.clamp(0.0, 1.0); let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -44,27 +94,36 @@ pub fn carried(p: Posture) -> (Vec3, Vec3) {
     if let Way::Ride(dir, speed) = p.way { let low = if p.pitch.is_finite() { (-p.pitch).clamp(0.0, 1.0) } else { 0.0 }; let ok = dir.is_finite() && speed.is_finite(); let f = if ok { (speed / 13.0).clamp(0.0, 1.0) } else { 0.0 }; let back = if ok { -Vec3::new(dir.x, 0.0, dir.z).clamp_length_max(1.0) } else { Vec3::ZERO };
         return (Vec3::Y * 1.53 + right * (0.19 + 0.01 * m) - p.fwd * (0.04 + 0.06 * m - 0.12 * m * low) + back * (0.01 + 0.10 * f), Vec3::Y * 1.07 + right * (0.13 - 0.04 * m) - p.fwd * (0.06 + 0.08 * m) + back * (0.03 + 0.17 * f)) }
     if let Way::Seat(hip, floor, enter, side) = p.way { let at = hip + climb(hip, floor, enter, side); let (d, u) = duck(enter, side); let (s, c) = u.sin_cos(); return (at + Vec3::Y * 0.70 * c + d * 0.62 * s + p.fwd * 0.05, at + Vec3::Y * 0.40 * c + d * 0.40 * s) }
+    if p.way == Way::Dive { return Air::start(v).fall(p.fwd) } if p.way == Way::Glide { return Air::start(v).hang(p.fwd, 9.0) }
+    if p.way == Way::Slide { // measured on `anim_slide.rs`: a free hand lets him lie back; a gun at the eye sits him up, and so does running out of speed
+        let (d, side) = slide_way(&p); let busy = if p.action == ActionKind::None { m } else { 1.0 }; let a = if p.pitch.is_finite() { p.pitch.clamp(-1.4, 1.4) } else { 0.0 }; let slow = { let x = ((7.2 - fast) / 3.2).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
+        let free = (Vec3::Y * (0.94 + 0.04 * slow) - d * (0.21 - 0.10 * slow) - side * 0.10, Vec3::Y * 0.54 - d * (0.06 - 0.04 * slow) - side * 0.04);
+        let gun = (Vec3::Y * 1.015 + p.fwd * 0.07 + right * 0.04 + d * (0.05 * slow - 0.02), Vec3::Y * 0.575 + d * 0.04 - side * 0.02);
+        return (free.0 + (gun.0 - free.0) * busy - p.fwd * (a * l(0.23, 0.28, busy)), free.1 + (gun.1 - free.1) * busy - p.fwd * (a * 0.035)) }
     // height and forward of the head, the same of the chest; the head's way to the right
     let mut side = 0.0;
     let mut q = match p.way {
-        Way::Dive => { let k = -v.y; [at(&[(28.0, 1.24), (35.0, 1.07), (40.0, 0.64), (45.0, 0.39)], k), at(&[(28.0, 0.65), (35.0, 0.70), (40.0, 0.62), (45.0, 0.40)], k), at(&[(30.0, 1.00), (40.0, 0.80), (55.0, 0.73)], k), at(&[(30.0, 0.28), (40.0, 0.22), (55.0, 0.12)], k)] }
-        Way::Ride(..) | Way::Seat(..) => [1.5, 0.0, 1.1, 0.0], // done above
-        Way::Glide => [1.75, -0.13, 1.34, -0.15],
+        Way::Dive | Way::Glide => [1.5, 0.0, 1.1, 0.0], // done above
+        Way::Ride(..) | Way::Seat(..) | Way::Slide => [1.5, 0.0, 1.1, 0.0], // done above
         Way::Swim(d, e) => { let e = if e.is_finite() { e.clamp(0.0, 1.0) } else { 0.0 }; let s = (e * 2.1).min(1.0); let s = s * s * (3.0 - 2.0 * s); let d = if d.is_finite() { d.clamp(0.0, 1.7) } else { 1.1 }; let k = ((e - 0.55) / 0.4).clamp(0.0, 1.0); [d + l(0.16, 0.17, s) - 0.07 * k, l(0.04, 0.37, s) + 0.04 * k, d + l(-0.15, 0.02, s), l(0.0, 0.10, s)] }
-        Way::Foot => { let f = v.dot(p.fwd).max(0.0); let s = fast; [l(at(&[(0.0, 1.68), (2.8, 1.64), (5.6, 1.60), (7.8, 1.52)], s), 1.33, c), l(at(&[(0.0, 0.03), (2.8, 0.04), (5.6, 0.13), (7.8, 0.30)], f), 0.05, c), l(at(&[(0.0, 1.36), (5.6, 1.30), (7.8, 1.25)], s), 0.96, c), l(at(&[(0.0, 0.0), (5.6, 0.04), (7.8, 0.13)], f), 0.0, c)] }
+        Way::Foot => { let f = v.dot(p.fwd).max(0.0); let s = fast; [at(&[(0.0, 1.68), (2.8, 1.64), (5.6, 1.60), (7.8, 1.44)], s), at(&[(0.0, 0.03), (2.8, 0.04), (5.6, 0.13), (7.8, 0.38)], f), at(&[(0.0, 1.36), (5.6, 1.30), (7.8, 1.21)], s), at(&[(0.0, 0.0), (5.6, 0.04), (7.8, 0.17)], f)] }
     };
     if p.way == Way::Foot {
         // the cheek comes down to a gun; looking up leans him back, looking down leans him over, more so behind a gun; creeping sideways leans him that way
         let a = if p.pitch.is_finite() { p.pitch.clamp(-1.4, 1.4) } else { 0.0 }; let (up, low) = (a.max(0.0), (-a).max(0.0)); let r = (v.dot(p.fwd.cross(Vec3::Y)) / 3.0).clamp(-1.0, 1.0);
-        q[1] += m * l(0.05, 0.08, c) - a * l(0.215, 0.265, m); side = m * if p.pistol { 0.065 } else { l(0.08, l(0.125, 0.10, (v.dot(p.fwd).abs() / 3.0).min(1.0)), c) } + r * l(0.04, 0.055, c); q[3] -= a * 0.035;
+        q[1] += m * 0.05 - a * l(0.215, 0.265, m); side = m * if p.pistol { l(0.065, 0.04, c) } else { l(0.08, 0.05, c) } + r * l(0.04, 0.01 + 0.01 * m, c); q[3] -= a * 0.035;
         q[0] -= m * 0.03 + low * low * l(0.075, 0.03, m) + low * m * 0.11 + up * up * l(0.045, 0.05, m) - up * m * 0.035;
+        // a blow or a throw brings him half upright, `Upper::pose` does the same with his back
+        let s3 = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }; let blow = if matches!(p.action, ActionKind::Swing | ActionKind::Throw) { 1.14 * s3(p.t / 0.22) * (1.0 - s3((p.t - 0.60) / 0.40)) } else { 0.0 };
+        let low = sneaking((v.dot(p.fwd), fast), m + blow * (1.0 - m), m, a); for (q, low) in q.iter_mut().zip(low) { *q = l(*q, low, c) }
+        if matches!(p.action, ActionKind::Swing | ActionKind::Throw) { let e = sneaking_blow(p.action == ActionKind::Swing, p.t, (fast / 1.5).min(1.0), (-v.dot(p.fwd) / 3.0).clamp(0.0, 1.0)); side += e[0] * c; for (q, e) in q.iter_mut().zip(&e[1..]) { *q += e * c } }
         // (head forward, how much of it is also down, chest forward and chest down as a share of the head's)
         let (f, down, cf, cd) = match p.action {
-            ActionKind::Fire => (-0.025 * c, 0.0, 0.0, 0.0), ActionKind::Throw => (at(&[(0.0, 0.0), (0.08, -0.11), (0.17, 0.02), (0.25, 0.18), (0.42, 0.23), (0.50, 0.20), (0.67, 0.10), (0.83, 0.03), (0.92, 0.0)], p.t), 0.36, 0.60, 0.70),
-            ActionKind::Open => (at(&[(0.0, 0.0), (0.07, 0.02), (0.14, 0.07), (0.27, 0.18), (0.34, 0.21), (0.68, 0.21), (0.75, 0.19), (0.88, 0.07), (1.0, 0.0)], p.t), 1.55 + 0.12 * c, 0.33, 0.85),
+            ActionKind::Fire => (-0.025 * c, 0.0, 0.0, 0.0), ActionKind::Throw => (at(&[(0.0, 0.0), (0.08, -0.11), (0.17, 0.02), (0.25, 0.18), (0.42, 0.23), (0.50, 0.20), (0.67, 0.10), (0.83, 0.03), (0.92, 0.0)], p.t) * l(1.0, 0.5, c), l(0.36, 0.90, c), 0.60, 0.70),
+            ActionKind::Open => (at(&[(0.0, 0.0), (0.07, 0.02), (0.14, 0.07), (0.27, 0.18), (0.34, 0.21), (0.68, 0.21), (0.75, 0.19), (0.88, 0.07), (1.0, 0.0)], p.t) * l(1.0, 0.55, c), l(1.55, 3.2, c), l(0.33, 0.13, c), 0.85),
             ActionKind::Consume if p.heal == Heal::Bandage => (at(&[(0.0, 0.0), (0.04, 0.075), (0.08, 0.11), (0.91, 0.105), (1.0, 0.0)], p.t), 0.55, 0.14, 0.10),
             ActionKind::Consume if p.heal == Heal::Medkit => (at(&[(0.0, 0.0), (0.04, 0.17), (0.16, 0.175), (0.20, 0.108), (0.31, 0.098), (0.36, 0.162), (0.48, 0.165), (0.53, 0.10), (0.64, 0.10), (0.69, 0.17), (0.80, 0.17), (0.85, 0.105), (0.90, 0.165), (0.96, 0.165), (1.0, 0.0)], p.t), 1.0, 0.16, 0.10),
-            ActionKind::Consume => (at(&[(0.0, 0.0), (0.08, 0.03), (0.31, 0.04), (0.42, 0.11), (0.80, 0.11), (0.86, -0.07), (1.0, 0.0)], p.t), 0.75, 0.40, 0.85), _ => (0.0, 0.0, 0.0, 0.0) };
+            ActionKind::Consume => (at(&[(0.0, 0.0), (0.08, 0.03), (0.31, 0.04), (0.42, 0.11), (0.80, 0.11), (0.86, -0.07), (1.0, 0.0)], p.t), l(0.75, 1.25, c), l(0.40, 0.15, c), l(0.85, 0.62, c)), _ => (0.0, 0.0, 0.0, 0.0) };
         if p.action == ActionKind::Consume && p.heal == Heal::Medkit { side += at(&[(0.36, 0.01), (0.52, 0.045), (0.65, 0.065), (0.84, 0.09), (0.90, 0.07), (0.97, 0.07), (1.0, 0.0)], p.t) * l(1.0, 0.35, c) }
         // throwing and striking go across the body: first to the right, then far to the left
         side += match p.action {
@@ -86,28 +145,39 @@ pub struct Change { /// way, velocity, action and its 0..1, as of the last tick
     pub now: (Way, Vec3, ActionKind, f32), /// the same just before the last change
     pub was: (Way, Vec3, ActionKind, f32), /// seconds since then
     pub since: f32, /// the velocity his lean follows: a body needs a moment to lean into a run and to come upright
-    pub slow: Vec3 }
-impl Default for Change { fn default() -> Change { let n = (Way::Foot, Vec3::ZERO, ActionKind::None, 0.0); Change { now: n, was: n, since: 9.0, slow: Vec3::ZERO } } }
+    pub slow: Vec3, /// in free fall and under a glider: what the body has made of its velocity
+    pub air: Air, /// how far he is down and how fast he goes, on the spring of the picture; `None` until [`Change::crouched`] is called, then `Posture::crouch` counts
+    pub low: Option<(f32, f32)> }
+impl Default for Change { fn default() -> Change { let n = (Way::Foot, Vec3::ZERO, ActionKind::None, 0.0); Change { now: n, was: n, since: 9.0, slow: Vec3::ZERO, air: Air::default(), low: None } } }
 impl Change {
     /// Once a tick, with the values of this tick.
     pub fn tick(mut self, way: Way, vel: Vec3, action: ActionKind, t: f32, dt: f32) -> Change {
         // an action that runs to its end comes back by itself; one that is cut short does not
         let cut = matches!(self.now.2, ActionKind::Throw | ActionKind::Swing | ActionKind::Open | ActionKind::Consume) && (action != self.now.2 || t + 1e-4 < self.now.3) && self.now.3 < 0.9;
+        let flies = matches!(way, Way::Dive | Way::Glide); if flies { let glide = way == Way::Glide; self.air = if way == self.now.0 { self.air.tick(glide, vel, dt) } else { Air::start(vel) } }
         if cut || std::mem::discriminant(&way) != std::mem::discriminant(&self.now.0) { self.was = self.now; self.since = 0.0 } self.since = (self.since + dt).min(9.0); self.now = (way, vel, action, t);
         let v = if vel.is_finite() { vel } else { Vec3::ZERO }; let blow = action == ActionKind::Swing; let hop = matches!(self.was.0, Way::Ride(..)) && self.since < 0.6; let v = if hop && way == Way::Foot { v.clamp_length_max(5.6) } else if blow && way == Way::Foot { v.clamp_length_max(6.4) } else { v }; // a blow takes him out of the lean of the sprint
-        let k = if blow { 16.0 } else { 9.0 }; if way == Way::Foot { self.slow += (v - self.slow) * (1.0 - (-k * dt.max(0.0)).exp()) } else { self.slow = v } self
+        let k = if blow { 16.0 } else if v.length_squared() < self.slow.length_squared() && self.slow.length_squared() > 4.8 * 4.8 { 4.5 } else { 9.0 }; if way == Way::Foot { self.slow += (v - self.slow) * (1.0 - (-k * dt.max(0.0)).exp()) } else { self.slow = if matches!(way, Way::Ride(..)) { v.clamp_length_max(5.6) } else { v } } self
     }
+    /// Once a tick beside [`Change::tick`]: he wants to be down or not. The same spring as in `Animator::update`, so head and chest are hit where they are seen on the way down and up.
+    pub fn crouched(mut self, down: bool, dt: f32) -> Change {
+        let want = down as u8 as f32; let (x, v) = self.low.unwrap_or((want, 0.0)); let mut s = crate::math::Spring { x, v }; s.update(want, 4.2, 0.85, dt.max(0.0)); self.low = Some((s.x, s.v)); self
+    }
+    /// Seconds since the glider opened.
+    fn opened(&self) -> f32 { if self.was.0 == Way::Glide { 9.0 } else { self.since } }
+    fn flown(&self, p: &Posture) -> Option<(Vec3, Vec3)> { match p.way { Way::Dive => Some(self.air.fall(p.fwd)), Way::Glide => Some(self.air.hang(p.fwd, self.opened())), _ => None } }
+    /// Middle between his ankles in free fall and under the glider, where the legs are not below him. `None` on any other way.
+    pub fn ankles(&self, p: &Posture) -> Option<Vec3> { match p.way { Way::Dive => Some(self.air.trailing(p.fwd)), Way::Glide => Some(self.air.dangling(p.fwd, self.opened())), _ => None } }
     /// Like [`carried`], but on the way from the last state to this one.
     pub fn carried(&self, p: Posture) -> (Vec3, Vec3) {
-        let p = if p.way == Way::Foot { Posture { vel: self.slow, ..p } } else { p }; let n = carried(p); if self.since > 1.0 { return n }
+        let p = if p.way == Way::Foot { Posture { vel: self.slow, crouch: self.low.map_or(p.crouch, |s| s.0), ..p } } else { p }; let n = self.flown(&p).unwrap_or_else(|| carried(p)); if self.since > 1.0 { return n }
         // half-lives of the picture (`Animator::update`, `soften`)
-        let half = match (self.was.0, p.way) { (Way::Foot, Way::Foot) => 0.05, (_, Way::Ride(..)) => 0.055, (Way::Ride(..), _) => 0.05, (_, Way::Seat(..)) => 0.07, (Way::Seat(..), _) => 0.10, (_, Way::Swim(..)) => 0.11, (Way::Swim(..), _) => 0.13, (_, Way::Foot) => 0.08, _ => 0.13 };
+        let half = match (self.was.0, p.way) { (Way::Foot, Way::Foot) => 0.05, (_, Way::Slide) => 0.075, (Way::Slide, _) => 0.070, (_, Way::Ride(..)) => 0.055, (Way::Ride(..), _) => 0.05, (_, Way::Seat(..)) => 0.07, (Way::Seat(..), _) => 0.10, (_, Way::Swim(..)) => 0.11, (Way::Swim(..), _) => 0.13, (_, Way::Foot) => 0.08, (Way::Dive, Way::Glide) => 0.07, _ => 0.13 };
         let x = self.since * 1.386 / half; let w = 1.0 / (1.0 + x * x * (0.27 + x * (0.05 + 0.01 * x))); let o = carried(Posture { way: self.was.0, vel: self.was.1, action: self.was.2, t: self.was.3, ..p }); 
+        let flies = |w: Way| matches!(w, Way::Dive | Way::Glide); let tuck = if flies(self.was.0) && flies(p.way) { 0.25 } else { 0.8 }; // he tucks in to land, hardly between two flights
         // he swings round his hips, he does not slide through them: out of a dive the head goes forward and up in an arc
         let hip = Vec3::Y * 0.98; let arc = |a: Vec3, b: Vec3| { let (a, b) = (a - hip, b - hip); let far = a.length() + (b.length() - a.length()) * w; let (mut lo, mut hi, mut k) = (a.normalize_or_zero(), b.normalize_or_zero(), w);
-            for _ in 0..7 { let m = (lo + hi).normalize_or(p.fwd); if k < 0.5 { hi = m; k *= 2.0 } else { lo = m; k = k * 2.0 - 1.0 } } hip + lo * far * (1.0 - 0.8 * w * (1.0 - w)) };
-        // the opening glider pulls the chest up and back before he hangs still
-        let pull = if self.was.0 == Way::Dive && p.way == Way::Glide { at(&[(0.15, 0.0), (0.30, 0.6), (0.45, 1.0), (0.65, 1.0), (0.80, 0.6), (1.0, 0.0)], self.since) } else { 0.0 };
-        if self.was.0 == Way::Dive || p.way == Way::Dive { (arc(n.0, o.0), arc(n.1, o.1) + (Vec3::Y * 0.05 - p.fwd * 0.17) * pull) } else { (n.0 + (o.0 - n.0) * w, n.1 + (o.1 - n.1) * w) }
+            for _ in 0..7 { let m = (lo + hi).normalize_or(p.fwd); if k < 0.5 { hi = m; k *= 2.0 } else { lo = m; k = k * 2.0 - 1.0 } } hip + lo * far * (1.0 - tuck * w * (1.0 - w)) };
+        if self.was.0 == Way::Dive || p.way == Way::Dive { (arc(n.0, o.0), arc(n.1, o.1)) } else { (n.0 + (o.0 - n.0) * w, n.1 + (o.1 - n.1) * w) }
     }
 }

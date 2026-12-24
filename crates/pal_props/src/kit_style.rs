@@ -30,10 +30,10 @@ pub const DARK: Paint = fixed(MetalPainted, 66, 74, 92);
 /// Factory palette (finish 0) with roles attached.
 pub fn pal(st: St) -> Pal { roles(base_pal(st)) }
 fn base_pal(st: St) -> Pal {
-    let glass = fixed(Glass, 186, 218, 222); let raw = fixed(WoodRough, 201, 166, 122); let honey = fixed(WoodFloor, 142, 118, 82);
+    let glass = fixed(Glass, 186, 218, 222); let raw = fixed(WoodRough, 201, 166, 122); let honey = fixed(WoodFloor, 131, 109, 76);
     match st {
         St::Suburb => Pal { st, ext: prim(Siding, 248, 237, 212), far: prim(Siding, 242, 231, 207), trim: CREAM, frame: CREAM, accent: fixed(WoodPainted, 62, 98, 122), base: CREAM,
-            wall_in: fixed(Wallpaper, 250, 240, 216), low_in: fixed(Flat, 234, 224, 202), trim_in: fixed(Flat, 255, 252, 244), floor: honey, ceil: fixed(Plaster, 255, 252, 244), beam: raw,
+            wall_in: fixed(Wallpaper, 255, 252, 238), low_in: fixed(Flat, 234, 224, 202), trim_in: fixed(Flat, 255, 252, 244), floor: honey, ceil: fixed(Plaster, 255, 252, 244), beam: raw,
             roof: prim(Shingle, 116, 112, 146), roof_far: prim(Shingle, 110, 106, 139), ridge: prim(Shingle, 104, 100, 133), found: fixed(Concrete, 196, 190, 178), stone: fixed(Concrete, 214, 206, 190), raw, glass, door: prim(WoodPainted, 238, 99, 69) },
         St::Brick => Pal { st, ext: prim(Brick, 255, 246, 238), far: prim(Brick, 250, 242, 234), trim: fixed(Concrete, 232, 219, 188), frame: fixed(WoodPainted, 46, 156, 152), accent: fixed(WoodPainted, 46, 156, 152), base: fixed(Concrete, 214, 200, 170),
             wall_in: fixed(Plaster, 252, 241, 216), low_in: fixed(Flat, 150, 192, 182), trim_in: fixed(Flat, 84, 134, 128), floor: fixed(WoodFloor, 148, 118, 76), ceil: fixed(Plaster, 254, 248, 234), beam: fixed(WoodRough, 168, 124, 86),
@@ -42,13 +42,13 @@ fn base_pal(st: St) -> Pal {
             wall_in: fixed(WoodRough, 255, 248, 232), low_in: fixed(WoodRough, 255, 248, 232), trim_in: fixed(WoodRough, 182, 142, 102), floor: fixed(WoodPlanks, 138, 122, 94), ceil: fixed(WoodRough, 244, 218, 180), beam: fixed(WoodRough, 178, 134, 92),
             roof: prim(Corrugated, 176, 190, 196), roof_far: prim(Corrugated, 172, 186, 192), ridge: prim(MetalPainted, 158, 172, 180), found: fixed(StoneBlock, 224, 220, 214), stone: fixed(StoneBlock, 224, 220, 214), raw, glass, door: prim(WoodPainted, 182, 72, 60) },
         St::Modern => Pal { st, ext: prim(Plaster, 246, 240, 226), far: prim(Plaster, 243, 237, 223), trim: DARK, frame: DARK, accent: fixed(WoodPlanks, 192, 142, 94), base: DARK,
-            wall_in: fixed(Plaster, 254, 250, 240), low_in: fixed(Plaster, 254, 250, 240), trim_in: fixed(WoodPlanks, 192, 142, 94), floor: fixed(TileFloor, 134, 127, 118), ceil: fixed(Plaster, 255, 253, 246), beam: fixed(WoodPlanks, 192, 142, 94),
+            wall_in: fixed(Plaster, 254, 250, 240), low_in: fixed(Plaster, 254, 250, 240), trim_in: fixed(WoodPlanks, 192, 142, 94), floor: fixed(TileFloor, 122, 116, 108), ceil: fixed(Plaster, 255, 253, 246), beam: fixed(WoodPlanks, 192, 142, 94),
             roof: prim(MetalPainted, 92, 102, 124), roof_far: prim(MetalPainted, 90, 100, 122), ridge: prim(MetalPainted, 80, 90, 110), found: fixed(Concrete, 206, 200, 188), stone: fixed(Concrete, 206, 200, 188), raw: fixed(Concrete, 214, 208, 196), glass: fixed(Glass, 168, 208, 218), door: prim(WoodPlanks, 192, 142, 94) },
         St::Industrial => Pal { st, ext: prim(Corrugated, 96, 172, 170), far: prim(Corrugated, 94, 168, 166), trim: DARK, frame: DARK, accent: CORAL, base: fixed(Concrete, 200, 192, 178),
             wall_in: fixed(Corrugated, 252, 248, 236), low_in: fixed(Concrete, 226, 220, 206), trim_in: fixed(MetalPainted, 216, 160, 60), floor: fixed(Concrete, 134, 127, 116), ceil: fixed(Corrugated, 238, 234, 222), beam: fixed(MetalPainted, 72, 120, 126),
             roof: prim(Corrugated, 238, 228, 204), roof_far: prim(Corrugated, 232, 222, 198), ridge: prim(MetalPainted, 220, 210, 186), found: fixed(Concrete, 192, 186, 172), stone: fixed(Concrete, 200, 192, 178), raw: fixed(MetalPainted, 120, 130, 136), glass, door: prim(MetalPainted, 82, 156, 156) },
         St::Cabin => Pal { st, ext: prim(WoodRough, 196, 138, 80).horiz(), far: prim(WoodRough, 186, 132, 78).horiz(), trim: fixed(WoodRough, 150, 104, 64), frame: fixed(WoodPainted, 236, 176, 66), accent: fixed(WoodPainted, 226, 166, 60), base: fixed(WoodRough, 150, 104, 64),
-            wall_in: fixed(WoodPainted, 232, 222, 202).horiz(), low_in: fixed(WoodPainted, 232, 222, 202).horiz(), trim_in: fixed(WoodRough, 160, 114, 70), floor: fixed(WoodPlanks, 146, 122, 82), ceil: fixed(WoodPlanks, 248, 218, 176), beam: fixed(WoodRough, 156, 108, 66),
+            wall_in: fixed(WoodPainted, 246, 237, 218).horiz(), low_in: fixed(WoodPainted, 246, 237, 218).horiz(), trim_in: fixed(WoodRough, 160, 114, 70), floor: fixed(WoodPlanks, 146, 122, 82), ceil: fixed(WoodPlanks, 248, 218, 176), beam: fixed(WoodRough, 156, 108, 66),
             roof: prim(Shingle, 136, 116, 100), roof_far: prim(Shingle, 128, 110, 95), ridge: prim(WoodRough, 124, 94, 70), found: fixed(StoneBlock, 206, 214, 196), stone: fixed(StoneBlock, 206, 214, 196), raw: fixed(WoodRough, 216, 178, 128), glass, door: prim(WoodPlanks, 176, 124, 76) },
     }
 }

@@ -1,4 +1,4 @@
-//! One "use key" for the whole game. Owner: Director (contract). Lockers, pickups, doors, food, vehicles, pumps, cargo lines all go through this,
+//! One "use key" for the whole game. A contract between crates: add, never change. Lockers, pickups, doors, food, vehicles, pumps, cargo lines all go through this,
 //! so a player sees one prompt, one press does one thing, and bots learn one rule.
 //!
 //! Each tick: (1) every feature crate offers what an actor could use, (2) pal_sim compares ALL offers with its own pickups and lockers through

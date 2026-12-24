@@ -38,7 +38,7 @@ fn crate_stack(k: &mut K) {
     k.jit = 0.04; for (i, (x, y, z, a, sz, st)) in [(-0.55f32, 0.0f32, 0.0f32, 0.04f32, 1.0f32, "K 20"), (0.56, 0.0, 0.05, -0.07, 1.0, "S 07"), (-0.12, 1.035, 0.0, 0.17, 0.95, "K 26")].into_iter().enumerate() { k.at(t(x, y, z) * ry(a), |k| { crate_at(k, sz, i as i32 + 1, st); k.sb(vec3(0.0, sz * 0.5 + 0.015, 0.0), vec3(sz, sz + 0.03, sz)) }) }
     if k.hi() { let m = rough(vec3(0.42, 0.2, 0.3), 0.06, 0.03, 9); k.put(m.at(vec3(0.72, 1.12, 0.12)), s(Mat::Fabric, 0xCDB88C)) }
 }
-fn pallet(k: &mut K) {
+pub(crate) fn pallet(k: &mut K) {
     k.jit = 0.09; let n = if k.lod == 2 { 3 } else { 7 }; let w = 1.0 / n as f32; for i in 0..n { let z = -0.5 + (i as f32 + 0.5) * w; let c = if i == 2 && n > 3 { s(Mat::WoodRough, 0xD9B684) } else { TIMBER_G }; let a = j2(i, 3) * 0.008; brd(k, vec3(-0.6, 0.139, z + a), vec3(0.6 - if i == 5 { 0.05 } else { 0.0 }, 0.139, z - a), Vec3::Y, w - 0.03, 0.022, 0.006, 0.0, c) }
     for x in [-0.54f32, 0.0, 0.54] { for z in [-0.44f32, 0.0, 0.44] { if k.lod < 2 { k.b(vec3(x, 0.075, z), vec3(0.1, 0.072, 0.12), 0.008, TIMBER.k(0.9)) } } brd(k, vec3(x, 0.119, -0.5), vec3(x, 0.119, 0.5), Vec3::Y, 0.1, 0.018, 0.0, 0.0, TIMBER_G.k(0.92)); if k.lod < 2 { k.b(vec3(x, 0.028, 0.0), vec3(0.1, 0.022, 1.0), 0.005, TIMBER_G.k(0.85)) } }
     if k.lod == 2 { k.b(vec3(0.0, 0.07, 0.0), vec3(1.1, 0.08, 0.9), 0.0, TIMBER_D.k(0.7)) } if k.hi() { let m = slab(&clipped(0.1, 0.06, 0.018), 0.004, 0.0, false); k.put(m.at(vec3(0.0, 0.076, -0.502)), CORAL) }

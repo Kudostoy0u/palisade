@@ -3,8 +3,8 @@ use pal_core::{math::*, *};
 use pal_sim::*;
 use ItemKind::*;
 
-/// Worth of a single stack on its own.
-pub fn item_value(s: &Stack) -> f32 { s.item.def().worth(s.rarity, s.count) }
+/// Worth of a single stack on its own; an item that is not finished yet is worth nothing to a bot.
+pub fn item_value(s: &Stack) -> f32 { let d = s.item.def(); if d.ready { d.worth(s.rarity, s.count) } else { 0.0 } }
 /// 0 close, 1 mid, 2 long, 3 explosive, 4 shield, 5 health and the rest, 6 escape
 fn class(k: ItemKind) -> usize { match k.def().bot.role { BotRole::Close => 0, BotRole::Mid => 1, BotRole::Long => 2, BotRole::Blast => 3, BotRole::Shield => 4, BotRole::Escape => 6, BotRole::Health | BotRole::None => 5 } }
 /// Worth of a whole set: a second item of the same role counts for much less, so bots end up with varied loadouts.
@@ -28,7 +28,15 @@ pub fn readiness(a: &Actor) -> f32 {
     let armed = a.slots.iter().flatten().filter(|s| has_ammo(a, s)).map(item_value).fold(0.0, f32::max);
     saturate(armed / 70.0) * 0.55 + saturate(loadout_value(&a.slots) / 260.0) * 0.45
 }
-pub fn has_ammo(a: &Actor, s: &Stack) -> bool { gun(s.item, s.rarity).is_some_and(|g| s.mag > 0 || a.ammo[g.ammo] > 0) }
+/// Distance this actor can fight from with something other than a shotgun (0 = only shotguns or nothing); sniper rifles do not count, they need room.
+pub fn reach(a: &Actor) -> f32 { a.slots.iter().flatten().filter(|s| s.item.is_gun() && !s.item.is_shotgun() && has_ammo(a, s)).map(|s| s.item.def().bot.range).filter(|r| *r < 60.0).fold(0.0, f32::max) }
+/// How much somebody with this bag likes a fight at distance `d` that he may also let go: 1.7 where one of his guns is at its best.
+pub fn suits(a: &Actor, d: f32) -> f32 {
+    let far = a.slots.iter().flatten().any(|s| s.item.def().bot.role == BotRole::Long && has_ammo(a, s));
+    if d < 12.0 { 0.8 } else if d < 45.0 && reach(a) >= 20.0 || d >= 35.0 && far { 1.7 } else if d < 20.0 { 1.15 } else { 0.7 }
+}
+/// A finished gun with something to shoot.
+pub fn has_ammo(a: &Actor, s: &Stack) -> bool { s.item.def().ready && gun(s.item, s.rarity).is_some_and(|g| s.mag > 0 || a.ammo[g.ammo] > 0) }
 pub fn armed(a: &Actor) -> bool { a.slots.iter().flatten().any(|s| has_ammo(a, s)) }
 
 /// Expected damage per second of a gun against a body at distance `d` for a shooter whose hand is off by `err` radians.
@@ -70,6 +78,9 @@ mod t {
     #[test] fn weapon_by_distance() {
         let d = |k, dist| dps(&gun(k, Rarity::Common).unwrap(), k, dist, 0.008);
         assert!(d(PumpShotgun, 4.0) > d(AssaultRifle, 4.0) && d(AssaultRifle, 35.0) > d(PumpShotgun, 35.0) * 3.0 && d(AssaultRifle, 45.0) > d(Smg, 45.0) && d(Sniper, 130.0) > d(AssaultRifle, 130.0));
+    }
+    #[test] fn only_finished_items_count() {
+        for k in ItemKind::ALL { let d = k.def(); let v = item_value(&Stack::new(k, d.rarity.0, 1)); assert!(if d.ready { v == d.worth(d.rarity.0, 1) } else { v == 0.0 }, "{k:?} is worth {v}") }
     }
     #[test] fn varied_loadouts() {
         let two = loadout_value(&[g(AssaultRifle, Rarity::Rare), g(AssaultRifle, Rarity::Common), None, None, None]); let mix = loadout_value(&[g(AssaultRifle, Rarity::Rare), g(TacShotgun, Rarity::Common), None, None, None]); assert!(mix > two + 10.0);

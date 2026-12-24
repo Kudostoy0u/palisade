@@ -20,6 +20,8 @@ mod null {
     pub struct Renderer { pub last_error: Option<String> }
     impl Renderer {
         pub fn new(_: &RenderInit) -> Result<Renderer, String> { Ok(Renderer::default()) }
+        pub fn with_quality(_: &RenderInit, _: &Tuning) -> Result<Renderer, String> { Ok(Renderer::default()) }
+        pub fn set_quality(&mut self, _: &Tuning) {}
         pub fn set_hero(&mut self, _: &MeshRegistry, _: &[hero::HeroSet]) -> Result<(), String> { Ok(()) }
         pub fn set_world(&mut self, _: Arc<WorldData>) {}
         pub fn set_object_visible(&mut self, _: u32, _: bool) {}

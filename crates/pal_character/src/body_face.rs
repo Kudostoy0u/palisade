@@ -195,6 +195,7 @@ impl Head {
             let br = br.map(|v| { v.uv = [v.uv[0] / 0.3, v.uv[1] / 0.3] });
             kit.bone(set_paint(br, Mat::Hair, f.hair), J::Head, 2.5, 2);
         }
+        for p in &mut kit.parts { if p.m.verts.first().is_some_and(|v| v.mat == Mat::Plastic as u8) { let m = &mut p.m; m.idx = m.idx.chunks_exact(3).filter(|t| t.iter().map(|&i| m.verts[i as usize].n().z).sum::<f32>() < 1.0).flatten().copied().collect(); } } // the back of the eyeballs
     }
 }
 fn orient(mut m: MeshData, c: Vec3) -> MeshData { for t in m.idx.chunks_mut(3) { let p = [0, 1, 2].map(|k| m.verts[t[k] as usize].p()); if (p[1] - p[0]).cross(p[2] - p[0]).dot(p[0] - c) < 0.0 { t.swap(1, 2) } } m }

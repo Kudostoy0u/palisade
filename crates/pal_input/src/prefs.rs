@@ -65,6 +65,7 @@ pub const FRAME_LIMITS: [u16; 4] = [30, 60, 120, 0];
 /// `Settings::skill` for each step.
 pub const SKILLS: [f32; 4] = [0.2, 0.5, 0.75, 1.0];
 fn nearest(v: f32) -> usize { let mut b = 0; for (i, s) in SKILLS.iter().enumerate() { if (s - v).abs() < (SKILLS[b] - v).abs() { b = i } } b }
+const MATES: Kind = Kind::Choice(&["Each their own", "Amber", "Blue", "Violet", "Pink"]);
 const VISION: Kind = Kind::Choice(&["Standard", "Red-weak", "Green-weak", "Blue-weak"]);
 const fn sl(lo: f32, hi: f32, step: f32, unit: Unit) -> Kind { Kind::Slider { lo, hi, step, unit } }
 macro_rules! items { ($($id:literal $page:ident $label:literal $help:literal $kind:expr, $limits:expr, |$p:ident| $get:expr, |$v:ident| $set:expr;)*) => {
@@ -142,9 +143,10 @@ items! {
     "minimap_range" Interface "Small map range" "Metres from you to the edge of the small map." sl(80.0, 250.0, 10.0, Count), (50.0, 400.0), |p| p.base.minimap_range, |v| p.base.minimap_range = v;
     "reduced_motion" Interface "Calm interface" "No sliding or pulsing in menus and on the HUD." Kind::Toggle, SW, |p| p.base.reduced_motion as u8, |v| p.base.reduced_motion = v > 0.5;
 
-    "sound_ring" Access "Sound directions" "Marks around the crosshair show where shots, steps and salvage lockers are heard." Kind::Toggle, SW, |p| p.base.sound_ring as u8, |v| p.base.sound_ring = v > 0.5;
+    "sound_ring" Access "Sound directions" "Marks around the crosshair show where shots, steps, engines and lockers are heard." Kind::Toggle, SW, |p| p.base.sound_ring as u8, |v| p.base.sound_ring = v > 0.5;
     "captions" Access "Captions" "Important sounds as text, with direction and distance." Kind::Toggle, SW, |p| p.base.captions as u8, |v| p.base.captions = v > 0.5;
     "colour_vision" Access "Colour vision" "Other colours for opponents, rarities, health and the Squall on the HUD and the map." VISION, (0.0, 3.0), |p| p.base.vision as u8, |v| p.base.vision = [Vision::Normal, Vision::Red, Vision::Green, Vision::Blue][(v as usize).min(3)];
+    "team_colour" Access "Team mates" "One colour for all your mates, or each their own. Their stakes always tell them apart." MATES, (0.0, 4.0), |p| p.base.mate_colour, |v| p.base.mate_colour = v as u8;
     "camera_shake" Access "Camera shake" "Shaking, rolling and dips of the view. Weapon recoil is not changed." sl(0.0, 1.0, 0.05, Percent), SW, |p| p.base.shake, |v| p.base.shake = v;
 
     "players" Match "Players" "People in a match against the computer, you among them. Counts from the next match." sl(10.0, 50.0, 1.0, Count), (2.0, 100.0), |p| p.base.players, |v| p.base.players = v.round() as u8;

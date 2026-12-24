@@ -5,7 +5,7 @@ use pal_core::{math::*, phys::*, scene::*, *};
 use pal_fx::Fx;
 use pal_move::{DriveInput, DriveRig};
 use pal_sim::Sim;
-use pal_vehicle::{bot::{DriveMap, Driver, Planner}, models, spawn, tune::spec, Spot, Vehicles};
+use pal_vehicle::{show::{Leg, Show}, bot::{DriveMap, Driver, Planner}, models, spawn, tune::spec, Spot, Vehicles};
 
 /// Drawn this near. The far level of a truck is a few hundred triangles.
 const RANGE: f32 = 420.0;
@@ -15,25 +15,27 @@ const SMOKE: f32 = 40.0;
 const BLEND: f32 = 0.35;
 const PARTS: [&str; 22] = ["body", "body_worn1", "body_worn2", "wreck", "wheel_f", "wheel_r", "arm_f", "arm_r", "spring_f", "spring_r", "steer", "door_l", "door_r", "door_l_worn", "tailgate", "tailgate_worn", "motor", "motor_worn", "screw", "lights", "brake", "glass"];
 
-pub struct Link { pub v: Vehicles, meshes: [Vec<(&'static str, MeshId)>; 3], /// per vehicle and part: mesh and place in the last frame
+pub struct Link { pub v: Vehicles, meshes: [Vec<(&'static str, MeshId)>; VehicleKind::ALL.len()], /// per vehicle and part: mesh and place in the last frame
     prev: Vec<Vec<(MeshId, Mat4)>>, /// per vehicle: when it was first seen as a wreck
     gone: Vec<Option<f32>>, /// how much of the view is the one behind the wheel
     chase: f32, rig: DriveRig, /// the view after the last frame: anything else now is the player's hand
     looked: (f32, f32), /// films and tests: the player's car finds its own way
-    pilot: Option<Box<Pilot>>, trace: bool }
+    pilot: Option<Box<Pilot>>, /// films: the player's plane flies this
+    show: Option<Show>, fly: FlyRig, trace: bool }
 struct Pilot { map: DriveMap, plan: Planner, who: Driver }
 impl Link {
     pub fn new(sim: &mut Sim, reg: &MeshRegistry, seed: u64) -> Link { let t = std::time::Instant::now(); let spots = spawn::plan(seed, sim, reg); let l = Self::with(sim, reg, &spots); crate::info!("vehicle", "{} parked in {:.2}s", l.v.cars.len(), t.elapsed().as_secs_f32()); l }
     pub fn with(sim: &mut Sim, reg: &MeshRegistry, spots: &[Spot]) -> Link {
         let meshes = VehicleKind::ALL.map(|k| { let r = models::rig(k); let v: Vec<_> = PARTS.iter().filter_map(|p| reg.get(&r.mesh(p)).map(|m| (*p, m))).collect(); if v.is_empty() { crate::warn!("vehicle", "no meshes for {}", k.name()) } v });
-        Link { v: Vehicles::new(sim, spots), meshes, prev: vec![], gone: vec![], chase: 0.0, rig: DriveRig::default(), looked: (0.0, 0.0), pilot: None, trace: false }
+        Link { v: Vehicles::new(sim, spots), meshes, prev: vec![], gone: vec![], chase: 0.0, rig: DriveRig::default(), looked: (0.0, 0.0), pilot: None, show: None, fly: FlyRig::default(), trace: false }
     }
     pub fn before(&mut self, sim: &mut Sim, inputs: &mut [InputFrame]) {
         if let (Some(p), Some(c), Some(i)) = (&mut self.pilot, self.v.aboard(ME).and_then(|c| self.v.car(c)), inputs.get_mut(ME as usize)) { p.plan.work(&p.map, 1500); *i = p.who.tick(sim, c, &p.map, &mut p.plan).input }
+        if let (Some(p), Some((_, a)), Some(i)) = (&mut self.show, self.v.pilot(ME), inputs.get_mut(ME as usize)) { *i = p.input(a) }
         self.v.before(sim, inputs);
-        if self.trace && sim.tick % 6 == 0 { if let Some(c) = self.v.aboard(ME).and_then(|c| self.v.car(c)) { let p = c.body.pos; let f = c.body.rot * Vec3::NEG_Z; crate::info!("car", "tick {} at {:.1} {:.1} {:.1} speed {:.1} heading {:.0} above ground {:.2}", sim.tick, p.x, p.y, p.z, c.speed(), dir_to_yaw_pitch(f).0.to_degrees(), p.y - sim.phys.ground(p.x, p.z)) } }
+        if self.trace && sim.tick % 6 == 0 { if let Some(c) = self.v.aboard(ME).and_then(|c| self.v.car(c)) { let p = c.body.pos; let f = c.body.rot * Vec3::NEG_Z; crate::info!("car", "tick {} at {:.1} {:.1} {:.1} speed {:.1} heading {:.0} above ground {:.2} {}", sim.tick, p.x, p.y, p.z, c.speed(), dir_to_yaw_pitch(f).0.to_degrees(), p.y - sim.phys.ground(p.x, p.z), c.wing.map_or(String::new(), |w| format!("others {:?} {:?} v {:.1} {:?} health {:.0} stage {} asleep {} seat {:?}", self.v.cars.iter().rev().take(4).map(|c| c.health as i32).collect::<Vec<_>>(), w.mode, w.speed, w.trick, c.health, c.stage, c.asleep, c.driver()))) } }
     }
-    pub fn after(&mut self, sim: &mut Sim, ai: Option<&mut AiDirector>) { self.v.after(sim); if let Some(ai) = ai { for (lo, hi) in &self.v.changed { ai.mark_dirty(*lo, *hi) } } self.v.changed.clear() }
+    pub fn after(&mut self, sim: &mut Sim, ai: Option<&mut AiDirector>) { self.v.after(sim); if let Some(ai) = ai { for (lo, hi) in &self.v.changed { ai.mark_dirty(*lo, *hi) } for r in &self.v.raids { ai.raid(sim, r.0, r.1, r.2) } } self.v.changed.clear() }
     pub fn driving(&self, id: ActorId) -> bool { self.v.riders().get(id as usize).is_some_and(|r| r.car.is_some() && r.seat == 0) }
     pub fn draw(&mut self, sim: &Sim, alpha: f32, cam: &Camera, view: &View, fx: &mut Fx, out: &mut FrameScene) {
         let n = self.v.cars.len(); self.prev.resize_with(n, Vec::new); self.gone.resize(n, None);
@@ -49,12 +51,15 @@ impl Link {
     /// Behind the wheel the mouse turns the view, not the vehicle. Left alone for a while, the view goes back behind it (`DriveRig::follow`): the new angles.
     pub fn turn(&mut self, id: ActorId, yaw: f32, pitch: f32, alpha: f32, dt: f32) -> (f32, f32) {
         let c = if self.driving(id) { self.v.aboard(id) } else { None }; let Some((c, l)) = c.and_then(|c| Some((self.v.car(c)?, self.v.look(c as usize, alpha)?))) else { self.looked = (yaw, pitch); return (yaw, pitch) };
+        // the plane goes where the player looks; only in a loop the view goes with the plane, and in films it is the pilot of the film who looks
+        if let Some(w) = &c.wing { let to = if self.show.is_some() { Some(dir_to_yaw_pitch(w.nose())) } else { w.view() }; self.looked = to.unwrap_or((yaw, pitch)); return self.looked }
         let hand = wrap_angle(yaw - self.looked.0).abs() > 1e-4 || (pitch - self.looked.1).abs() > 1e-4; let nose = dir_to_yaw_pitch(l.rot * Vec3::NEG_Z).0;
         let (y, p) = self.rig.follow(yaw, pitch, nose, c.body.vel, DriveRig::view(spec(l.kind).size).2, hand, dt); self.looked = if y.is_finite() && p.is_finite() { (wrap_angle(y), p) } else { (yaw, pitch) }; self.looked
     }
     /// The driver's view (3C's `DriveRig`), eased in from the view on foot. Passengers aim, so they keep the view of the simulation.
     pub fn camera(&mut self, id: ActorId, yaw: f32, pitch: f32, fov_deg: f32, alpha: f32, dt: f32, foot: Camera, phys: &PhysWorld) -> Camera {
         let car = if self.driving(id) { self.v.aboard(id) } else { None }; let Some((c, l)) = car.and_then(|c| Some((self.v.car(c)?, self.v.look(c as usize, alpha)?))) else { self.chase = 0.0; self.rig.snap(); return foot };
+        if c.wing.is_some() { self.chase = (self.chase + dt / BLEND).min(1.0); let cam = self.fly.update(l.pos, l.rot, c, yaw, pitch, fov_deg, phys, dt); let k = smoothstep(0.0, 1.0, self.chase); return Camera { pos: foot.pos.lerp(cam.pos, k), rot: foot.rot.slerp(cam.rot, k), fov_y: foot.fov_y + (cam.fov_y - foot.fov_y) * k, near: cam.near } } self.fly = FlyRig::default();
         self.chase = (self.chase + dt / BLEND).min(1.0); let (up, back, _) = DriveRig::view(spec(l.kind).size);
         let cam = self.rig.update(&DriveInput { pos: l.pos, vel: c.body.vel, yaw, pitch, up, back, own: c.owner(), fov_deg }, phys, dt); let k = smoothstep(0.0, 1.0, self.chase);
         Camera { pos: foot.pos.lerp(cam.pos, k), rot: foot.rot.slerp(cam.rot, k), fov_y: foot.fov_y + (cam.fov_y - foot.fov_y) * k, near: cam.near }
@@ -64,12 +69,28 @@ impl Link {
     /// What the prompt says and where it stands: the plain word, above the roof, so that it does not cover the vehicle. None if the offer is not about one.
     pub fn sign(&self, o: &UseOffer) -> Option<(&'static str, Vec3)> {
         if o.target.owner != UseOwner::Vehicle { return None } let c = self.v.cars.iter().min_by(|a, b| a.middle().distance_squared(o.pos).total_cmp(&b.middle().distance_squared(o.pos)))?;
-        Some((["Truck", "Buggy", "Skiff"][c.kind as usize], c.middle() + Vec3::Y * (spec(c.kind).size.y * 0.5 + 0.3)))
+        Some((["Truck", "Buggy", "Skiff", "Plane"][c.kind as usize], c.middle() + Vec3::Y * (if c.wing.is_some() { 1.9 } else { spec(c.kind).size.y * 0.5 + 0.3 })))
     }
     /// 0 on foot, 1 behind the wheel.
     pub fn away(&self) -> f32 { self.chase }
 }
 /// `car truck|buggy|skiff [DIST]`: stand beside the driver's seat of the nearest one. `car truck here`: park one in front of the player first.
+/// The view of a pilot: behind and above, along the way he looks. It lags a little, leans a quarter of the bank, opens with speed, shakes a hair with the guns, and never goes into the ground.
+#[derive(Default)]
+struct FlyRig { live: bool, look: Vec3, lean: f32, fast: f32, kick: f32, t: f32 }
+impl FlyRig {
+    #[allow(clippy::too_many_arguments)]
+    fn update(&mut self, pos: Vec3, rot: Quat, c: &pal_vehicle::Car, yaw: f32, pitch: f32, fov_deg: f32, phys: &PhysWorld, dt: f32) -> Camera {
+        let dt = dt.clamp(0.0, 0.1); let Some(w) = &c.wing else { return Camera::default() }; self.t += dt; let to = look_dir(yaw, pitch.clamp(-1.45, 1.45)); if !self.live { *self = FlyRig { live: true, look: to, ..Default::default() } }
+        self.look = damp3(self.look, to, 9.0, dt).normalize_or(to); self.lean = damp(self.lean, if w.trick == pal_vehicle::fly::Trick::None { w.bank() * 0.25 } else { 0.0 }, 4.0, dt); self.fast = damp(self.fast, smoothstep(24.0, 48.0, w.speed), 3.0, dt); self.kick = damp(self.kick, f32::from(c.guns.spin >= 1.0 && c.guns.want && !c.guns.hot), 12.0, dt);
+        let (y, p) = dir_to_yaw_pitch(self.look); let mid = pos + rot * vec3(0.0, 1.6, 0.0) + Vec3::Y * 2.7; /* over the upper wing: the aim point stays in the open */ let back = 11.0 + 1.6 * self.fast; let own = c.owner(); let mut at = mid - self.look * back; let d = at - mid; let l = d.length(); if let Some(h) = phys.raycast(mid, d / l, l + 0.4, |o| o == own) { at = mid + d / l * (h.t - 0.4).max(1.5) }
+        let floor = phys.ground(at.x, at.z) + 0.6; at.y = at.y.max(floor); 
+        // the middle of the picture is where both guns meet, not a line beside theirs
+        let (y, p) = dir_to_yaw_pitch(pos + rot * vec3(0.0, 1.5, -2.0) + look_dir(y, p) * pal_vehicle::guns::num::MEET - at); let shake = self.kick * 0.0035; let q = look_rot(y + (self.t * 61.0).sin() * shake, p + (self.t * 73.0).cos() * shake) * Quat::from_rotation_z(self.lean); let hfov = (fov_deg.clamp(40.0, 120.0) + 12.0 * self.fast).to_radians();
+        Camera { pos: at, rot: q.normalize(), fov_y: 2.0 * ((hfov * 0.5).tan() / 1.6).atan(), near: foot_near() }
+    }
+}
+fn foot_near() -> f32 { 0.1 }
 pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> {
     match a.s(1) {
         // `car drive X Z [NERVE]`: the player's car drives there by itself; `car drive off`. `car trace`: where it is, ten times a second.
@@ -81,6 +102,13 @@ pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> {
         // `car roll DEG`: the player's car lies on its side (90) or its roof (180), at rest.
         "roll" => { let d = a.num(2)?.clamp(-180.0, 180.0).to_radians(); let l = m.extra.vehicle.as_mut().ok_or("no vehicles in this match")?; let id = l.v.aboard(ME).ok_or("sit in one first")?; let c = l.v.cars.get_mut(id as usize).ok_or("no such car")?;
             let (w, yaw) = (spec(c.kind).size.x, c.body.yaw()); c.body.rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(d); c.body.pos.y += w * 0.5 + 0.2; c.body.vel = Vec3::ZERO; return Ok(()) }
+        // `car bot N KIND`: bot N takes the wheel of the nearest KIND, its engine runs.
+        "bot" => { let n = a.num(2)?.max(1.0) as ActorId; let at = m.sim.actors.get(n as usize).ok_or("no such bot")?.mv.pos; let l = m.extra.vehicle.as_mut().ok_or("no vehicles in this match")?;
+            let id = l.v.cars.iter().filter(|c| format!("{:?}", c.kind).eq_ignore_ascii_case(a.s(3)) && !c.wreck() && c.driver().is_none()).min_by(|x, y| x.body.pos.distance_squared(at).total_cmp(&y.body.pos.distance_squared(at))).ok_or("none free")?.id;
+            return if l.v.board(&mut m.sim, id, n, Some(0)) { Ok(()) } else { Err("this bot may not board".into()) } }
+        // `car show first|strafe|loop`: the pilot of the film flies from where the plane stands. `car show off`: the keys are the player's again.
+        "show" => { let l = m.extra.vehicle.as_mut().ok_or("no vehicles in this match")?; if a.s(2) == "off" { l.show = None; return Ok(()) } let (_, w) = l.v.pilot(ME).ok_or("sit in a plane first")?; let (p, yaw) = (w.pos, dir_to_yaw_pitch(w.nose()).0); let q = |ahead: f32, side: f32, up: f32| p + yaw_dir(yaw) * ahead + yaw_right(yaw) * side + Vec3::Y * up;
+            l.show = Some(match a.s(2) { "first" => Show::first(p, yaw), "tour" => Show::new(vec![Leg::Climb(14.0), Leg::To(q(170.0, -60.0, 30.0), 30.0), Leg::To(q(190.0, -160.0, 48.0), 30.0), Leg::To(q(60.0, -210.0, 55.0), 30.0), Leg::To(q(-120.0, -180.0, 55.0), 30.0), Leg::To(q(-190.0, -80.0, 50.0), 30.0), Leg::Strafe(q(55.0, -22.0, 1.0), 190.0), Leg::To(q(230.0, -20.0, 40.0), 35.0), Leg::To(q(300.0, 160.0, 45.0), 35.0), Leg::To(q(0.0, 170.0, 40.0), 35.0), Leg::To(q(-260.0, 120.0, 34.0), 35.0), Leg::To(q(-260.0, 0.0, 28.0), 35.0), Leg::Land(q(10.0, 0.0, 0.0), yaw)]), "strafe" => Show::new(vec![Leg::Climb(14.0), Leg::To(q(170.0, -60.0, 30.0), 30.0), Leg::To(q(190.0, -160.0, 48.0), 30.0), Leg::To(q(60.0, -210.0, 55.0), 30.0), Leg::To(q(-120.0, -180.0, 55.0), 30.0), Leg::To(q(-190.0, -80.0, 50.0), 30.0), Leg::Strafe(q(55.0, -22.0, 1.0), 190.0), Leg::To(q(230.0, -40.0, 40.0), 35.0), Leg::Roll(1), Leg::To(q(230.0, -200.0, 45.0), 35.0)]), _ => return Err("show first, strafe or tour".into()) }); return Ok(()) }
         "trace" => { m.extra.vehicle.as_mut().ok_or("no vehicles in this match")?.trace = true; return Ok(()) }
         _ => {}
     }
@@ -116,6 +144,13 @@ mod t {
         let mut s = field(); let at = Spot { kind: VehicleKind::Buggy, pos: vec3(0.0, 5.0, 0.0), yaw: 0.0 }; let mut l = Link::with(&mut s, &MeshRegistry::new(), &[at]); assert!(l.v.board(&mut s, 0, 0, Some(0))); let dt = 1.0 / 60.0; let mut yaw = 1.0; let mut pitch = -0.1;
         for k in 0..420 { let mut i: Vec<InputFrame> = s.actors.iter().map(|a| InputFrame { yaw: a.mv.yaw, ..Default::default() }).collect(); i[0].mv.y = 1.0; l.v.before(&mut s, &mut i); s.step(&i); l.v.after(&mut s); if k < 90 { yaw += 0.002 } let was = yaw; (yaw, pitch) = l.turn(0, yaw, pitch, 1.0, dt); if k < 90 { assert!((yaw - was).abs() < 1e-3, "the mouse has the view") } }
         assert!(yaw.abs() < 0.1, "still {yaw} beside the way ahead"); assert_eq!(l.turn(1, 0.7, 0.2, 1.0, dt), (0.7, 0.2), "on foot nothing turns");
+    }
+    #[test] fn the_crosshair_of_a_plane_is_where_its_guns_meet() {
+        let mut s = field(); let at = Spot { kind: VehicleKind::Plane, pos: vec3(0.0, 5.0, 0.0), yaw: 0.0 }; let mut l = Link::with(&mut s, &MeshRegistry::new(), &[at]); let (y, p) = (0.4f32, -0.2f32); let mut w = pal_vehicle::fly::Air::flying(vec3(0.0, 80.0, 0.0), y, 34.0); w.rot = look_rot(y, p); l.v.cars[0].wing = Some(w);
+        let c = &l.v.cars[0]; let mut cam = Camera::default(); for _ in 0..240 { cam = l.fly.update(w.pos, w.rot, c, y, p, 90.0, &s.phys, 1.0 / 60.0) }
+        for left in 0..2 { let m = w.at(pal_vehicle::guns::MUZZLES[left]); let d = pal_vehicle::guns::aim(w.at(vec3(0.0, 1.5, -2.0)), w.nose(), m, 0, 0); let off = cam.fwd().angle_between(m + d * 120.0 - cam.pos).to_degrees(); println!("gun {left}: {off:.2} degrees beside the crosshair at 120 m"); assert!(off < 0.8) } assert!((cam.pos - w.pos).length() < 15.0 && cam.pos.y > w.pos.y);
+        // low over the ground it never looks from below it
+        let mut f = FlyRig::default(); for i in 0..200 { let cam = f.update(vec3(0.0, 5.3, 0.0), look_rot(0.0, 1.0), c, 0.0, 1.0 + i as f32 * 0.001, 90.0, &s.phys, 1.0 / 60.0); assert!(cam.pos.y > s.phys.ground(cam.pos.x, cam.pos.z) + 0.3) }
     }
     #[test] fn every_part_has_a_mesh() { let mut reg = MeshRegistry::new(); models::register(&mut reg); for k in VehicleKind::ALL { let r = models::rig(k); for stage in 0..5 { r.parts(&models::Pose { stage, lights: true, brake: true, ..Default::default() }, |p, _| { assert!(PARTS.contains(&p), "{p} is not in the list"); assert!(reg.get(&r.mesh(p)).is_some(), "{} missing", r.mesh(p)) }) } } }
 }

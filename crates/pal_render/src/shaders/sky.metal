@@ -1,4 +1,15 @@
 // Amortised cloud dome: hemi-octahedral map, rgb = in-scattered light, a = transmittance. Renderer crossfades completed maps.
+// Staged light compiles this file a second time with STAGED. By day the colours stay fixed numbers in the source: read from the frame constants,
+// or even behind a function constant, they round differently, the eye adaptation carries that over the picture, and a tenth of all pixels changes by 1 of 255.
+#ifdef STAGED
+#define CLOUD_SUN F.cloud_sun.xyz
+#define CLOUD_LOW F.cloud_low.xyz
+#define CLOUD_TOP F.cloud_top.xyz
+#else
+#define CLOUD_SUN float3(1.0, 0.922, 0.775)
+#define CLOUD_LOW float3(0.40, 0.515, 0.71)
+#define CLOUD_TOP float3(0.62, 0.75, 0.93)
+#endif
 struct CloudU { uint2 org; uint2 ext; float time; float dim; float pad0, pad1; };
 inline float remap01(float x, float a, float b) { return saturate((x - a) / (b - a)); }
 constant float C_BOT = 1500, C_TOP = 2900;
@@ -17,7 +28,7 @@ kernel void clouds_cs(uint2 gid [[thread_position_in_grid]], constant Frame& F [
     const float CO = 130, st = (t1 - t0) / 116; /* through empty air in long steps, through cloud in short ones */ float mu = dot(d, F.sun.xyz); float ph = mix(0.75, 1.0, saturate(mu * 0.5 + 0.5)) + 1.9 * pow(saturate(mu), 14.0) + 0.6 * pow(saturate(mu), 3.0); float3 col = 0; float T = 1; uint sd = id.x * 1973u + id.y * 9277u + 7u; float jt = hash01(sd) * 0.5; float wd = 0, ws = 0;
     float s = t0, done = t0; int miss = 99; for (int i = 0; i < 190 && s < t1 && T > 0.02; i++) { bool fine = miss < 5; float at = fine ? s + jt * st : s; float3 p = d * at; p.y += (at * at * (1 - d.y * d.y)) / (2 * Rp); float den = cdens(F, noise, vol, p, fine ? 2 : -1, U.time);
         if (!fine) { if (den > 0) { s = max(done, s - CO); miss = 0; } else s += CO; continue; } s += st; done = s; if (den <= 0) { miss++; continue; } miss = 0; float od = 0; float ls = 26; float3 lp = p; for (int k = 0; k < 5; k++) { lp += F.sun.xyz * ls; od += cdens(F, noise, vol, lp, k < 2 ? 1 : 0, U.time) * ls; ls *= 1.55; }
-        float h = (p.y - C_BOT) / (C_TOP - C_BOT); float beer = exp(-od * 0.0120), soft = exp(-od * 0.0022) * 0.55; float powd = 1 - 0.55 * exp(-den * 9.0); float L = max(beer, soft) * powd; float3 sun = float3(1.0, 0.922, 0.775) * 1.42 * L * ph; float3 amb = mix(float3(0.40, 0.515, 0.71), float3(0.62, 0.75, 0.93), smoothstep(0.0, 0.55, h)) * 0.80;
+        float h = (p.y - C_BOT) / (C_TOP - C_BOT); float beer = exp(-od * 0.0120), soft = exp(-od * 0.0022) * 0.55; float powd = 1 - 0.55 * exp(-den * 9.0); float L = max(beer, soft) * powd; float3 sun = CLOUD_SUN * 1.42 * L * ph; float3 amb = mix(CLOUD_LOW, CLOUD_TOP, smoothstep(0.0, 0.55, h)) * 0.80;
         float ext = den * 0.030 * st; float a = 1 - exp(-ext); col += (sun + amb) * a * T; wd += at * a * T; ws += a * T; T *= 1 - a; }
     if (ws > 0) { float dist = wd / ws; float hz = exp(-dist * 0.00012) * smoothstep(0.012, 0.075, d.y); col = mix(sky_grad(F, d) * (1 - T), col, hz); }
     out.write(half4(half3(col * 0.92), half(T)), id);

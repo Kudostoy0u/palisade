@@ -36,22 +36,23 @@ pub struct HitShapes { pub head: Vec3, pub head_r: f32, pub body: [(Vec3, Vec3, 
 /// How the body is held right now, as `pal_core::carried` wants to know it.
 fn posture(a: &Actor) -> Posture {
     let gun = a.held().filter(|k| k.is_gun());
-    let way = if let Some((dir, speed)) = a.line { Way::Ride(dir, speed) } else { match a.mv.mode { MoveMode::Skydive => Way::Dive, MoveMode::Glide => Way::Glide, _ if a.mv.swimming => Way::Swim(a.mv.water_level - a.mv.pos.y, a.mv.swim.effort), _ => Way::Foot } };
+    let way = if let Some((dir, speed)) = a.line { Way::Ride(dir, speed) } else { match a.mv.mode { MoveMode::Skydive => Way::Dive, MoveMode::Glide => Way::Glide, _ if a.mv.swimming => Way::Swim(a.mv.water_level - a.mv.pos.y, a.mv.swim.effort), _ if a.mv.slide > 0.0 => Way::Slide, _ => Way::Foot } };
     // a gun stays at the shoulder for 1.8 s after a shot, sprinting for 0.35 s, and while its pump or bolt is worked
     let raised = gun.is_some() && (a.since_shot < if a.mv.sprinting { 21 } else { 108 } || matches!(a.action.kind, ActionKind::PumpCycle | ActionKind::BoltCycle));
     Posture { way, crouch: a.crouch_t, vel: a.mv.vel, fwd: math::yaw_dir(a.mv.yaw), pitch: a.mv.pitch, aim: if raised { 1.0 } else { a.ads }, pistol: gun.is_some_and(|k| hold_of(k) == Hold::Pistol),
         action: a.action.kind, t: math::saturate(a.action.t / a.action.dur.max(1e-3)), heal: Heal::of(a.healing) }
 }
 /// The drawn body eases from one state into the next; `Actor::change` remembers when the last one began.
-pub(crate) fn follow_change(a: &mut Actor, dt: f32) { let p = posture(a); a.change = a.change.tick(p.way, p.vel, p.action, p.t, dt); }
+pub(crate) fn follow_change(a: &mut Actor, dt: f32) { let p = posture(a); a.change = a.change.tick(p.way, p.vel, p.action, p.t, dt).crouched(a.mv.crouch, dt); }
 pub fn hit_shapes(a: &Actor) -> HitShapes {
     let p = a.mv.pos + a.step; let up = Vec3::Y;
     if let Some([hip, up, f, soles]) = a.seat_frame().filter(|_| a.mv.mode != MoveMode::Skydive) { // upright on a seat, tilting with the vehicle
         return HitShapes { head: hip + up * 0.70 + f * 0.05, head_r: 0.185, body: [(hip + up * 0.08, hip + up * 0.40, 0.25), (soles, hip + up * 0.02, 0.2)] };
     }
-    let q = posture(a); let (way, fwd, c, t) = (q.way, q.fwd, a.crouch_t, q.t); let l = math::lerp; let (head, top) = a.change.carried(q);
+    let q = posture(a); let (way, fwd, c, t) = (q.way, q.fwd, a.change.low.map_or(a.crouch_t, |s| s.0.clamp(0.0, 1.0)), q.t); let l = math::lerp; let (head, top) = a.change.carried(q);
     let bow = if way == Way::Foot && a.action.kind == ActionKind::Swing { a.stepping.lean(t, vec2(a.mv.vel.x, a.mv.vel.z).length() >= 1.2, fwd) } else { (Vec3::ZERO, Vec3::ZERO) }; let (head, top) = (head + bow.0, top + bow.1);
     HitShapes { head: p + head, head_r: 0.185, body: if way == Way::Dive { [(p + top, p + up - fwd * 0.1, 0.26), (p + up - fwd * 0.1, p + up - fwd * 0.85, 0.2)] }
+        else if way == Way::Slide { let (hip, foot) = pal_core::carried::slide_leg(&q); [(p + hip, p + top, 0.25), (p + foot, p + hip, 0.17)] }
         else { [(p + up * l(1.02, 0.55, c), p + top, 0.25), (p + up * 0.2, p + up * l(0.92, 0.5, c), l(0.19, 0.26, c))] } }
 }
 /// Ray vs capsule; 0 when starting inside.
@@ -107,18 +108,30 @@ pub fn aim_angles_in(mv: &MoveState, ads: f32, target: Vec3, phys: &PhysWorld) -
 }
 
 impl Sim {
-    /// Nearest thing along a ray: world, builds or living actors other than `skip`.
+    /// Nearest thing along a ray that is no actor: world, builds, vehicles other than his own.
+    fn cast_world(&self, o: Vec3, d: Vec3, max: f32, who: usize) -> Option<Hit> {
+        let own = self.actors.get(who).and_then(|a| a.own_vehicle());
+        self.phys.raycast(o, d, max, |w| Some(w) == own).map(|h| Hit { t: h.t, pos: h.pos, nrm: h.nrm, what: What::World(h.owner) })
+    }
+    /// Nearest thing along a ray: world, builds or living actors other than `skip` and his mates.
     pub(crate) fn cast(&self, o: Vec3, d: Vec3, max: f32, skip: usize) -> Option<Hit> {
         const SHAPE_REACH: f32 = 1.9; // no shape is farther than this from the middle of the body, bowed into a blow and with the step of 0.45 m
         let own = self.actors.get(skip).and_then(|a| a.own_vehicle());
-        let mut best = self.phys.raycast(o, d, max, |w| Some(w) == own).map(|h| Hit { t: h.t, pos: h.pos, nrm: h.nrm, what: What::World(h.owner) });
+        let mut best = self.cast_world(o, d, max, skip);
         for (i, a) in self.actors.iter().enumerate() {
-            if i == skip || !a.alive || a.mv.mode == MoveMode::Transport || own.is_some() && a.own_vehicle() == own { continue } // nor whoever sits in the same vehicle
+            if i == skip || !a.alive || a.mv.mode == MoveMode::Transport || own.is_some() && a.own_vehicle() == own || self.mates(skip as u32, i as u32) { continue } // nor whoever sits in the same vehicle
             let m = a.mv.pos + Vec3::Y * 0.95 - o; let along = m.dot(d); let far = best.map_or(max, |b| b.t);
             if along < -SHAPE_REACH || along > far + SHAPE_REACH || m.length_squared() - along * along > SHAPE_REACH * SHAPE_REACH { continue }
-            if let Some((t, head)) = hit_shapes(a).ray(o, d, far) { best = Some(Hit { t, pos: o + d * t, nrm: -d, what: What::Actor(i, head) }); }
+            if let Some((t, head)) = hit_shapes(a).ray(o, d, far).filter(|h| self.on_his_side(a, o + d * h.0)) { best = Some(Hit { t, pos: o + d * t, nrm: -d, what: What::Actor(i, head) }); }
         }
         best
+    }
+    /// A head bent forward can reach through the wall he stands at. What sticks out on the other side cannot be hit: nothing solid may lie between
+    /// that point and the upright line through his feet, which is always free, because it is the middle of the body that collides.
+    fn on_his_side(&self, a: &Actor, hit: Vec3) -> bool {
+        if a.seated() { return true } // the vehicle round him is solid and his body does not collide
+        let height = (hit.y - a.mv.pos.y).clamp(0.2, a.mv.height() - 0.05);
+        self.phys.line_clear(a.mv.pos + Vec3::Y * height, hit, |_| false)
     }
     /// (crosshair ray origin moved up to the body, direction, shoulder point that shots really leave from)
     pub(crate) fn aim_ray(&self, i: usize) -> (Vec3, Vec3, Vec3) {
@@ -169,7 +182,6 @@ impl Sim {
             if was < pull && a.action.t >= pull { let pos = a.center(); self.events.push(GameEvent::PumpAction { actor: i as u32, pos }) }
             let a = &self.actors[i]; if a.action.t >= a.action.dur - 1e-4 { self.finish_action(i); }
         }
-        if self.phase == Phase::Lobby { let a = &mut self.actors[i]; a.fire_buf = a.fire_buf.min(0.0); if a.input.fire && a.action.kind == ActionKind::None && !a.mv.swimming { self.begin_swing(i); } return }
         if !self.actors[i].alive { return }
         if matches!(self.actors[i].mv.mode, MoveMode::Ground | MoveMode::Vehicle) { if self.phase != Phase::Over || self.winner.is_none() { self.controls(i); } } else { self.actors[i].placement = None; }
         if !self.actors[i].alive { return }
@@ -287,7 +299,7 @@ impl Sim {
             let Some(h) = hit else { continue };
             match h.what {
                 What::Actor(v, head) => {
-                    let surface = if self.actors[v].shield > 0.0 { Surface::Shield } else { Surface::Flesh };
+                    let surface = if nobuild::guarded(&self.actors[v]) { Surface::Shield } else { Surface::Flesh };
                     self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface });
                     let x = g.damage * g.falloff_mul(h.t) * if head { g.head_mul } else { 1.0 };
                     if let Some(e) = dmg.iter_mut().find(|e| e.0 == v || e.0 == usize::MAX) { if e.0 == usize::MAX || (head && !e.2) { e.3 = h.pos } e.0 = v; e.1 += x; e.2 |= head; }
@@ -309,10 +321,21 @@ impl Sim {
         let m = math::lerp(1.0, 0.75, a.ads) * if a.steady() { 0.85 } else { 1.0 };
         a.recoil += vec2(kick.x, kick.y * side) * m;
     }
+    /// One shot of a gun that is built into a vehicle: it does not use the shooter's hands, slots, spread or crosshair. `person`, `machine` and `wall` = damage to people, vehicles and builds or things.
+    /// Nobody in the shooter's own vehicle is hit. Returns where the shot ends. Between steps only.
+    pub fn mounted_shot(&mut self, by: ActorId, from: Vec3, dir: Vec3, range: f32, (person, machine, wall): (f32, f32, f32)) -> Vec3 {
+        let i = by as usize; if i >= self.actors.len() || !from.is_finite() || !dir.is_normalized() { return from } let Some(h) = self.cast(from, dir, range, i) else { return from + dir * range };
+        match h.what {
+            What::Actor(v, _) => { let surface = if self.actors[v].shield > 0.0 { Surface::Shield } else { Surface::Flesh }; self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface }); self.hurt(v, Some(i), person, false, h.pos, None, false); }
+            What::World(o) => { let surface = self.surface_at(o, h.pos); self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface }); self.hit_solid(o, wall, h.pos, h.nrm, machine, Some(by)) }
+        } h.pos
+    }
     /// Damage to whatever static thing was hit.
     pub(crate) fn hit_solid(&mut self, o: Owner, dmg: f32, pos: Vec3, nrm: Vec3, body: f32, by: Option<ActorId>) {
         match o {
+            Owner::Prop(_) if self.waiting() => {} // parked cars, pumps and lockers are for the match
             Owner::Prop(prop) if prop >= VEHICLE_PROP => self.prop_hits.push(PropHit { prop, by, dmg: body, structure: dmg, pos, nrm }),
+            _ if self.spares(by, o) => {}
             Owner::Piece(id) => self.damage_piece(id, dmg, pos),
             Owner::Object(i) => { self.damage_object(i, dmg, None); }
             Owner::Prop(p) if p >= SUPPLY_PROP => if let Some(s) = self.supplies.get_mut((p - SUPPLY_PROP) as usize) { if !s.landed { s.hp = (s.hp - dmg).max(0.0) } },
@@ -324,30 +347,28 @@ impl Sim {
     pub fn harm_solid(&mut self, o: Owner, dmg: f32, pos: Vec3) { if dmg > 0.0 { self.hit_solid(o, dmg, pos, Vec3::Y, dmg, None) } }
     /// Returns the harvest share of this hit (0 unless `pick`).
     pub(crate) fn damage_object(&mut self, i: u32, dmg: f32, pick: Option<usize>) -> Option<(Resource, u32)> {
-        let h = self.world.objects.get(i as usize)?.harvest?;
-        let s = self.objects.get_mut(i as usize)?;
-        if !s.alive { return None }
-        let max = h.hp.max(1.0); let done = |hp: f32| (h.yield_ as f32 * (1.0 - hp / max)).floor() as u32;
+        let h = self.world.objects.get(i as usize)?.harvest?; let strength = self.wall_strength(i);
+        if !self.objects.get(i as usize)?.alive { return None } self.note_object(i); let s = self.objects.get_mut(i as usize)?;
+        let max = h.hp.max(1.0) * strength; let done = |hp: f32| (h.yield_ as f32 * (1.0 - hp / max)).floor() as u32;
         let before = done(s.hp); s.hp = (s.hp - dmg).max(0.0); let after = if s.hp <= 0.0 { h.yield_ as u32 } else { done(s.hp) };
         if s.shake == 0.0 { self.shaking.push(i) } s.shake = 1.0;
         if s.hp <= 0.0 {
             s.alive = false;
-            for c in std::mem::take(&mut s.colliders) { self.phys.remove(c) }
+            self.take_colliders(i);
             for a in &mut self.actors { if a.weak_point.is_some_and(|w| w.0 == i) { a.weak_point = None } } // whoever felled it, nobody has a mark on it any more
             self.build.object_removed(i, &self.phys); // builds that stood on it start to collapse
             let w = &self.world.objects[i as usize]; let half = self.half[i as usize]; let pos = w.pos + w.rot * Vec3::Y * half.y;
             self.events.push(GameEvent::ObjectDestroyed { object: i, pos, half, surface: w.surface });
             self.wake(pos, half);
-            if let Ok(k) = self.hung.binary_search_by_key(&i, |h| h.0) { for (j, at) in std::mem::take(&mut self.hung[k].1) { self.fall_with_wall(j, at) } }
+            for (j, at) in self.take_hangings(i) { self.fall_with_wall(j, at) }
         }
         pick.map(|_| (h.res, after - before))
     }
 
     /// Something that hung on a wall which is gone.
     fn fall_with_wall(&mut self, i: u32, pos: Vec3) {
-        let Some(s) = self.objects.get_mut(i as usize) else { return }; if !s.alive { return }
-        s.alive = false; s.hp = 0.0; let cols = std::mem::take(&mut s.colliders); let solid = !cols.is_empty(); for c in cols { self.phys.remove(c) }
-        if solid { self.build.object_removed(i, &self.phys) }
+        let Some(s) = self.objects.get(i as usize) else { return }; if !s.alive { return }
+        let solid = !s.colliders.is_empty(); self.take_down(i);
         let half = self.half[i as usize]; let surface = self.world.objects[i as usize].surface; self.events.push(GameEvent::ObjectDestroyed { object: i, pos, half, surface });
         if solid { self.wake(pos, half) }
     }
@@ -389,15 +410,18 @@ impl Sim {
     fn strike(&self, i: usize) -> (Vec3, Vec3, Option<Hit>) {
         let (o, d, shoulder) = self.aim_ray(i);
         let r = math::yaw_right(self.actors[i].mv.yaw);
-        // crosshair first, then a forgiving fan; a player in the arc beats scenery
+        // crosshair first, then a forgiving fan; a player in the arc beats scenery. Not while everybody waits for the Courier: there nobody can be hurt
+        // and people stand close, so a blow goes past them to whatever breaks
+        let waiting = self.waiting();
+        let rank = |h: &Hit| match h.what { What::World(Owner::Terrain) => 0, What::Actor(..) if waiting => 1, What::World(_) => 2, What::Actor(..) => 3 };
         let mut best: Option<Hit> = None;
         for (x, y) in [(0.0, 0.0), (0.0, -0.22), (-0.2, 0.0), (0.2, 0.0), (0.0, 0.2), (-0.38, -0.1), (0.38, -0.1)] {
             let dir = (d + r * x + Vec3::Y * y).normalize();
             for org in [o, shoulder] {
-                let Some(h) = self.cast(org, dir, PICK_REACH_PLAYER + 0.4, i) else { continue };
+                let past = if waiting { self.cast_world(org, dir, PICK_REACH_PLAYER + 0.4, i).filter(|h| rank(h) == 2 && h.pos.distance(shoulder) <= self.pick_reach()) } else { None };
+                let Some(h) = past.or_else(|| self.cast(org, dir, PICK_REACH_PLAYER + 0.4, i)) else { continue };
                 if h.pos.distance(shoulder) > if matches!(h.what, What::Actor(..)) { PICK_REACH_PLAYER } else { self.pick_reach() } { continue }
-                let who = |h: &Hit| matches!(h.what, What::Actor(..)); let ground = |h: &Hit| matches!(h.what, What::World(Owner::Terrain));
-                if best.as_ref().map_or(true, |b| (who(&h) && !who(b)) || (ground(b) && !ground(&h))) { best = Some(h) }
+                if best.as_ref().map_or(true, |b| rank(&h) > rank(b)) { best = Some(h) }
             }
         }
         (o, d, best)
@@ -405,12 +429,13 @@ impl Sim {
     fn swing_hit(&mut self, i: usize, o: Vec3, d: Vec3, h: Hit) {
         let id = i as u32;
         match h.what {
-            What::Actor(v, _) => { let s = if self.actors[v].shield > 0.0 { Surface::Shield } else { Surface::Flesh }; self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface: s }); self.hurt(v, Some(i), PICK_PLAYER, false, h.pos, Some(ItemKind::Pickaxe), false); }
+            What::Actor(v, _) => { let s = if nobuild::guarded(&self.actors[v]) { Surface::Shield } else { Surface::Flesh }; self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface: s }); self.hurt(v, Some(i), PICK_PLAYER, false, h.pos, Some(ItemKind::Pickaxe), false); }
             What::World(Owner::Object(ob)) if self.world.objects[ob as usize].harvest.is_some() => {
                 let crit = self.actors[i].weak_point.is_some_and(|(w, p)| w == ob && { let v = p - o; (v - d * v.dot(d).max(0.0)).length() < WEAK_R });
                 let surface = self.world.objects[ob as usize].surface; let nrm = h.nrm;
-                let (res, n) = self.damage_object(ob, PICK_OBJECT * if crit { WEAK_MUL } else { 1.0 }, Some(i)).unwrap_or((Resource::Wood, 0));
-                let a = &mut self.actors[i]; let slot = &mut a.res[res as usize]; let got = n.min(BULK_CAP.saturating_sub(*slot)); *slot += got;
+                let through = self.wall_strength(ob); // the pickaxe opens a wall as fast as with building: it is the only way out of a dead end, slow, loud and at arm's length
+                let (res, n) = self.damage_object(ob, through * PICK_OBJECT * if crit { WEAK_MUL } else { 1.0 }, Some(i)).unwrap_or((Resource::Wood, 0));
+                let build = self.mode().build; let a = &mut self.actors[i]; let slot = &mut a.res[res as usize]; let got = if build { n.min(BULK_CAP.saturating_sub(*slot)) } else { 0 }; *slot += got;
                 self.events.push(GameEvent::HarvestHit { actor: id, pos: h.pos, nrm, surface, res, amount: got as u16, crit });
                 self.actors[i].weak_point = if self.objects[ob as usize].alive { self.pick_weak(i, ob, h.pos, o, d).map(|p| (ob, p)) } else { None };
                 self.actors[i].weak_age = 0.0;
@@ -539,7 +564,7 @@ impl Sim {
         }
         match h.what {
             What::Actor(v, head) => {
-                let surface = if self.actors[v].shield > 0.0 { Surface::Shield } else { Surface::Flesh };
+                let surface = if nobuild::guarded(&self.actors[v]) { Surface::Shield } else { Surface::Flesh };
                 self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface });
                 if self.hurt(v, Some(owner), g.damage * if head { g.head_mul } else { 1.0 }, head, h.pos, Some(p.item), false) { self.actors[owner].hits += 1; }
             }

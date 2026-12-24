@@ -25,7 +25,10 @@ pub struct Mark { /// where to draw it, radians clockwise from straight ahead: 0
     pub strength: f32, /// -1 below, 0 level, 1 above
     pub level: i8 }
 #[derive(Clone, PartialEq, Debug)]
-pub struct Caption { pub text: String, pub age: f32 }
+pub struct Caption { pub text: String, pub age: f32, /// the sound it names; None for news such as the Squall's
+    from: Option<Source> }
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Source { kind: SoundKind, who: u32, pos: Vec3 }
 
 const NOBODY: u32 = u32::MAX; const MAX_CUES: usize = 32; pub const MAX_MARKS: usize = 10; pub const MAX_LINES: usize = 4; const LINE_LIFE: f32 = 3.0;
 
@@ -69,22 +72,28 @@ impl SoundRing {
         if self.cues.len() < n && self.lines.last().is_some_and(|l| l.age == 0.0 && l.text.starts_with(kind.label())) { self.lines.pop(); self.said.retain(|s| s.0 != kind) }
     }
     /// A sound that goes on, such as a humming locker or a running engine: call every frame while it is audible. Leave out the vehicle the player sits in.
-    pub fn steady(&mut self, k: SoundKind, pos: Vec3, heard: f32) { self.add(k, NOBODY, pos, heard) }
+    /// Its mark follows the loudness within a tenth of a second, so it shrinks while an engine drives away.
+    pub fn steady(&mut self, k: SoundKind, pos: Vec3, heard: f32) {
+        let same = |c: &Cue| c.kind == k && c.who == NOBODY && c.pos.distance_squared(pos) < 9.0;
+        let was = self.cues.iter().find(|c| same(c)).map(|c| (c.heard, c.age)); self.add(k, NOBODY, pos, heard);
+        if let (Some((was, since)), true, Some(c)) = (was, heard > 0.02, self.cues.iter_mut().find(|c| same(c))) { c.heard = was + (heard.min(1.0) - was) * (1.0 - (-10.0 * since).exp()) }
+    }
     fn add(&mut self, kind: SoundKind, who: u32, pos: Vec3, heard: f32) {
         // Written so that NaN is refused too.
         if !(heard > 0.02) || !pos.is_finite() { return } let heard = heard.min(1.0);
         let fresh = match self.cues.iter_mut().find(|c| c.kind == kind && if who == NOBODY { c.who == NOBODY && c.pos.distance_squared(pos) < 9.0 } else { c.who == who }) {
-            Some(c) => { let quiet = c.age > c.kind.life() * 0.6; c.heard = if quiet { heard } else { c.heard.max(heard) }; c.pos = pos; c.age = 0.0; quiet }
+            Some(c) => { for l in &mut self.lines { if let Some(f) = &mut l.from { if f.kind == kind && f.who == who && f.pos == c.pos { f.pos = pos } } }
+                let quiet = c.age > c.kind.life() * 0.6; c.heard = if quiet { heard } else { c.heard.max(heard) }; c.pos = pos; c.age = 0.0; quiet }
             None => { let c = Cue { kind, who, pos, heard, age: 0.0 }; if self.cues.len() >= MAX_CUES { let weak = self.cues.iter().enumerate().min_by(|a, b| score(a.1).total_cmp(&score(b.1))).map(|x| x.0); match weak { Some(i) if score(&self.cues[i]) < score(&c) => self.cues[i] = c, _ => return } } else { self.cues.push(c) } true } };
         if fresh && self.said.iter().all(|s| s.0 != kind) {
-            let (ear, yaw) = self.ear; let (a, d, l) = bearing(ear, yaw, pos); self.said.push((kind, if kind == SoundKind::Locker { 9.0 } else { 3.5 })); self.say(format!("{}, {}{}, {} m", kind.label(), words(a), ["", " and above", " and below"][(l.rem_euclid(3)) as usize], d.round() as i32));
+            self.said.push((kind, if kind == SoundKind::Locker { 9.0 } else { 3.5 })); let from = Source { kind, who, pos }; let mut text = String::new(); describe(&mut text, self.ear, &from); self.say(text); if let Some(l) = self.lines.last_mut() { l.from = Some(from) }
         }
     }
-    fn say(&mut self, text: String) { self.lines.retain(|l| l.text != text); if self.lines.len() >= MAX_LINES { self.lines.remove(0); } self.lines.push(Caption { text, age: 0.0 }) }
-    /// Once per frame, before the events of the frame.
+    fn say(&mut self, text: String) { self.lines.retain(|l| l.text != text); if self.lines.len() >= MAX_LINES { self.lines.remove(0); } self.lines.push(Caption { text, age: 0.0, from: None }) }
+    /// Once per frame, before the events of the frame. Captions that name a direction follow the view, as the marks do.
     pub fn update(&mut self, dt: f32, ear: Vec3, view_yaw: f32) {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 }; if ear.is_finite() && view_yaw.is_finite() { self.ear = (ear, view_yaw) }
-        for c in &mut self.cues { c.age += dt } self.cues.retain(|c| c.age < c.kind.life()); for l in &mut self.lines { l.age += dt } self.lines.retain(|l| l.age < LINE_LIFE); for s in &mut self.said { s.1 -= dt } self.said.retain(|s| s.1 > 0.0);
+        for c in &mut self.cues { c.age += dt } self.cues.retain(|c| c.age < c.kind.life()); for l in &mut self.lines { l.age += dt; if let Some(f) = &l.from { describe(&mut l.text, self.ear, f) } } self.lines.retain(|l| l.age < LINE_LIFE); for s in &mut self.said { s.1 -= dt } self.said.retain(|s| s.1 > 0.0);
     }
     /// Marks for this frame, strongest first. They turn with the view because positions are kept, not angles.
     pub fn marks(&self) -> Vec<Mark> {
@@ -99,6 +108,11 @@ impl SoundRing {
 }
 fn vehicle_of(e: &VehicleEvent) -> Option<VehicleId> {
     use VehicleEvent as V; Some(match *e { V::EngineStart { vehicle, .. } | V::EngineStop { vehicle, .. } | V::EngineStall { vehicle, .. } | V::Shift { vehicle, .. } | V::Horn { vehicle, .. } | V::Impact { vehicle, .. } | V::Smash { vehicle, .. } | V::Land { vehicle, .. } | V::Enter { vehicle, .. } | V::Exit { vehicle, .. } => vehicle, _ => return None })
+}
+/// "Engine, ahead left, 7 m", written into the text that is there already: no new memory each frame.
+fn describe(text: &mut String, (ear, yaw): (Vec3, f32), s: &Source) {
+    use std::fmt::Write; let (a, d, l) = bearing(ear, yaw, s.pos); text.clear();
+    let _ = write!(text, "{}, {}{}, {} m", s.kind.label(), words(a), ["", " and above", " and below"][(l.rem_euclid(3)) as usize], d.round() as i32); // writing to a String cannot fail
 }
 fn score(c: &Cue) -> f32 { c.kind.worth() * (0.3 + 0.7 * c.heard) * (1.0 - c.age / c.kind.life()) }
 fn bearing(ear: Vec3, yaw: f32, p: Vec3) -> (f32, f32, i8) { let d = p - ear; let flat = d.with_y(0.0).length(); let a = if flat < 0.05 { 0.0 } else { -wrap_angle(dir_to_yaw_pitch(d).0 - yaw) }; (a, d.length(), if d.y > 2.6 { 1 } else if d.y < -3.2 { -1 } else { 0 }) }
@@ -121,9 +135,25 @@ mod t { use super::*; use pal_core::{vec3, Surface}; use std::f32::consts::*;
         let a = r.marks()[0].strength; r.update(0.6, Vec3::ZERO, 0.0); assert!(r.marks()[0].strength < a); r.update(5.0, Vec3::ZERO, 0.0); assert!(r.marks().is_empty() && r.captions().is_empty());
         for i in 0..500 { let t = i as f32 * 0.7; r.event(&step(i + 1, vec3(t.cos(), 0.0, t.sin()) * 20.0), 0, 0.2) } r.event(&shot(900, vec3(0.0, 0.0, 40.0)), 0, 0.9); assert!(r.cues.len() <= MAX_CUES && r.marks().len() <= MAX_MARKS); assert_eq!(r.marks()[0].kind, SoundKind::Shot, "danger displaces chatter");
     }
+    #[test] fn a_steady_sound_fades_as_it_leaves_and_is_said_once() {
+        let mut r = SoundRing::new(); r.update(0.0, Vec3::ZERO, 0.0); let mut last = 2.0;
+        for i in 0..240 { let t = i as f32 / 60.0; r.update(1.0 / 60.0, Vec3::ZERO, 0.0); r.steady(SoundKind::Engine, vec3(10.0 + t * 20.0, 0.0, 0.0), 0.9 - t * 0.2); let m = r.marks(); assert_eq!(m.len(), 1, "one engine, one mark"); assert!(m[0].strength <= last + 1e-4); last = m[0].strength }
+        assert!(last < 0.7, "{last}"); r.update(0.0, Vec3::ZERO, 0.0); assert!(r.captions().len() <= 1); r.update(1.0, Vec3::ZERO, 0.0); assert!(r.marks().is_empty());
+    }
+    #[test] fn a_steady_sound_fades_alike_at_every_frame_rate() {
+        let after = |fps: u32| { let mut r = SoundRing::new(); let dt = 1.0 / fps as f32; r.steady(SoundKind::Engine, Vec3::X * 10.0, 1.0); for _ in 0..fps / 10 { r.update(dt, Vec3::ZERO, 0.0); r.steady(SoundKind::Engine, Vec3::X * 10.0, 0.3) } r.marks()[0].strength };
+        assert!((after(30) - after(120)).abs() < 0.01, "{} {}", after(30), after(120)); let want = 0.35 + 0.65 * (0.3 + 0.7 * (-1.0f32).exp()).sqrt(); assert!((after(60) - want).abs() < 0.01, "after a tenth of a second a third of the way is left: {} {want}", after(60));
+    }
     #[test] fn captions_read_well_and_do_not_flood() {
         let mut r = SoundRing::new(); r.update(0.0, Vec3::ZERO, 0.0); r.event(&step(2, vec3(-8.0, 6.0, 8.0)), 0, 0.5); assert_eq!(r.captions()[0].text, "Footsteps, behind left and above, 13 m"); for _ in 0..20 { r.update(0.05, Vec3::ZERO, 0.0); r.event(&step(2, vec3(-8.0, 6.0, 8.0)), 0, 0.5) } assert_eq!(r.captions().len(), 1);
         r.event(&GameEvent::StormWarning { secs: 30.2 }, 0, 0.0); assert_eq!(r.captions()[1].text, "The Squall moves in 30 s"); r.event(&shot(4, vec3(3.0, -9.0, 0.0)), 0, 1.0); assert!(r.captions()[2].text.ends_with("right and below, 9 m"), "{:?}", r.captions());
+    }
+    #[test] fn captions_turn_with_the_view_and_follow_their_sound() {
+        let mut r = SoundRing::new(); r.update(0.0, Vec3::ZERO, 0.0); r.steady(SoundKind::Engine, vec3(0.0, 0.0, -10.0), 0.8); assert_eq!(r.captions()[0].text, "Engine, ahead, 10 m");
+        r.update(0.1, Vec3::ZERO, PI); assert_eq!(r.captions()[0].text, "Engine, behind, 10 m"); r.update(0.1, Vec3::ZERO, FRAC_PI_2); assert_eq!(r.captions()[0].text, "Engine, right, 10 m");
+        r.steady(SoundKind::Engine, vec3(0.0, 0.0, -12.0), 0.8); r.update(0.1, Vec3::ZERO, 0.0); assert_eq!((r.captions().len(), r.captions()[0].text.as_str()), (1, "Engine, ahead, 12 m"), "it drives on");
+        r.event(&step(2, vec3(5.0, 0.0, 0.0)), 0, 0.5); r.event(&step(3, vec3(-9.0, 0.0, 0.0)), 0, 0.5); r.update(0.1, Vec3::ZERO, 0.0); assert_eq!(r.captions()[1].text, "Footsteps, right, 5 m", "somebody else's steps do not move it");
+        r.event(&GameEvent::StormMoving, 0, 0.0); r.update(0.1, Vec3::ZERO, 1.0); assert_eq!(r.captions()[2].text, "The Squall is moving");
     }
     #[test] fn own_locker_door_and_vehicle_stay_out() {
         let mut r = SoundRing::new(); let p = vec3(2.0, 0.0, 0.0); let open = |actor| GameEvent::Opened { actor, what: pal_core::Container::Locker, best: pal_core::Rarity::Common, pos: p };

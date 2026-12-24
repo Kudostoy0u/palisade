@@ -183,6 +183,16 @@ impl Doors {
         true
     }
 
+    /// The Courier leaves: every leaf hangs as the island was built. The sim has put the colliders back.
+    pub(crate) fn restore(&mut self) {
+        self.active.clear();
+        for (k, d) in self.all.iter_mut().enumerate() {
+            let touched = d.state != DoorState::Rest || d.angle != d.home || d.listed || !d.shown;
+            *d = Door { state: DoorState::Rest, angle: d.home, goal: d.home, speed: 0.0, wait: 0.0, top: HAND, loud: 0.0, prev: d.home, jolt: 0.0, age: SETTLE, knock: 0.0, push: false, room: [-OPEN, OPEN], used: 0, listed: false, shown: true, dirty: d.dirty, ..*d };
+            if touched && !d.dirty { d.dirty = true; self.dirty.push(k as u32) }
+        }
+    }
+
     // ---------------- what the app reads ----------------
     /// (object, show the static copy?) since the last call.
     pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for k in self.dirty.drain(..) { let d = &mut self.all[k as usize]; d.dirty = false; if d.state != DoorState::Gone { f(d.object, d.shown) } } }
@@ -194,11 +204,11 @@ impl Doors {
 }
 
 /// Take the collider of an object out of the world, keeping its memory for later.
-fn free(sim: &mut Sim, object: u32) { let Some(o) = sim.objects.get_mut(object as usize) else { return }; for c in o.colliders.drain(..) { sim.phys.remove(c) } }
+fn free(sim: &mut Sim, object: u32) { sim.take_colliders(object); }
 /// Give an object one collider.
 fn fix(sim: &mut Sim, object: u32, s: Shape) { free(sim, object); if let Some(o) = sim.objects.get_mut(object as usize) { if o.alive { o.colliders.push(sim.phys.add(&s, Vec3::ZERO, Quat::IDENTITY, 1.0, Owner::Object(object))) } } }
 /// Break an object that nobody hit, as the sim would.
 pub(crate) fn shatter_at(sim: &mut Sim, object: u32, pos: Vec3, half: Vec3, surface: Surface) {
-    free(sim, object); let Some(o) = sim.objects.get_mut(object as usize) else { return }; o.hp = 0.0; o.alive = false; sim.build.object_removed(object, &sim.phys);
+    if !sim.take_down(object) { return }
     sim.events.push(GameEvent::ObjectDestroyed { object, pos, half, surface });
 }

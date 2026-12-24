@@ -29,6 +29,10 @@ pub struct LookCx { /// 0..1
     pub building: bool, /// result of `aim::slowdown`, 1 = none; acts on the stick only
     pub slow: f32 }
 impl Default for LookCx { fn default() -> Self { LookCx { ads: 0.0, zoom: 0.78, scoped: false, building: false, slow: 1.0 } } }
+impl LookCx {
+    /// The factor of this situation out of the player's three settings: aiming, through a scope, building.
+    fn speed(&self, aim: f32, scope: f32, build: f32) -> f32 { let zoom = self.zoom.clamp(0.2, 1.0) / 0.78; if self.building { build } else { math::lerp(1.0, if self.scoped { scope } else { aim } * zoom, math::saturate(self.ads)) } }
+}
 /// The device touched last: prompts show its buttons.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Using { #[default] Keys, Pad(Family) }
@@ -141,18 +145,17 @@ impl Input {
     // ---- frame ----
     /// Mouse travel since the last call, in points. For callers that do their own scaling; `look` is the full path.
     pub fn take_look(&mut self) -> Vec2 { std::mem::take(&mut self.look).as_vec2() }
+    /// The turn that one count of the mouse to the right and one down give in this situation: radians to add to (yaw, pitch).
+    pub fn count(&self, cx: &LookCx) -> DVec2 { let s = &self.prefs.base; let k = MOUSE * (s.sens * cx.speed(s.ads_sens, s.scope_sens, s.build_sens)) as f64; dvec2(-k, if s.invert_y { k } else { -k }) }
     /// View change for this rendered frame: radians to ADD to (yaw, pitch). Mouse exact and unsmoothed, sticks by `dt`.
     pub fn look(&mut self, dt: f32, cx: &LookCx) -> Vec2 {
-        let (s, p) = (&self.prefs.base, &self.prefs.pad); let ads = math::saturate(cx.ads); let zoom = cx.zoom.clamp(0.2, 1.0) / 0.78;
-        let speed = |aim: f32, scope: f32, build: f32| if cx.building { build } else { math::lerp(1.0, if cx.scoped { scope } else { aim } * zoom, ads) };
-        let m = std::mem::take(&mut self.look) * MOUSE * (s.sens * speed(s.ads_sens, s.scope_sens, s.build_sens)) as f64;
-        let mut d = dvec2(-m.x, if s.invert_y { m.y } else { -m.y });
+        let mut d = std::mem::take(&mut self.look) * self.count(cx); let p = &self.prefs.pad;
         // A stall must not whip the view around: the stick is believed for at most 50 ms.
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.05) } else { 0.0 }; let v = stick::shape(self.stick_r, p.inner_r, p.outer, p.curve);
         self.slow = math::damp(self.slow, if cx.slow.is_finite() { cx.slow.clamp(0.1, 1.0) } else { 1.0 }, 28.0, dt);
-        self.rim_t = if v.length() > 0.97 && ads < 0.3 { (self.rim_t + dt).min(1.0) } else { 0.0 };
+        self.rim_t = if v.length() > 0.97 && cx.ads < 0.3 { (self.rim_t + dt).min(1.0) } else { 0.0 };
         if v != Vec2::ZERO {
-            let boost = 1.0 + p.boost * math::smoothstep(0.08, 0.35, self.rim_t); let k = STICK_YAW * p.sens * speed(p.ads, p.scope, p.build) * self.slow * dt;
+            let boost = 1.0 + p.boost * math::smoothstep(0.08, 0.35, self.rim_t); let k = STICK_YAW * p.sens * cx.speed(p.ads, p.scope, p.build) * self.slow * dt;
             d += dvec2((-v.x * k * boost) as f64, (v.y * k * STICK_PITCH * if p.invert_y { -1.0 } else { 1.0 }) as f64);
         }
         d.as_vec2()

@@ -1,6 +1,7 @@
 //! The Shoals: a hand-directed island. `generate` = plan (places, roads, buildings) -> buildings assembled -> dressing (paths from real doors, lamps, planting) -> terrain shaped around all of it -> props -> scatter -> map.
 pub mod biome;
 pub mod building;
+mod dam;
 pub mod debug;
 pub mod dress;
 pub mod map;
@@ -21,7 +22,7 @@ use pal_core::*;
 #[derive(Default, Clone, Debug)]
 pub struct Timing(pub Vec<(&'static str, f32)>);
 /// Meshes this crate makes itself: ragged ground skirts (`world/edge_*`). Call once, next to the other `register` functions, before `generate`; without them the skirts are left out.
-pub fn register(reg: &mut MeshRegistry) { place::register(reg) }
+pub fn register(reg: &mut MeshRegistry) { place::register(reg); dam::register(reg); places::landmarks::register(reg) }
 /// The one island of the game. The match seed never reaches this crate: what lies in a locker, the Courier's route, the Squall and the bots come from it elsewhere.
 /// `generate` with another seed keeps the land and varies buildings, plants, dressing and loot spots; only tests and tools do that.
 pub const ISLAND_SEED: u64 = 1;
@@ -62,7 +63,7 @@ pub fn generate_layout(seed: u64, reg: &MeshRegistry, on: &[&str]) -> Generated 
     for (a, b, r) in &keep { let n = (a.distance(*b) / 0.8).ceil() as i32; for k in 0..=n { occ.mark_disc(a.lerp(*b, k as f32 / n.max(1) as f32), r + 0.4, SOLID) } } for (a, b) in &plan.decks { occ.mark_rect(*a - 2.0, *b + 2.0, SOLID) } for r in &plan.ramps { for k in 0..=20 { occ.mark_disc(r.0.lerp(r.1, k as f32 / 20.0), 4.0, SOLID) } } lap("occupancy");
     place::finds(seed, &plan, &g, &mut occ, &mut out); lap("finds");
     veg::scatter(seed, &g, &plan, &mut occ, &mut out); lap("vegetation");
-    place::settle_loot(&g, &mut infos, &mut out); lap("loot settled");
+    place::settle_loot(&g, &mut infos, &mut out); places::bonded::choose(&mut out.loot); places::littles::lay_tables(&mut out.objs, reg, seed); lap("loot settled");
     let slabs = place::edges(&plan, &g, &mut out); terrain::under_flags(&mut g, &slabs); place::road_wear(&plan, &g, &mut out); place::power_lines(&g, &mut out); lap("edges");
     { let walls: Vec<(Vec2, Vec2)> = plan.blds.iter().filter(|b| b.usage != building::Use::Ruin && !b.piles).map(|b| b.rect()).collect();
         let trees: Vec<(Vec2, f32)> = out.objs.iter().filter_map(|o| { let n = &reg.asset(o.mesh).name; (veg::class(n) == Some(veg::Class::Tree) && n.starts_with("nature/")).then(|| (vec2(o.pos.x, o.pos.z), o.scale * if n.ends_with("_old") { 3.6 } else if n.contains("palm") || n.ends_with("_young") { 1.3 } else { 2.3 })) }).collect(); terrain::worn(&mut g, &walls, &trees) } lap("wear");

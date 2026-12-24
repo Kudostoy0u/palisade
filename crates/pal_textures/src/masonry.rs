@@ -43,8 +43,8 @@ pub fn brick() -> Baked {
 }
 pub fn brick_painted() -> Baked {
     let mut cv = Canvas::new(grey(0.5), 0.7);
-    bricks(&mut cv, &BrickLook { bond: Bond { nx: 6, ny: 16, gap: 7.0, round: 8.0, jit: 2.2, rough: 0.8, seed: 230 }, pal: &[hex(0xD2CFCA), hex(0xDAD7D2), hex(0xD6D2CB), hex(0xDEDCD7)], mortar: hex(0xC3BFBA), depth: 5.0, var: 0.06, rough: 0.66 });
-    finish(cv, Fin { edge: 0.09, cav: 0.13, light: 0.05, scale: 5.0, ..Default::default() })
+    bricks(&mut cv, &BrickLook { bond: Bond { nx: 6, ny: 16, gap: 7.0, round: 8.0, jit: 2.2, rough: 0.8, seed: 230 }, pal: &[hex(0xD2CFCA), hex(0xDAD7D2), hex(0xD6D2CB), hex(0xDEDCD7)], mortar: hex(0xCFCBC6), depth: 3.2, var: 0.06, rough: 0.66 }); // paint and limewash run into the joints
+    finish(cv, Fin { edge: 0.06, cav: 0.06, light: 0.05, scale: 5.0, ..Default::default() })
 }
 
 pub fn stone_block() -> Baked {

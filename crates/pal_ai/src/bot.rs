@@ -6,8 +6,9 @@ use pal_sim::*;
 /// Intent for one tick, still in world terms.
 #[derive(Clone, Copy, Debug)]
 pub struct Cmd { pub dir: Vec2, pub sprint: bool, pub jump: bool, pub crouch: bool, pub look: Option<(f32, f32)>, pub grip: Grip, pub fire: bool, pub press: bool, pub ads: bool,
-    pub use_held: bool, pub use_pressed: bool, pub reload: bool, pub select: Option<u8>, pub build: Option<PieceKind>, pub edit: bool }
-impl Default for Cmd { fn default() -> Self { Cmd { dir: Vec2::ZERO, sprint: false, jump: false, crouch: false, look: None, grip: Grip { freq: 1.5, damp: 0.9, max: 5.5 }, fire: false, press: false, ads: false, use_held: false, use_pressed: false, reload: false, select: None, build: None, edit: false } } }
+    pub use_held: bool, pub use_pressed: bool, pub reload: bool, pub select: Option<u8>, pub build: Option<PieceKind>, pub edit: bool, /// throw what I hold at the feet of somebody
+    pub drop: bool }
+impl Default for Cmd { fn default() -> Self { Cmd { dir: Vec2::ZERO, sprint: false, jump: false, crouch: false, look: None, grip: Grip { freq: 1.5, damp: 0.9, max: 5.5 }, fire: false, press: false, ads: false, use_held: false, use_pressed: false, reload: false, select: None, build: None, edit: false, drop: false } } }
 
 /// Temperament. Everything 0..1 unless noted.
 #[derive(Clone, Copy, Debug)]
@@ -22,7 +23,8 @@ pub enum Act { Idle, Loot(Thing), Harvest(u32), Rotate, Fight(ActorId), Flee(Act
 impl Act { pub const NAMES: [&'static str; 10] = ["idle", "loot", "harvest", "rotate", "fight", "flee", "heal", "hunt", "hold", "roam"];
     pub fn index(&self) -> usize { match self { Act::Idle => 0, Act::Loot(_) => 1, Act::Harvest(_) => 2, Act::Rotate => 3, Act::Fight(_) => 4, Act::Flee(_) => 5, Act::Heal => 6, Act::Hunt(_) => 7, Act::Hold => 8, Act::Roam => 9 } } }
 
-pub struct World<'a> { pub sim: &'a Sim, pub nav: &'a NavGrid, pub sh: &'a Shared, pub tune: &'a crate::Tune, pub uses: &'a [crate::UseSpot], pub crops: Option<&'a CropMap>, pub traps: &'a [bool] }
+pub struct World<'a> { pub sim: &'a Sim, pub nav: &'a NavGrid, pub sh: &'a Shared, pub tune: &'a crate::Tune, pub uses: &'a [crate::UseSpot], pub crops: Option<&'a CropMap>, pub traps: &'a [bool], /// the cover each actor has chosen: one person per wall, the next takes the neighbour
+    pub covers: &'a [Option<Vec3>], pub squads: &'a crate::mates::Squads }
 impl World<'_> {
     /// Height of the crop standing here.
     pub fn crop(&self, p: Vec3) -> f32 { self.crops.map_or(0.0, |m| m.height(xz(p))) }
@@ -30,18 +32,24 @@ impl World<'_> {
     pub fn veil(&self, a: Vec3, b: Vec3) -> f32 { self.crops.map_or(0.0, |m| m.depth(a, b, |q| self.sim.phys.ground(q.x, q.y))) }
     fn trap(&self, chest: u32) -> bool { self.traps.get(chest as usize).copied().unwrap_or(false) } }
 
+/// Somebody shoots along a line from above: where from, which way, when the bot has understood, until when it stays away, and where it runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Raid { pub from: Vec3, pub dir: Vec3, pub since: f32, pub until: f32, pub goal: Option<Vec3> }
+
 pub struct Bot {
+    /// the attack run it is getting away from
+    pub raid: Option<Raid>,
     pub id: ActorId, pub t: Traits, pub rng: Rng, pub aim: AimCtl, pub senses: Senses, pub travel: Travel, pub build: Builder, pub fight: Fight,
-    pub act: Act, act_t: f32, pub next_think: u64, next_plan: f32,
+    pub act: Act, pub(crate) act_t: f32, pub next_think: u64, next_plan: f32,
     // drop
     pub land: Vec3, pub jump_at: f32,
     // memory
-    skip: Vec<(Act, f32)>, zone_pt: Option<(u32, Vec3)>, roam_pt: Option<Vec3>, hold_pt: Option<(Vec3, f32)>, stage_t: f32, use_t: f32, glance: f32, glance_t: f32, scan: f32, crouch_t: f32, last_hit: f32, pub hit_at: f32, dealt: f32, heal_from: f32, pub cover: Option<(Vec3, f32)>, /// next place to look at while combing a crop, and until when
+    skip: Vec<(Act, f32)>, pub(crate) zone_pt: Option<(u32, Vec3)>, roam_pt: Option<Vec3>, hold_pt: Option<(Vec3, f32)>, stage_t: f32, use_t: f32, glance: f32, glance_t: f32, scan: f32, crouch_t: f32, last_hit: f32, pub hit_at: f32, dealt: f32, heal_from: f32, pub cover: Option<(Vec3, f32)>, /// next place to look at while combing a crop, and until when
     comb: Option<(Vec3, f32)>, /// progress watchdog for calm jobs: place, materials, seconds without any
     dog: (Vec3, u32, f32), /// who is worth a fight, decided once per meeting: id, answer, valid until
     mood: Vec<(ActorId, bool, f32, bool)>, /// leaving a place to somebody else until then
     leave: f32, /// fights begun, by reason: was hit first, chose to from afar, chose to at close range, fists
-    pub starts: [u32; 4],
+    pub starts: [u32; 4], pub(crate) manners: crate::mates::Manners, pub(crate) shelter: crate::cover::Shelter,
 }
 pub fn xz(v: Vec3) -> Vec2 { vec2(v.x, v.z) }
 
@@ -50,8 +58,8 @@ impl Bot {
         let mut rng = Rng::new(seed); let n = gauss2(&mut rng); let skill = saturate(base + n.x * 0.17).max(0.04); let mut r = |k: f32| saturate(skill + gauss2(&mut rng).x * k);
         let (aim, build) = (r(0.1), r(0.18)); let aggro = saturate(0.5 + n.y * 0.2 + (skill - 0.5) * 0.3); let (greed, margin) = (rng.f(), rng.f());
         let t = Traits { skill, aim, build, aggro, greed, margin, react: lerp(0.42, 0.17, skill) * rng.range(0.85, 1.2) };
-        Bot { id: a.id, t, aim: AimCtl::new(a.mv.yaw, a.mv.pitch), senses: Senses::new(), travel: Travel::new(a.id), build: Builder::new(), fight: Fight::new(), act: Act::Idle, act_t: 0.0, next_think: rng.below(12) as u64, next_plan: 0.0,
-            land: a.mv.pos, jump_at: 5.0, skip: vec![], zone_pt: None, roam_pt: None, hold_pt: None, stage_t: 0.0, use_t: 0.0, glance: 0.0, glance_t: 0.0, scan: rng.range(-3.0, 3.0), crouch_t: 0.0, last_hit: -99.0, hit_at: -99.0, dealt: 0.0, heal_from: 0.0, cover: None, comb: None, dog: (Vec3::ZERO, 0, 0.0), mood: vec![], leave: 0.0, starts: [0; 4], rng }
+        Bot { raid: None, id: a.id, t, aim: AimCtl::new(a.mv.yaw, a.mv.pitch), senses: Senses::new(), travel: Travel::new(a.id), build: Builder::new(), fight: Fight::new(), act: Act::Idle, act_t: 0.0, next_think: rng.below(12) as u64, next_plan: 0.0,
+            land: a.mv.pos, jump_at: 5.0, skip: vec![], zone_pt: None, roam_pt: None, hold_pt: None, stage_t: 0.0, use_t: 0.0, glance: 0.0, glance_t: 0.0, scan: rng.range(-3.0, 3.0), crouch_t: 0.0, last_hit: -99.0, hit_at: -99.0, dealt: 0.0, heal_from: 0.0, cover: None, comb: None, dog: (Vec3::ZERO, 0, 0.0), mood: vec![], leave: 0.0, starts: [0; 4], manners: Default::default(), shelter: Default::default(), rng }
     }
     /// Hand error (radians, one sigma) once settled on a target.
     pub fn steady(&self) -> f32 { lerp(0.027, 0.0075, self.t.aim) }
@@ -62,7 +70,7 @@ impl Bot {
         if wrap_angle(self.aim.yaw - a.mv.yaw).abs() > 0.03 || (self.aim.pitch - a.mv.pitch).abs() > 0.03 { self.aim.yaw = a.mv.yaw; self.aim.pitch = a.mv.pitch }
         match a.mv.mode {
             MoveMode::Dead => InputFrame { yaw: a.mv.yaw, pitch: a.mv.pitch, ..Default::default() },
-            MoveMode::Transport => { let s = w.sim; let look = s.transport.yaw() + (s.time * 0.35 + self.scan).sin() * 0.9; self.aim.track(look, -0.45, Grip { freq: 0.7, damp: 1.0, max: 2.5 }, DT); let jump = s.transport.can_jump() && s.transport.t >= self.jump_at; self.next_plan = s.time + 0.3; InputFrame { yaw: self.aim.yaw, pitch: self.aim.pitch, jump, jump_pressed: jump, ..Default::default() } }
+            MoveMode::Transport => { let s = w.sim; let look = s.transport.yaw() + (s.time * 0.35 + self.scan).sin() * 0.9; self.aim.track(look, -0.45, Grip { freq: 0.7, damp: 1.0, max: 2.5 }, DT); let jump = s.transport.can_jump() && self.drop_with(w).map_or(s.transport.t >= self.jump_at, |d| d.0); self.next_plan = s.time + 0.3; InputFrame { yaw: self.aim.yaw, pitch: self.aim.pitch, jump, jump_pressed: jump, ..Default::default() } }
             MoveMode::Skydive | MoveMode::Glide => self.fly(w, a),
             MoveMode::Ground => { let mut c = self.ground(w, paths, a, think, rays); self.emit(a, &mut c) }
             // modes that somebody else drives (vehicles): look where we look and leave the controls alone
@@ -70,13 +78,17 @@ impl Bot {
         }
     }
     fn fly(&mut self, w: &World, a: &Actor) -> InputFrame {
+        if let Some((_, land)) = self.drop_with(w) { self.land = land }
         let to = xz(self.land - a.mv.pos); let d = to.length(); let yaw = dir_to_yaw_pitch(vec3(to.x, 0.0, to.y)).0; let up = a.mv.pos.y - w.sim.phys.ground(a.mv.pos.x, a.mv.pos.z).max(0.0);
         let mut mv = vec2(0.0, 1.0); let pitch;
         if a.mv.mode == MoveMode::Skydive {
-            // metres still to cover in free fall if the glide brings its share
-            let need = (d - 120.0).max(0.0) / (up - 70.0).max(1.0);
-            pitch = if need < 0.28 { -1.25 } else if need < 0.4 { -0.7 } else { -0.1 }; if d < 14.0 { mv = Vec2::ZERO }
-        } else { let reach = up * 16.0 / 7.0; mv.y = if d < 4.0 { -0.35 } else { saturate((d / reach.max(1.0)) * 1.35 - 0.15) }; pitch = -0.35 }
+            // metres to cover for each metre of fall if the glide brings its share: flat out flies 1.2, the dive 0.3
+            let need = (d - 110.0).max(0.0) / (up - 70.0).max(1.0);
+            pitch = if need < 0.35 { -1.25 } else if need < 0.75 { -0.9 } else { -0.2 }; if d < 25.0 { mv = Vec2::ZERO }
+        } else {
+            // the speed that brings him there just as the height runs out: 16 m/s at full forward, 8 hands off, 2 on the brake
+            let v = d / (up / 6.5).max(0.6); mv.y = if d < 4.0 { -1.0 } else if v > 8.0 { saturate((v - 8.0) / 8.0) } else { -saturate((8.0 - v) / 6.0) }; pitch = -0.3
+        }
         if d > 2.5 { self.aim.track(yaw, pitch, Grip { freq: 0.9, damp: 0.95, max: 3.0 }, DT) } else { self.aim.track(self.aim.yaw, pitch, Grip { freq: 0.9, damp: 0.95, max: 3.0 }, DT) }
         self.next_plan = 0.0; InputFrame { yaw: self.aim.yaw, pitch: self.aim.pitch, mv, ..Default::default() }
     }
@@ -85,7 +97,7 @@ impl Bot {
         let (y, p) = c.look.unwrap_or((self.aim.yaw, self.aim.pitch)); self.aim.track(y, p, c.grip, DT);
         let (f, r) = (yaw_dir(self.aim.yaw), yaw_right(self.aim.yaw)); let d = c.dir.clamp_length_max(1.0); let mv = vec2(d.x * r.x + d.y * r.z, d.x * f.x + d.y * f.z);
         self.crouch_t -= DT; let crouch_pressed = c.crouch != a.mv.crouch && self.crouch_t <= 0.0 && !a.mv.auto_crouch && a.mv.grounded && !(c.crouch && c.sprint); if crouch_pressed { self.crouch_t = 0.35 }
-        InputFrame { mv, yaw: self.aim.yaw, pitch: self.aim.pitch, jump: c.jump, jump_pressed: c.jump, sprint: c.sprint, crouch_pressed, fire: c.fire, fire_pressed: c.press, ads: c.ads, reload_pressed: c.reload, use_held: c.use_held, use_pressed: c.use_pressed, select_slot: c.select, build_piece: c.build, edit_pressed: c.edit, ..Default::default() }
+        InputFrame { mv, yaw: self.aim.yaw, pitch: self.aim.pitch, jump: c.jump, jump_pressed: c.jump, sprint: c.sprint, crouch_pressed, fire: c.fire, fire_pressed: c.press, ads: c.ads, reload_pressed: c.reload, use_held: c.use_held, use_pressed: c.use_pressed, select_slot: c.select, drop_pressed: c.drop, build_piece: c.build, edit_pressed: c.edit, ..Default::default() }
     }
 
     // ------------------------------------------------------------------------------------------------ decisions
@@ -96,28 +108,31 @@ impl Bot {
         if a.damage_dealt > self.dealt { let x = a.damage_dealt - self.dealt; self.dealt = a.damage_dealt; if let Some(t) = self.fight.target { if let Some(k) = self.senses.contacts.iter_mut().find(|k| k.id == t) { k.dealt += x } } }
         if think {
             self.senses.look_in(w.sim, a, &Eyes { range: lerp(120.0, 210.0, self.t.skill), notice: lerp(0.7, 1.5, self.t.skill) }, w.crops, &mut self.rng, rays);
+            self.hear_mates(w);
             self.decide(w, paths, a, rays);
         }
         self.act_t += DT;
         // nothing but swimming works in deep water: get out first, whatever is going on
         if a.mv.swimming { self.build.cancel(); let p = self.zone_point(w); self.walk(w, paths, a, p, 1.0, &mut c); return Cmd { dir: c.dir, sprint: c.sprint, jump: c.jump, look: c.look, grip: c.grip, ..Cmd::default() } }
+        if let Some(r) = self.raid { if now >= r.until { self.raid = None; self.next_plan = 0.0 } else if now >= r.since { self.duck(w, paths, a, r, &mut c); return c } }
         // no job may hold a bot in place for long without visible progress
         let m = mats(a) as u32; if a.mv.pos.distance(self.dog.0) > 1.6 || m != self.dog.1 || a.action.kind == ActionKind::Consume { self.dog = (a.mv.pos, m, 0.0) }
         else if matches!(self.act, Act::Loot(_) | Act::Harvest(_) | Act::Hunt(_) | Act::Roam) { self.dog.2 += DT; if self.dog.2 > 7.0 { self.dog.2 = 0.0; let act = self.act; self.travel.stop(self.id, paths); self.roam_pt = None; self.ban(act, now + 60.0) } }
+        if self.serve(w, paths, a, &mut c) { return c }
         match self.act {
-            Act::Fight(id) => self.fight_tick(w, paths, a, id, &mut c),
-            Act::Flee(id) => self.flee(w, paths, a, id, &mut c),
+            Act::Fight(id) => if !self.take_cover(w, paths, a, id, &mut c) { self.fight_tick(w, paths, a, id, &mut c); self.keep_moving(w, a, &mut c) },
+            Act::Flee(id) => if !self.lie_low(w, paths, a, id, &mut c) { self.flee(w, paths, a, id, &mut c) },
             Act::Heal => self.heal(w, paths, a, &mut c),
             _ => {
                 if self.build.tick(w.sim, a, &self.aim, self.t.build, &mut c) { return c }
                 match self.act {
                     Act::Loot(t) => self.loot(w, paths, a, t, &mut c),
                     Act::Harvest(o) => self.harvest(w, paths, a, o, &mut c),
-                    Act::Rotate => { let p = self.zone_point(w); if self.walk(w, paths, a, p, 6.0, &mut c) { self.next_plan = 0.0 } }
+                    Act::Rotate => { let p = self.zone_point(w); let near = self.zone_near(w, p); if self.walk(w, paths, a, p, near, &mut c) { self.next_plan = 0.0 } }
                     Act::Hunt(id) if self.senses.get(id).is_some_and(|k| w.crop(k.pos) > 0.8 && k.pos.distance(a.mv.pos) < 11.0) => self.comb(w, paths, a, id, &mut c),
-                    Act::Hunt(id) => if let Some(k) = self.senses.get(id).copied() { let near = if k.err > 8.0 { 9.0 } else { 4.0 }; if self.walk(w, paths, a, k.at(now), near, &mut c) { self.look_around(a, now, &mut c, 1.6); if self.act_t > 6.0 { self.ban(Act::Hunt(id), now + 25.0); } } else { c.sprint = k.pos.distance(a.mv.pos) > 22.0 } }
+                    Act::Hunt(id) => if let Some(k) = self.senses.get(id).copied() { let near = if k.err > 8.0 { 9.0 } else if k.dealt > lerp(70.0, 150.0, self.t.skill) || k.known - k.seen > 6.0 { 4.0 } else { (reach(a) * 0.85).max(4.0) }; if self.walk(w, paths, a, k.at(now), near, &mut c) { self.look_around(a, now, &mut c, 1.6); if self.act_t > 6.0 { self.ban(Act::Hunt(id), now + 25.0); } } else { c.sprint = k.pos.distance(a.mv.pos) > 22.0 } }
                     Act::Roam => { let p = self.roam_pt.unwrap_or(a.mv.pos); if self.walk(w, paths, a, p, 4.0, &mut c) { self.roam_pt = None; self.next_plan = 0.0 } }
-                    _ => self.hold(w, paths, a, &mut c),
+                    _ => { self.hold(w, paths, a, &mut c); self.keep_moving(w, a, &mut c) }
                 }
                 self.tidy(a, &mut c);
             }
@@ -128,9 +143,9 @@ impl Bot {
         let now = w.sim.time; if now > self.stage_t { self.stage_t = now + self.rng.range(0.8, 2.6); self.scan = self.rng.range(-3.1, 3.1); self.glance = if self.rng.chance(0.55) { 1.0 } else { 0.0 }; if self.rng.chance(0.18) { c.jump = true } }
         c.look = Some((self.scan, -0.05)); let d = yaw_dir(self.aim.yaw); if self.glance > 0.5 && w.sim.phase == Phase::Lobby { let q = a.mv.pos + d * 2.0; if w.nav.line_walk(&w.sim.phys, a.mv.pos, vec3(q.x, a.mv.pos.y, q.z)) { c.dir = xz(d) } } c
     }
-    fn ban(&mut self, a: Act, until: f32) { self.skip.push((a, until)); self.next_plan = 0.0; self.act = Act::Hold; self.act_t = 0.0 }
+    pub(crate) fn ban(&mut self, a: Act, until: f32) { self.skip.push((a, until)); self.next_plan = 0.0; self.act = Act::Hold; self.act_t = 0.0 }
     fn banned(&self, a: Act) -> bool { self.skip.iter().any(|s| s.0 == a) }
-    fn become_(&mut self, a: Act, paths: &mut PathService) { if self.act != a { if std::mem::discriminant(&self.act) != std::mem::discriminant(&a) { self.travel.stop(self.id, paths); self.build.cancel(); self.cover = None; } self.act = a; self.act_t = 0.0; self.stage_t = 0.0; self.use_t = 0.0 } }
+    pub(crate) fn become_(&mut self, a: Act, paths: &mut PathService) { if self.act != a { if std::mem::discriminant(&self.act) != std::mem::discriminant(&a) { self.travel.stop(self.id, paths); self.build.cancel(); self.cover = None; } self.act = a; self.act_t = 0.0; self.stage_t = 0.0; self.use_t = 0.0 } }
 
     /// 0 = no hurry, 1 = leave now, 2 = already in trouble.
     pub fn urgency(&self, w: &World, p: Vec3) -> f32 {
@@ -138,10 +153,15 @@ impl Bot {
         let out = q.distance(s.next_center) - s.next_radius * 0.92; if out <= 0.0 { return 0.0 }
         // when will the wall be here? It moves evenly from the current to the next circle.
         let shrink = STORM_PHASES.get(s.phase as usize).map_or(30.0, |p| p.shrink); let slack = (s.radius - q.distance(s.center)).max(0.0); let speed = ((s.radius - s.next_radius) / shrink + s.center.distance(s.next_center) / shrink).max(0.1);
-        let wall = slack / speed + if s.shrinking { 0.0 } else { s.timer }; let travel = out / 4.7 + 9.0 + self.t.margin * 22.0;
+        let wall = slack / speed + if s.shrinking { 0.0 } else { s.timer }; let way = w.sh.way.at(w.nav, p).map_or(out, |l| l.clamp(out, out * 5.0 + 120.0)); let travel = way / 4.7 + 9.0 + self.t.margin * 22.0;
         (travel / wall.max(1.0)).min(1.8)
     }
+    /// Where I want to be inside the next circle, once I have chosen.
+    pub(crate) fn zone_goal(&self) -> Option<Vec3> { self.zone_pt.map(|z| z.1) }
+    /// Arrival radius for `zone_point`: roughly there will do, but only if roughly there is inside the circle.
+    fn zone_near(&self, w: &World, p: Vec3) -> f32 { let s = &w.sim.storm; (s.next_radius - 2.0 - xz(p).distance(s.next_center)).clamp(0.8, 6.0) }
     fn zone_point(&mut self, w: &World) -> Vec3 {
+        if let Some(p) = self.team_zone(w) { return p }
         let s = &w.sim.storm; let key = s.phase * 2 + 1; if let Some((k, p)) = self.zone_pt { if k == key { return p } }
         let a = &w.sim.actors[self.id as usize]; let from = xz(a.mv.pos); let mut best = (f32::MAX, vec3(s.next_center.x, w.sim.phys.ground(s.next_center.x, s.next_center.y), s.next_center.y));
         for _ in 0..8 { let dir = (from - s.next_center).normalize_or(Vec2::X); let r = s.next_radius * self.rng.range(0.15, 0.8); let q = s.next_center + Vec2::from_angle(self.rng.range(-0.9, 0.9)).rotate(dir) * r; let p = vec3(q.x, w.sim.phys.ground(q.x, q.y), q.y);
@@ -151,26 +171,27 @@ impl Bot {
 
     /// Pick this fight? Early on most would rather loot and keep their distance; appetite grows as the circle shrinks. Being shot at settles it.
     fn wants(&mut self, w: &World, k: &Contact, d: f32, phase: u32, now: f32) -> bool {
-        self.mood.retain(|m| m.2 > now); let near = d < 7.0; if phase >= 7 { return true } // the last circle closes completely: settle it
+        self.mood.retain(|m| m.2 > now); let near = d < 7.0; if phase >= 7 { return true } if self.recovering(w) { return false } // the last circle closes completely: settle it
         if let Some(m) = self.mood.iter_mut().find(|m| m.0 == k.id) { if m.1 || m.3 || !near { m.2 = m.2.max(now + 6.0); return m.1 } } // asked again only once, when they come face to face
-        let stage = w.tune.appetite[(phase as usize).min(7)]; let busy = now - k.shot < 5.0 && now - k.hurt_me > 8.0; let a = &w.sim.actors[self.id as usize]; let fit = saturate((a.health + a.shield - 70.0) / 100.0) * saturate(readiness(a) * 1.6); let p = if near { 1.0 } else { fit } * if busy { w.tune.third } else { 1.0 } * if near { w.tune.close + (1.0 - w.tune.close) * stage } else { stage * lerp(0.3, 1.7, self.t.aggro) * if d < 20.0 { 1.15 } else { 0.8 } };
+        let stage = w.tune.appetite[(phase as usize).min(7)]; let busy = now - k.shot < 5.0 && now - k.hurt_me > 8.0; let a = &w.sim.actors[self.id as usize]; let fit = saturate((a.health + a.shield - 70.0) / 100.0) * saturate(readiness(a) * 1.6); let p = if near { 1.0 } else { fit } * if busy { w.tune.third } else { 1.0 } * if near { w.tune.close + (1.0 - w.tune.close) * stage } else { stage * lerp(0.3, 1.7, self.t.aggro) * suits(a, d) };
         let yes = self.rng.chance(p); self.mood.retain(|m| m.0 != k.id); self.mood.push((k.id, yes, now + self.rng.range(14.0, 28.0), near)); yes
     }
 
     fn decide(&mut self, w: &World, paths: &mut PathService, a: &Actor, rays: &mut u32) {
+        if self.committed(w, a) { return }
         let now = w.sim.time; let p = a.mv.pos; let phase = w.sim.storm.phase; self.skip.retain(|s| s.1 > now);
-        let armed = armed(a); let ehp = a.health + a.shield; let hurry = self.urgency(w, p);
+        let armed = armed(a); let ehp = a.health + a.shield + a.buffer; let hurry = self.urgency(w, p);
         // ---- threats
         let err = self.steady(); let mut top: Option<(f32, Contact)> = None; let mut seen = 0;
         for k in &self.senses.contacts {
             if k.aware < 1.0 && now - k.hurt_me > 6.0 { continue } let d = k.pos.distance(p); let age = now - k.known; if k.visible { seen += 1 }
-            let hot = now - k.hurt_me < 4.0; let s = if k.visible { 1.0 } else { 0.55 - age * 0.06 - k.err * 0.02 } + 25.0 / (d + 25.0) + if hot { 0.7 } else { 0.0 } + (k.dealt / 200.0).min(0.4) + if self.fight.target == Some(k.id) { 0.3 } else { 0.0 };
+            let hot = now - k.hurt_me < 4.0; let s = if k.visible { 1.0 } else { 0.55 - age * 0.06 - k.err * 0.02 } + 25.0 / (d + 25.0) + if hot { 0.7 } else { 0.0 } + (k.dealt / 200.0).min(0.4) + if self.fight.target == Some(k.id) { 0.3 } else { 0.0 } + self.focus_bonus(w, k.id);
             if top.as_ref().map_or(true, |t| s > t.0) { top = Some((s, *k)) }
         }
         if let Some((_, k)) = top {
             let d = k.pos.distance(p); let hot = now - k.hurt_me < 4.0; let gun = best_gun(a, d, err, 0); let power = gun.map_or(0.0, |g| g.1);
             let reach = lerp(28.0, 95.0, self.t.aggro).max(if phase >= 6 { 70.0 } else { 0.0 }) * if gun.is_some_and(|g| a.slots[g.0 as usize - 1].is_some_and(|s| s.item == ItemKind::Sniper)) { 1.6 } else { 1.0 };
-            let conf = ehp / 130.0 + (k.dealt / 120.0).min(0.6) + (self.t.aggro - 0.5) * 0.7 - (seen as f32 - 1.0).max(0.0) * 0.22 + if power > 25.0 { 0.1 } else { -0.2 } + (readiness(a) - 0.55) * 0.5;
+            let conf = ehp / 130.0 + (k.dealt / 120.0).min(0.6) + (self.t.aggro - 0.5) * 0.7 - (seen as f32 - 1.0).max(0.0) * 0.22 + if power > 25.0 { 0.1 } else { -0.2 } + (readiness(a) - 0.55) * 0.5 + self.backing(w, a);
             let fresh = k.visible || (now - k.seen < 5.0 && k.err < 9.0) || hot;
             let already = matches!(self.act, Act::Fight(i) if i == k.id);
             if !armed && d < 28.0 && fresh { // fists only when it is that or being shot
@@ -181,10 +202,10 @@ impl Bot {
                 let fleeing = matches!(self.act, Act::Flee(_)) && self.act_t < 5.0;
                 let shy = w.tune.caution[(phase as usize).min(7)] - (self.t.aggro - 0.5) * 0.3; let give_up = d > if k.visible && k.since < now - 0.1 { w.tune.stand } else { 5.0 } && (conf < shy || fleeing && conf < 0.6) && (hot || k.visible) && !(hurry >= 2.0);
                 if give_up { self.become_(Act::Flee(k.id), paths); return }
-                let want = hot || already || self.wants(w, &k, d, phase as u32, now);
-                if !want && k.visible && d < 24.0 && hurry < 1.0 { if now > self.leave { self.leave = now + 14.0; self.roam_pt = self.pick_away(w, p, k.pos) } if self.roam_pt.is_some() { self.become_(Act::Roam, paths); return } self.become_(Act::Flee(k.id), paths); return }
+                let loyal = self.loyal(w, k.id); let want = (hot || already || loyal || self.wants(w, &k, d, phase as u32, now)) && (hot || self.on_leash(w, a));
+                if !want && k.visible && d < 24.0 && hurry < 1.0 { if now > self.leave { let home = self.refuge(w); self.leave = now + if home.is_some() { 2.5 } else { 14.0 }; self.roam_pt = home.or_else(|| self.pick_away(w, p, k.pos)) } if self.roam_pt.is_some() { self.become_(Act::Roam, paths); return } self.become_(Act::Flee(k.id), paths); return }
                 let healing = self.act == Act::Heal && !k.visible && !hot;
-                if want && !healing && (hot || already || (k.visible && d < reach && (power > 7.0 || d < 40.0) && (conf > 0.72 || d < 16.0)) || (!k.visible && d < 35.0)) && (hurry < 1.3 || k.visible && d < 60.0) {
+                if want && !healing && (hot || already || (k.visible && d < reach && (power > 7.0 || d < 40.0) && (conf > 0.72 || d < 16.0 || loyal)) || (!k.visible && d < 35.0)) && (hurry < 1.3 || k.visible && d < 60.0) {
                     if self.fight.target != Some(k.id) { self.starts[if hot { 0 } else if d >= 20.0 { 1 } else { 2 }] += 1; self.fight.engage(k.id, now, self.t.react, &mut self.rng); self.aim.acquire(&mut self.rng); }
                     self.become_(Act::Fight(k.id), paths); return
                 }
@@ -199,22 +220,23 @@ impl Bot {
         let danger = self.senses.contacts.iter().filter(|k| now - k.known < 8.0 && k.pos.distance(p) < 70.0).count() as f32;
         let ready = readiness(a); let mut best = (0.12, Act::Hold); let mut put = |s: f32, x: Act, cur: Act| { let s = s + if x == cur { 0.12 } else { 0.0 }; if s > best.0 { best = (s, x) } };
         let cur = self.act;
-        if hurry > 0.55 { put(if hurry >= 2.0 { 3.0 } else { 0.35 + hurry * 0.75 }, Act::Rotate, cur) }
+        if hurry > 0.55 + self.patience(w) { put(if hurry >= 2.0 { 3.0 } else { 0.35 + hurry * 0.75 }, Act::Rotate, cur) }
         if let Some((_, secs)) = best_heal(a, danger > 0.0) { let miss = (100.0 - a.health) / 100.0 * 1.3 + (100.0 - a.shield) / 100.0 * 0.55; if hurry < 2.0 || (a.health < 30.0 && secs < 4.0) { put((0.25 + miss).min(1.15) - if hurry > 1.0 { 0.3 } else { 0.0 }, Act::Heal, cur) } }
         if hurry < 1.6 { if let Some((s, t)) = self.pick_loot(w, a, ready, hurry, rays) { put(s, Act::Loot(t), cur) } }
-        if hurry < 1.0 && danger < 1.0 && ready > 0.25 {
+        if self.recovering(w) && danger > 0.0 && hurry < 0.9 { put(crate::cover::WAIT_WORTH, Act::Hold, cur) }
+        if hurry < 1.0 && danger < 1.0 && ready > 0.25 && w.sim.mode().build {
             let m = mats(a) as f32; let need = saturate(1.0 - m / lerp(9.0, 30.0, self.t.build)); if need > 0.12 { let o = if let Act::Harvest(o) = cur { Some(o).filter(|o| w.sim.objects[*o as usize].alive && !self.banned(cur)) } else { None }.or_else(|| self.pick_object(w, p)); if let Some(o) = o { put(0.2 + 0.42 * need, Act::Harvest(o), cur) } }
         }
         let keen: Vec<ActorId> = if armed && ready > 0.45 && self.t.aggro >= 0.35 { let list: Vec<Contact> = self.senses.contacts.iter().filter(|k| now - k.known < 12.0).copied().collect(); list.iter().filter(|k| self.wants(w, k, k.pos.distance(p).max(8.0), phase as u32, now)).map(|k| k.id).collect() } else { vec![] };
-        if armed && ready > 0.3 { for k in self.senses.contacts.iter().filter(|k| keen.contains(&k.id)) { let age = now - k.known; let d = k.pos.distance(p); if age > 12.0 || d > lerp(25.0, 130.0, self.t.aggro) || self.t.aggro < 0.35 || ready < 0.45 || self.banned(Act::Hunt(k.id)) || hurry > 0.9 { continue }
+        if armed && ready > 0.3 { for k in self.senses.contacts.iter().filter(|k| keen.contains(&k.id)) { let age = now - k.known; let d = k.pos.distance(p); if age > 12.0 || d > lerp(25.0, 130.0, self.t.aggro) || self.t.aggro < 0.35 || ready < 0.45 || self.banned(Act::Hunt(k.id)) || hurry > 0.9 || !self.on_leash(w, a) { continue }
             // two people busy with each other: tempting for the bold, a reason to stay away for the careful
             let s = (self.t.aggro * 0.62 + (ready - 0.5) * 0.35 + (ehp - 110.0) / 400.0) * (1.0 - age / 16.0) - d / 600.0 + if w.crop(k.pos) > 0.8 { 0.3 } else { 0.0 }; put(s, Act::Hunt(k.id), cur) } }
-        if self.roam_pt.is_some() || self.rng.chance(if phase < 4 { 0.35 } else { 0.08 }) { if self.roam_pt.is_none() { self.roam_pt = self.pick_roam(w, p) } if self.roam_pt.is_some() { put(if ready < 0.55 { 0.34 } else { 0.22 }, Act::Roam, cur) } }
+        if let Some((s, p)) = self.follow(w, a) { self.roam_pt = Some(p); put(s, Act::Roam, cur) } else if self.refuge(w).is_none() && (self.roam_pt.is_some() || self.rng.chance(if phase < 4 { 0.35 } else { 0.08 })) { if self.roam_pt.is_none() { self.roam_pt = self.pick_roam(w, p) } if self.roam_pt.is_some() { put(if ready < 0.55 { 0.34 } else { 0.22 }, Act::Roam, cur) } }
         let act = best.1; self.become_(act, paths); if act != Act::Roam { self.roam_pt = None }
     }
 
     fn pick_loot(&mut self, w: &World, a: &Actor, ready: f32, hurry: f32, rays: &mut u32) -> Option<(f32, Thing)> {
-        let p = a.mv.pos; let s = w.sim; let zone = |q: Vec3| { let o = xz(q).distance(s.storm.next_center) - s.storm.next_radius; !s.storm.active || (xz(q).distance(s.storm.center) < s.storm.radius - 8.0 && (o < 0.0 || hurry < 0.5)) };
+        let p = a.mv.pos; let s = w.sim; let ours = |q: Vec3| self.may_take(w, q); let zone = |q: Vec3| ours(q) && { let o = xz(q).distance(s.storm.next_center) - s.storm.next_radius; !s.storm.active || (xz(q).distance(s.storm.center) < s.storm.radius - 8.0 && (o < 0.0 || hurry < 0.5)) };
         let mut c: [(f32, Option<(Thing, Vec3)>); 3] = [(0.0, None); 3];
         let (con, now) = (&self.senses.contacts, w.sim.time); let company = |q: Vec3| if con.iter().any(|k| k.aware >= 1.0 && now - k.known < 6.0 && k.pos.distance(q) < 11.0) { 0.35 } else { 1.0 }; // somebody is already there
         let far = if ready < 0.3 { 90.0 } else { lerp(22.0, 55.0, self.t.greed) };
@@ -225,7 +247,7 @@ impl Bot {
             if g < 3.0 || self.banned(Act::Loot(Thing::Pickup(q.id))) || !zone(q.pos) { continue }
             put(g / (9.0 + v.length() + v.y.abs() * 2.5) * company(q.pos), Thing::Pickup(q.id), q.pos)
         }
-        for q in s.chests.iter().filter(|q| !q.opened) { let v = q.pos - p; let d = v.length(); if d > far || w.trap(q.id) || self.banned(Act::Loot(Thing::Chest(q.id))) || !zone(q.pos) { continue } let g = if q.ammo { 14.0 } else { 62.0 * (1.25 - ready) + 12.0 }; put(g / (9.0 + d + v.y.abs() * 2.5) * company(q.pos), Thing::Chest(q.id), q.pos) }
+        for q in s.chests.iter().filter(|q| !q.opened) { let v = q.pos - p; let d = v.length(); if d > far || w.trap(q.id) || self.banned(Act::Loot(Thing::Chest(q.id))) || !zone(q.pos) { continue } let g = if q.ammo { 14.0 } else { (if q.bonded { 105.0 } else { 62.0 }) * (1.25 - ready) + 12.0 }; put(g / (9.0 + d + v.y.abs() * 2.5) * company(q.pos), Thing::Chest(q.id), q.pos) }
         for q in s.supplies.iter().filter(|q| !q.opened && (q.landed || q.pos.y - q.ground_y < 40.0)) { let d = q.pos.distance(p); if d > lerp(60.0, 230.0, self.t.aggro) || self.banned(Act::Loot(Thing::Supply(q.id))) || !zone(q.pos) { continue } put(110.0 * (1.3 - ready * 0.6) / (25.0 + d), Thing::Supply(q.id), q.pos) }
         for q in w.uses { let v = q.pos - p; let d = v.length(); if d > 45.0 || v.y.abs() > 12.0 || self.banned(Act::Loot(Thing::Use(q.target))) || !zone(q.pos) { continue }
             let g = q.loot * (1.3 - ready) + q.health.min(100.0 - a.health).max(0.0) * 0.9 + q.shield.min(100.0 - a.shield).max(0.0) * 0.6; if g < 3.0 { continue } put(g / (9.0 + d + v.y.abs() * 2.5) * company(q.pos), Thing::Use(q.target), q.pos) }
@@ -238,7 +260,7 @@ impl Bot {
     }
     fn pick_object(&mut self, w: &World, p: Vec3) -> Option<u32> {
         let mut best: Option<(f32, u32)> = None;
-        w.sh.objects_near(p, 34.0, |o| { let q = &w.sim.world.objects[o as usize]; if !w.sim.objects[o as usize].alive || self.skip.iter().any(|s| s.0 == Act::Harvest(o)) { return } let Some(h) = q.harvest else { return }; let v = q.pos - p; if v.y.abs() > 3.5 { return }
+        w.sh.objects_near(p, 34.0, |o| { let q = &w.sim.world.objects[o as usize]; if !w.sim.objects[o as usize].alive || self.skip.iter().any(|s| s.0 == Act::Harvest(o)) { return } let Some(h) = q.harvest else { return }; let v = q.pos - p; if v.y.abs() > 3.5 || !self.may_take(w, q.pos) || self.taken(w, q.pos) { return }
             let s = (h.yield_ as f32).min(70.0) / (h.hp / if self.t.skill > 0.2 { 90.0 } else { 50.0 } + 1.0 + v.length() / 4.0); if best.map_or(true, |b| s > b.0) { best = Some((s, o)) } });
         best.map(|b| b.1)
     }
@@ -262,6 +284,7 @@ impl Bot {
         let k = self.travel.go(w.sim, w.nav, paths, &mut self.rng, a, goal, near); if k.arrived { return true }
         c.dir = k.dir; c.jump |= k.jump; c.sprint = true;
         if let Some(d) = k.dig { self.dig(w, a, d, c); return false }
+        if k.ramp { self.another_way(w, paths) }
         if k.ramp && !self.build.busy() { if mats(a) > 0 { let v = xz(goal - a.mv.pos); let y = dir_to_yaw_pitch(vec3(v.x, 0.0, v.y)).0; self.build.ramp(y) } }
         if k.failed && !matches!(self.act, Act::Rotate | Act::Fight(_) | Act::Flee(_)) { let act = self.act; let until = w.sim.time + 45.0; self.travel.stop(self.id, paths); self.ban(act, until); self.roam_pt = None; return false }
         self.look_along(w, a, k.dir, c); false
@@ -275,16 +298,16 @@ impl Bot {
     }
     fn look_around(&mut self, a: &Actor, now: f32, c: &mut Cmd, every: f32) { if now > self.glance_t { self.glance_t = now + every * self.rng.range(0.6, 1.5); self.scan = a.mv.yaw + self.rng.range(-1.7, 1.7) } c.look = Some((self.scan, -0.04)); c.grip = Grip { freq: 0.9, damp: 0.95, max: 3.5 } }
     /// Between jobs: right item in hand, magazines full.
-    fn tidy(&mut self, a: &Actor, c: &mut Cmd) {
+    pub(crate) fn tidy(&mut self, a: &Actor, c: &mut Cmd) {
         if c.select.is_some() || c.fire || c.use_held || self.build.busy() || matches!(self.act, Act::Harvest(_)) || !matches!(a.action.kind, ActionKind::None) { return }
         for (i, s) in a.slots.iter().enumerate() { if let Some(s) = s { if let Some(g) = gun(s.item, s.rarity) { if s.mag < g.mag && s.mag * 10 < g.mag * 7 && a.ammo[g.ammo] > 0 { let k = i as u8 + 1; if a.selected != k || a.build_piece.is_some() { c.select = Some(k) } else { c.reload = true; } return } } } }
         if let Some((k, _)) = best_gun(a, 18.0, 0.01, 0) { if a.selected != k || a.build_piece.is_some() { c.select = Some(k) } }
     }
     pub fn dig(&mut self, w: &World, a: &Actor, d: Dig, c: &mut Cmd) {
         // own wall and nimble fingers: open a door instead of chopping
-        if let Owner::Piece(id) = d.owner { if let Some(p) = w.sim.build.pieces.get(&id) { if p.owner == a.id && p.key.kind == PieceKind::Wall && p.mask == 0 && self.t.build > 0.3 && !self.build.busy() { self.build.open(id, true); return } } }
+        if let Owner::Piece(id) = d.owner { if let Some(p) = w.sim.build.pieces.get(&id) { if (p.owner == a.id && self.t.build > 0.3 || p.owner != a.id && w.squads.same(a.id, p.owner)) && p.key.kind == PieceKind::Wall && p.mask == 0 && !self.build.busy() { self.build.open(id, true); return } } }
         let mut at = d.at; if let Some((o, p)) = a.weak_point { if d.owner == Owner::Object(o) && self.t.skill > 0.25 { at = p } }
-        let (y, p) = aim_angles_in(&a.mv, a.ads, at, &w.sim.phys); c.look = Some((y, p)); c.grip = Grip { freq: 2.4, damp: 0.85, max: 8.0 }; c.sprint = false; if a.selected != 0 || a.build_piece.is_some() { c.select = Some(0) } else if self.aim.off(y, p) < 0.4 { c.fire = true }
+        let (y, p) = aim_angles_in(&a.mv, a.ads, at, &w.sim.phys); c.look = Some((y, p)); c.grip = Grip { freq: 2.4, damp: 0.85, max: 8.0 }; c.sprint = false; if a.selected != 0 || a.build_piece.is_some() { c.select = Some(0) } else if self.aim.off(y, p) < 0.4 && !w.squads.in_line(w.sim, self.id, a.mv.eye(), look_dir(self.aim.yaw, self.aim.pitch), 2.6) { c.fire = true }
     }
     fn loot(&mut self, w: &World, paths: &mut PathService, a: &Actor, t: Thing, c: &mut Cmd) {
         let s = w.sim; let now = s.time; let done = |b: &mut Bot| { b.next_plan = 0.0; b.act = Act::Hold; b.act_t = 0.0; };
@@ -326,17 +349,36 @@ impl Bot {
         let q = self.comb.map_or(k.pos, |q| q.0); if self.walk(w, paths, a, q, 1.2, c) { self.comb = None } c.sprint = false; c.dir *= 0.5 // slowly, looking
     }
     fn hold(&mut self, w: &World, paths: &mut PathService, a: &Actor, c: &mut Cmd) {
-        let now = w.sim.time; if self.hold_pt.map_or(true, |h| now > h.1) { let p = self.find_cover(w, a, None, 14.0).unwrap_or(a.mv.pos); self.hold_pt = Some((p, now + self.rng.range(9.0, 20.0))) }
+        let now = w.sim.time; if self.hold_pt.map_or(true, |h| now > h.1) && !w.sim.mode().build { self.hold_pt = Some(self.place_to_wait(w, a)) } else if self.hold_pt.map_or(true, |h| now > h.1) { let p = self.find_cover(w, a, None, 14.0).unwrap_or(a.mv.pos); self.hold_pt = Some((p, now + self.rng.range(9.0, 20.0))) }
         let p = self.hold_pt.map_or(a.mv.pos, |h| h.0); if p.distance(a.mv.pos) < 25.0 && !self.walk(w, paths, a, p, 1.2, c) { return }
         c.dir = Vec2::ZERO; c.sprint = false; c.crouch = self.act_t > 2.0 && self.t.margin > 0.35;
         // face the most recent noise, otherwise scan
         if let Some(k) = self.senses.contacts.iter().filter(|k| now - k.known < 7.0).max_by(|x, y| x.known.total_cmp(&y.known)) { let v = k.at(now) + Vec3::Y * 1.3 - a.mv.eye(); let (y, q) = dir_to_yaw_pitch(v); c.look = Some((y, q)); } else { self.look_around(a, now, c, 1.8) }
     }
+    /// A plane comes at this bot, or at somebody beside it..
+    pub fn warn(&mut self, from: Vec3, dir: Vec3, a: &Actor, now: f32) {
+        let q = a.mv.pos - from; let along = q.dot(dir); if !(0.0..320.0).contains(&along) || (q - dir * along).length() > 9.0 + along * 0.05 { return }
+        match &mut self.raid { Some(r) => { r.from = from; r.dir = dir; r.until = now + 1.6 } None => self.raid = Some(Raid { from, dir, since: now + self.t.react, until: now + 1.6 + self.t.react, goal: None }) }
+    }
+    /// Away from an attack run: behind something solid if there is anything near, otherwise sideways out of the lane.
+    fn duck(&mut self, w: &World, paths: &mut PathService, a: &Actor, r: Raid, c: &mut Cmd) {
+        let p = a.mv.pos; let goal = r.goal.unwrap_or_else(|| { self.build.cancel(); self.find_cover(w, a, Some(r.from), 12.0).unwrap_or_else(|| {
+            let side = xz(r.dir).perp().normalize_or(Vec2::X); let q = xz(p - r.from); let side = if q.dot(side) < 0.0 { -side } else { side };
+            [side, -side].iter().find_map(|s| { let q = xz(p) + *s * 16.0; w.nav.nearest(&w.sim.phys, vec3(q.x, p.y, q.y), 4.0) }).unwrap_or(p) }) });
+        if let Some(r) = &mut self.raid { r.goal = Some(goal) }
+        if self.walk(w, paths, a, goal, 0.9, c) { c.dir = Vec2::ZERO; c.sprint = false; c.crouch = true } else { c.sprint = true; c.crouch = false }
+    }
     /// A nearby spot hidden from `threat` (or simply next to something solid).
+    pub fn cover_spot(&self) -> Option<Vec3> { self.cover.map(|c| c.0) }
     pub fn find_cover(&mut self, w: &World, a: &Actor, threat: Option<Vec3>, r: f32) -> Option<Vec3> {
+        if let Some(p) = threat.and_then(|t| self.find_shelter(w, a, t, r.max(crate::cover::REACH), 0.0)) { return Some(p) }
         let s = w.sim; let p = a.mv.pos; let mut best: Option<(f32, Vec3)> = None; let st = &s.storm; let spin = self.rng.f() * 6.28;
-        for k in 0..12 { let q = xz(p) + Vec2::from_angle(spin + k as f32 * 0.5236 * 1.0) * (r * (0.3 + 0.7 * ((k * 7 % 12) as f32 / 11.0))); let Some(g) = w.nav.nearest(&s.phys, vec3(q.x, p.y, q.y), 1.5) else { continue };
+        // what stands around me, seen from the side away from the threat (single walls in open country are too thin to be found by chance), then any place
+        let mut spots: Vec<Vec2> = vec![]; if let Some(t) = threat { for k in 0..12 { if let Some(h) = s.phys.raycast(p + Vec3::Y * 1.1, yaw_dir(spin + k as f32 * 0.5236), r, |o| o == Owner::Terrain) { let away = (xz(h.pos) - xz(t)).normalize_or_zero(); spots.push(xz(h.pos) + away * 1.1); spots.push(xz(h.pos) + away * 2.2) } } }
+        for k in 0..12 { spots.push(xz(p) + Vec2::from_angle(spin + k as f32 * 0.5236) * (r * (0.3 + 0.7 * ((k * 7 % 12) as f32 / 11.0)))) }
+        for q in spots { let Some(g) = w.nav.nearest(&s.phys, vec3(q.x, p.y, q.y), 1.5) else { continue };
             if st.active && q.distance(st.center) > st.radius - 5.0 { continue }
+            if w.covers.iter().enumerate().any(|(i, c)| i != self.id as usize && c.is_some_and(|c| c.distance_squared(g) < 6.0)) { continue }
             let score = match threat {
                 Some(t) => { if s.phys.line_clear(t, g + Vec3::Y * 1.2, |_| false) && w.veil(t, g + Vec3::Y * 1.2) < VEIL + 0.5 { continue } // crouched deep in a crop is as good as behind a wall
                     20.0 - g.distance(p) + (g.distance(t) - p.distance(t)).clamp(-8.0, 4.0) }
@@ -359,7 +401,7 @@ impl Bot {
         }
         if let Some((p, until)) = self.cover { if now < until && !self.walk(w, paths, a, p, 0.8, c) { return } self.cover = None }
         let Some((slot, _)) = best_heal(a, threat.is_some()) else { self.next_plan = 0.0; self.act = Act::Hold; return };
-        c.dir = Vec2::ZERO; c.sprint = false; c.crouch = threat.is_some() && self.t.skill > 0.3 && !boxed(w.sim, a); if self.urgency(w, a.mv.pos) >= 1.2 { let z = self.zone_point(w); self.walk(w, paths, a, z, 6.0, c); c.sprint = false; c.crouch = false; }
+        c.dir = Vec2::ZERO; c.sprint = false; c.crouch = threat.is_some() && self.t.skill > 0.3 && !boxed(w.sim, a); if self.urgency(w, a.mv.pos) >= 1.2 { let z = self.zone_point(w); let near = self.zone_near(w, z); self.walk(w, paths, a, z, near, c); c.sprint = false; c.crouch = false; }
         if a.action.kind != ActionKind::Consume { if a.selected != slot || a.build_piece.is_some() || a.edit.is_some() { c.select = Some(slot) } else if a.action.kind != ActionKind::Swap { c.fire = true; c.press = true } }
         if let Some(k) = threat { let (y, _) = dir_to_yaw_pitch(k.pos - a.mv.pos); if c.look.is_none() { c.look = Some((y, 0.0)) } } else if c.look.is_none() { self.look_around(a, now, c, 1.5) }
     }

@@ -12,7 +12,7 @@ const GUNS: [Hold; 6] = [Hold::Rifle, Hold::Shotgun, Hold::Smg, Hold::Pistol, Ho
         let carry = off(&a); let mut r = vec![]; let left = |a: &Animator| (a.weapon_xform().inverse() * a.joints[J::HandL as usize]).w_axis.truncate(); let mut hands = vec![]; for f in 0..12 { let i = AnimInput { sprint: false, action: if f < 6 { ActionKind::Fire } else { ActionKind::None }, action_t: (f as f32 / 6.0).min(1.0), action_seq: 1, ..base }; a.update(&i, DT, 0, &flat); r.push(off(&a)); hands.push(left(&a)) }
         let line = format!("{n} {hold:?} pitch {pitch}: carried {carry:.0}, then {}, left hand off its place by {} cm", r.iter().map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" "), hands.iter().map(|h| format!("{:.0}", h.distance(hands[11]) * 100.0)).collect::<Vec<_>>().join(" ")); println!("up {line}");
         // the kick of a launcher draws the tube 5 cm out of the reach of the left arm, for a tenth of a second
-        // a shotgun is heavy: it may take two pictures more, which nobody sees (Head of Play)
+        // a shotgun is heavy: it may take two pictures more, which nobody sees
         let heavy = matches!(hold, Hold::Shotgun | Hold::Sniper); if r[2..].iter().any(|x| *x > if heavy { 16.0 } else { 10.0 }) || r[4..].iter().any(|x| *x > 10.0) || r[5..].iter().any(|x| *x > 5.0) || hold != Hold::Pistol && (0..12).any(|f| hands[f].distance(hands[11]) > if f < 2 { 0.10 } else if hold == Hold::Launcher { 0.055 } else { 0.04 }) || r[0].max(r[1]) > carry.max(10.0) + 1.0 { bad.push(line) } } } }
     assert!(bad.is_empty(), "{} of them: {bad:#?}", bad.len());
 }

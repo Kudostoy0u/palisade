@@ -20,10 +20,12 @@ mod landmarks;
 mod site;
 #[path = "clutter_home.rs"]
 mod home;
+pub(crate) use home::tub;
 #[path = "clutter_street.rs"]
 mod street;
 #[path = "clutter_yard.rs"]
 mod yard;
+pub(crate) use yard::pallet;
 #[path = "clutter_wayside.rs"]
 mod wayside;
 #[path = "clutter_beach.rs"]

@@ -30,16 +30,22 @@ pub mod display;
 pub mod draw;
 pub mod font;
 #[cfg(target_os = "macos")] mod font_mac;
+mod chat;
 mod ending;
 pub use ending::{Beats, Show};
+mod home;
+pub use scope::{Glass, Reticle, GLASS, RANGES, SHOULDERS};
 mod hud;
 pub mod icons;
+mod lobby;
+mod party;
 mod map;
+mod mode_picker;
 mod moments;
 mod screens;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] mod sign;
 mod motion;
-mod finds; mod loading; mod options; mod rack; mod rose; mod tackle; mod tips; mod wheel;
+mod finds; mod loading; mod options; mod rack; mod rose; mod scope; mod tackle; mod team; mod tips; mod wheel;
 pub mod soft;
 use draw::*;
 use motion::*;
@@ -156,6 +162,8 @@ pub(crate) struct Anim {
     prompt_k: f32, prompt: Option<WorldPrompt>, prog_k: f32, prog: Option<(String, f32)>, spec_k: f32, spec: String, spec_t: f32, edit_k: f32, edit: Option<EditView>, cell_k: Vec<f32>, hint_k: f32, hint: Option<hud::Hint>, legend_k: f32, legend: u8, squall_k: f32,
     end_k: f32, str_k: f32, str: Option<PieceStrength>, str_bar: Bar, alt: f32, sink: f32, hist: Hist, hist_i: usize }
 pub struct Ui {
+    /// Name of a build that is not a release ("Preview 23:55 baa89609"), shown in the main menu. Empty in a release.
+    pub build: String,
     pub(crate) font: font::Font, pub(crate) sheet: icons::IconSheet,
     pub keys: Keys, /// rotate the minimap so forward is up (default: north up)
     pub minimap_rotate: bool, /// metres from centre to edge
@@ -175,7 +183,13 @@ pub struct Ui {
     pub(crate) tk: tackle::State, fi: finds::Finds, pub(crate) wh: wheel::State, pub(crate) en: ending::State, pub(crate) en_tag: f32, pub(crate) open: f32, pub(crate) ghost: bool, leaving: Option<(Screen, f32)>, pub(crate) still: bool,
     navq: Vec<Nav>, pub(crate) foc: Vec<(u32, R, bool)>, foc_new: Vec<(u32, R, bool)>, pub(crate) focus: u32, pub(crate) foc_vis: bool, foc_r: Option<R>, foc_k: f32, pub(crate) primary: u32, pub(crate) fire: u32, pub(crate) adj: i32,
     pub(crate) load: loading::Loading, /// how solid the rose of the big map is, see rose.rs
-    pub(crate) rose_k: f32,
+    pub(crate) rose_k: f32, /// see chat.rs
+    pub(crate) chat: chat::State, /// see lobby/mod.rs
+    pub(crate) lobby: lobby::State, /// health of the mates by place, with what a hit just took
+    pub(crate) mates: [motion::Bar; pal_core::PLACES],
+    /// reticle, fall of the round and sun for the scope (scope.rs); set it every frame while a scope is up
+    pub glass: Glass,
+    pub(crate) sway: scope::Sway,
     pub(crate) carry: Option<u8>, pub(crate) map_cur: Option<Vec2>, pub(crate) map_me: Vec2, pub(crate) map_kk: f32, pub(crate) map_half: Vec2, last_size: Vec2, last_mouse: Vec2, pub(crate) help: u32,
 }
 /// Frame context: everything is in design units.
@@ -189,8 +203,8 @@ pub fn font_atlas_file() -> Vec<u8> { let (f, px) = font::drawn(); font::encode(
 impl Ui {
     pub fn new() -> (Ui, UiTextures) {
         let ((font, fpx), (sheet, icons)) = rayon::join(font::build, icons::build); let tex = UiTextures { font: (font.w, font.h, fpx), icons };
-        (Ui { font, sheet, keys: Keys::default(), moments: false, recolour: vec![], bars: 0..0, minimap_rotate: false, minimap_range: 150.0, outfit: 0, outfit_names: vec![], outfit_t: 9.0, outfit_d: 0, scope_drop: 11.0 / (2.0 * 260.0 * 260.0), new_items: true, key_hints: true, safe: None, pois: vec![], prev: Screen::Menu, screen_t: 0.0, ptr: Ptr::default(), hot: HashMap::new(), hovered: 0, held: 0,
-            an: Anim::default(), map_c: Vec2::ZERO, map_z: 1.0, map_zt: 1.0, map_drag: None, wheel: 0.0, drag_slot: None, contours: screens::contours(), tk: Default::default(), fi: Default::default(), wh: Default::default(), en: Default::default(), en_tag: 0.0, open: 1.0, ghost: false, leaving: None, still: false, navq: vec![], foc: vec![], foc_new: vec![], focus: 0, foc_vis: false, foc_r: None, foc_k: 0.0, primary: 0, fire: 0, adj: 0, load: Default::default(), rose_k: 1.0, carry: None, map_cur: None, map_me: Vec2::ZERO, map_kk: 1.0, map_half: Vec2::ONE, last_size: Vec2::ZERO, last_mouse: Vec2::ZERO, help: 0 }, tex)
+        (Ui { chat: Default::default(), lobby: Default::default(), build: String::new(), font, sheet, keys: Keys::default(), moments: false, recolour: vec![], bars: 0..0, minimap_rotate: false, minimap_range: 150.0, outfit: 0, outfit_names: vec![], outfit_t: 9.0, outfit_d: 0, scope_drop: 11.0 / (2.0 * 260.0 * 260.0), new_items: true, key_hints: true, safe: None, pois: vec![], prev: Screen::Menu, screen_t: 0.0, ptr: Ptr::default(), hot: HashMap::new(), hovered: 0, held: 0,
+            an: Anim::default(), map_c: Vec2::ZERO, map_z: 1.0, map_zt: 1.0, map_drag: None, wheel: 0.0, drag_slot: None, contours: screens::contours(), tk: Default::default(), fi: Default::default(), wh: Default::default(), en: Default::default(), en_tag: 0.0, open: 1.0, ghost: false, leaving: None, still: false, navq: vec![], foc: vec![], foc_new: vec![], focus: 0, foc_vis: false, foc_r: None, foc_k: 0.0, primary: 0, fire: 0, adj: 0, load: Default::default(), rose_k: 1.0, mates: Default::default(), glass: Default::default(), sway: Default::default(), carry: None, map_cur: None, map_me: Vec2::ZERO, map_kk: 1.0, map_half: Vec2::ONE, last_size: Vec2::ZERO, last_mouse: Vec2::ZERO, help: 0 }, tex)
     }
     /// Labels for the maps.
     pub fn set_pois(&mut self, p: &[Poi]) { self.pois = p.iter().map(|p| (p.name.clone(), p.pos, p.named)).collect() }
@@ -217,7 +231,7 @@ impl Ui {
         let mut act0 = vec![]; self.fire = 0; self.adj = 0; if h.screen == Screen::Playing { self.navq.clear() } if !self.navq.is_empty() { let n = self.navq.remove(0); self.step_focus(n, &mut act0) }
         let (font, sheet) = (std::mem::replace(&mut self.font, font::Font { faces: vec![], w: 1, h: 1, disp: Default::default() }), std::mem::take(&mut self.sheet));
         let mut cx = Cx { h, p: Painter::new(out, &font, &sheet, u), w, hh, s: sa, act: act0, dt }; cx.p.sheet2 = self.new_items; let hov = self.hovered; self.hovered = 0; self.foc_new.clear();
-        self.track(&mut cx); self.open = ease(self.screen_t / SLOW); self.ghost = false; self.draw_screen(&mut cx, h.screen);
+        self.track(&mut cx); self.track_team(&cx); self.open = ease(self.screen_t / SLOW); self.ghost = false; self.draw_screen(&mut cx, h.screen);
         if let Some((s, t)) = self.leaving { let k = 1.0 - ease(t / 0.11); if k <= 0.01 { self.leaving = None } else { self.leaving = Some((s, t + dt)); self.ghost = true; self.open = k; let (st, n) = (std::mem::replace(&mut self.screen_t, 60.0), cx.act.len()); let ptr = std::mem::replace(&mut self.ptr, Ptr { p: Vec2::splat(-1e4), ..Default::default() }); let a = cx.p.alpha; cx.p.alpha = k; match s { Screen::Map => self.full_map(&mut cx), Screen::Inventory => self.inventory(&mut cx), Screen::Settings => self.settings(&mut cx), _ => self.paused(&mut cx) } cx.p.alpha = a; cx.act.truncate(n); self.ptr = ptr; self.screen_t = st; self.ghost = false } }
         std::mem::swap(&mut self.foc, &mut self.foc_new); self.focus_ring(&mut cx);
         if h.show_perf || h.settings.show_fps { self.perf(&mut cx) }
@@ -225,7 +239,10 @@ impl Ui {
         let act = cx.act; drop(cx.p); if !self.recolour.is_empty() { for (i, v) in out.verts.iter_mut().enumerate() { let t = if self.bars.contains(&i) { &self.recolour[..self.recolour.len().min(3)] } else { &self.recolour[..] }; let n = options::recoloured([v.color[0], v.color[1], v.color[2]], t); v.color[..3].copy_from_slice(&n) } } self.font = font; self.sheet = sheet; act
     }
     fn draw_screen(&mut self, cx: &mut Cx, s: Screen) {
-        match s { Screen::Menu => self.menu(cx), Screen::Settings => self.settings(cx), Screen::Loading => self.loading(cx), Screen::Playing => self.hud(cx), Screen::Paused => self.paused(cx),
+        match s {
+            Screen::Menu if cx.h.lobby.on => self.lobby(cx),
+            Screen::Menu => { self.menu(cx); self.social(cx); self.chat(cx, 1.0); if !self.build.is_empty() { cx.p.text(T::label(22.0).col(pal::CORAL).world(), 72.0, cx.hh - 36.0, &self.build); } }
+            Screen::Settings => self.settings(cx), Screen::Loading => self.loading(cx), Screen::Playing => self.hud(cx), Screen::Paused => self.paused(cx),
             Screen::Map => self.full_map(cx), Screen::Inventory => { self.hud(cx); self.inventory(cx) } Screen::Defeat => self.recap(cx, false), Screen::Victory => self.recap(cx, true) }
     }
     /// Move the focus (or act on it) from last frame's controls.

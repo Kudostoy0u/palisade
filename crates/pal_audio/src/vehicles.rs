@@ -7,7 +7,7 @@ const NEAR: usize = 4;
 const PER: u8 = 8;
 const L_VEH: u8 = 160;
 /// exhaust pulses per second at idle and at the red line, in `VehicleKind` order
-const REV: [(f32, f32); 3] = [(23.0, 92.0), (34.0, 176.0), (32.0, 148.0)];
+const REV: [(f32, f32); VehicleKind::ALL.len()] = [(23.0, 92.0), (34.0, 176.0), (32.0, 148.0), (24.0, 104.0)];
 const REACH: f32 = 280.0;
 
 #[derive(Clone, Copy)]
@@ -22,7 +22,7 @@ impl Fleet {
 /// pitch of the pulse train, share of the high layer, level and brightness of the engine
 fn voice_of(kind: VehicleKind, rpm: f32, load: f32, plane: f32, wade: f32) -> (f32, f32, f32, f32) {
     let (a, b) = REV[kind as usize]; let hz = a + (b - a) * rpm; let hi = smooth(0.26, 0.62, rpm); let (pull, over) = (load.clamp(0.0, 1.0), (-load).clamp(0.0, 1.0));
-    let idle = [750.0, 2800.0, 1000.0][kind as usize]; let mut lp = (idle * (1.0 - 0.65 * rpm.clamp(0.0, 1.0)) + 8500.0 * pull.powf(0.7) + 3000.0 * rpm.max(0.0)) * (1.0 - 0.5 * over) * (1.0 - 0.6 * smooth(0.4, 1.2, wade)); if kind == VehicleKind::Skiff { lp *= 1.0 - 0.45 * smooth(0.05, 0.4, rpm) * (1.0 - plane) }
+    let idle = [750.0, 2800.0, 1000.0, 3000.0][kind as usize]; let mut lp = (idle * (1.0 - 0.65 * rpm.clamp(0.0, 1.0)) + 8500.0 * pull.powf(0.7) + 3000.0 * rpm.max(0.0)) * (1.0 - 0.5 * over) * (1.0 - 0.6 * smooth(0.4, 1.2, wade)); if kind == VehicleKind::Skiff { lp *= 1.0 - 0.45 * smooth(0.05, 0.4, rpm) * (1.0 - plane) }
     (hz, hi, (0.58 + 0.42 * pull) * (1.0 - 0.30 * over), lp)
 }
 fn sane(v: &VehicleSnapshot) -> bool { v.pos.is_finite() && v.vel.is_finite() && v.rpm.is_finite() && v.load.is_finite() }
@@ -62,19 +62,21 @@ impl Audio {
         let dop = if own { 1.0 } else { let u = (v.vel - self.l.vel).dot((self.l.pos - v.pos).normalize_or_zero()).clamp(-60.0, 60.0); 343.0 / (343.0 - u) }; let near = 1.0 - smooth(25.0, 130.0, d); let thr = if own { 0.0 } else { 0.8 * near }; let g = if own { 0.31 } else { 1.0 };
         let (hz, hi, lev, mut lp) = voice_of(v.kind, m.rpm, v.load, v.plane.clamp(0.0, 1.0), v.wade); if own { lp = (lp * 0.42).clamp(450.0, 900.0) } // felt more than heard from the seat: the band where shots and steps live stays free
         let k = v.kind as usize; let a = hi * std::f32::consts::FRAC_PI_2; let e = m.env * lev * g; let tail = if v.exhaust.is_finite() && v.exhaust.distance(v.pos) < 6.0 { v.exhaust } else { v.pos };
-        let [l0, h0] = sfx::VEHICLE_HZ[k]; self.vloop(slot, 0, [Sfx::TruckLow, Sfx::BuggyLow, Sfx::SkiffLow][k], e * a.cos() * if v.kind == Skiff { 1.0 - 0.5 * v.plane.clamp(0.0, 1.0) } else { 1.0 }, hz / l0 * dop, lp, tail, thr); self.vloop(slot, 1, [Sfx::TruckHigh, Sfx::BuggyHigh, Sfx::SkiffHigh][k], e * a.sin(), hz / h0 * dop, lp, tail, thr);
+        let [l0, h0] = sfx::VEHICLE_HZ[k]; self.vloop(slot, 0, [Sfx::TruckLow, Sfx::BuggyLow, Sfx::SkiffLow, Sfx::PlaneLow][k], e * a.cos() * if v.kind == Skiff { 1.0 - 0.5 * v.plane.clamp(0.0, 1.0) } else { 1.0 }, hz / l0 * dop, lp, tail, thr); self.vloop(slot, 1, [Sfx::TruckHigh, Sfx::BuggyHigh, Sfx::SkiffHigh, Sfx::PlaneHigh][k], e * a.sin(), hz / h0 * dop, lp, tail, thr);
         let (mut on, mut soft, mut skid) = (0.0f32, 0.0f32, 0.0f32); for w in &v.wheels { if w.grounded { on += 0.25; if !matches!(w.surface, Some(Surface::Concrete | Surface::Brick | Surface::Metal | Surface::Rock | Surface::Wood)) { soft += 0.25 } if w.skid.is_finite() { skid = skid.max(w.skid) } } }
         if on > 0.0 { if soft > on * 0.7 { m.loose = true } else if soft < on * 0.3 { m.loose = false } } let (gs, gl) = if own { (0.34, 0.12) } else { (1.0, 1.0) };
         match v.kind {
             Skiff => self.vloop(slot, 3, Sfx::HullWash, gs * smooth(0.5, 15.0, sp) * if v.airborne { 0.15 } else { 1.0 }, 0.78 + 0.45 * v.plane.clamp(0.0, 1.0), (2500.0 + 900.0 * sp) * gl, v.pos, 0.0),
             _ => {
                 if v.kind == Truck { self.vloop(slot, 2, Sfx::BedRattle, gs * smooth(1.5, 15.0, sp) * if m.loose { 1.0 } else { 0.5 } * (0.35 + 0.65 * on), 0.86 + sp / 90.0, 20_000.0 * if own { 0.055 } else { 1.0 }, v.pos, 0.0) }
+                else if v.kind == Plane { // wind in the wires: silent on the ground, loud in a dive
+                    self.vloop(slot, 2, Sfx::GearWhine, gs * smooth(20.0, 52.0, sp) * 0.5, (0.45 + sp / 80.0) * dop, 5000.0, v.pos, 0.0) }
                 else { self.vloop(slot, 2, Sfx::GearWhine, g * m.env * smooth(2.0, 11.0, sp) * (0.22 + 0.78 * (-v.load).clamp(0.0, 1.0)), (0.32 + sp / 20.0) * dop, 20_000.0, v.pos, 0.0) }
                 self.vloop(slot, 3, if m.loose { Sfx::RollLoose } else { Sfx::RollHard }, gs * on * smooth(0.8, 19.0, sp), 0.72 + sp / 46.0, (1200.0 + 420.0 * sp) * gl, v.pos, 0.0);
                 self.vloop(slot, 4, if m.loose { Sfx::TyreScrub } else { Sfx::TyreSqueal }, gs * smooth(0.22, 0.85, skid) * smooth(1.5, 6.0, sp), 0.90 + 0.16 * skid.min(1.0), 20_000.0, v.pos, 0.0);
             }
         }
-        self.vloop(slot, 5, [Sfx::HornTruck, Sfx::HornBuggy, Sfx::HornSkiff][k], if horn { if own { 0.6 } else { 1.0 } } else { 0.0 }, dop, 20_000.0, v.pos, 0.0);
+        self.vloop(slot, 5, [Sfx::HornTruck, Sfx::HornBuggy, Sfx::HornSkiff, Sfx::HornBuggy][k], if horn { if own { 0.6 } else { 1.0 } } else { 0.0 }, dop, 20_000.0, v.pos, 0.0);
         let hot = if v.bonnet.is_finite() && v.bonnet.distance(v.pos) < 6.0 { v.bonnet } else { v.pos }; self.vloop(slot, 6, Sfx::VehicleFire, if v.stage == 3 { 1.0 } else { 0.0 }, 1.0, 20_000.0, hot, if d < 25.0 { 0.5 } else { 0.0 });
         // the last seconds: hiss climbs, hot metal ticks faster and faster
         let left = v.fuse.filter(|x| x.is_finite() && v.stage == 3); let u = left.map_or(0.0, |x| 1.0 - (x / 4.0).clamp(0.0, 1.0)); self.vloop(slot, 7, Sfx::VehicleVent, if left.is_some() { 0.30 + 0.70 * u } else { 0.0 }, 0.75 + 0.85 * u, 20_000.0, hot, 1.2);
@@ -92,10 +94,10 @@ impl Audio {
             Enter { vehicle, actor, pos, .. } => { if actor == local { self.fleet.ride = Some(vehicle) } let id = if kind(self, vehicle) == Truck { Sfx::VehicleDoor } else { Sfx::VehicleHop }; self.vat(id, vehicle, pos, 1.0, 1.0, occ) }
             Exit { vehicle, actor, pos } => { let id = if kind(self, vehicle) == Truck { Sfx::VehicleDoor } else { Sfx::VehicleHop }; self.vat(id, vehicle, pos, 0.9, 1.06, occ); if actor == local { self.fleet.ride = None } }
             SeatChange { vehicle, actor, .. } => if actor == local { self.fleet.ride = Some(vehicle); self.ui(Sfx::SwapSoft, 1.0) },
-            EngineStart { vehicle, pos } => { let id = [Sfx::StartTruck, Sfx::StartBuggy, Sfx::StartSkiff][kind(self, vehicle) as usize]; self.vat(id, vehicle, pos, 1.0, 1.0, occ) }
-            EngineStop { vehicle, pos } => { let r = [0.9, 1.3, 1.1][kind(self, vehicle) as usize]; self.vat(Sfx::EngineStop, vehicle, pos, 1.0, r, occ) }
-            EngineStall { vehicle, pos } => { let r = [0.92, 1.25, 1.05][kind(self, vehicle) as usize]; self.vat(Sfx::EngineStall, vehicle, pos, 1.0, r, occ) }
-            Shift { vehicle, pos, .. } => { let (id, r) = match kind(self, vehicle) { Truck => (Sfx::ShiftTruck, 1.0), Buggy => (Sfx::ShiftBuggy, 1.0), Skiff => (Sfx::ShiftTruck, 1.25) }; self.vat(id, vehicle, pos, 1.0, r, occ) }
+            EngineStart { vehicle, pos } => { let id = [Sfx::StartTruck, Sfx::StartBuggy, Sfx::StartSkiff, Sfx::StartPlane][kind(self, vehicle) as usize]; self.vat(id, vehicle, pos, 1.0, 1.0, occ) }
+            EngineStop { vehicle, pos } => { let r = [0.9, 1.3, 1.1, 0.8][kind(self, vehicle) as usize]; self.vat(Sfx::EngineStop, vehicle, pos, 1.0, r, occ) }
+            EngineStall { vehicle, pos } => { let r = [0.92, 1.25, 1.05, 0.85][kind(self, vehicle) as usize]; self.vat(Sfx::EngineStall, vehicle, pos, 1.0, r, occ) }
+            Shift { vehicle, pos, .. } => { let (id, r) = match kind(self, vehicle) { Truck => (Sfx::ShiftTruck, 1.0), Buggy => (Sfx::ShiftBuggy, 1.0), Skiff | Plane => (Sfx::ShiftTruck, 1.25) }; self.vat(id, vehicle, pos, 1.0, r, occ) }
             // a tap on the horn is never shorter than a real one
             Horn { vehicle, on, .. } => if on { let t = self.clock + 0.16; self.fleet.horn.retain(|h| h.0 != vehicle); if self.fleet.horn.len() < 64 { self.fleet.horn.push((vehicle, t)) } },
             Impact { vehicle, pos, speed, surface, .. } => if speed > 1.5 && self.crash(vehicle, if speed > 9.0 { 0.10 } else { 0.18 }) {
@@ -108,8 +110,12 @@ impl Audio {
             Condition { vehicle, stage, pos } => { let worse = self.fleet.known.iter().find(|k| k.0 == vehicle).is_none_or(|k| stage >= k.2); if worse { match stage { 1 => self.vat(Sfx::CrashLight, vehicle, pos, 0.5, 0.8, occ), 2 => self.vat(Sfx::VehicleSteam, vehicle, pos, 1.0, 1.0, occ), 3 => self.vat(Sfx::VehicleIgnite, vehicle, pos, 1.0, 1.0, occ), _ => {} } } }
             FireWarning { pos, .. } => self.play(Sfx::VehicleAlarm, Play { pos: Some(pos), occ: occ * 0.5, threat: 1.5, ..Play::default() }),
             // the blast itself is GameEvent::Explosion; this is what falls out of the sky afterwards
-            WreckBlast { vehicle, pos, kind } => { if self.fleet.ride == Some(vehicle) { self.fleet.ride = None } let r = [0.92, 1.15, 1.05][kind as usize]; let delay = travel(pos.distance(self.l.pos)) + 15_000; self.play(Sfx::WreckFall, Play { pos: Some(pos), delay, rate: r, occ, ..Play::default() }) }
+            WreckBlast { vehicle, pos, kind } => { if self.fleet.ride == Some(vehicle) { self.fleet.ride = None } let r = [0.92, 1.15, 1.05, 1.0][kind as usize]; let delay = travel(pos.distance(self.l.pos)) + 15_000; self.play(Sfx::WreckFall, Play { pos: Some(pos), delay, rate: r, occ, ..Play::default() }) }
             Recover { vehicle, pos } => self.vat(Sfx::VehicleRighted, vehicle, pos, 1.0, if kind(self, vehicle) == Buggy { 1.15 } else { 0.96 }, occ),
+            LiftOff { vehicle, pos, .. } => self.vat(Sfx::WheelsDown, vehicle, pos, 0.35, 1.3, occ),
+            GunSpin { vehicle, on, pos } => self.vat(if on { Sfx::SpinOn } else { Sfx::SpinOff }, vehicle, pos, 0.8, 1.15, occ),
+            // one gun left, one right: from behind the plane they are only 2.7 m apart, so for the crew each is moved out to its own side
+            Gun { vehicle, left, muzzle, to, .. } => { if !muzzle.is_finite() || !to.is_finite() { return } let side = (to - muzzle).cross(Vec3::Y).normalize_or_zero() * if left { -7.0 } else { 7.0 }; let own = self.fleet.ride == Some(vehicle); let pos = if own { muzzle + side } else { muzzle }; let far = muzzle.distance(self.l.pos) > 90.0; self.vat(if far { Sfx::FarRotary } else { Sfx::ShotRotary }, vehicle, pos, if own { 0.7 } else { 1.0 }, if left { 0.90 } else { 0.95 }, occ) }
             Refuelled { vehicle, pos, .. } => self.vat(Sfx::Refuel, vehicle, pos, 1.0, 1.0, occ),
         }
     }
@@ -117,6 +123,6 @@ impl Audio {
 /// How clearly the player hears a vehicle's engine, on the same scale as [`audible`]. For the vehicle the player sits in use 0.
 pub fn vehicle_audible(v: &VehicleSnapshot, listener: Vec3) -> f32 {
     if !sane(v) || !listener.is_finite() || !v.engine { return 0.0 } let d = v.pos.distance(listener); let (_, hi, lev, lp) = voice_of(v.kind, v.rpm.clamp(0.0, 1.0), v.load, v.plane.clamp(0.0, 1.0), v.wade);
-    let k = v.kind as usize; let f = if hi > 0.5 { [Sfx::TruckHigh, Sfx::BuggyHigh, Sfx::SkiffHigh][k] } else { [Sfx::TruckLow, Sfx::BuggyLow, Sfx::SkiffLow][k] }; let (def, fc) = (f.def(), lp / (1.0 + (d / 85.0).powf(1.15)));
-    ((def.loud + dsp::to_db(attenuation(d, def.near, def.far) * lev) - 1.5 - 1.6 * (2500.0 / fc.max(200.0)).log2().max(0.0) - BED) / 30.0).clamp(0.0, 1.0)
+    let k = v.kind as usize; let f = if hi > 0.5 { [Sfx::TruckHigh, Sfx::BuggyHigh, Sfx::SkiffHigh, Sfx::PlaneHigh][k] } else { [Sfx::TruckLow, Sfx::BuggyLow, Sfx::SkiffLow, Sfx::PlaneLow][k] }; let (def, fc) = (f.def(), lp / (1.0 + (d / 85.0).powf(1.15)));
+    ((def.loud + dsp::to_db(attenuation(d, def.near, def.far) * lev) - 1.5 - if v.kind == VehicleKind::Plane { 1.5 } else { 0.0 } /* the clatter of open stubs dies in the air first */  - 1.6 * (2500.0 / fc.max(200.0)).log2().max(0.0) - BED) / 30.0).clamp(0.0, 1.0)
 }

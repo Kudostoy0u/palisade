@@ -29,6 +29,13 @@ const SLOW: f32 = 9.5;
 const STEEP: f32 = 0.40;
 /// Deeper water than this is left alone, metres.
 const FORD: f32 = 0.35;
+/// Farther from its route than this, metres, a car is astray and goes no faster than that, m/s.
+const ASTRAY: f32 = 2.5;
+const ASTRAY_SPEED: f32 = 6.0;
+/// Metres beside its route from which a car in a narrow place takes that same slow speed: it has cut or missed a bend, and the next tree stands closer than the route knew.
+const BESIDE: f32 = 0.6;
+/// Backing out of a corner no faster than this, m/s.
+const BACKING: f32 = 3.5;
 /// Running speed of a bot over land, m/s, detours included.
 const RUN: f32 = 5.6;
 /// Radius round a place where somebody got stuck, and what each cell in it costs more, in metres of road.
@@ -80,6 +87,12 @@ impl DriveMap {
     }
     /// 0 = no place for a car, 1 = tight, 2 = free; for tests and debug pictures.
     pub fn room_at(&self, p: Vec3) -> u8 { self.room(p, p) }
+    /// Which connected part of the island a car at `p` gets onto, 0 = none. Two places with the same number have a way between them.
+    pub fn part_at(&self, p: Vec3) -> u16 { self.enter(p).and_then(|k| self.part.get(k).copied()).unwrap_or(0) }
+    /// Share of open ground 5 and 10 m around: low in a thicket or a narrow yard.
+    pub fn open(&self, p: Vec3) -> f32 { (0..32).filter(|i| { let a = *i as f32 * std::f32::consts::TAU / 32.0; self.room_at(p + yaw_dir(a) * if i % 2 == 0 { 5.0 } else { 10.0 }) == 2 }).count() as f32 / 32.0 }
+    /// The largest connected part, 0 on an island without any way.
+    pub fn mainland(&self) -> u16 { let mut n: Vec<u32> = vec![]; for p in &self.part { let p = *p as usize; if p == 0 { continue } if n.len() <= p { n.resize(p + 1, 0) } if let Some(k) = n.get_mut(p) { *k += 1 } } (1..n.len()).rev().max_by_key(|p| n.get(*p).copied().unwrap_or(0)).unwrap_or(0) as u16 }
     /// The least room on the straight line between two points; none where the ground jumps, as from a road to a roof.
     fn room(&self, a: Vec3, b: Vec3) -> u8 { let n = (vec2(b.x - a.x, b.z - a.z).length() / 0.5).ceil().max(1.0) as i32; let mut r = 2; let mut y = f32::NAN; for i in 0..=n { let p = a.lerp(b, i as f32 / n as f32); let (x, z) = ((p.x + WORLD_HALF).floor() as i32, (p.z + WORLD_HALF).floor() as i32); if x < 0 || z < 0 || x >= M || z >= M { return 0 } let k = (z * M + x) as usize; r = r.min(self.room[k]); if (self.high[k] - y).abs() > 0.8 { return 0 } y = self.high[k]; if r == 0 { break } } r }
     /// Where a car standing at `p` gets onto the map: the nearest cell with a way on, but rather a farther one than one behind a wall.
@@ -92,7 +105,7 @@ impl DriveMap {
     /// Seconds saved by taking this car instead of running, or None when it is not worth it, not possible, or not wise.
     /// Only for an empty car: whoever sits in it may be an opponent, and then nobody gets in. On the way there ask `Vehicles::may_board`, and turn away when it says no.
     pub fn worth_it(&self, from: Vec3, to: Vec3, c: &Car) -> Option<f32> {
-        if c.kind == VehicleKind::Skiff || c.occupied() || c.stage >= 2 || c.fuse.is_some() || c.flipped() || c.flooded { return None } let at = c.body.pos; let flat = |a: Vec3, b: Vec3| vec2(a.x - b.x, a.z - b.z).length();
+        if matches!(c.kind, VehicleKind::Skiff | VehicleKind::Plane) || c.occupied() || c.stage >= 2 || c.fuse.is_some() || c.flipped() || c.flooded { return None } let at = c.body.pos; let flat = |a: Vec3, b: Vec3| vec2(a.x - b.x, a.z - b.z).length();
         let (walk, way) = (flat(from, to) / RUN, flat(at, to)); if way < 90.0 { return None } let cruise = c.spec().top * 0.58; if c.fuel * c.spec().tank < way * 1.4 / cruise + 5.0 { return None }
         let gain = walk - (flat(from, at) / RUN + 3.0 + way * 1.35 / cruise); (gain > 6.0 && self.reaches(at, to)).then_some(gain) }
     /// Straight line that stays in linked cells no dearer than `most`.
@@ -109,7 +122,7 @@ impl Planner {
     fn ask(&mut self, who: ActorId, from: Vec3, to: Vec3) { self.forget(who); self.queue.push_back((who, from, to)) }
     /// Drop everything this bot asked for, e.g. when it leaves the car or is eliminated.
     pub fn forget(&mut self, who: ActorId) { self.queue.retain(|q| q.0 != who); self.done.retain(|d| d.0 != who); if self.now.is_some_and(|n| n.0 == who) { self.now = None } }
-    fn busy(&self, who: ActorId) -> bool { self.queue.iter().any(|q| q.0 == who) || self.done.iter().any(|d| d.0 == who) || self.now.is_some_and(|n| n.0 == who) }
+    pub fn busy(&self, who: ActorId) -> bool { self.queue.iter().any(|q| q.0 == who) || self.done.iter().any(|d| d.0 == who) || self.now.is_some_and(|n| n.0 == who) }
     /// Somebody got stuck here: for 25 s (at one `work` a tick) all routes rather go round it, the more so the more often it happens.
     pub fn penalise(&mut self, at: Vec3) { if self.bad.len() >= 12 { self.bad.remove(0); } self.bad.push((at, self.calls + 1500)) }
     /// Look at no more than `budget` cells.
@@ -153,10 +166,12 @@ pub struct Driver { pub who: ActorId, goal: Vec3, /// how near is near enough
     fresh: bool, /// `path` leads to `goal`
     mine: bool, asked: bool, /// seconds until it may ask again
     again: f32, slow: f32, back: f32, ahead: f32, turn: f32, tries: u8, wait: f32, /// seconds on its side
-    lying: f32, best: f32, /// share of the sensible speed, 0.5 .. 1: skill
+    lying: f32, best: f32, /// how far it keeps to the left of its route to get past something, how long still, and how far off that was a tick ago
+    aside: f32, hold: f32, gap: f32, /// how fast that comes nearer, m/s
+    closing: f32, /// share of the sensible speed, 0.5 .. 1: skill
     pub nerve: f32 }
 impl Driver {
-    pub fn new(who: ActorId, nerve: f32) -> Driver { Driver { who, goal: Vec3::ZERO, close: 9.0, path: vec![], rest: vec![], at: 0, fresh: true, mine: false, asked: false, again: 0.0, slow: 0.0, back: 0.0, ahead: 0.0, turn: 0.0, tries: 0, wait: 0.0, lying: 0.0, best: f32::MAX, nerve: nerve.clamp(0.5, 1.0) } }
+    pub fn new(who: ActorId, nerve: f32) -> Driver { Driver { who, goal: Vec3::ZERO, close: 9.0, path: vec![], rest: vec![], at: 0, fresh: true, mine: false, asked: false, again: 0.0, slow: 0.0, back: 0.0, ahead: 0.0, turn: 0.0, tries: 0, wait: 0.0, lying: 0.0, best: f32::MAX, aside: 0.0, hold: 0.0, gap: f32::MAX, closing: 0.0, nerve: nerve.clamp(0.5, 1.0) } }
     /// Drive there and stop within `close` metres, or as near as a car gets (stuck less than 18 m away also counts as `Arrived`): a goal in a house is reached at its door (`DriveMap::reaches` allows 20 m). A new goal while driving keeps the old road until the new one is found.
     pub fn go(&mut self, goal: Vec3, close: f32) { if goal.distance(self.goal) < 4.0 && (self.fresh || self.asked || !self.path.is_empty()) { return } self.goal = goal; self.close = close.max(6.0); self.fresh = true; self.mine = false; self.tries = 0; self.best = f32::MAX; self.wait = 0.0 }
     pub fn path(&self) -> &[Vec3] { &self.path }
@@ -174,25 +189,41 @@ impl Driver {
         let flat = |p: Vec3| vec2(p.x, p.z); let q = flat(pos); let mut near = (f32::MAX, self.at, 0.0); for i in self.at..(self.at + 14).min(self.path.len() - 1) { let (a, e) = (flat(self.path[i]), flat(self.path[i + 1])); let d = e - a; let t = ((q - a).dot(d) / d.length_squared().max(1e-4)).clamp(0.0, 1.0); let r = q.distance(a + d * t); if r < near.0 { near = (r, i, t) } } self.at = near.1;
         if near.0 > 10.0 { self.asked = false } // far off: ask again, keep going meanwhile
         // ---- aim ahead on it, and look how fast its bends allow
-        let ahead = 3.5 + v.max(0.0) * 0.38; let mut p = flat(self.path[near.1]).lerp(flat(self.path[near.1 + 1]), near.2); let mut aim = p; let mut gone = 0.0; let mut dir = Vec2::ZERO; let hold = sp.grip * GRAVITY * 0.46 * self.nerve; let brake = sp.brake * 0.42; let mut most = sp.top * self.nerve; let far = 14.0 + v * v / (2.0 * brake); let mut aimed = false;
-        for i in near.1 + 1..self.path.len() { let e = flat(self.path[i]); let d = e - p; let l = d.length(); if l < 0.05 { continue } let n = d / l; if m.room(self.path[i - 1], self.path[i]) < 2 { most = most.min((SLOW * SLOW + 2.0 * brake * gone).sqrt()) } if !aimed && gone + l >= ahead { aim = p + n * (ahead - gone); aimed = true } if dir != Vec2::ZERO { let a = dir.angle_to(n).abs(); if a > 0.02 { let r = (l * 0.5 + 2.5) / a; let bend = (hold * r).sqrt().max(4.5); most = most.min((bend * bend + 2.0 * brake * gone).sqrt()) } } dir = n; gone += l; p = e; if gone > far { break } }
+        let high = lerp(self.path[near.1].y, self.path[near.1 + 1].y, near.2); let ahead = 3.5 + v.max(0.0) * 0.38; let mut p = flat(self.path[near.1]).lerp(flat(self.path[near.1 + 1]), near.2); let mut aim = p; let mut gone = 0.0; let mut dir = Vec2::ZERO; let hold = sp.grip * GRAVITY * 0.46 * self.nerve; let brake = sp.brake * 0.42; let mut most = sp.top * self.nerve; let far = 14.0 + v * v / (2.0 * brake); let mut aimed = false; let mut rise = b.fwd().y;
+        // how fast here, to be at `then` m/s after `gone` metres that lead down to height `y`: downhill the brakes also carry the car
+        let slowing = |then: f32, gone: f32, y: f32| (then * then + 2.0 * (brake * gone - GRAVITY * (high - y)).max(0.0)).sqrt();
+        for i in near.1 + 1..self.path.len() { let e = flat(self.path[i]); let d = e - p; let l = d.length(); if l < 0.05 { continue } let n = d / l; if m.room(self.path[i - 1], self.path[i]) < 2 { most = most.min(slowing(SLOW, gone, self.path[i - 1].y)) } if !aimed && gone + l >= ahead { aim = p + n * (ahead - gone); aimed = true; if near.0 < 3.0 { rise = ((self.path[i].y - high) / (gone + l)).clamp(-0.6, 0.6) } } if dir != Vec2::ZERO { let a = dir.angle_to(n).abs(); if a > 0.02 { let r = (l * 0.5 + 2.5) / a; let bend = (hold * r).sqrt().max(4.5); most = most.min(slowing(bend, gone, self.path[i - 1].y)) } } dir = n; gone += l; p = e; if gone > far { break } }
         if !aimed { aim = p } if gone < far { most = most.min((2.0 * brake * (gone - self.close * 0.5).max(0.0)).sqrt().max(3.0)) }
-        let to = vec3(aim.x - pos.x, 0.0, aim.y - pos.z); let mut off = wrap_angle(dir_to_yaw_pitch(to.normalize_or(b.fwd())).0 - yaw);
+        let left_of = yaw_dir(yaw + std::f32::consts::FRAC_PI_2); let to = vec3(aim.x - pos.x, 0.0, aim.y - pos.z) + left_of * self.aside; let mut off = wrap_angle(dir_to_yaw_pitch(to.normalize_or(b.fwd())).0 - yaw);
         // ---- what the map does not know: builds and other cars. Walls and trees are left to the route: seen from a bend they would push the car off it
-        let me = c.owner(); let eye = b.at(vec3(0.0, sp.com.y + 0.25, -sp.size.z * 0.5 + 0.2)); let reach = 5.0 + v.max(0.0) * 0.9; let free = |a: f32, r: f32| { let d = yaw_dir(yaw + a); let d = vec3(d.x, b.fwd().y, d.z).normalize(); [-0.8f32, 0.8].iter().map(|s| sim.phys.raycast(eye + b.rot * vec3(sp.size.x * 0.45 * s, 0.0, 0.0), d, r, |o| o == me || matches!(o, Owner::Object(_) | Owner::Terrain)).filter(|h| h.nrm.y < 0.7).map_or(r, |h| h.t)).fold(r, f32::min) };
-        let fwd = free(off.clamp(-0.5, 0.5) * 0.5, reach); if fwd < reach { let (l, r) = (free(0.45, reach), free(-0.45, reach)); let side = if l > r + 0.5 { 1.0 } else if r > l + 0.5 { -1.0 } else if off >= 0.0 { 1.0 } else { -1.0 }; let hard = 1.0 - fwd / reach; off += side * hard * 0.7; most = most.min((2.0 * brake * (fwd - 2.0).max(0.0)).sqrt().max(3.5)) }
+        // along the slope of the road, not of the car: it dives when it brakes and would look under what stands there
+        let me = c.owner(); let eye = b.at(vec3(0.0, sp.com.y + 0.25, -sp.size.z * 0.5 + 0.2)); let reach = 5.0 + v.max(0.0) * 0.9; let look = |a: f32, r: f32, across: &[f32], eye: Vec3| { let d = yaw_dir(yaw + a); let d = vec3(d.x, if a.abs() < 1.6 { rise } else { b.fwd().y }, d.z).normalize(); across.iter().map(|s| sim.phys.raycast(eye + b.rot * vec3(sp.size.x * s, 0.0, 0.0), d, r, |o| o == me || matches!(o, Owner::Object(_) | Owner::Terrain)).filter(|h| h.nrm.y < 0.7).map_or(r, |h| h.t)).fold(r, f32::min) }; let free = |a: f32, r: f32| look(a, r, &[-0.36, 0.36], eye);
+        // it looks as far as it needs to stop. How fast the gap shrinks tells what that is: something standing, somebody in front, or somebody coming the other way
+        let sight = reach.max(v * v / (2.0 * brake) + 12.0).min(75.0); let a = off.clamp(-0.5, 0.5) * 0.5; let fwd = look(a, sight, &[-0.62, -0.3, 0.0, 0.3, 0.62], b.at(vec3(0.0, 0.7, -sp.size.z * 0.5 + 0.2))); let was = std::mem::replace(&mut self.gap, if fwd < sight { fwd } else { f32::MAX }); self.hold -= DT;
+        if fwd < sight { let c = (was - fwd) / DT; let new = was > sight || c.abs() > 90.0; if new { self.closing = f32::NAN } else if self.closing.is_nan() { self.closing = c } else { self.closing = damp(self.closing, c, 20.0, DT) } let goes = if new { 0.0 } else { v - self.closing };
+            // both keep to the right of each other; past anything else on the side with more room
+            if goes < -3.0 && self.aside > 0.0 && self.aside < 1.5 { self.aside = -0.1 }
+            if goes < 3.0 && v > 3.0 && !new { if self.hold <= 0.0 || self.aside == 0.0 { let b = (4.5 / fwd.max(4.5)).atan(); let (l, r) = (free(a + b, sight), free(a - b, sight)); let mut side = if goes < -3.0 || r > l + 0.5 { -1.0 } else if l > r + 0.5 || off >= 0.0 { 1.0 } else { -1.0 }; let shut = |s: f32| m.room_at(pos + yaw_dir(yaw) * (fwd * 0.6).min(12.0) + left_of * (3.0 * s)) == 0; if shut(side) && !shut(-side) { side = -side } self.aside = side * self.aside.abs().max(0.1) }
+                let s = self.aside.signum(); self.aside = (self.aside + s * 8.0 * DT).clamp(-5.0, 5.0); self.hold = fwd / self.closing.max(3.0) + 0.5 }
+            let run = if goes < -3.0 { fwd * v / (v - goes) } else { fwd }; let u = goes.max(0.0); most = most.min((u * u + 2.0 * brake * (run - 2.0 - u * 0.4).max(0.0)).sqrt().max(3.5));
+            if fwd < reach && goes < 3.0 { let s = if self.aside != 0.0 { self.aside.signum() } else { let (l, r) = (free(0.45, reach), free(-0.45, reach)); if l > r + 0.5 { 1.0 } else if r > l + 0.5 { -1.0 } else if off >= 0.0 { 1.0 } else { -1.0 } }; off += s * (1.0 - fwd / reach) * 0.7 } }
+        else if self.hold <= 0.0 { self.aside -= self.aside.clamp(-4.0 * DT, 4.0 * DT) }
         // ---- deep water: the route keeps clear of it, but turning round beside a shore does not. Decks lie well above the level
-        let deep = |p: Vec3| sim.water_level(p.x, p.z).is_some_and(|l| l - sim.phys.ground(p.x, p.z) > FORD && p.y < l + 1.5); let nose = sp.size.z * 0.5; let dry = !deep(pos);
-        if dry { let run = if v > 0.0 { v * v / (2.0 * brake) } else { 0.0 }; let mut d = nose + 0.5; while d < nose + 2.0 + run { if deep(pos + b.fwd() * d) { most = most.min((2.0 * brake * (d - nose - 1.0).max(0.0)).sqrt()); break } d += 1.0 } }
+        let deep = |p: Vec3| sim.water_level(p.x, p.z).is_some_and(|l| l - sim.phys.ground(p.x, p.z) > FORD && p.y < l + 1.5); let nose = sp.size.z * 0.5; let dry = !deep(pos); let down = -b.fwd().y * GRAVITY * v.signum();
+        if dry { let brake = (brake - down).max(2.0); let run = if v > 0.0 { v * v / (2.0 * brake) } else { 0.0 }; let mut d = nose + 0.5; while d < nose + 2.0 + run { if deep(pos + b.fwd() * d) { most = most.min((2.0 * brake * (d - nose - 1.0).max(0.0)).sqrt()); break } d += 1.0 } }
+        // ---- away from the route, as when it turns round: slowly, and never faster than it can stop before the next tree, wall or bank on the map
+        if near.0 > BESIDE && m.room_at(pos) == 1 { most = most.min(ASTRAY_SPEED) }
+        if near.0 > ASTRAY { most = most.min(if m.room_at(pos) > 0 { ASTRAY_SPEED } else { ASTRAY_SPEED * 0.6 }); let shut = |d: f32| m.room_at(pos + b.fwd() * (nose + d)) == 0; let run = v.max(0.0).powi(2) / (2.0 * brake); let mut d = 0.0; while m.room_at(pos) > 0 && d < 1.0 + run { if shut(d) && shut(d + 1.0) { most = most.min((2.0 * brake * d).sqrt()); break } d += 1.0 } }
         // ---- stuck: back out with the wheel the other way, a few times, then give up
-        if self.back > 0.0 { self.back -= DT; if dry && deep(pos - b.fwd() * (nose + 1.0 + v * v / (2.0 * brake))) { k.mv.y = if v < -0.5 { 1.0 } else { 0.0 }; if v > -0.5 { self.back = 0.0; self.slow = 0.0; self.ahead = 1.8; self.asked = false } return DriveOut { input: k, state: DriveState::Driving } } let clear = free(std::f32::consts::PI, sp.size.z + 1.5) > sp.size.z; k.mv = vec2(self.turn, if clear || self.back > 0.9 { -1.0 } else { 0.0 }); if self.back <= 0.0 { self.slow = 0.0; self.ahead = 1.8; self.asked = false; } return DriveOut { input: k, state: DriveState::Driving } }
+        if self.back > 0.0 { self.back -= DT; if dry && deep(pos - b.fwd() * (nose + 1.0 + v * v / (2.0 * brake))) { k.mv.y = if v < -0.5 { 1.0 } else { 0.0 }; if v > -0.5 { self.back = 0.0; self.slow = 0.0; self.ahead = 1.8; self.asked = false } return DriveOut { input: k, state: DriveState::Driving } } let clear = free(std::f32::consts::PI, sp.size.z + 1.5) > sp.size.z; let tail = pos - b.fwd() * (nose + 1.5); let edge = pos.y - sim.phys.ground(tail.x, tail.z).max(tail.y - 2.0) > 0.7 * (nose + 1.5);
+            k.mv = vec2(self.turn, if v < -BACKING || edge && v < -0.5 { 1.0 } else if edge { 0.0 } else if clear || self.back > 0.9 { -1.0 } else { 0.0 }); if self.back <= 0.0 { self.slow = 0.0; self.ahead = 1.8; self.asked = false; } return DriveOut { input: k, state: DriveState::Driving } }
         if v.abs() < 1.0 { self.slow += DT } else { self.slow = (self.slow - DT * 2.0).max(0.0) } self.ahead -= DT; let turned = off.abs() > 1.9 && v < 4.0 && self.ahead <= 0.0;
         let rest = self.rest.get(self.at).copied().unwrap_or(left); if rest < self.best - 12.0 { self.best = rest; self.tries = 0; self.wait = 0.0 } else { self.wait += DT } if self.tries > 8 || self.wait > 45.0 { return stop(k, DriveState::GetOut(Why::Stuck)) }
         // stuck at the goal's door (a pallet, a bench): the last steps are quicker on foot
         if self.slow > 0.9 && self.mine && rest < 16.0 && left < 18.0 && (self.goal.y - pos.y).abs() < 4.0 { self.close = left + 2.0; return stop(k, DriveState::Arrived) }
-        if self.slow > 0.9 || turned && self.slow > 0.15 { if !turned { pl.penalise(pos + to.normalize_or(b.fwd()) * (sp.size.z * 0.5 + 1.5)) } self.tries += 1; self.back = 1.1 + 0.3 * (self.tries % 3) as f32; self.turn = [1.0, 0.0, -1.0][(self.tries as usize + 2) % 3] * if off > 0.0 { 1.0 } else { -1.0 }; self.slow = 0.0 }
+        if self.slow > 0.9 || turned && self.slow > 0.15 { if !turned { pl.penalise(pos + to.normalize_or(b.fwd()) * (sp.size.z * 0.5 + 1.5)) } self.tries += 1; self.back = 1.5 + 0.4 * (self.tries % 3) as f32; self.turn = [1.0, 0.0, -1.0][(self.tries as usize + 2) % 3] * if off > 0.0 { 1.0 } else { -1.0 }; self.slow = 0.0 }
         // ---- keys: + steer = left, + mv.x = right
         let l = to.length().max(3.0); let want = (2.0 * wheelbase(sp) * off.clamp(-1.5, 1.5).sin() / l).atan(); k.mv.x = (-want / lock_at(sp, v)).clamp(-1.0, 1.0); if off.abs() > 0.9 { most = most.min(6.5) }
-        let e = most - v; k.mv.y = if e > 0.0 { (e * 0.6 + 0.12).min(1.0) } else if e < -1.2 { (e * 0.22).max(-1.0) } else { 0.0 }; if v < 0.5 && k.mv.y < 0.0 { k.mv.y = 0.0 } DriveOut { input: k, state: DriveState::Driving }
+        let e = most - v; k.mv.y = if e > 0.0 { (e * 0.6 + 0.12).min(1.0) } else if e < -1.2 || down > 1.0 { (e * 0.22 - down.max(0.0) / sp.brake).max(-1.0) } else { 0.0 }; if v < 0.5 && k.mv.y < 0.0 { k.mv.y = 0.0 } DriveOut { input: k, state: DriveState::Driving }
     }
 }

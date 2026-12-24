@@ -79,7 +79,7 @@ fn open_ground_with_cover() {
     println!("open {:.0} %, open without cover {:.1} %", open * 100.0, bare * 100.0); assert!((0.35..0.75).contains(&open) && bare < 0.12, "open {open} bare {bare}");
 }
 
-/// No wild tree or bush stands in or at the edge of a ploughed or planted field.
+/// No wild tree or bush stands in or at the edge of a ploughed or planted field: from the air it would look like a mistake.
 #[test]
 fn fields_are_free_of_trees() {
     let w = world(); assert!(w.plan.paves.iter().any(|p| p.cover == plan::Cover::Field) || !w.plan.crops.is_empty(), "no field to check");

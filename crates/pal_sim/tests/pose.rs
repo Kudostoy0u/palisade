@@ -15,7 +15,12 @@ use pal_sim::*;
 /// Going down and coming up, the head moves smoothly and never below the crouching height or above the standing one.
 #[test] fn the_head_follows_the_crouch() {
     let mut s = arena(&[Vec3::ZERO, vec3(30.0, 0.0, 0.0)]); let top = hit_shapes(&s.actors[0]).head.y - s.actors[0].mv.pos.y; let mut last = top; let mut low = top;
-    for t in 0..80 { run(&mut s, 1, |_, _, i| i[0].crouch_pressed = t == 5 || t == 40); let a = &s.actors[0]; let y = hit_shapes(a).head.y - a.mv.pos.y; assert!((y - last).abs() < 0.08, "{t}: {last} to {y}"); assert!(y <= top + 1e-3 && y > 1.30); low = low.min(y); last = y } assert!((low - 1.33).abs() < 0.02, "{low}"); assert!((last - top).abs() < 1e-3);
+    for t in 0..80 { run(&mut s, 1, |_, _, i| i[0].crouch_pressed = t == 5 || t == 40); let a = &s.actors[0]; let y = hit_shapes(a).head.y - a.mv.pos.y; assert!((y - last).abs() < 0.08, "{t}: {last} to {y}"); assert!(y <= top + 1e-3 && y > 1.10); low = low.min(y); last = y } assert!((low - 1.15).abs() < 0.02, "{low}"); assert!((last - top).abs() < 1e-3);
+}
+/// Nobody shoots over cover with his head behind it: crouched with the weapon raised, the middle of the head is not below the point he shoots from.
+#[test] fn a_crouched_shooter_shows_his_head() {
+    let mut s = arena(&[Vec3::ZERO]); arm(&mut s, 0, ItemKind::AssaultRifle); let a = &mut s.actors[0]; a.mv.crouch = true; a.crouch_t = 1.0; a.ads = 1.0;
+    let (head, gun) = (hit_shapes(a).head.y - a.mv.pos.y, pal_move::shoulder_offset(true).1); assert!(head >= gun, "head at {head}, shots from {gun}");
 }
 /// Swimming, the head that can be hit is at the surface, where it is drawn, not a body's height above the feet.
 #[test] fn a_swimmer_is_hit_at_the_surface() {
@@ -35,7 +40,7 @@ fn next(m: MoveMode) -> Option<MoveMode> { use MoveMode::*; match m { Ground => 
     let look = |name: &str, low: f32, high: f32, set: &dyn Fn(&mut Actor)| { let mut s = arena(&[Vec3::ZERO]); arm(&mut s, 0, ItemKind::AssaultRifle); set(&mut s.actors[0]); let a = &s.actors[0]; let hs = hit_shapes(a); let h = hs.head.y - a.mv.pos.y;
         println!("pose {name:<18} head {h:.2} m up, {:.2} m level", vec2(hs.head.x - a.mv.pos.x, hs.head.z - a.mv.pos.z).length()); assert!((low..high).contains(&h), "{name}: head at {h}"); assert!(hs.head.distance(hs.body[0].1).min(hs.head.distance(hs.body[0].0)) < 0.60, "{name}: the head is off the body"); };
     let mut m = Some(MoveMode::Ground); while let Some(mode) = m { m = next(mode); match mode {
-        MoveMode::Ground => { look("standing", 1.6, 1.75, &|_| {}); look("crouched", 1.25, 1.4, &|a| { a.mv.crouch = true; a.crouch_t = 1.0 }); look("sprinting", 1.5, 1.7, &|a| { a.mv.sprinting = true; a.mv.vel = vec3(0.0, 0.0, -7.8) });
+        MoveMode::Ground => { look("standing", 1.6, 1.75, &|_| {}); look("crouched", 1.08, 1.25, &|a| { a.mv.crouch = true; a.crouch_t = 1.0 }); look("sprinting", 1.5, 1.7, &|a| { a.mv.sprinting = true; a.mv.vel = vec3(0.0, 0.0, -7.8) });
             look("jumping", 1.5, 1.75, &|a| { a.mv.grounded = false; a.mv.vel = vec3(0.0, 6.0, -5.0) }); look("falling", 1.5, 1.75, &|a| { a.mv.grounded = false; a.mv.air_time = 1.0; a.mv.vel = vec3(0.0, -15.0, 0.0) }); look("landing", 1.5, 1.75, &|a| a.land_impact = 12.0);
             look("swimming", 1.15, 1.35, &|a| { a.mv.swimming = true; a.mv.water_level = a.mv.pos.y + 1.1 }); look("swimming fast", 1.1, 1.35, &|a| { a.mv.swimming = true; a.mv.swim.effort = 1.0; a.mv.water_level = a.mv.pos.y + 1.1; a.mv.vel = vec3(0.0, 0.0, -4.5) }) }
         MoveMode::Skydive => { look("diving", 0.3, 1.3, &|a| { a.mv.mode = MoveMode::Skydive; a.mv.vel = vec3(0.0, -45.0, 0.0) }); look("skydive, slow", 1.0, 1.4, &|a| { a.mv.mode = MoveMode::Skydive; a.mv.vel = vec3(0.0, -20.0, 0.0) }) }

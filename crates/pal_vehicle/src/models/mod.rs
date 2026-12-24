@@ -1,12 +1,13 @@
 //! Vehicle meshes, all built in code. Owner: vehicle modeller.
 //!
-//! Names are "vehicle/<kind>/<part>" with kind truck | buggy | skiff. Every separate part is modelled around its own pivot; [`rig`] says where that
+//! Names are "vehicle/<kind>/<part>" with kind truck | buggy | skiff | plane. Every separate part is modelled around its own pivot; [`rig`] says where that
 //! pivot sits in model space (origin on the ground in the middle, nose toward -Z, +X right, metres) and [`Rig::parts`] assembles the whole thing.
 //!
 //! Paint: `flag(1)` = main paint (near-white in the mesh, so `Instance.tint` IS the colour), `flag(2)` = trim paint (cream in the mesh; `tint2` = 1 leaves it cream).
 //! Suggested colours: [`Rig::paints`]. The renderer tints flagless meshes as a whole, so every mesh here carries at least one flagged vertex: the same tint may be passed to all parts.
 mod buggy;
 mod kit;
+mod plane;
 mod skiff;
 mod truck;
 use pal_core::*;
@@ -104,13 +105,17 @@ pub static BUGGY: Rig = Rig { kind: VehicleKind::Buggy, name: "buggy", hubs: &[v
 pub static SKIFF: Rig = Rig { kind: VehicleKind::Skiff, name: "skiff", hubs: &[], steer: None, doors: None, tail: None, arms: &[], springs: &[], spring_len: [1.0; 2],
     motor: Some((v(0.0, 0.80, 2.56), 0.62)), screw: Some(v(0.0, -0.70, 0.24)),
     paints: &[([0.110, 0.200, 0.420], CREAM), ([0.700, 0.360, 0.045], CREAM), ([0.330, 0.420, 0.170], CREAM), ([0.030, 0.330, 0.320], CREAM)] };
+/// `motor` is the engine in the open nose (it does not swing), `screw` the propeller, `brake` the glow of hot gun barrels.
+pub static PLANE: Rig = Rig { kind: VehicleKind::Plane, name: "plane", hubs: &[v(-1.14, 0.44, -1.30), v(1.14, 0.44, -1.30), v(0.0, 0.76, 3.45)], steer: None, doors: None, tail: None, arms: &[], springs: &[], spring_len: [1.0; 2],
+    motor: Some((v(0.0, 1.52, -2.36), 0.0)), screw: Some(v(0.0, 0.0, -0.94)),
+    paints: &[([0.030, 0.330, 0.320], CREAM), ([0.700, 0.360, 0.045], CREAM), ([0.330, 0.420, 0.170], CREAM)] };
 /// Layout of the loose parts of one kind.
-pub fn rig(k: VehicleKind) -> &'static Rig { match k { VehicleKind::Truck => &TRUCK, VehicleKind::Buggy => &BUGGY, VehicleKind::Skiff => &SKIFF } }
+pub fn rig(k: VehicleKind) -> &'static Rig { match k { VehicleKind::Truck => &TRUCK, VehicleKind::Buggy => &BUGGY, VehicleKind::Skiff => &SKIFF, VehicleKind::Plane => &PLANE } }
 
 /// All vehicle meshes, built in parallel, registered in a fixed order. From LOD2 on a vehicle is one single mesh: see [`join_far`].
 pub fn register(reg: &mut MeshRegistry) {
     use rayon::prelude::*;
-    let jobs: Vec<kit::Part> = truck::PARTS.iter().chain(buggy::PARTS).chain(skiff::PARTS).copied().collect();
+    let jobs: Vec<kit::Part> = truck::PARTS.iter().chain(buggy::PARTS).chain(skiff::PARTS).chain(plane::PARTS).copied().collect();
     let mut done: Vec<Vec<(MeshData, f32)>> = jobs.par_iter().map(kit::build).collect(); for k in VehicleKind::ALL { join_far(rig(k), &jobs, &mut done) }
     for (j, l) in jobs.iter().zip(done) { reg.add_lods(j.name, l, vec![]); }
 }

@@ -124,8 +124,8 @@ impl Gpu {
         if let Some(f) = p.depth { d.setDepthAttachmentPixelFormat(f) }
         self.dev.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("pipeline {}: {}", p.label, e.localizedDescription()))
     }
-    pub fn compute_pso(&self, lib: &Lib, name: &str) -> Result<Cps, String> {
-        let f = func(lib, name, &[])?; self.dev.newComputePipelineStateWithFunction_error(&f).map_err(|e| format!("compute {name}: {}", e.localizedDescription()))
+    pub fn compute_pso(&self, lib: &Lib, name: &str, consts: &[(usize, bool)]) -> Result<Cps, String> {
+        let f = func(lib, name, consts)?; self.dev.newComputePipelineStateWithFunction_error(&f).map_err(|e| format!("compute {name}: {}", e.localizedDescription()))
     }
 }
 

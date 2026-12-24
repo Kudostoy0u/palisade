@@ -2,7 +2,7 @@
 //! Asleep they are ordinary objects of the world and cost nothing. When a body, a vehicle, a shot or a blast touches one, its static copy hides, its collider
 //! goes, and it becomes one simple body with a place, a speed and a spin. It never blocks anybody from then on.
 //! They belong to the match and are the same for all players: a cone that lies on its side tells that somebody came by.
-use crate::Drawn;
+use crate::{aim, Drawn};
 use pal_core::{glam::Vec3Swizzles, phys::*, *};
 use pal_sim::*;
 
@@ -50,7 +50,8 @@ impl Body {
     fn origin(&self, pos: Vec3, rot: Quat) -> Vec3 { pos - rot * (Vec3::Y * self.spec().lift * self.scale) }
 }
 pub struct Loose { pub all: Vec<Body>, /// ids of `all` by first place; those that have moved are in `away`
-    grid: Vec<Vec<u16>>, away: Vec<u16>, awake: Vec<u16>, seen: Vec<u32>, cars: Vec<(Vec3, Quat, Vec3, Option<ActorId>)>, heap: Option<MeshId> }
+    grid: Vec<Vec<u16>>, away: Vec<u16>, awake: Vec<u16>, seen: Vec<u32>, /// at their first place again, to be shown there
+    back: Vec<u32>, cars: Vec<(Vec3, Quat, Vec3, Option<ActorId>)>, heap: Option<MeshId> }
 
 fn cell(p: Vec2) -> (i32, i32) { let q = (p / CELL).floor(); (q.x as i32 + SIDE / 2, q.y as i32 + SIDE / 2) }
 /// Distance from `p` to the way `a`..`b`.
@@ -64,7 +65,7 @@ impl Loose {
         for (i, o) in sim.world.objects.iter().enumerate() { let Some(k) = ids.iter().position(|m| *m == Some(o.mesh)) else { continue }; if all.len() >= u16::MAX as usize { break } let c = cell(o.pos.xz()); if c.0 < 0 || c.1 < 0 || c.0 >= SIDE || c.1 >= SIDE { continue }
             grid[(c.1 * SIDE + c.0) as usize].push(all.len() as u16); let pos = o.pos + o.rot * (Vec3::Y * SPECS[k].lift * o.scale);
             all.push(Body { object: i as u32, kind: SPECS[k].kind, state: State::Rest, pos, was: pos, rot: o.rot, turned: o.rot, vel: Vec3::ZERO, spin: Vec3::ZERO, spec: k as u8, scale: o.scale, moved: false, still: 0.0, age: 0.0, wait: 0.0, quiet: 0.0, held: false }) }
-        let n = all.len(); Loose { all, grid, away: Vec::with_capacity(n), awake: Vec::with_capacity(MOST + 1), seen: Vec::with_capacity(n), cars: Vec::with_capacity(32), heap: reg.get(HEAP) }
+        let n = all.len(); Loose { all, grid, away: Vec::with_capacity(n), awake: Vec::with_capacity(MOST + 1), seen: Vec::with_capacity(n), back: vec![], cars: Vec::with_capacity(32), heap: reg.get(HEAP) }
     }
     /// Where the vehicles are, before `step`.
     pub fn vehicles(&mut self, v: &[VehicleSnapshot]) { self.cars.clear(); self.cars.extend(v.iter().filter(|c| c.vel.length_squared() > 2.0 && c.pos.is_finite()).take(32).map(|c| (c.pos, c.rot, c.vel, c.driver))) }
@@ -77,7 +78,7 @@ impl Loose {
     fn knock(&mut self, sim: &mut Sim, k: u16, vel: Vec3, who: Option<ActorId>, heard: &mut Vec<(ActorId, Vec3, f32)>) {
         let Some(b) = self.all.get_mut(k as usize) else { return }; if b.fixed() || !vel.is_finite() { return }
         let s = b.spec(); let (object, what, pos) = (b.object, b.kind, b.pos);
-        if !b.moved { b.moved = true; self.away.push(k); self.seen.push(object); if let Some(o) = sim.objects.get_mut(object as usize) { for c in o.colliders.drain(..) { sim.phys.remove(c) } } }
+        if !b.moved { b.moved = true; self.away.push(k); self.seen.push(object); sim.take_colliders(object); }
         if what == LooseKind::Castle { b.state = State::Heap; sim.events.push(GameEvent::Living(LivingEvent::Crumbled { object, what, pos, actor: who })); return }
         let speed = vel.length(); b.vel = vel; b.wait = AGAIN; b.still = 0.0; b.age = 0.0; b.held = false; let roll = Vec3::Y.cross(vec3(vel.x, 0.0, vel.z)); b.spin = if s.lies.is_some() { roll * 2.2 } else { roll / b.r().max(0.05) * 0.6 };
         if b.state != State::Awake { b.state = State::Awake; b.was = b.pos; b.turned = b.rot; if self.awake.len() >= MOST { let old = &mut self.all[self.awake.remove(0) as usize]; old.state = State::Rest; old.vel = Vec3::ZERO; old.held = true } self.awake.push(k) }
@@ -85,11 +86,11 @@ impl Loose {
     }
     /// After the sim's step. `from`: the first event of this tick.
     pub fn step(&mut self, sim: &mut Sim, from: usize, heard: &mut Vec<(ActorId, Vec3, f32)>) {
-        if self.all.is_empty() { return } let n = sim.events.len();
+        if self.all.is_empty() { return } let n = sim.events.len(); let lines = &aim::lines(sim, from);
         self.people(sim, heard); self.cars(sim, heard);
         for e in from.min(n)..n { match sim.events[e] {
-            GameEvent::Tracer { actor, from, to, .. } => { let u = (to - from).normalize_or_zero(); if u == Vec3::ZERO { continue } let mut best: Option<(f32, u16)> = None;
-                for (k, b) in self.all.iter().enumerate() { if b.fixed() || b.wait > AGAIN - 0.04 || off(b.pos, from, to) > b.r() + 0.05 { continue } let t = (b.pos - from).dot(u); if best.is_none_or(|q| t < q.0) { best = Some((t, k as u16)) } }
+            GameEvent::Tracer { actor, from, to, .. } => { let u = (to - from).normalize_or_zero(); if u == Vec3::ZERO { continue } let line = aim::of(lines, e); let mut best: Option<(f32, u16)> = None;
+                for (k, b) in self.all.iter().enumerate() { if b.fixed() || b.wait > AGAIN - 0.04 || (off(b.pos, from, to) > b.r() + 0.05 && line.is_none_or(|l| l.on(&sim.phys, b.pos, b.r() + 0.05).is_none())) { continue } let t = (b.pos - from).dot(u); if best.is_none_or(|q| t < q.0) { best = Some((t, k as u16)) } }
                 if let Some((_, k)) = best { let v = u * self.all[k as usize].spec().punch; self.knock(sim, k, vec3(v.x, v.y.max(0.0) * 0.5 + 2.2, v.z), Some(actor), heard) } }
             GameEvent::Explosion { pos, radius } => { let far = radius * 1.6; for k in 0..self.all.len() { let d = self.all[k].pos - pos; let l = d.length(); if l < far { let s = 15.0 * (1.0 - l / far) + 1.5; let v = (d.normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize_or(Vec3::Y) * s; self.knock(sim, k as u16, v, None, heard) } } }
             GameEvent::Swing { actor, .. } => { let Some(a) = sim.actors.get(actor as usize) else { continue }; let u = math::yaw_dir(a.mv.yaw); let c = a.mv.pos + Vec3::Y * 0.5 + u * 0.95; let mut hit = None;
@@ -119,7 +120,18 @@ impl Loose {
     /// What it lay on may be gone.
     fn wake(&mut self, pos: Vec3, half: Vec3) { for &k in &self.away { let b = &mut self.all[k as usize]; if b.state == State::Rest && b.held && self.awake.len() < MOST && (b.pos - pos).abs().cmplt(half.abs() + 1.0).all() { b.state = State::Awake; b.age = 0.0; b.still = 0.0; self.awake.push(k) } } }
     /// (object, show its static copy?) since the last call.
-    pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } }
+    /// The Courier leaves: everything lies at its first place, whole. The sim has put the colliders back.
+    pub(crate) fn restore(&mut self, w: &WorldData) {
+        self.awake.clear();
+        for k in self.away.drain(..) {
+            let Some(b) = self.all.get_mut(k as usize) else { continue };
+            let Some(o) = w.objects.get(b.object as usize) else { continue };
+            let pos = o.pos + o.rot * (Vec3::Y * b.spec().lift * o.scale);
+            *b = Body { state: State::Rest, pos, was: pos, rot: o.rot, turned: o.rot, vel: Vec3::ZERO, spin: Vec3::ZERO, moved: false, still: 0.0, age: 0.0, wait: 0.0, quiet: 0.0, held: false, ..*b };
+            self.back.push(b.object);
+        }
+    }
+    pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } for o in self.back.drain(..) { f(o, true) } }
     fn pose(&self, b: &Body, w: &WorldData, alpha: f32) -> Option<Drawn> {
         let o = w.objects.get(b.object as usize)?; match b.state { State::Gone => None, State::Heap => Some(Drawn { object: b.object, mesh: self.heap?, pos: o.pos, rot: o.rot }),
             State::Rest => Some(Drawn { object: b.object, mesh: o.mesh, pos: b.origin(b.pos, b.rot), rot: b.rot }),

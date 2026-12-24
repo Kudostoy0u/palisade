@@ -17,7 +17,7 @@ pub(crate) fn sane(e: &VehicleEvent) -> bool {
     use VehicleEvent as V;
     match *e {
         V::Impact { pos, nrm, speed, .. } => ok(pos) && ok(nrm) && speed.is_finite(), V::Smash { pos, dir, speed, .. } | V::Ram { pos, dir, speed, .. } => ok(pos) && ok(dir) && speed.is_finite(), V::Land { pos, speed, air, .. } => ok(pos) && speed.is_finite() && air.is_finite(), V::Splash { pos, speed, .. } => ok(pos) && speed.is_finite(),
-        V::Enter { pos, .. } | V::Exit { pos, .. } | V::EngineStart { pos, .. } | V::EngineStop { pos, .. } | V::EngineStall { pos, .. } | V::Shift { pos, .. } | V::Horn { pos, .. } | V::Condition { pos, .. } | V::FireWarning { pos, .. } | V::WreckBlast { pos, .. } | V::Recover { pos, .. } | V::Refuelled { pos, .. } => ok(pos), V::SeatChange { .. } => true,
+        V::Enter { pos, .. } | V::Exit { pos, .. } | V::EngineStart { pos, .. } | V::LiftOff { pos, .. } | V::GunSpin { pos, .. } | V::EngineStop { pos, .. } | V::EngineStall { pos, .. } | V::Shift { pos, .. } | V::Horn { pos, .. } | V::Condition { pos, .. } | V::FireWarning { pos, .. } | V::WreckBlast { pos, .. } | V::Recover { pos, .. } | V::Refuelled { pos, .. } => ok(pos), V::Gun { muzzle, to, .. } => ok(muzzle) && ok(to), V::SeatChange { .. } => true,
     }
 }
 impl Car {
@@ -37,7 +37,7 @@ impl Fx {
         for c in &mut cars {
             c.seen = false; let d = self.dist(c.s.pos); let behind = d > 14.0 && (c.s.pos - self.cam.pos).dot(self.view.fwd) < 0.0; let lod = share * (1.0 - smoothstep(60.0, 240.0, d) * 0.8) * if behind { 0.3 } else { 1.0 };
             if c.s.stage != c.stage { c.stage = c.s.stage; c.stage_age = 0.0 } c.stage_age += dt; let e = dt * lod;
-            if d < 320.0 && dt > 0.0 { if c.s.kind == VehicleKind::Skiff { self.wake(c, e) } else { self.wheels(c, dt, e, d) } if d < 70.0 { self.exhaust(c, e) } self.trouble(c, e, d) }
+            if d < 320.0 && dt > 0.0 { if c.s.kind == VehicleKind::Skiff { self.wake(c, e) } else if c.s.kind == VehicleKind::Plane && c.s.airborne { } else { self.wheels(c, dt, e, d) } if d < 70.0 { self.exhaust(c, e) } self.trouble(c, e, d) }
             c.prev = c.s.wheels.map(|w| w.contact); c.engine = c.s.engine; c.fresh = false;
         }
         self.cars = cars;
@@ -150,12 +150,20 @@ impl Fx {
             // a few amber drips off the nozzle
             V::Refuelled { pos, .. } => for _ in 0..self.n(6.0, pos) { let v = self.sph() * 0.8 + up * 1.4; let q = Spawn { pos, vel: v, size: (0.05, 0.03), life: 0.6, col: (hex(AMBER, 1.6), hex(AMBER, 1.2)), sprite: spr::DROPLET, lit: 0.6, soft: 0.0, accel: -9.0, stretch: Stretch::Vel(0.03, 0.05, 0.16), hit: Hit::Die, ..Default::default() }; self.pool.add(&q) },
             V::EngineStall { pos, .. } => { let c = hex(0x7B7577, 1.0); for _ in 0..self.n(5.0, pos) { let v = up * self.r(0.8, 1.6) + self.sph() * 0.5; let q = self.puff(pos + up * 0.4, v, (0.2, 0.9), 0.9, (c, c), 0.4); self.pool.add(&q) } }
-            V::Enter { .. } | V::Exit { .. } | V::SeatChange { .. } | V::EngineStart { .. } | V::EngineStop { .. } | V::Shift { .. } | V::Horn { .. } => {}
+            // the guns of a plane: a star and a jet before the cone, a light, an empty case, a little smoke, and a thick slow tracer, so that a run is seen from the ground and from the pilot's camera
+            V::Gun { muzzle, to, left, .. } => {
+                let d = (to - muzzle).normalize_or(up); let far = self.dist(muzzle); let c = hex(0xFFB04A, 11.0);
+                if far < 400.0 { self.flash(spr::STAR_A, muzzle + d * 0.10, (1.05, 0.55), 0.055, c, 0.95); self.flash(spr::GLOW_CORE, muzzle + d * 0.42, (0.62, 0.30), 0.05, hex(0xFFD08A, 8.0), 0.9); self.lights.add(muzzle + d * 0.4, 7.0, hex(0xFFA850, 9.0), 0.06) }
+                if far < 40.0 { let side = d.cross(up).normalize_or(Vec3::X); self.casing(muzzle - d * 1.52 + up * 0.10, if left { side } else { -side }, 0.085, hex(0xE8B65A, 1.2)); let v = d * 2.0 + up * 0.5; let g = hex(0xDCD8D0, 1.0); let q = self.puff(muzzle + d * 0.2, v, (0.18, 0.7), 0.35, (g, g), 0.22); self.pool.add(&q) }
+                let len = muzzle.distance(to); if len > 0.8 { let tail = 24.0f32; self.tracers.add(Tracer { from: muzzle, dir: d, len, head: (tail * 0.35).min(len), speed: 300.0f32.min((len + tail * 0.65) / 0.05), tail, width: 0.17, col: hex(0xFFC25E, 6.5) }) }
+            }
+            V::LiftOff { pos, speed, .. } => { let k = saturate(speed / 30.0); for i in 0..self.n(10.0 * k, pos) { let a = i as f32 * 2.4; let d = vec3(a.cos(), 0.0, a.sin()); let v = d * self.r(0.8, 2.6) + up * self.r(0.2, 0.8); self.dust(pos + d * 0.8, v, (0.3, 1.3), 0.9, hex(0xC8BFA4, 1.0), 0.35) } }
+            V::Enter { .. } | V::Exit { .. } | V::SeatChange { .. } | V::GunSpin { .. } | V::EngineStart { .. } | V::EngineStop { .. } | V::Shift { .. } | V::Horn { .. } => {}
         }
     }
     /// What the fireball of `Explosion` does not show: panels, tyre strips and glass coming down, and a longer scorch.
     fn wreck(&mut self, kind: VehicleKind, p: Vec3) {
-        let up = Vec3::Y; let boat = kind == VehicleKind::Skiff; let c = p + up * 0.7; let paints = [hex(0xEFE3C8, 1.0), hex(0xD9A441, 1.0), hex(0x7C4A66, 1.0)]; let paint = paints[kind as usize % 3] * 1.25;
+        let up = Vec3::Y; let boat = kind == VehicleKind::Skiff; let c = p + up * 0.7; let paints = [hex(0xEFE3C8, 1.0), hex(0xD9A441, 1.0), hex(0x7C4A66, 1.0), hex(0x2BB5AA, 1.0)]; let paint = paints[kind as usize % paints.len()] * 1.25;
         for i in 0..self.n(12.0, p).max(4) { let v = (self.sph() * 0.8 + up * 0.9) * self.r(4.0, 9.0); let z = self.r(0.45, 0.95); let l = self.r(1.8, 2.8); let sp = if boat && i % 2 == 0 { spr::PLANK } else { spr::SCRAP }; let col = if i % 3 == 0 { hex(0x4E4A4C, 1.0) } else { paint }; let q = Spawn { spin: self.r(-11.0, 11.0), accel: -15.0, drag: 0.35, prio: Prio::High, ..self.chip_of(sp, c, v, z, l, col) }; self.pool.add(&q); if i % 3 == 0 { for j in 0..5 { let t = 0.06 * j as f32; let a = hex(0x4A4448, 1.0); let q = Spawn { delay: t, ..self.puff(c + v * t - up * 7.5 * t * t, v * 0.12, (0.2, 0.8), 0.9, (a, a.lerp(Vec3::splat(0.6), 0.5)), 0.5) }; self.pool.add(&q) } } }
         if !boat { for _ in 0..self.n(7.0, p) { let v = (self.sph() + up * 0.8) * self.r(3.0, 7.0); let z = self.r(0.2, 0.42); let k = hex(0x2B2829, 1.0); let q = Spawn { hit: Hit::Bounce(0.55), ..self.chip_of(spr::FABRIC, p + up * 0.4, v, z, 2.2, k) }; self.pool.add(&q) } }
         for _ in 0..self.n(16.0, p) { let v = (self.sph() + up * 0.6) * self.r(3.0, 8.0); let z = self.r(0.06, 0.14); self.chip(spr::GLASS_SHARD, c, v, z, 1.3, Vec3::ONE) }

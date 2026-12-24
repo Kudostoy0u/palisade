@@ -19,7 +19,8 @@ impl Ui {
         cx.p.alpha = sv;
         if let Some((s, d)) = h.sandbox.chart.and_then(|w| Self::seen(cx, w + vec3(0.0, 1.0, 0.0)).map(|s| (s, w.distance(h.player_pos)))).filter(|x| x.1 > 2.5) { let p = &mut cx.p; p.alpha = sv * calm(s); let q = r(s.x - 15.0, s.y - 15.0, 30.0, 30.0); let ink = fade(hex(0x18233F), 0.92);
             p.shadow_cut(q, 7.0, 0.36, 8.0, Cut::Tr); p.shape(q, Bx { cut: 8.0, top: fade(hex(0x2A3A63), 0.92), bot: ink, ..Bx::S }); p.poly(&[vec2(s.x - 5.0, q.b()), vec2(s.x + 5.0, q.b()), vec2(s.x, q.b() + 7.0)], ink); p.icon_w(Icon::Dig, s, 18.0, pal::AMBER); p.textc(far(), s.x, q.b() + 21.0, &format!("{} m", d.round() as i32)); p.alpha = sv }
-        if gk > 0.01 { let key = self.keys.jump.clone(); let p = &mut cx.p; p.alpha = sv * gk; let t = T::label(16.0).world(); let kw = key_w(p, 22.0, &key); let all = kw + 9.0 + p.tw(t, "Open glider"); let x = mid.x - all * 0.5; let y = mid.y + 92.0 + if still { 0.0 } else { 6.0 * (1.0 - gk) }; p.key(vec2(x + kw * 0.5, y), 22.0, &key, 0.0); p.textc(t, x + kw + 9.0, y, "Open glider"); p.alpha = sv }
+        // right of the crosshair: the player flies with spread arms left of the middle and below it
+        if gk > 0.01 { let key = self.keys.jump.clone(); let p = &mut cx.p; p.alpha = sv * gk; let t = T::label(16.0).world(); let kw = key_w(p, 22.0, &key); let x = mid.x + 96.0; let y = mid.y + 54.0 + if still { 0.0 } else { 6.0 * (1.0 - gk) }; p.key(vec2(x + kw * 0.5, y), 22.0, &key, 0.0); p.textc(t, x + kw + 9.0, y, "Open glider"); p.alpha = sv }
     }
     /// Four corners round the crosshair while the grappler is in hand: they close on what the hook reaches, and stand open and pale otherwise. `g` = gap of the crosshair.
     pub(crate) fn hook(&self, cx: &mut Cx, c: Vec2, g: f32, al: f32) {

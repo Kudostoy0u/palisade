@@ -20,7 +20,8 @@ impl Pose {
     }
 }
 #[derive(Clone, Debug)]
-pub struct MatchCfg { pub seed: u64, pub bots: u32, pub skill: f32, pub start: Start, pub autoplay: bool, pub outfit: u8, pub time_scale: f32, /// drop simulation time rather than freeze when the machine cannot keep up
+pub struct MatchCfg { pub seed: u64, /// who comes along, and in which teams
+    pub lineup: crate::connect::teams::Lineup, pub mode: MatchMode, pub skill: f32, pub start: Start, pub autoplay: bool, pub outfit: u8, pub time_scale: f32, /// drop simulation time rather than freeze when the machine cannot keep up
     pub realtime: bool }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct TickCost { pub ai_ms: f32, pub sim_ms: f32, pub ticks: u32 }
@@ -40,23 +41,23 @@ pub struct Match {
     pub decided_for: Option<f32>, pub dropped_ticks: u32, pub cost: TickCost, pub god: bool, /// 3C's newer camera rules, off until they are approved: ceilings indoors, the view through the player's own wall behind him
     pub cam_indoor: bool, pub cam_walls: bool, pub cut: bool, /// the elimination view wants to follow this actor; the host decides how to get there
     pub want_view: Option<ActorId>, /// the picture is taken from `rig`, not from a debug camera
-    pub rig_view: bool, /// the winner stands for the picture: `yaw` comes from the ending, the player's keys do nothing
+    pub rig_view: bool, /// `view_of` has won and stands for the picture: `yaw` comes from the ending, the player's keys do nothing
     pub staged: bool, pub frozen_ai: bool, /// feature crates (food, fuel, doors ...)
     pub extra: crate::connect::Extra,
 }
 impl Match {
     pub fn new(a: &Assets2, cfg: MatchCfg) -> Match {
         let t = Instant::now();
-        let mut sim = Sim::new(a.world.clone(), &a.reg, &SimConfig { seed: cfg.seed, bots: cfg.bots, ground_start: cfg.start != Start::Transport }); sim.blow_steps = true;      // step, drawing, hit shapes and reach of the new pickaxe blow, all or nothing
+        let plan = &cfg.lineup.plan; let mut sim = Sim::with_mode(a.world.clone(), &a.reg, &SimConfig { seed: cfg.seed, bots: cfg.lineup.bots(), ground_start: cfg.start != Start::Transport }, plan, cfg.mode); sim.blow_steps = true;      // step, drawing, hit shapes and reach of the new pickaxe blow, all or nothing
         let extra = crate::connect::Extra::new(&mut sim, &a.reg, cfg.seed);
-        sim.actors[0].outfit = cfg.outfit; sim.actors[0].name = "You".into();
+        cfg.lineup.dress(&mut sim.actors); sim.actors[0].outfit = cfg.outfit; sim.actors[0].name = "You".into();
         if cfg.autoplay { sim.actors[0].bot = true }
         match &cfg.start {
             Start::Air => { let me = &mut sim.actors[0].mv; let mut p = me.pos; p.y = sim.phys.ground(p.x, p.z) + 320.0; *me = MoveState::spawn(p, me.yaw, MoveMode::Skydive) }
             Start::Poi(name) => match find_poi(&sim.world, name) { Some(p) => place_actor(&mut sim, 0, p), None => crate::warn!("match", "no place called '{name}'; have: {}", sim.world.pois.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")) },
             _ => {}
         }
-        let mut ai = guarded("start", || AiDirector::new(&sim, AiConfig { skill: cfg.skill }, cfg.seed ^ 0xA1)); extra.attach(&sim, ai.as_mut()); if let Some(ai) = &mut ai { ai.set_crops(pal_core::crops::CropMap::new(&sim.world, &a.reg)) } let n = sim.actors.len(); let (yaw, pitch) = (sim.actors[0].mv.yaw, sim.actors[0].mv.pitch);
+        let mut ai = guarded("start", || AiDirector::new(&sim, AiConfig { skill: cfg.skill }, cfg.seed ^ 0xA1)); extra.attach(&sim, ai.as_mut()); if let Some(ai) = &mut ai { ai.set_teams(plan); if cfg.autoplay { ai.stand_in(ME) } ai.set_crops(pal_core::crops::CropMap::new(&sim.world, &a.reg)) } let n = sim.actors.len(); let (yaw, pitch) = (sim.actors[0].mv.yaw, sim.actors[0].mv.pitch);
         let mut m = Match { ai, inputs: vec![InputFrame::default(); n], prev: vec![], prev_supply: vec![], prev_transport: 0.0, acc: 0.0, alpha: 1.0, yaw, pitch, rig: CameraRig::default(), watch: Default::default(), view_of: ME, spec_yaw: yaw, spec_pitch: 0.0,
             dead_for: None, won_for: None, decided_for: None, dropped_ticks: 0, cost: TickCost::default(), god: false, cut: true, want_view: None, rig_view: true, cam_indoor: false, cam_walls: false, staged: false, frozen_ai: false, extra, cfg, sim };
         if m.sim.phase == Phase::Transport { let t = &m.sim.transport; m.yaw = math::dir_to_yaw_pitch(t.to - t.from).0; m.pitch = -0.35 }
@@ -97,7 +98,7 @@ impl Match {
             let f = input.tick(self.yaw, self.pitch, if alive { gate } else { Gate::None }, cx);
             self.inputs[ME as usize] = f;
         }
-        if self.staged { self.inputs[ME as usize] = InputFrame { yaw: self.yaw, pitch: self.pitch, ..Default::default() } }
+        if self.staged { self.inputs[self.view_of as usize] = InputFrame { yaw: self.yaw, pitch: self.pitch, ..Default::default() } }
         let c0 = crate::threads::cpu_ms(); self.extra.before(&mut self.sim, &mut self.inputs); self.sim.step(&self.inputs); self.extra.after(&mut self.sim, self.ai.as_mut());
         let (ai, step) = ((t1 - t).as_secs_f32() * 1e3, t1.elapsed().as_secs_f32() * 1e3); self.cost.ai_ms += ai; self.cost.sim_ms += step; self.cost.ticks += 1;
         // Low cpu against high wall time means the thread was descheduled, not that the simulation was slow.
@@ -111,13 +112,18 @@ impl Match {
     }
     fn pick_spectate(&mut self) {
         let Some(d) = self.dead_for else { return }; if d < 2.2 || self.viewed().alive { return }
-        let from = self.viewed(); let killer = from.last_hit_by.filter(|k| self.sim.actors.get(*k as usize).is_some_and(|a| a.alive));
+        let from = self.viewed(); if let Some(mate) = self.cfg.lineup.nearest_mate(ME, from.mv.pos, &self.sim.actors) { self.want_view = Some(mate); return }
+        let killer = from.last_hit_by.filter(|k| self.sim.actors.get(*k as usize).is_some_and(|a| a.alive));
         let next = killer.or_else(|| self.sim.actors.iter().filter(|a| a.alive).min_by(|a, b| a.mv.pos.distance_squared(from.mv.pos).total_cmp(&b.mv.pos.distance_squared(from.mv.pos))).map(|a| a.id));
         if next.is_some() { self.want_view = next }
     }
     pub fn cycle_spectate(&mut self, dir: i32) {
         if self.dead_for.is_none_or(|d| d < 2.2) { return } let n = self.sim.actors.len() as i32; let mut i = self.view_of as i32;
-        for _ in 0..n { i = (i + dir).rem_euclid(n); if self.sim.actors[i as usize].alive { if i as u32 != self.view_of { self.want_view = Some(i as u32) } return } }
+        for _ in 0..n { i = (i + dir).rem_euclid(n); if self.sim.actors[i as usize].alive && self.cfg.lineup.may_watch(ME, i as u32, &self.sim.actors) { if i as u32 != self.view_of { self.want_view = Some(i as u32) } return } }
+    }
+    /// The player's marker on the map, metres: his mates land there and go there. None: they decide themselves.
+    pub fn set_wish(&mut self, marker: Option<Vec2>) {
+        if let Some(ai) = &mut self.ai { ai.set_wish(ME, marker) }
     }
     /// Look through another actor's eyes from now on.
     pub fn set_view(&mut self, id: ActorId) { if let Some(a) = self.sim.actors.get(id as usize) { self.view_of = id; self.spec_yaw = a.mv.yaw; self.spec_pitch = a.mv.pitch } self.want_view = None; self.rig.snap(); self.watch.snap() }
@@ -133,9 +139,9 @@ impl Match {
         let i = self.view_of as usize; let p = self.pose(i); let a = &self.sim.actors[i]; let g = current_gun(a);
         let (yaw, pitch) = if self.live_view() { (self.yaw, self.pitch) } else { self.spec_yaw = math::damp_angle(self.spec_yaw, p.yaw, 14.0, dt); self.spec_pitch = math::damp(self.spec_pitch, p.pitch, 14.0, dt); (self.spec_yaw, self.spec_pitch) };
         let pos = if a.mv.mode == MoveMode::Transport { self.transport_pos() } else { p.pos };
-        let ci = CamInput { pos, yaw, pitch, mode: a.mv.mode, crouch: a.mv.crouch, sprint: a.mv.sprinting, ads: p.ads, scoped: g.is_some_and(|g| g.scoped), building: a.build_piece.is_some(), fov_deg: s.fov, kick: p.recoil, vel: a.mv.vel };
+        let ci = CamInput { pos, yaw, pitch, mode: a.mv.mode, crouch: a.mv.crouch, sprint: a.mv.sprinting || a.mv.slide > 0.0, ads: p.ads, scoped: g.is_some_and(|g| g.scoped), building: a.build_piece.is_some(), fov_deg: s.fov, kick: p.recoil, vel: a.mv.vel };
         if self.view_of == ME || self.won_for.is_some() { self.watch.snap() } else if let Some(c) = crate::connect::watch::camera(&mut self.watch, &mut self.rig, &ci, a.alive, &self.sim.phys, leaves, dt) { return c }
-        self.rig.ads_fov = g.map_or(0.78, |g| g.ads_fov_mul); self.rig.set_shake(s.shake); crate::connect::swim::camera(&a.mv, &mut self.rig); self.extra.camera(self.view_of, &mut self.rig); let foot = { let b = &self.sim.build; self.rig.indoor = self.cam_indoor; self.rig.see_through = self.cam_walls && self.view_of == ME; self.rig.update_with(&ci, &self.sim.phys, &|id| b.pieces.get(&id).is_some_and(|p| p.owner == ME), dt) }; let Some(v) = &mut self.extra.vehicle else { return foot };
+        self.rig.ads_fov = g.map_or(0.78, |g| g.ads_fov_mul); self.rig.set_shake(s.shake); self.rig.raised = a.mv.raised; crate::connect::swim::camera(&a.mv, &mut self.rig); self.extra.camera(self.view_of, &mut self.rig); let foot = { let b = &self.sim.build; self.rig.indoor = self.cam_indoor; self.rig.see_through = self.cam_walls && self.view_of == ME; self.rig.update_with(&ci, &self.sim.phys, &|id| b.pieces.get(&id).is_some_and(|p| p.owner == ME), dt) }; let Some(v) = &mut self.extra.vehicle else { return foot };
         let c = v.camera(self.view_of, yaw, pitch, s.fov, self.alpha, dt, foot, &self.sim.phys); if v.away() > 0.0 { self.rig.char_alpha = 1.0; self.rig.cut |= v.cut() } c
     }
     // ---- automation helpers (scripts and scenarios only) ----

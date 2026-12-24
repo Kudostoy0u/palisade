@@ -38,6 +38,8 @@ impl Body {
     pub fn vel_at(&self, p: Vec3) -> Vec3 { self.vel + self.ang.cross(p - self.pos) }
     fn turn(&self, l: Vec3) -> Vec3 { self.rot * (self.ii * (self.rot.inverse() * l)) }
     pub fn push(&mut self, p: Vec3, j: Vec3) { self.vel += j * self.im; self.ang += self.turn((p - self.pos).cross(j)) }
+    /// Lifted `up` metres out of something: speed pays for the height, so that no energy comes from nowhere.
+    pub(crate) fn pay(&mut self, up: f32) { let e = self.vel.length_squared(); if up > 0.0 && e > 1e-4 { self.vel *= ((e - 2.0 * GRAVITY * up).max(0.0) / e).sqrt() } }
     /// 1 / mass felt at `p` along `n`.
     pub fn give(&self, p: Vec3, n: Vec3) -> f32 { let r = p - self.pos; self.im + n.dot(self.turn(r.cross(n)).cross(r)) }
     pub fn mass(&self) -> f32 { 1.0 / self.im }
@@ -101,6 +103,8 @@ fn cast(s: &Spec, w: &Wheel, b: &Body, hf: &HeightField, near: &[Near]) -> Optio
     best
 }
 
+/// The bump stops push a wheel out no faster than this, m/s.
+const LET_GO: f32 = 1.5;
 /// Springs and tyres, one sub-step of `h` seconds. Gravity must have been added already.
 pub fn roll(s: &Spec, b: &mut Body, t: &mut [Tyre; 4], d: &Drive, hf: &HeightField, near: &[Near], h: f32) {
     let m = b.mass(); let reach = s.bump + s.droop; let base = wheelbase(s);
@@ -109,8 +113,9 @@ pub fn roll(s: &Spec, b: &mut Body, t: &mut [Tyre; 4], d: &Drive, hf: &HeightFie
     let mut load = [0.0f32; 4];
     for i in 0..s.wheels.len().min(4) { if !t[i].on { continue }
         let mw = m * share(s, i); let k = mw * GRAVITY / s.droop; let c = 2.0 * (k * mw).sqrt(); let v = -b.vel_at(t[i].p).dot(t[i].n);
-        let mut f = k * t[i].x + c * v * if v > 0.0 { s.damp_in } else { s.damp_out } + s.bar * 0.5 * k * (t[i].x - t[i ^ 1].x);
-        let over = t[i].x - reach; if over > 0.0 { f += k * 6.0 * over + c * 1.6 * v.max(0.0) }
+        let over = (t[i].x - reach).max(0.0); let mut f = k * (t[i].x - over) + c * v * if v > 0.0 { s.damp_in } else { s.damp_out } + s.bar * 0.5 * k * (t[i].x - t[i ^ 1].x);
+        // beyond full bump it holds as hard as it must, but lets go gently: a car that lay against a bank has its wheels deep in it when they begin to carry again, and that must not throw it off
+        if over > 0.0 { f += k * 7.0 * over * saturate(1.0 + v / LET_GO) + c * 1.6 * v.max(0.0) }
         load[i] = f.clamp(0.0, mw * GRAVITY * 14.0); }
     for i in 0..4 { if t[i].on { b.push(t[i].p, t[i].n * load[i] * h) } }
     // ---- tyres
@@ -198,7 +203,7 @@ pub fn solve(b: &mut Body, t: &mut [Touch], rub: f32, other: &dyn Fn(Owner, Vec3
         let (ov, og) = if matches!(c.owner, Owner::Prop(_)) { other(c.owner, c.p, c.n) } else { (Vec3::ZERO, 0.0) }; let v = b.vel_at(c.p) - ov; let bounce = if c.vn > 4.0 { 0.12 * c.vn } else { 0.0 };
         let j = ((bounce - v.dot(c.n) - c.j * og) / (b.give(c.p, c.n) + og)).max(-c.j); c.j += j; let side = v - c.n * v.dot(c.n); let l = side.length(); let mut k = c.n * j;
         if l > 1e-3 && j > 0.0 { let d = side / l; k -= d * (l / b.give(c.p, d)).min(rub * j) } b.push(c.p, k); if og > 0.0 { kick.push((c.owner, c.p, -k)) } } }
-    let mut out = Vec3::ZERO; for c in t.iter() { let d = c.depth - 0.008 - out.dot(c.n); if d > 0.0 { out += c.n * d * 0.7 } } b.pos += out.clamp_length_max(0.16);
+    let mut out = Vec3::ZERO; for c in t.iter() { let d = c.depth - 0.008 - out.dot(c.n); if d > 0.0 { out += c.n * d * 0.7 } } let out = out.clamp_length_max(0.16); b.pos += out; b.pay(out.y);
 }
 /// Gravity, then the caller's forces, then this.
 pub fn fall(b: &mut Body, h: f32) { b.vel.y -= GRAVITY * h }

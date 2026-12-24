@@ -217,7 +217,7 @@ impl Sandbox {
     /// Only for the angler's own eyes: beads along the way the lure would fly while the cast is wound up, and a ring where it comes down.
     pub fn draw_own(&self, sim: &Sim, id: ActorId, yaw: f32, pitch: f32, mut f: impl FnMut(usize, Vec3, Quat, f32)) {
         // a pad in hand: where it would stand
-        if let Some(a) = sim.actors.get(id as usize) { if self.gear.pad.is_some() && a.held() == self.gear.pad && a.build_piece.is_none() && a.mv.mode == MoveMode::Ground { let (p, q, ok) = self.pad_spot(sim, a, yaw, pitch); if ok { f(models::PAD, p, q, 1.0) } f(if ok { models::RING } else { models::RING_NO }, p + Vec3::Y * 0.05, q, 1.4) } }
+        if let Some(a) = sim.actors.get(id as usize) { if self.gear.pad.is_some() && a.held() == self.gear.pad && a.build_piece.is_none() && a.mv.mode == MoveMode::Ground { let (p, q, ok) = self.pad_spot(sim, a, yaw, pitch); f(if ok { models::RING } else { models::RING_NO }, p + Vec3::Y * 0.05, q, 1.4); /* the ring comes first: it tells whether the pad may stand */ f(models::PAD, p + q * Vec3::Y * crate::launch::LIFT, q, 1.0) } }
         let Some(c) = self.cast(id) else { return }; if c.stage != FishStage::Charge { return } let Some(a) = sim.actors.get(id as usize) else { return }; let mut n = 0;
         let (p, water) = flight(sim, rod_tip(&a.mv, yaw), launch(yaw, pitch, c.power), |p| { n += 1; if n % 5 == 0 { f(models::BEAD, p, Quat::IDENTITY, 1.0) } }); f(if water { models::RING } else { models::RING_NO }, p + Vec3::Y * 0.04, Quat::IDENTITY, 1.0);
     }

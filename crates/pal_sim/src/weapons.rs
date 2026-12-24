@@ -23,31 +23,31 @@ pub struct GunStats { pub name: &'static str, pub hold: Hold, /// index into Act
 const BASE: GunStats = GunStats { name: "", hold: Hold::Rifle, ammo: 1, mag: 30, damage: 30.0, head_mul: 1.6, structure: 28.0, rate: 5.5, auto: true, pellets: 1,
     base_spread: 0.011, ads_spread_mul: 0.35, bloom_per_shot: 0.006, bloom_max: 0.032, bloom_decay: 0.014, move_spread: 0.012, air_spread: 0.028, crouch_mul: 0.75,
     recoil: Vec2::new(0.0095, 0.0035), reload: 2.2, shell_reload: false, equip: 0.30, falloff: (55.0, 130.0, 0.6), projectile: None, scoped: false, ads_fov_mul: 0.78, burst: (1, 0.0), spin: 0.0, belt: false };
-const RIFLE: GunStats = GunStats { name: "Assault Rifle", ..BASE };
+const RIFLE: GunStats = GunStats { name: "Assault Rifle", mag: 40, ..BASE };
 const PUMP: GunStats = GunStats { name: "Pump Shotgun", hold: Hold::Shotgun, ammo: 3, mag: 5, damage: 10.0, head_mul: 1.75, structure: 6.0, rate: 0.95, pellets: 10,
     base_spread: 0.047, ads_spread_mul: 0.8, bloom_per_shot: 0.0, bloom_max: 0.0, bloom_decay: 1.0, move_spread: 0.004, air_spread: 0.008, crouch_mul: 0.92,
     recoil: Vec2::new(0.045, 0.010), reload: 0.62, shell_reload: true, equip: 0.42, falloff: (7.5, 26.0, 0.2375), ads_fov_mul: 0.85, ..BASE };
 const TAC: GunStats = GunStats { name: "Tactical Shotgun", mag: 8, damage: 9.6, head_mul: 1.5, structure: 4.0, rate: 2.4, pellets: 8, base_spread: 0.0575,
     recoil: Vec2::new(0.024, 0.008), reload: 0.46, equip: 0.34, falloff: (8.0, 17.8, 0.15), ..PUMP };
-const SMG: GunStats = GunStats { name: "SMG", hold: Hold::Smg, ammo: 0, damage: 17.0, structure: 15.0, rate: 11.0, base_spread: 0.018, ads_spread_mul: 0.6,
+const SMG: GunStats = GunStats { name: "SMG", hold: Hold::Smg, ammo: 0, mag: 40, damage: 17.0, structure: 15.0, rate: 11.0, base_spread: 0.018, ads_spread_mul: 0.6,
     bloom_per_shot: 0.0034, bloom_max: 0.030, bloom_decay: 0.012, move_spread: 0.007, air_spread: 0.016, recoil: Vec2::new(0.0052, 0.0035), reload: 1.9, equip: 0.24,
     falloff: (22.0, 60.0, 0.5), ads_fov_mul: 0.85, ..BASE };
-const PISTOL: GunStats = GunStats { name: "Pistol", hold: Hold::Pistol, ammo: 0, mag: 16, damage: 24.0, head_mul: 1.8, structure: 20.0, rate: 6.0, auto: false,
+const PISTOL: GunStats = GunStats { name: "Pistol", hold: Hold::Pistol, ammo: 0, mag: 18, damage: 24.0, head_mul: 1.8, structure: 20.0, rate: 6.0, auto: false,
     base_spread: 0.012, ads_spread_mul: 0.45, bloom_per_shot: 0.008, bloom_max: 0.036, bloom_decay: 0.016, move_spread: 0.007, air_spread: 0.018,
     recoil: Vec2::new(0.011, 0.004), reload: 1.4, equip: 0.18, falloff: (28.0, 75.0, 0.5), ads_fov_mul: 0.85, ..BASE };
 const SNIPER: GunStats = GunStats { name: "Bolt-Action Sniper", hold: Hold::Sniper, ammo: 2, mag: 5, damage: 105.0, head_mul: 2.2, structure: 105.0, rate: 0.62, auto: false,
     base_spread: 0.045, ads_spread_mul: 0.0, bloom_per_shot: 0.0, bloom_max: 0.0, bloom_decay: 1.0, move_spread: 0.004, air_spread: 0.03, recoil: Vec2::new(0.06, 0.012),
-    reload: 2.7, equip: 0.45, falloff: (1000.0, 1001.0, 1.0), projectile: Some((260.0, 11.0)), scoped: true, ads_fov_mul: 0.28, ..BASE };
+    reload: 2.7, equip: 0.45, falloff: (1000.0, 1001.0, 1.0), projectile: Some((400.0, 9.8)), scoped: true, ads_fov_mul: 0.28, ..BASE };
 const LAUNCHER: GunStats = GunStats { name: "Rocket Launcher", hold: Hold::Launcher, ammo: 4, mag: 1, damage: 100.0, head_mul: 1.0, structure: 500.0, rate: 0.8, auto: false,
     base_spread: 0.010, ads_spread_mul: 0.2, bloom_per_shot: 0.0, bloom_max: 0.0, bloom_decay: 1.0, move_spread: 0.006, air_spread: 0.02, recoil: Vec2::new(0.05, 0.01),
     reload: 2.8, equip: 0.45, falloff: (1000.0, 1001.0, 1.0), projectile: Some((42.0, 0.0)), ads_fov_mul: 0.78, ..BASE };
 
 // Real gun types (docs/ART_BIBLE.md 7). Values are for Common like all others, although some start at Rare or Epic: +5 % damage per step brings them there.
-const BATTLE_RIFLE: GunStats = GunStats { damage: 33.5, head_mul: 1.6, structure: 32.0, mag: 30, bloom_per_shot: 0.005, bloom_max: 0.028, recoil: Vec2::new(0.0090, 0.0028), reload: 2.3, equip: 0.32, falloff: (65.0, 150.0, 0.65), ..BASE };
+const BATTLE_RIFLE: GunStats = GunStats { damage: 33.5, head_mul: 1.6, structure: 32.0, mag: 35, bloom_per_shot: 0.005, bloom_max: 0.028, recoil: Vec2::new(0.0090, 0.0028), reload: 2.3, equip: 0.32, falloff: (65.0, 150.0, 0.65), ..BASE };
 const MINIGUN: GunStats = GunStats { hold: Hold::Hip, ammo: 0, mag: 100, damage: 14.5, head_mul: 1.4, structure: 26.0, rate: 16.0, base_spread: 0.024, ads_spread_mul: 0.7, bloom_per_shot: 0.0008, bloom_max: 0.014,
     bloom_decay: 0.010, move_spread: 0.016, air_spread: 0.05, recoil: Vec2::new(0.0022, 0.0022), reload: 4.0, equip: 0.55, falloff: (28.0, 75.0, 0.45), ads_fov_mul: 0.88, spin: 0.9, belt: true, ..BASE };
 const HEAVY_SHOTGUN: GunStats = GunStats { mag: 7, damage: 9.2, head_mul: 1.7, structure: 7.0, rate: 1.15, base_spread: 0.043, reload: 0.58, equip: 0.46, falloff: (9.0, 28.0, 0.24), recoil: Vec2::new(0.040, 0.009), ..PUMP };
-const BULLPUP_RIFLE: GunStats = GunStats { damage: 27.0, head_mul: 1.7, structure: 26.0, rate: 5.4, base_spread: 0.013, ads_spread_mul: 0.18, bloom_per_shot: 0.0045, bloom_max: 0.026, recoil: Vec2::new(0.0075, 0.0025), reload: 2.4,
+const BULLPUP_RIFLE: GunStats = GunStats { mag: 42, damage: 27.0, head_mul: 1.7, structure: 26.0, rate: 5.4, base_spread: 0.013, ads_spread_mul: 0.18, bloom_per_shot: 0.0045, bloom_max: 0.026, recoil: Vec2::new(0.0075, 0.0025), reload: 2.4,
     falloff: (80.0, 170.0, 0.7), ads_fov_mul: 0.52, burst: (3, 13.0), ..BASE };
 const COMPACT_SMG: GunStats = GunStats { mag: 50, damage: 17.5, rate: 11.5, structure: 16.0, base_spread: 0.020, bloom_max: 0.028, recoil: Vec2::new(0.0046, 0.0040), reload: 2.5, equip: 0.26, falloff: (20.0, 55.0, 0.45), ..SMG };
 const COMBAT_SHOTGUN: GunStats = GunStats { mag: 20, damage: 6.4, head_mul: 1.4, structure: 4.0, rate: 2.5, pellets: 9, base_spread: 0.040, shell_reload: false, reload: 3.2, equip: 0.38, falloff: (11.0, 26.0, 0.3), recoil: Vec2::new(0.026, 0.009), ..PUMP };
@@ -79,6 +79,22 @@ impl GunStats {
         let stance = self.base_spread + self.move_spread * math::saturate(speed / 7.0) + if air { self.air_spread } else { 0.0 };
         (stance + bloom) * k * math::lerp(1.0, self.ads_spread_mul, ads)
     }
+}
+
+/// How far below the line of sight a shot of `item` is after `metres` along that line: 0 for bullets that arrive at once, for rockets and for what is no gun.
+/// The one source for scope marks and for holding over a target: the mark for a distance stands `atan(drop / metres)` below the centre of the picture.
+///
+/// Line of sight = the ray through the crosshair, and distances count from the shoulder point it starts at (`pal_move::aim`), which is where the camera stands
+/// in the scope. The sniper's bullet starts on that very line, not at the muzzle, so there is no near zero: it is on the line at 0 m and below it from then on.
+/// (Only with cover between shoulder and crosshair line does it start at the shoulder and fly towards the point under the crosshair.)
+/// The fall is straight down. On a slope the mark is too low by one minus the cosine of the slope: 1.5 % of the drop at 10 degrees.
+///
+/// The same sum as `Sim::step_projectile`: every tick gravity changes the speed first, then the bullet flies one straight piece with the new speed. After n
+/// ticks it has fallen g DT^2 n (n + 1) / 2, a little more than the 1/2 g t^2 of the books (2 cm at 100 m, 6 cm at 300 m).
+pub fn drop(item: ItemKind, metres: f32) -> f32 {
+    let Some((speed, gravity)) = gun(item, Rarity::Common).and_then(|g| g.projectile) else { return 0.0 };
+    let ticks = metres.max(0.0) / (speed * crate::DT); let whole = ticks.floor();
+    gravity * crate::DT * crate::DT * (whole + 1.0) * (whole * 0.5 + (ticks - whole))
 }
 
 /// Radial explosion data. Damage is full inside `core` metres and falls linearly to `edge` at `radius`.
@@ -118,9 +134,11 @@ mod tests {
     use super::*;
     #[test] fn table_matches_design_targets() {
         let g = |k| gun(k, Rarity::Common).unwrap();
-        assert_eq!((g(ItemKind::AssaultRifle).damage, g(ItemKind::AssaultRifle).rate, g(ItemKind::AssaultRifle).mag), (30.0, 5.5, 30));
+        // limit: magazine 40, was 30, QA yes
+        assert_eq!((g(ItemKind::AssaultRifle).damage, g(ItemKind::AssaultRifle).rate, g(ItemKind::AssaultRifle).mag), (30.0, 5.5, 40));
         assert!((g(ItemKind::PumpShotgun).damage * g(ItemKind::PumpShotgun).pellets as f32 - 100.0).abs() < 0.01);
-        assert_eq!((g(ItemKind::Smg).damage, g(ItemKind::Smg).rate, g(ItemKind::Smg).mag), (17.0, 11.0, 30));
+        // limit: magazine 40, was 30, QA yes
+        assert_eq!((g(ItemKind::Smg).damage, g(ItemKind::Smg).rate, g(ItemKind::Smg).mag), (17.0, 11.0, 40));
         assert_eq!((g(ItemKind::Pistol).damage, g(ItemKind::Pistol).rate), (24.0, 6.0));
         assert!(g(ItemKind::Sniper).damage > 100.0 && g(ItemKind::Sniper).projectile.is_some());
         for k in ItemKind::ALL { assert_eq!(k.is_gun(), gun(k, Rarity::Common).is_some()); assert!(!item_name(k).is_empty()); assert_eq!(k.is_ammo_or_res(), bulk_index(k).is_some()); assert_eq!(k.is_consumable(), consumable(k).is_some()); }

@@ -49,7 +49,10 @@ impl Sim {
         if ground {
             let poi = if named.is_empty() { None } else { Some(named[self.rng.below(named.len())]) };
             let (c, r) = poi.map_or((vec2(w.lobby.x, w.lobby.z), 60.0), |p| (p.pos, p.radius.max(40.0)));
-            for i in 0..self.actors.len() { let p = self.free_spot(c, r); self.put(i, p, MoveMode::Ground); let y = self.rng.range(-3.1, 3.1); self.actors[i].mv.yaw = y; }
+            for i in 0..self.actors.len() {
+                // mates start beside the first of their team
+                let first = (0..i).find(|&k| self.mates(k as u32, i as u32)).map(|k| self.actors[k].mv.pos); let (c, r) = first.map_or((c, r), |p| (vec2(p.x, p.z), 6.0));
+                let p = self.free_spot(c, r); self.put(i, p, MoveMode::Ground); let y = self.rng.range(-3.1, 3.1); self.actors[i].mv.yaw = y; }
             self.phase = Phase::Playing; self.storm.active = true; self.lobby_t = 0.0;
         } else {
             for i in 0..self.actors.len() { let p = self.free_spot(vec2(w.lobby.x, w.lobby.z), 14.0); self.put(i, p, MoveMode::Ground); }
@@ -65,8 +68,9 @@ impl Sim {
                 self.lobby_t -= DT;
                 if self.lobby_t <= 0.0 {
                     self.lobby_t = 0.0; self.phase = Phase::Transport; self.transport.active = true; self.transport.t = 0.0;
+                    self.end_wait();
                     let p = self.transport.pos();
-                    for i in 0..self.actors.len() { self.put(i, p, MoveMode::Transport); let a = &mut self.actors[i]; a.action.kind = ActionKind::None; a.mv.crouch = false; a.fire_buf = 0.0; }
+                    for i in 0..self.actors.len() { self.put(i, p, MoveMode::Transport); }
                     self.events.push(GameEvent::TransportStart);
                 }
             }
@@ -157,7 +161,7 @@ impl Sim {
             let g = self.phys.raycast(ch.pos + Vec3::Y * 0.3, -Vec3::Y, 300.0, |o| o == Owner::Prop(ch.id)).map_or_else(|| self.phys.ground(ch.pos.x, ch.pos.z), |h| h.pos.y);
             if ch.pos.y <= g + 0.02 { return false }
             *v += 22.0 * DT; ch.pos.y = (ch.pos.y - *v * DT).max(g);
-            for c in std::mem::take(&mut self.chest_cols[i]) { self.phys.remove(c) }
+            self.take_chest_colliders(i);
             self.chest_cols[i] = self.phys.add_all(&self.chest_shapes[ch.ammo as usize], ch.pos, Quat::from_rotation_y(ch.yaw), 1.0, Owner::Prop(ch.id));
             self.chests[i] = ch;
             true
@@ -167,7 +171,7 @@ impl Sim {
     /// Something solid vanished: let loose loot and chests resting on it fall.
     pub(crate) fn wake(&mut self, c: Vec3, half: Vec3) {
         let (lo, hi) = (c - half - 1.0, c + half + vec3(1.0, 1.5, 1.0)); let inside = |p: Vec3| p.cmpge(lo).all() && p.cmple(hi).all();
-        for p in self.pickups.iter_mut().filter(|p| p.resting && inside(p.pos)) { p.resting = false; }
+        for k in 0..self.pickups.len() { let p = self.pickups[k]; if p.resting && inside(p.pos) { self.note_pickup(p); self.pickups[k].resting = false } }
         for ch in &self.chests { if inside(ch.pos) && !self.falling.iter().any(|f| f.0 == ch.id) { self.falling.push((ch.id, 0.0)) } }
     }
 
@@ -182,11 +186,14 @@ impl Sim {
         if matches!(self.phase, Phase::Lobby | Phase::Over) || amount <= 0.0 { return false }
         let time = self.time; let a = &mut self.actors[i];
         if !a.alive || a.mv.mode == MoveMode::Transport { return false }
-        let id = i as u32; let by_id = by.map(|b| b as u32);
-        let sh = if direct { 0.0 } else { amount.min(a.shield) }; let hp = (amount - sh).min(a.health);
-        a.shield -= sh; a.health -= hp; a.last_damage_time = time;
+        if by.is_some_and(|b| self.mates(b as u32, i as u32)) { return false }
+        let a = &mut self.actors[i]; let id = i as u32; let by_id = by.map(|b| b as u32);
+        let absorb = |amount: f32, left: f32| if direct { 0.0 } else { amount.min(left) };
+        let buffer = absorb(amount, a.buffer); let amount = amount - buffer; let shield = absorb(amount, a.shield); let hp = (amount - shield).min(a.health);
+        a.buffer -= buffer; if a.buffer < 0.01 { a.buffer = 0.0 } let sh = buffer + shield; // reported as one: a hit that did not reach the health
+        a.shield -= shield; a.health -= hp; a.last_damage_time = time; if !direct { a.buffer_hit = time }
         if a.shield < 0.01 { a.shield = 0.0 }
-        let broke = sh > 0.0 && a.shield == 0.0; let dead = a.health < 0.01;
+        let broke = sh > 0.0 && !nobuild::guarded(a); let dead = a.health < 0.01;
         if let Some(b) = by_id.filter(|b| *b != id) { a.last_hit_by = Some(b); a.last_hit_time = time; }
         if sh > 0.0 { self.events.push(GameEvent::Damage { target: id, by: by_id, amount: sh, head, shield: true, pos }) }
         if broke { let pos = self.actors[i].center(); self.events.push(GameEvent::ShieldBreak { actor: id, pos }) }
@@ -196,10 +203,10 @@ impl Sim {
         true
     }
     pub(crate) fn eliminate(&mut self, i: usize, by: Option<usize>, item: Option<ItemKind>) {
-        let time = self.time; let place = self.alive() as u32;
+        let time = self.time; let teams = self.teams_left();
         let a = &mut self.actors[i];
         let credit = by.map(|b| b as u32).or(a.last_hit_by.filter(|_| time - a.last_hit_time < CREDIT_SECS));
-        a.alive = false; a.health = 0.0; a.shield = 0.0; a.place = place; a.mv.mode = MoveMode::Dead; let vel = a.mv.vel; /* the body flies or slides on, see `fall_body` */ a.build_piece = None; a.placement = None; a.edit = None; a.interact = None; a.interact_t = 0.0; a.offer = None; a.use_lock = false; a.use_open = false; a.stowed = false; a.strike = None; a.line = None; a.seat = None;
+        a.alive = false; a.health = 0.0; a.shield = 0.0; a.buffer = 0.0; a.mv.mode = MoveMode::Dead; let vel = a.mv.vel; /* the body flies or slides on, see `fall_body` */ a.build_piece = None; a.placement = None; a.edit = None; a.interact = None; a.interact_t = 0.0; a.offer = None; a.use_lock = false; a.use_open = false; a.stowed = false; a.strike = None; a.line = None; a.seat = None;
         a.weak_point = None; a.ads = 0.0; a.action.kind = ActionKind::None;
         let pos = a.mv.pos;
         // the gun in hand, else (a rocket was still flying during the swap) the one in the bag
@@ -208,13 +215,6 @@ impl Sim {
         if let Some(b) = credit { self.actors[b as usize].kills += 1; }
         self.events.push(GameEvent::Eliminated { actor: i as u32, by: credit, item, pos });
         self.drop_everything(i, vel);
-        if i == 0 && place > 1 { self.events.push(GameEvent::MatchLost { place }) }
-        if place <= 2 && self.phase != Phase::Over {
-            self.phase = Phase::Over; self.transport.active = false;
-            if let Some(w) = self.actors.iter_mut().find(|a| a.alive) {
-                w.place = 1; w.build_piece = None; w.placement = None; w.edit = None; w.begin(ActionKind::Celebrate, 4.0);
-                self.winner = Some(w.id); let id = w.id; self.events.push(GameEvent::MatchWon { actor: id });
-            } else if i == 0 { self.events.push(GameEvent::MatchLost { place }) }
-        }
+        self.settle_places(i, teams);
     }
 }

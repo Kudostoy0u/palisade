@@ -92,7 +92,7 @@ impl Lines {
         let mut any = false; let n = self.lines.len();
         for h in 0..sim.prop_hits.len() { let h = sim.prop_hits[h]; let Some(i) = h.prop.checked_sub(POSTS).map(|i| i as usize).filter(|i| *i < n * 2) else { continue }; self.lines[i / 2].hp[i % 2] -= h.dmg }
         for (k, l) in self.lines.iter_mut().enumerate() { if l.dead { continue }
-            for e in 0..2 { let gone = sim.tick % 15 == 0 && l.on[e].is_some_and(|o| sim.objects.get(o as usize).is_some_and(|o| !o.alive)); if gone { l.hp[e] = 0.0 } if l.hp[e] > 0.0 { continue }
+            for e in 0..2 { let gone = sim.tick % 15 == 0 && sim.phase != Phase::Lobby && l.on[e].is_some_and(|o| sim.objects.get(o as usize).is_some_and(|o| !o.alive)); if gone { l.hp[e] = 0.0 } if l.hp[e] > 0.0 { continue }
                 l.dead = true; any = true; let p = if e == 0 { l.a } else { l.b }; for c in l.cols[e].drain(..) { sim.phys.remove(c) } if changed.len() < 64 { changed.push((p - 0.6, p + vec3(0.6, POST + 0.6, 0.6))) }
                 sim.events.push(GameEvent::Sandbox(SandboxEvent::LineSnap { line: k as u32, pos: p + Vec3::Y * POST })); break } }
         any
@@ -101,9 +101,16 @@ impl Lines {
         for l in &self.lines { let far = range * 5.0; let q = Quat::from_rotation_y(l.yaw());
             for e in 0..2 { let p = if e == 0 { l.a } else { l.b }; if p.distance_squared(eye) < far * far { f(if l.hp[e] > 0.0 { models::POST } else { models::POST_BROKEN }, p, if e == 0 { q } else { q * Quat::from_rotation_y(std::f32::consts::PI) }, 1.0) } }
             if l.dead { continue } let n = (l.len / 10.0).round().max(1.0); let step = l.len / n;
-            for i in 0..n as i32 { let (a, b) = (l.at(i as f32 * step), l.at((i + 1) as f32 * step)); if a.distance_squared(eye) < far * far { f(models::CABLE, a, pool::along(b - a), a.distance(b) / 10.0) } } }
+            for i in 0..n as i32 { let (a, b) = (l.at(i as f32 * step), l.at((i + 1) as f32 * step)); if a.distance_squared(eye) < far * far { strand(a, b, eye, f) } } }
     }
     pub(crate) fn hash(&self, u: &mut impl FnMut(u64)) { for l in &self.lines { u(l.hp[0].to_bits() as u64 | (l.hp[1].to_bits() as u64) << 32) } }
+}
+/// One piece of cable. The mesh is scaled as a whole, so a short piece is also a thin one: close to the eye the cable is cut into shorter pieces, or it would
+/// be a black beam across the picture for a rider who looks to the right.
+fn strand(a: Vec3, b: Vec3, eye: Vec3, f: &mut impl FnMut(usize, Vec3, Quat, f32)) {
+    let whole = a.distance(b); let dir = (b - a).normalize_or(Vec3::Z); let mut at = 0.0;
+    // the last piece reaches back over the one before it: a stub would be too thin to see
+    for _ in 0..64 { if at > whole - 0.01 { return } let near = eye.distance(a + dir * (at + 0.5).min(whole)); let l = (near * 0.55).clamp(0.6, whole.max(0.6)); let from = at.min((whole - l).max(0.0)); f(models::CABLE, a + dir * from, pool::along(dir), l / 10.0); at = from + l * 0.98 }
 }
 pub fn post_shapes() -> [Shape; 2] { [Shape::boxy(vec3(0.0, 0.12, 0.0), vec3(0.9, 0.5, 0.9)), Shape::boxy(vec3(0.0, 1.85, 0.12), vec3(0.3, 3.7, 0.3))] }
 

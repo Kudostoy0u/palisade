@@ -63,3 +63,16 @@ fn placed(ev: &[GameEvent]) -> usize { count(ev, |e| matches!(e, E::PiecePlaced 
     let mut s = builder(); s.actors[0].mv.pitch = 0.3; run(&mut s, 10, |_, t, i| if t == 0 { i[0].build_piece = Some(PieceKind::Wall) }); assert!(placed(&run(&mut s, 60, |_, _, i| i[0].fire = true)) >= 2, "holding still builds on");
     let mut s = builder(); run(&mut s, 10, |_, t, i| if t == 0 { i[0].build_piece = Some(PieceKind::Wall) }); assert_eq!(placed(&run(&mut s, 9, |_, t, i| { i[0].yaw = if t < 4 { 0.0 } else { 1.5708 }; i[0].fire = true })), 2, "a flick within one click builds both sides");
 }
+/// The wall pushes back whoever stands close to its edge. On a slope the feet then sink below the height at which the target moves down a level (0.3 m under
+/// the next one), and one click built that wall too: the 2001st of 2000 clicks in cover.rs.
+#[test] fn a_wall_that_pushes_the_builder_is_still_one_piece() {
+    let r = reg(); let (mut clicks, mut sank) = (0, 0); const FALL: f32 = 0.05;
+    for mm in 0..12 { for edge in [0.32f32, 0.36, 0.40, 0.44] { for drift in [0.0f32, 0.008] { for ticks in [4usize, 6, 9] {
+        let ground = |z: f32| 11.7 + mm as f32 * 0.001 - FALL * (z - edge); let mut w = world(&r, false); let hf = &mut w.terrain.hf; let n = hf.n; for j in 0..n { let y = ground(hf.origin.y + j as f32 * hf.spacing); hf.h[j * n..(j + 1) * n].fill(y) }
+        let mut s = Sim::new(std::sync::Arc::new(w), &r, &SimConfig { seed: 3, bots: 1, ground_start: true }); s.storm.active = false; s.actors[1].mv.pos.x = 300.0; let a = &mut s.actors[0]; a.mv = pal_move::MoveState::spawn(vec3(2.5, ground(edge), edge), 0.0, MoveMode::Ground); a.mv.grounded = true; a.res = [200; 3];
+        run(&mut s, 12, |_, t, i| if t == 0 { i[0].build_piece = Some(PieceKind::Wall) }); let before = s.actors[0].placement.unwrap().key.cell.y;
+        let ev = run(&mut s, 40, |_, t, i| { i[0].fire = t < ticks; i[0].yaw = drift * t.min(ticks) as f32 }); clicks += 1; sank += (s.actors[0].placement.unwrap().key.cell.y < before) as u32;
+        assert_eq!(placed(&ev), 1, "{edge} m from the edge, {mm} mm above the limit, {ticks} ticks, drift {drift}: {:?}", s.build.pieces.values().map(|p| p.key).collect::<Vec<_>>());
+    } } } }
+    println!("{clicks} clicks, target one level lower afterwards in {sank}"); assert!(sank > 20, "the slope no longer shows the case: {sank} of {clicks}");
+}

@@ -28,6 +28,7 @@ pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
         "near" => { let d = a.opt(2, 4.0)?; let me = m.me().mv.pos; let reg = &assets.reg;
             let (i, o) = assets.world.objects.iter().enumerate().filter(|(i, o)| m.sim.objects[*i].alive && reg.asset(o.mesh).name.starts_with(a.s(1))).min_by(|x, y| x.1.pos.distance_squared(me).total_cmp(&y.1.pos.distance_squared(me))).ok_or("no such object")?;
             let as_ = reg.asset(o.mesh); let _ = i; let c = o.pos + Vec3::Y * (as_.max.y * o.scale * 0.5).min(1.3); stand_before(m, o.pos, d); aim_at(m, c) }
+        "bonded" => { let c = *m.sim.chests.iter().find(|c| c.bonded && !c.opened).ok_or("no bonded locker in this match")?; let f = c.pos + math::yaw_dir(c.yaw) * a.opt(1, 2.2)?; put(m, 0, f); aim_at(m, c.pos + Vec3::Y * 0.3) }
         "locker" => { let me = m.me().mv.pos; let c = *m.sim.chests.iter().filter(|c| !c.ammo && !c.opened).min_by(|x, y| x.pos.distance_squared(me).total_cmp(&y.pos.distance_squared(me))).ok_or("no locker")?;
             let f = c.pos + math::yaw_dir(c.yaw) * a.opt(1, 2.2)?; put(m, 0, f); aim_at(m, c.pos + Vec3::Y * 0.3) }
         "bot" => { let i = a.num(1)? as usize; if i == 0 || i >= m.sim.actors.len() { return Err("no such bot".into()) }
@@ -41,6 +42,10 @@ pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
                 _ => { let d = a.num(1)?; s.radius = 260.0; s.center = c - vec2(f.x, f.z) * (260.0 - d) }
             }
             s.next_center = s.center; s.next_radius = s.radius * 0.6; s.from_center = s.center; s.from_radius = s.radius }
+        // Out at a given place with true numbers: the others leave until that many stand, then an opponent takes the player out. `out 26`, or `out 26 1` for opponent 1.
+        "out" => { let n = m.sim.actors.len(); if n < 2 { return Err("nobody to be beaten by".into()) } let place = (a.num(1)? as usize).clamp(2, n); let by = (a.opt(2, 1.0)? as usize).clamp(1, n - 1);
+            for i in (1..n).rev().filter(|i| *i != by) { if m.sim.alive() <= place { break } let p = m.sim.actors[i].mv.pos; m.sim.harm(i as ActorId, None, 1000.0, p, None, true); }
+            let p = m.me().mv.pos; let gun = m.sim.actors[by].slots.iter().flatten().map(|s| s.item).find(|k| k.is_gun()); m.sim.harm(ME, Some(by as ActorId), 1000.0, p, gun.or(Some(ItemKind::AssaultRifle)), true); }
         "supply" => { let p = m.me().mv.pos + math::yaw_dir(m.yaw) * a.num(1)?; let g = m.sim.phys.ground(p.x, p.z); let id = m.sim.spawn_supply(vec2(p.x, p.z)); if let Some(s) = m.sim.supplies.iter_mut().find(|s| s.id == id) { s.pos.y = g + 11.0 } m.settle(); aim_at(m, vec3(p.x, g + 11.5, p.z)) }
         "forts" => forts(m),
         "wearboard" => wear_board(m)?,

@@ -56,7 +56,7 @@ fn watch(s: &mut Sim, m: Option<&CropMap>, from: Vec2, at: Vec2, crouch: bool, w
         s.actors[0].crouch_t = crouch as u32 as f32; let (yaw, pitch) = math::dir_to_yaw_pitch(p0 - p1); let b = &mut s.actors[1].mv; b.mode = MoveMode::Ground; b.pos = p1; b.crouch = false; b.yaw = yaw; b.pitch = pitch * 0.5; let me = s.actors[1].clone(); e.look_in(s, &me, &sense::Eyes { range: 160.0, notice: 1.0 }, m, &mut rng, &mut rays); ever |= e.get(0).is_some_and(|k| k.visible) }
     (ever, e.get(0).copied())
 }
-/// The Director's rule: same bot, same distance, 3 m of wheat between: crouched and still = not seen, standing = head and shoulders, moving = roughly where.
+/// Hiding in a crop: same bot, same distance, 3 m of wheat between: crouched and still = not seen, standing = head and shoulders, moving = roughly where.
 #[test] fn three_metres_of_wheat() {
     // the same fields with the wheat scaled, so that the rule is tested and not today's planting
     let r = &island().0; let mut w = pal_world::generate(1, r); let mut grown = |h: f32| { for o in &mut w.objects { if r.asset(o.mesh).name.starts_with("nature/crop_wheat") { o.scale = h / r.asset(o.mesh).max.y } } CropMap::new(&w, r) };
@@ -94,4 +94,17 @@ fn watch(s: &mut Sim, m: Option<&CropMap>, from: Vec2, at: Vec2, crouch: bool, w
         let mut new: Vec<u32> = s.build.pieces.keys().copied().filter(|k| !had.contains(k)).collect(); new.sort_unstable(); if new.is_empty() { continue } n += 1; two += (new.len() > 1) as u32; let first = new[0]; let head = s.actors[1].mv.pos + Vec3::Y * 1.68;
         before += s.phys.line_clear(eye, head, |o| matches!(o, phys::Owner::Piece(p) if p != first)) as u32; after += s.phys.line_clear(eye, head, |_| false) as u32 }
     println!("cover: match time {:.0} s, {n} spots, head open to the shooter with the first wall only {before}, with the rule {after}; {two} needed a second wall", s.time); assert!(n >= 200 && after * 4 <= before.max(4), "{before} -> {after}");
+}
+/// Attack runs from the air: whoever stands in the lane has left it, or stands behind something, three seconds later; whoever stands far beside it does not care.
+#[test] fn an_attack_run_clears_the_lane() {
+    let (mut hit, mut left, mut calm) = (0, 0, 0);
+    for seed in 0..12u64 {
+        let (mut s, mut ai, mut inp) = start(40 + seed, 6, true); ai.drive(&s, 0, false); for _ in 0..60 { ai.think(&s, &mut inp); s.step(&inp); s.events.clear() }
+        let p = s.actors[1].mv.pos; let ang = seed as f32 * 0.7; let flat = vec3(ang.cos(), 0.0, ang.sin()); let from = p - flat * 150.0 + Vec3::Y * 45.0; let dir = (p - from).normalize(); let far = s.actors.iter().skip(2).find(|a| (a.mv.pos - p).length() > 60.0).map(|a| a.id);
+        for k in 0..180 { let at = from + dir * (k as f32 * DT * 30.0); ai.raid(&s, 0, at, dir); ai.think(&s, &mut inp); s.step(&inp); s.events.clear() }
+        let at = from + dir * 90.0; let a = &s.actors[1]; let q = a.mv.pos + Vec3::Y * 0.8 - at; let off = (q - dir * q.dot(dir)).length(); let hidden = !s.phys.line_clear(at, a.mv.pos + Vec3::Y * 1.0, |_| false); hit += 1; if off > 5.0 || hidden { left += 1 }
+        if far.is_some_and(|f| ai.bot(f).is_some_and(|b| b.raid.is_none())) { calm += 1 }
+        for _ in 0..240 { ai.think(&s, &mut inp); s.step(&inp); s.events.clear() } assert!(ai.bot(1).is_some_and(|b| b.raid.is_none()) || !s.actors[1].alive, "never goes back to its day");
+    }
+    println!("{left} of {hit} out of the lane or behind something after 3 s, {calm} others calm"); assert!(left * 4 >= hit * 3, "{left} of {hit}");
 }

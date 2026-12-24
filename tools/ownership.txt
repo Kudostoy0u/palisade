@@ -1,13 +1,50 @@
 # glob (fnmatch on the path from the workspace root, * also crosses /) -> department. First match wins. From docs/ORG.md.
+crates/pal_core/src/lobby/locker.rs  Wardrobe
+crates/pal_ui/src/lobby/locker.rs  Wardrobe
+crates/pal_app/src/connect/lobby/locker.rs  Wardrobe
+crates/pal_core/src/lobby/shop.rs  Shop
+crates/pal_ui/src/lobby/shop.rs  Shop
+crates/pal_app/src/connect/lobby/shop.rs  Shop
+crates/pal_core/src/lobby/quests.rs  Match endings
+crates/pal_ui/src/lobby/quests.rs  Match endings
+crates/pal_app/src/connect/lobby/quests.rs  Match endings
+crates/pal_core/src/lobby/profile.rs  Match endings
+crates/pal_ui/src/lobby/profile.rs  Match endings
+crates/pal_app/src/connect/lobby/profile.rs  Match endings
+crates/pal_app/src/next_match.rs  Match endings
+crates/pal_app/src/hall/figures*.rs  Animation
+crates/pal_app/src/hall/light.rs  Rendering
+crates/pal_app/src/hall/*  Lobby
+crates/pal_app/src/connect/lobby/*  Lobby
+crates/pal_core/src/lobby/*  Lobby
+crates/pal_ui/src/chat.rs  Lobby
+crates/pal_ui/tests/chat.rs  Lobby
+crates/pal_core/src/rehearsal.rs  Online
 crates/pal_core/src/quality.rs  Settings
 crates/pal_core/src/options.rs  Settings
 crates/pal_ui/src/options.rs    Settings
 crates/pal_app/src/connect/options.rs  Settings
+crates/pal_app/src/connect/guide.rs  Settings
 crates/pal_app/src/pace.rs      Settings
+crates/pal_core/src/social.rs   Online
+crates/pal_app/src/connect/social.rs Online
+crates/pal_app/src/connect/online.rs Online
+crates/pal_app/src/connect/wake.rs Online
+crates/pal_ui/src/party.rs      Online
+crates/pal_net/*                Online
+crates/pal_server/*             Online
+crates/pal_line/*               Online
+docs/ONLINE.md                  Online
 crates/pal_core/*               CONTRACT (Director)
 crates/pal_render/*             Rendering
 crates/pal_textures/*           Materials
 crates/pal_gear/*               Hard surface
+# Regions: Production's list of 24 Dec. World, as desk D for regions, and the river designer may land in all region files and in the place list
+crates/pal_props/src/region_city_far.rs  Region city
+crates/pal_props/src/region_base.rs  Region plain
+crates/pal_props/src/region_high_camp.rs  Region high
+crates/pal_props/src/region_grove.rs  Region grove
+crates/pal_world/src/places/r_grove.rs  Region grove
 crates/pal_props/src/region_city.rs  Region city
 crates/pal_world/src/places/r_city.rs  Region city
 crates/pal_props/src/region_lantern.rs  Region lantern

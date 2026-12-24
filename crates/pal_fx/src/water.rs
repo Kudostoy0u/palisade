@@ -26,6 +26,7 @@ impl Soaked { fn tick(&mut self, i: usize, n: f32) -> usize { self.acc[i] = (sel
 impl Fx {
     pub fn swimmer(&mut self, s: &Swimmer) {
         let w = s.swim; if !(ok(s.pos) && ok(s.vel) && s.yaw.is_finite() && [w.phase, w.effort, w.depth, w.level].iter().all(|x| x.is_finite()) && s.hands.is_none_or(|h| ok(h[0]) && ok(h[1]))) { return }
+        if let Some(f) = self.facing.iter_mut().find(|f| f.0 == s.actor) { f.1 = s.yaw } else { if self.facing.len() >= 64 { self.facing.remove(0); } self.facing.push((s.actor, s.yaw)) }
         if let Some(c) = self.soaked.iter_mut().find(|c| c.s.actor == s.actor) { c.s = *s; c.seen = true; c.idle = 0.0 }
         else if w.depth > 0.03 && self.soaked.len() < MAX_SOAKED { self.soaked.push(Soaked { s: *s, seen: true, idle: 0.0, wet: 0.0, bob: 0.0, walk: 0.0, acc: [0.0; 3], trail: VecDeque::new() }) }
     }

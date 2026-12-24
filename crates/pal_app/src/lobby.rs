@@ -5,7 +5,8 @@ use pal_core::{phys::*, scene::*, *};
 /// The locker stands behind him and to the side (back, left of him), clear of his legs and whole inside the picture from 3:2 upwards.
 const LOCKER: (f32, f32) = (5.3, 2.5);
 pub struct Lobby { vis: ActorVis, spot: Vec3, yaw: f32, sway: Vec2, /// 1 = a wide sheet covers the left side
-    pub aside: f32, room: f32 }
+    pub aside: f32, room: f32, /// the other places of the team
+    pub places: crate::lobby_places::Places }
 /// Level, dry ground near the world's lobby point where nothing stands around the character, in front of the camera or on the parked Courier.
 /// The island keeps changing, so the picture must not depend on one fixed point: it once ended up behind crates in a warehouse.
 fn clear_spot(a: &Assets, yaw: f32) -> Option<Vec3> {
@@ -29,14 +30,16 @@ impl Lobby {
         Lobby::at(spot)
     }
     fn at(spot: Vec3) -> Lobby {
-        let mut vis = ActorVis::lobby(); vis.anim.set_menu(true); Lobby { vis, spot, yaw: 0.9, sway: Vec2::ZERO, aside: 0.0, room: 0.0 }
+        let mut vis = ActorVis::lobby(); vis.anim.set_menu(true); Lobby { vis, spot, yaw: 0.9, sway: Vec2::ZERO, aside: 0.0, room: 0.0, places: Default::default() }
     }
+    /// Where he stands and looks.
+    pub fn ground(&self) -> (Vec3, f32) { (self.spot, self.yaw) }
     /// The hull origin is its centre: rest the belly on the ground.
     fn park(&self, a: &Assets, p: Vec3, yaw: f32, out: &mut FrameScene) {
         let Some(m) = a.ids.courier else { return }; let y = a.world.terrain.hf.height(p.x, p.z) - a.reg.asset(m).min.y; let x = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), vec3(p.x, y, p.z)); out.instances.push((m, Instance::new(x)));
         if let Some(r) = a.ids.rotor { for (i, h) in pal_gear::COURIER_HUBS.iter().enumerate() { out.instances.push((r, Instance::new(x * Mat4::from_translation(*h) * Mat4::from_rotation_y(0.4 + i as f32)))) } }
     }
-    /// The outfit was changed: he squares his shoulders and nods. Never raised arms (Director, promotion 3).
+    /// The outfit was changed: he squares his shoulders and nods. Never raised arms: they hide the outfit.
     pub fn celebrate(&mut self) { self.vis.anim.menu_react() }
     /// Starts one of his idle gestures now, by name (captures). False if there is none of that name.
     pub fn gesture(&mut self, name: &str) -> bool { let g = pal_character::MenuGesture::ALL.into_iter().find(|g| g.name() == name); if let Some(g) = g { self.vis.anim.menu_play(g) } g.is_some() }
@@ -50,13 +53,14 @@ impl Lobby {
         let item = a.ids.items[ItemKind::Pickaxe as usize];
         submit_actor(&mut self.vis, outfit, item, a, root, root, vec4(1., 0., 0., 0.), out); self.vis.after_draw(root);
         let f = math::yaw_dir(self.yaw); let r = math::yaw_right(self.yaw); let put = |out: &mut FrameScene, m: Option<MeshId>, p: Vec3, yaw: f32| if let Some(m) = m { let y = hf.height(p.x, p.z); out.instances.push((m, Instance::new(Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), vec3(p.x, y, p.z))))) };
+        self.places.draw(a, self.spot, self.yaw, dt, out);
         self.park(a, self.spot - f * 21.0 + r * 9.0, self.yaw + 0.75, out); let chest = self.spot - f * LOCKER.0 - r * LOCKER.1; put(out, a.ids.chest_closed, chest, self.yaw + 0.35);
         out.lights.push(PointLight { pos: chest + f * 0.6 + Vec3::Y * 0.7, radius: 3.0, color: vec3(1.0, 0.55, 0.16) * 1.6 });
         // The key light: warm, from the front and above, on the side the camera sees; it ends before the lawn behind him.
         out.lights.push(PointLight { pos: self.spot + f * 1.7 + r * 0.9 + Vec3::Y * 2.35, radius: 3.4, color: vec3(1.0, 0.80, 0.58) * 2.6 });
         // Character sits right of centre; menus live on the left. A wide sheet asks for more room, then the camera turns away from him.
         self.room += (self.aside - self.room) * (1.0 - (-7.0 * dt).exp()); let turn = self.room * 0.095;
-        let cam_yaw = self.yaw + std::f32::consts::PI + self.sway.x * -0.05; let dist = 4.7; let target = self.spot + Vec3::Y * (0.98 - self.sway.y * 0.04) + math::yaw_right(cam_yaw) * -1.05;
+        let cam_yaw = self.yaw + std::f32::consts::PI + self.sway.x * -0.05; let shot = self.places.shot(); let dist = shot.distance; let target = self.spot + Vec3::Y * (shot.height - self.sway.y * 0.04) - math::yaw_right(cam_yaw) * shot.left;
         let mut pos = target - math::yaw_dir(cam_yaw) * dist + Vec3::Y * 0.22; pos.y = pos.y.max(hf.height(pos.x, pos.z) + 0.35); let (y, p) = math::dir_to_yaw_pitch((target - pos).normalize());
         Camera { pos, rot: math::look_rot(y + turn, p), fov_y: 0.62, near: 0.08 }
     }

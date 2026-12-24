@@ -1,4 +1,4 @@
-# A whole evening in one run (scripts/app.sh prove): menu, one whole match flown by the AI, results, straight into the next match, menu. Run with --autoplay.
+# A player's evening in one run (scripts/app.sh prove): menu, one whole match flown by the AI, results, straight into the next match, menu. Run with --autoplay.
 expect screen=Menu; wait 2; shot 01_menu
 play transport; expect screen=Playing; until phase=transport 40; wait 6; shot 02_courier
 until mode=ground 120; wait 1; shot 03_landed

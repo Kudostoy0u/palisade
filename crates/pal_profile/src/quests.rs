@@ -1,0 +1,395 @@
+//! Quests: three for a day, seven for a week, and one long story for every region.
+//!
+//! What they ask for is data in [`crate::quest_pool`]. The counting is the same as for the ledger: a match
+//! keeps one tally for the whole island and one for each region, and [`Profile::finish`] adds them up here.
+//! So a quest can only count what really happened in a match, and a match the game never finished counts too.
+//!
+//! The rewards are claims (`claims.rs`) with the ids `day.<n>.<key>`, `week.<n>.<key>` and
+//! `story.<region>.<chapter>`. Nothing done is ever lost: what was not taken when the day ends pays itself.
+use crate::front::{change_in, day_number, first_day_of_week, week_number};
+use crate::log::{Live, Profile};
+use crate::quest_pool::{needs_building, Quest, Story, CHAPTERS, DAILY, STORIES, STORY, WEEKLY};
+use crate::rules::{Line, LineKind, Metric, Tally, METRICS};
+use pal_core::math::Rng;
+use pal_core::{QuestAct, QuestList, QuestRow, QuestState, QuestsView, StoryView, TodayQuest, Vec2};
+use std::sync::Arc;
+
+pub const DAY_QUESTS: usize = 3;
+pub const WEEK_QUESTS: usize = 7;
+/// Chits. A usual match earns about 90.
+pub const DAY_REWARD: u32 = 40;
+pub const WEEK_REWARD: u32 = 100;
+pub const CHAPTER_REWARD: [u32; CHAPTERS] = [50, 75, 100, 125, 150];
+/// Announcements in a match: every open quest once.
+const TOLD: usize = DAY_QUESTS + WEEK_QUESTS + STORIES;
+
+/// A quest of the day or the week that is open now.
+#[derive(Clone, Debug)]
+pub(crate) struct Open {
+    pub quest: &'static Quest,
+    pub done: u32,
+    title: Arc<str>,
+}
+
+impl Open {
+    pub(crate) fn new(quest: &'static Quest, done: u32) -> Open {
+        Open { quest, done: done.min(quest.goal), title: quest.title.into() }
+    }
+
+    /// How far it is after a match with this tally.
+    fn after(&self, tally: &Tally) -> u32 {
+        let gained = tally[self.quest.metric as usize];
+        match self.quest.one_match {
+            true if gained >= self.quest.goal => self.quest.goal,
+            true => self.done,
+            false => self.done.saturating_add(gained).min(self.quest.goal),
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        self.done >= self.quest.goal
+    }
+}
+
+/// How far the story of a region is.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StoryState {
+    /// The chapter that counts now; [`CHAPTERS`] = all are done.
+    pub chapter: usize,
+    pub done: u32,
+    title: Option<Arc<str>>,
+}
+
+impl StoryState {
+    pub(crate) fn new(story: &'static Story, chapter: usize, done: u32) -> StoryState {
+        let chapter = chapter.min(CHAPTERS);
+        let title = story.chapters.get(chapter).map(|open| open.title.into());
+        StoryState { chapter, done, title }
+    }
+}
+
+/// The quests' part of a [`Profile`].
+#[derive(Clone, Debug)]
+pub(crate) struct QuestLog {
+    /// Numbers of the day and the week the open ones belong to; None: nothing drawn yet.
+    pub day: Option<u64>,
+    pub week: Option<u64>,
+    pub daily: Vec<Open>,
+    pub weekly: Vec<Open>,
+    pub stories: Vec<StoryState>,
+    region_of: Option<fn(Vec2) -> &'static str>,
+}
+
+impl Default for QuestLog {
+    fn default() -> QuestLog {
+        let stories = STORY.iter().map(|story| StoryState::new(story, 0, 0)).collect();
+        QuestLog { day: None, week: None, daily: vec![], weekly: vec![], stories, region_of: None }
+    }
+}
+
+/// What a match adds up for quests, beside its tally for the whole island.
+#[derive(Clone, Debug)]
+pub(crate) struct Regional {
+    pub tally: [Tally; STORIES],
+    pub secs: [f32; STORIES],
+    here: Option<usize>,
+    told: [bool; TOLD],
+}
+
+impl Default for Regional {
+    fn default() -> Regional {
+        Regional { tally: [[0; METRICS]; STORIES], secs: [0.0; STORIES], here: None, told: [false; TOLD] }
+    }
+}
+
+impl Regional {
+    pub(crate) fn add(&mut self, metric: Metric, count: u32) {
+        if let Some(region) = self.here {
+            let value = &mut self.tally[region][metric as usize];
+            *value = value.saturating_add(count);
+        }
+    }
+
+    /// Where the player is now, and for how long since the last call.
+    pub(crate) fn stay(&mut self, region: Option<usize>, secs: f32) {
+        self.here = region;
+        if let Some(region) = region {
+            self.secs[region] += secs;
+            self.tally[region][Metric::Minutes as usize] = (self.secs[region] / 60.0) as u32;
+        }
+    }
+}
+
+pub(crate) fn story_index(region: &str) -> Option<usize> {
+    STORY.iter().position(|story| story.region == region)
+}
+
+fn chapter_id(story: usize, chapter: usize) -> String {
+    format!("story.{}.{}", STORY[story].region, chapter + 1)
+}
+
+/// `count` quests for the date `number`: no two that count the same thing, at most one that needs building,
+/// and none of the ones that were `open` until now.
+fn draw(pool: &'static [Quest], count: usize, seed: u64, number: u64, open: &[Open]) -> Vec<Open> {
+    let mut rng = Rng::new(seed ^ number.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ pool.len() as u64);
+    let mut order: Vec<&'static Quest> = pool.iter().collect();
+    for end in (1..order.len()).rev() {
+        order.swap(end, rng.below(end + 1));
+    }
+    // those of the last time only when nothing else is left
+    order.sort_by_key(|quest| open.iter().any(|old| old.quest.key == quest.key));
+    let mut drawn: Vec<&'static Quest> = Vec::with_capacity(count);
+    for quest in order {
+        let same = drawn.iter().any(|other| other.metric == quest.metric);
+        let second_building = needs_building(quest.metric) && drawn.iter().any(|other| needs_building(other.metric));
+        if drawn.len() < count && !same && !second_building {
+            drawn.push(quest);
+        }
+    }
+    drawn.into_iter().map(|quest| Open::new(quest, 0)).collect()
+}
+
+impl Profile {
+    /// Tells the log which region a point belongs to: once, after loading the world. Without it no story counts.
+    pub fn set_regions(&mut self, region_of: fn(Vec2) -> &'static str) {
+        self.quests.region_of = Some(region_of);
+    }
+
+    /// Draws the quests of the day and the week if their time has come. `now`: seconds since 1970; the
+    /// day ends when the shop's does. Cheap. Nothing happens during a match: it belongs to the day it began
+    /// on. True if something changed: save then.
+    pub fn turn_quests(&mut self, now: u64) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        let (day, week) = (day_number(now), week_number(now));
+        let new_day = self.quests.day != Some(day);
+        let new_week = self.quests.week != Some(week);
+        if new_day {
+            self.take_all(QuestList::Day);
+            self.quests.daily = draw(&DAILY, DAY_QUESTS, self.seed, day, &self.quests.daily);
+            self.quests.day = Some(day);
+        }
+        if new_week {
+            self.take_all(QuestList::Week);
+            self.quests.weekly = draw(&WEEKLY, WEEK_QUESTS, self.seed, week, &self.quests.weekly);
+            self.quests.week = Some(week);
+        }
+        if new_day || new_week {
+            self.touch();
+        }
+        new_day || new_week
+    }
+
+    /// The day is over: what is done and was not taken pays itself.
+    fn take_all(&mut self, list: QuestList) {
+        for row in 0..self.open(list).len() {
+            self.act_on_quest(QuestAct::Claim(list, row as u8));
+        }
+    }
+
+    fn open(&self, list: QuestList) -> &[Open] {
+        match list {
+            QuestList::Day => &self.quests.daily,
+            QuestList::Week => &self.quests.weekly,
+            QuestList::Story(_) => &[],
+        }
+    }
+
+    fn dated_id(&self, list: QuestList, quest: &Quest) -> Option<String> {
+        match list {
+            QuestList::Day => Some(format!("day.{}.{}", self.quests.day?, quest.key)),
+            QuestList::Week => Some(format!("week.{}.{}", self.quests.week?, quest.key)),
+            QuestList::Story(_) => None,
+        }
+    }
+
+    /// A press on the page. True if a reward was paid: save then.
+    pub fn act_on_quest(&mut self, act: QuestAct) -> bool {
+        let QuestAct::Claim(list, row) = act;
+        let row = usize::from(row);
+        if let QuestList::Story(story) = list {
+            let story = usize::from(story);
+            let done = self.quests.stories.get(story).is_some_and(|state| row < state.chapter.min(CHAPTERS));
+            let canvas = (row + 1 == CHAPTERS).then(|| STORY.get(story).map(|story| story.canvas.id)).flatten();
+            return done && self.claim(&chapter_id(story, row), CHAPTER_REWARD[row], canvas);
+        }
+        let Some(open) = self.open(list).get(row).filter(|open| open.is_done()) else { return false };
+        let reward = if list == QuestList::Day { DAY_REWARD } else { WEEK_REWARD };
+        self.dated_id(list, open.quest).is_some_and(|id| self.claim(&id, reward, None))
+    }
+
+    /// Which story a point belongs to.
+    pub(crate) fn story_at(&self, point: Vec2) -> Option<usize> {
+        self.quests.region_of.and_then(|region_of| story_index(region_of(point)))
+    }
+
+    /// A match is over: adds it to every open quest.
+    pub(crate) fn count_quests(&mut self, match_: &Live) {
+        for open in self.quests.daily.iter_mut().chain(&mut self.quests.weekly) {
+            open.done = open.after(&match_.n);
+        }
+        for (index, story) in STORY.iter().enumerate() {
+            let state = &mut self.quests.stories[index];
+            let Some(chapter) = story.chapters.get(state.chapter) else { continue };
+            let done = state.done.saturating_add(match_.regional.tally[index][chapter.metric as usize]);
+            // one chapter for a match: the next begins with the next match
+            *state = match done >= chapter.goal {
+                true => StoryState::new(story, state.chapter + 1, 0),
+                false => StoryState::new(story, state.chapter, done),
+            };
+        }
+    }
+
+    /// During a match: says once that a quest is done. Never allocates.
+    pub(crate) fn announce_quests(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let dated = self.quests.daily.iter().chain(&self.quests.weekly);
+        for (told, open) in live.regional.told.iter_mut().zip(dated) {
+            if !*told && !open.is_done() && open.after(&live.n) >= open.quest.goal {
+                *told = true;
+                self.notices.push(Line::named(LineKind::Quest, open.title.clone(), 0));
+            }
+        }
+        let told = &mut live.regional.told[DAY_QUESTS + WEEK_QUESTS..];
+        for (index, state) in self.quests.stories.iter().enumerate() {
+            let (Some(chapter), Some(title)) = (STORY[index].chapters.get(state.chapter), &state.title) else { continue };
+            let done = state.done.saturating_add(live.regional.tally[index][chapter.metric as usize]);
+            if !told[index] && done >= chapter.goal {
+                told[index] = true;
+                self.notices.push(Line::named(LineKind::Quest, title.clone(), 0));
+            }
+        }
+    }
+
+    /// The Quests page. Call it when something changed and once a minute for the clock, not every frame.
+    pub fn fill_quests(&self, now: u64, out: &mut QuestsView) {
+        let day_left = change_in(now);
+        let monday = first_day_of_week(week_number(now) + 1);
+        let days_after = monday.saturating_sub(day_number(now)).saturating_sub(1) as u32;
+        *out = QuestsView {
+            day: self.dated_rows(QuestList::Day),
+            week: self.dated_rows(QuestList::Week),
+            day_left,
+            week_left: day_left + days_after * 86_400,
+            stories: (0..STORIES).map(|index| self.story_view(index)).collect(),
+        };
+    }
+
+    /// The three of the day in one line each, for the Play page.
+    pub fn today(&self) -> Vec<TodayQuest> {
+        let line = |open: &Open| TodayQuest {
+            text: open.quest.title.into(),
+            done: open.done,
+            goal: open.quest.goal,
+            reward: DAY_REWARD,
+        };
+        self.quests.daily.iter().map(line).collect()
+    }
+
+    /// Is there a reward to take? For the mark beside the page's name.
+    pub fn quest_waiting(&self) -> bool {
+        let dated = [QuestList::Day, QuestList::Week].into_iter().flat_map(|list| self.dated_rows(list));
+        let stories = (0..STORIES).flat_map(|index| self.story_view(index).chapters);
+        dated.chain(stories).any(|row| row.state == QuestState::Ready)
+    }
+
+    fn dated_rows(&self, list: QuestList) -> Vec<QuestRow> {
+        let row = |open: &Open| {
+            let paid = self.dated_id(list, open.quest).is_some_and(|id| self.claimed(&id));
+            QuestRow {
+                title: open.quest.title.into(),
+                note: "",
+                done: open.done,
+                goal: open.quest.goal,
+                reward: if list == QuestList::Day { DAY_REWARD } else { WEEK_REWARD },
+                one_match: open.quest.one_match,
+                state: state(open.is_done(), paid),
+            }
+        };
+        self.open(list).iter().map(row).collect()
+    }
+
+    fn story_view(&self, index: usize) -> StoryView {
+        let (story, now) = (&STORY[index], &self.quests.stories[index]);
+        let row = |(at, chapter): (usize, &crate::quest_pool::Chapter)| QuestRow {
+            title: chapter.title.into(),
+            note: chapter.note,
+            done: if at < now.chapter { chapter.goal } else if at == now.chapter { now.done } else { 0 },
+            goal: chapter.goal,
+            reward: CHAPTER_REWARD[at],
+            one_match: false,
+            state: match at > now.chapter {
+                true => QuestState::Later,
+                false => state(at < now.chapter, self.claimed(&chapter_id(index, at))),
+            },
+        };
+        StoryView {
+            region: story.region,
+            name: story.name,
+            line: story.line,
+            chapters: story.chapters.iter().enumerate().map(row).collect(),
+            canvas: story.canvas.name,
+            colours: [story.canvas.main, story.canvas.accent],
+            have: self.has(story.canvas.id),
+        }
+    }
+}
+
+fn state(done: bool, paid: bool) -> QuestState {
+    match (done, paid) {
+        (_, true) => QuestState::Paid,
+        (true, false) => QuestState::Ready,
+        (false, false) => QuestState::Open,
+    }
+}
+
+// ---- the saved lines -------------------------------------------------------------------------------------
+
+/// `<number>|<key>:<done>|...`
+pub(crate) fn write_dated(number: u64, open: &[Open]) -> String {
+    let rows: String = open.iter().map(|open| format!("|{}:{}", open.quest.key, open.done)).collect();
+    format!("{number}{rows}")
+}
+
+/// A line of [`write_dated`]. A quest this version does not know is left out; its place stays free that day.
+pub(crate) fn read_dated(line: &str, pool: &'static [Quest], most: usize) -> Option<(u64, Vec<Open>)> {
+    let mut fields = line.split('|');
+    let number = fields.next()?.trim().parse().ok()?;
+    let row = |field: &str| {
+        let (key, done) = field.split_once(':')?;
+        Some(Open::new(pool.iter().find(|quest| quest.key == key.trim())?, done.trim().parse().ok()?))
+    };
+    let mut open: Vec<Open> = vec![];
+    for one in fields.filter_map(row) {
+        if open.len() < most && !open.iter().any(|other| other.quest.key == one.quest.key) {
+            open.push(one);
+        }
+    }
+    Some((number, open))
+}
+
+/// `<region>|<secs>|<metric>:<count>|...`: what the match under way has added up in a region.
+pub(crate) fn write_regional(regional: &Regional, index: usize) -> Option<String> {
+    let counted = |metric: &Metric| regional.tally[index][*metric as usize] > 0;
+    let count = |metric: Metric| format!("|{}:{}", metric.key(), regional.tally[index][metric as usize]);
+    let rows: String = Metric::ALL.into_iter().filter(counted).map(count).collect();
+    let secs = regional.secs[index] as u32;
+    (secs > 0 || !rows.is_empty()).then(|| format!("{}|{secs}{rows}", STORY[index].region))
+}
+
+pub(crate) fn read_regional(line: &str, regional: &mut Regional) -> Option<()> {
+    /// More than a match can hold.
+    const MOST: u32 = 100_000;
+    let mut fields = line.split('|');
+    let index = story_index(fields.next()?.trim())?;
+    regional.secs[index] = fields.next()?.trim().parse::<u32>().ok()?.min(7200) as f32;
+    for field in fields {
+        let Some((key, count)) = field.split_once(':') else { continue };
+        let metric = Metric::ALL.into_iter().find(|metric| metric.key() == key.trim());
+        if let (Some(metric), Ok(count)) = (metric, count.trim().parse::<u32>()) {
+            regional.tally[index][metric as usize] = count.min(MOST);
+        }
+    }
+    Some(())
+}

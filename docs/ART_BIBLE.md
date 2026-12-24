@@ -132,7 +132,7 @@ A player must name the gun type from its silhouette at 15 m and from its slot pi
   If a modeller keeps a surface pattern their own, it is marked as our own in the source file and in the report, and the gun must still be named at first guess in Arsenal's blind test. Accepted so: the SPAS-12 type's slots, ribs, stock cut-outs and hook.
   Ours alone: colours, wear, rarity marks, small lettering. Off: maker's names, logos, proof marks; nothing from another game's model or from a film prop. Where no good photo exists, the modeller says so and draws the plainest likely form.
 * **Finish:** black polymer, parkerised and blued steel, tan and olive furniture, walnut. Worn edges, oil, dust, scratches where hands and holsters touch. No cream enamel, plum bakelite, brass dials, coral bands or rope.
-* **Finish values, one set for all guns**. Inputs for `pal_bake`: sRGB hex, roughness, metalness. They are STARTING values, not yet tried in the engine;
+* **Finish values, one set for all guns**. Inputs for `pal_bake`: sRGB hex, roughness, metalness. Tried in the engine on 24 Dec, see the finish guide below the table;
   the L* column is what counts, measured on the sunlit side in a stamped capture. If the picture misses it, change the hex, not the L*. The SCAR type settles them, then they are fixed.
   | Finish | For | Hex | Rough | Metal | L* in the sun |
   |---|---|---|---|---|---|
@@ -149,6 +149,14 @@ A player must name the gun type from its silhouette at 15 m and from its slot pi
   | 10 Shell hull | shotgun shells on every shotgun; elsewhere only where the real gun carries red (safety ring of the tactical shotgun) | #9A2A24 | 0.50 | 0 | 32-42 |
   Wear is a layer, never a part: edges #9A9C9E, rough 0.32, metal 1.0, at most about 3 % of the surface, where hands, bolt, magazine or holster touch. No whole part in light metal, no silver or chrome gun
   (Desert Eagle type and revolver: finish 1 blued).
+* **Finish guide, settled in the engine** (fifteen painted meshes, midday sun, 1, 3.4 and 15 m; slot pictures and shade still to come):
+  **Provisional since 24 Dec 01:42:** the game read the baked roughness, metal, normal and occlusion maps with the wrong texture type while these tones were measured. Measured again once the fix is live; no tone corrections until then.
+  1. The table above stands. Measured on the sunlit side: black polymer L* 20-22, dark steel receivers 30-31, tan 65, walnut of the M14 type 35, stock olive 35. New guns copy these guns, not the hex alone.
+  2. One walnut for all guns: that of the M14 type. The 870 type came out at 48-55 and follows at its next bake.
+  3. A black gun needs three steps you can see at 3.4 m: polymer about 21, receiver about 30, magazine 35-43. Neighbouring large plates at least 4 L* apart. No grip under 18.
+  4. The outline carries the gun at 15 m, not the paint: no wear or lettering is added for distance. Small lettering need only be readable at 1 m or be left out.
+  5. Bores near black and dull. Wear only where hands, bolt, magazine or holster touch.
+  6. Judge tones only in the engine in the sun; the baker's preview shows walnut and black too warm.
 * **Proportions:** lengths, heights and positions as measured on the real gun, within 3 %. Thin parts (barrels, tubes, levers) 5 to 10 % thicker than real so that they hold at 3.4 m; never thicker only for the slot picture. Nothing round and inflated.
 * **Steel in slot pictures:** neutral (a and b within 1), thin bright edge. Bare and grey steel L* 37 to 45, dark coatings and polymer L* 23 to 34. Never lift all grey parts alike: it looks like unpainted plastic. Neighbouring parts at least one step apart.
 * **Marks:** no maker's logo, no real brand or model name on the gun or in the game. Item names are plain types: "Assault Rifle", "Minigun", "Heavy Sniper Rifle". Our own serial numbers and safety marks.

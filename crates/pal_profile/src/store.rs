@@ -52,6 +52,7 @@ impl Store {
     /// Write on another thread. Saves never overtake each other. An error of the previous save is returned here. For the usual
     /// `if profile.take_dirty() { store.save_in_background(&profile) }`.
     pub fn save_in_background(&mut self, p: &Profile) -> io::Result<()> {
+        if p.is_staged() { return Err(io::Error::other("a profile staged for pictures is never saved")) }
         let before = self.wait(); if self.frozen { return Err(io::Error::other("your progress could not be opened safely, so it is not overwritten")) }
         let data = encode(p).into_bytes(); if data == self.last && before.is_ok() { return Ok(()) }
         let (dir, keep) = (self.dir.clone(), std::mem::replace(&mut self.good, true)); self.last.clone_from(&data);

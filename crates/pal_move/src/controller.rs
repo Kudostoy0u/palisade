@@ -6,6 +6,8 @@ use std::cell::Cell;
 
 /// Clearance kept under the wall capsule while airborne: feet this far below a ledge still make it.
 const AIR_STEP: f32 = 0.3;
+/// On foot: this long in the air without landing or getting 1.5 m away, jumping included, and he is lifted out.
+const HUNG: f32 = 1.5;
 /// Ground this far below the feet is stuck to when walking down stairs, ramps and crests.
 const SNAP: f32 = 0.5;
 /// Feet keep standing on a ledge until the centre is this far beyond it (and step onto it this early).
@@ -159,7 +161,7 @@ fn spring0(x: &mut f32, v: &mut f32, u: f32, w: f32, dt: f32) { let c = 2.0 * u 
 /// Advance one 60 Hz tick.
 pub fn step(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, m: &MoveMods, dt: f32, ev: &mut Vec<MoveEvent>) {
     swim::begin(s); if i.yaw.is_finite() { s.yaw = i.yaw } if i.pitch.is_finite() { s.pitch = i.pitch.clamp(-1.55, 1.55) }
-    if s.mode == MoveMode::Transport { s.grounded = false; s.on = None; s.air_time = 0.0; s.fall_from = s.pos.y; s.step_offset = 0.0; s.step_vel = 0.0; s.sprinting = false; s.crouch = false; return }
+    if s.mode == MoveMode::Transport { s.grounded = false; s.on = None; s.air_time = 0.0; s.fall_from = s.pos.y; s.step_offset = 0.0; s.step_vel = 0.0; s.sprinting = false; s.crouch = false; slide::end(s, ev); return }
     if !(s.pos.is_finite() && s.vel.is_finite()) { s.vel = Vec3::ZERO; if !s.pos.is_finite() { s.pos = vec3(0.0, phys.ground(0.0, 0.0).max(0.0), 0.0) } }
     s.vel = s.vel.clamp_length_max(80.0);
     let by = std::mem::take(&mut s.floor_by); s.floor_turn = 0.0; let by = if by.is_finite() && s.grounded && s.mode == MoveMode::Ground { by.clamp_length_max(1.0) } else { Vec3::ZERO }; s.floor_v = if dt > 1e-6 { h2(by) / dt } else { Vec2::ZERO };
@@ -171,7 +173,7 @@ pub fn step(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, m: &MoveMods, d
         if by != Vec3::ZERO { let to = s.pos + by; let into = |p: Vec3| w.body(p, STEP_UP, s.height(), 0.01).map_or(0.0, |x| x.1); if into(to) <= into(s.pos) + 0.002 { s.pos = to } else { s.pos.y = to.y; s.floor_v = Vec2::ZERO } }
         advance(s, i, phys, w, m, dt, ev) });
     if !(s.pos.is_finite() && s.vel.is_finite()) { s.pos = prev; s.vel = Vec3::ZERO }
-    let goal = if s.see_over && s.mode == MoveMode::Ground && !s.swimming { crate::camera::over_crop(s.crop, s.crouch) } else { 0.0 }; if !s.raised.is_finite() { s.raised = 0.0 }
+    let goal = if s.mode != MoveMode::Ground || s.swimming { 0.0 } else if s.slide > 0.0 { slide::lift(s, phys) } else if s.see_over { crate::camera::over_crop(s.crop, s.crouch) } else { 0.0 }; if !s.raised.is_finite() { s.raised = 0.0 }
     let to = damp(s.raised, goal, 14.0, dt) - s.raised; s.raised += to.clamp(-3.2 * dt, 3.2 * dt); if goal == 0.0 && s.raised < 0.002 { s.raised = 0.0 }
     swim::settle(s, phys, dt)
 }
@@ -185,7 +187,7 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     let mut eject = None;
     if !dead { if let Some(up) = embedded(w, s) { s.pos.y += up; lifted = up; s.vel.y = 0.0; if !flying { s.grounded = true } }
         if let Some((n, d)) = w.body(s.pos, STEP_UP, s.height(), 0.1) { eject = Some(EJECT + h2(s.vel).length() * dt); if n.y < -0.9 && !s.crouch && d < HEIGHT - CROUCH_HEIGHT + 0.05 { s.crouch = true; s.auto_crouch = true } } }
-    if !dead && !flying { let y = s.pos.y; if s.freeing.is_none() { free_if_caught(s, phys, mv.length() > 0.3 || i.jump_pressed); }
+    if !dead && !flying { let y = s.pos.y; if s.freeing.is_none() { let hung = s.air.rest_for > HUNG; if free_if_caught(s, phys, mv.length() > 0.3 || i.jump_pressed, hung) || hung { s.air.rest_for = HUNG - 0.4 } }
         if let Some(to) = s.freeing { // climb first, then glide sideways, along the way `free_if_caught` found clear
             if to.y - s.pos.y > CLIMB { s.pos.y += CLIMB; spring0(&mut s.step_offset, &mut s.step_vel, 0.0, STEP_W, dt); s.vel = Vec3::ZERO; s.grounded = true; s.fall_from = to.y; s.air_time = 0.0; s.moved = 1.0; return }
             let d = h2(to - s.pos); let l = d.length(); let k = if l > EJECT { EJECT / l } else { s.freeing = None; 1.0 }; let (x, z) = (s.pos.x + d.x * k, s.pos.z + d.y * k); s.pos = vec3(x, to.y.max(terrain(w.hf, x, z).0), z); s.step_offset = (s.step_offset - (s.pos.y - y)).clamp(-2.6, 0.7); spring0(&mut s.step_offset, &mut s.step_vel, 0.0, STEP_W, dt);
@@ -194,7 +196,8 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     // ---- stance
     let can_stand = |s: &MoveState| !s.crouch || w.body(s.pos, STEP_UP, HEIGHT, 0.01).is_none();
     let sprint_wish = i.sprint && m.can_sprint && m.ads < 0.3 && mv.y > 0.1 && mv.y >= 0.6 * mv.length() && !flying && !dead;
-    if !flying && !dead {
+    if flying || dead { slide::end(s, ev) }
+    if !flying && !dead && !slide::stance(s, i, sprint_wish, dt, ev) {
         if i.crouch_pressed { if !s.crouch { s.crouch = true; s.auto_crouch = false } else if can_stand(s) { s.crouch = false; s.auto_crouch = false } else { s.auto_crouch = !s.auto_crouch } }
         else if s.crouch && (s.auto_crouch || sprint_wish || s.swimming) && can_stand(s) { s.crouch = false; s.auto_crouch = false }
     }
@@ -204,15 +207,16 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     if s.grounded { s.coyote = COYOTE } else { s.coyote = (s.coyote - dt).max(0.0) }
     let mut jumped = false;
     let ask = !flying && s.jump_buf > 0.0 && s.coyote > 0.0 && can_stand(s);
-    if let Some(up) = if !ask { None } else if s.swimming { swim::leap(s, phys, wish, dt) } else { Some(JUMP_APEX) } { s.crouch = false; s.auto_crouch = false; s.jump_buf = 0.0; s.coyote = 0.0; s.grounded = false; s.wet.hop = s.swimming; s.vel.y = (2.0 * GRAVITY * up).sqrt(); s.air_time = 0.0; s.fall_from = s.pos.y; s.swimming = false; jumped = true; let v = s.floor_v; s.vel.x += v.x; s.vel.z += v.y; ev.push(MoveEvent::Jumped) }
+    if let Some(up) = if !ask { None } else if s.swimming { swim::leap(s, phys, wish, dt) } else { Some(JUMP_APEX) } { if s.slide > 0.0 { slide::end(s, ev); let v = h2(s.vel).clamp_length_max(SPRINT); s.vel.x = v.x; s.vel.z = v.y } s.crouch = false; s.auto_crouch = false; s.jump_buf = 0.0; s.coyote = 0.0; s.grounded = false; s.wet.hop = s.swimming; s.vel.y = (2.0 * GRAVITY * up).sqrt(); s.air_time = 0.0; s.fall_from = s.pos.y; s.swimming = false; jumped = true; let v = s.floor_v; s.vel.x += v.x; s.vel.z += v.y; ev.push(MoveEvent::Jumped) }
     // ---- horizontal velocity
     let mut gravity = GRAVITY; let mut vh = h2(s.vel);
-    if flying { gravity = 0.0; fly(s, i, phys, m, mv, wish, dt, ev) } else {
+    if flying { gravity = 0.0; air::fly(s, i, phys, m, mv, dt, ev) } else {
         let bottom = phys.ground(s.pos.x, s.pos.z); let top = top_speed(s, mv, m) * water_drag(s, bottom); let dir = h2(wish).normalize_or_zero(); let full = if s.crouch { CROUCH } else if s.sprinting { SPRINT } else { RUN };
         if s.swimming { vh = swim::thrust(s, vh, dir, top, dt) }
+        else if s.slide > 0.0 { vh = slide::drive(s, vh, h2(wish), dt) }
         else if s.wet.hop { vh = swim::drift(s, w, vh, dir, top, full, dt) }
         else if s.grounded || s.wedged > 0.1 {
-            if top < 1e-3 { let l = vh.length(); vh = if l > 1e-4 { vh * ((l - (l * 18.0 + 30.0) * dt).max(0.0) / l) } else { Vec2::ZERO } }
+            if let Some(v) = air::run_out(s, i, phys, vh, dt) { vh = v } else if top < 1e-3 { let l = vh.length(); vh = if l > 1e-4 { vh * ((l - (l * 18.0 + 30.0) * dt).max(0.0) / l) } else { Vec2::ZERO } }
             else { let d = dir * top - vh; let l = d.length(); let x = saturate(1.0 - l / top); let turn = if vh.dot(dir) < 0.0 { 1.6 } else { 1.0 }; let r = full.max(top) * 10.0 * (1.4 - 0.7 * x) * turn * dt; vh = if l <= r { dir * top } else { vh + d * (r / l) } }
         } else if top > 1e-3 {
             // steer freely, keep momentum already earned, never gain beyond it
@@ -237,9 +241,15 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     // jammed between steep things: not falling although airborne. Allow walking and jumping out.
     if !s.grounded && !flying && !jumped && !carried && s.vel.y <= 0.5 && (s.pos.y - y0).abs() < 0.006 { s.wedged += dt } else { s.wedged = 0.0 }
     if s.wedged > 0.1 { s.coyote = COYOTE; s.vel.y = s.vel.y.max(-1.0); s.fall_from = s.pos.y }
+    // a glider caught on a ledge, a mast or between two crowns, or in a gap too narrow to stand in: a third of a second without losing height folds it, then the rules on foot get him out
+    // nobody hangs under a glider: it folds as soon as he stands still in the air, and whatever he touches when for a second he has come neither on nor down
+    let away = s.pos - s.air.rest; let near = if flying { away.y.abs() < 0.3 && h2(away).length_squared() < 1.0 } else { away.length_squared() < 1.5 * 1.5 };
+    if near && !s.grounded && !carried && !dead && !s.swimming { s.air.rest_for += dt } else { s.air.rest = s.pos; s.air.rest_for = 0.0 }
+    let still = flying && !s.grounded && !carried && (s.pos.y - y0).abs() < 0.006;
+    if still || flying && s.air.rest_for > 1.0 { s.air.stuck += dt; if s.air.stuck > 0.3 || s.air.rest_for > 1.0 { s.mode = MoveMode::Ground; s.air = AirState::default(); s.fall_from = s.pos.y; ev.push(MoveEvent::GliderClosed) } } else { s.air.stuck = 0.0 }
     // ---- landing, air bookkeeping
     if let (Some(speed), true) = (mo.landed, s.grounded) {
-        if flying { s.mode = MoveMode::Ground; ev.push(MoveEvent::GliderClosed); ev.push(MoveEvent::Landed { speed, fall_height: 0.0 }); let v = h2(s.vel).clamp_length_max(SPRINT); s.vel.x = v.x; s.vel.z = v.y; s.crouch = false }
+        if flying { s.mode = MoveMode::Ground; ev.push(MoveEvent::GliderClosed); ev.push(MoveEvent::Landed { speed, fall_height: 0.0 }); let v = h2(s.vel).clamp_length_max(SPRINT); s.vel.x = v.x; s.vel.z = v.y; s.crouch = false; air::landed(s, v.length()) }
         else if s.air_time > 0.1 || speed > 2.5 { ev.push(MoveEvent::Landed { speed, fall_height: if s.swimming { 0.0 } else { (s.fall_from - s.pos.y).max(0.0) } }) }
     }
     if s.grounded { s.air_time = 0.0; s.fall_from = s.pos.y } else { s.air_time += dt; if g0 && !jumped { s.fall_from = y0.max(s.pos.y) } s.fall_from = s.fall_from.max(s.pos.y) }
@@ -250,9 +260,10 @@ fn advance(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, w: &Near3, m: &M
     let u = s.climb.clamp(-6.0, 6.0); spring0(&mut s.step_offset, &mut s.step_vel, u, STEP_W, dt); s.step_offset = s.step_offset.clamp(-2.6, 0.7);
     if !s.grounded { s.step_vel *= 0.9 }
     if s.step_offset.abs() < 1e-4 && s.step_vel.abs() < 1e-3 { s.step_offset = 0.0; s.step_vel = 0.0 }
+    slide::settle(s, dt, ev);
     // ---- footsteps
     let sp = h2(s.vel).length();
-    if s.grounded && !s.swimming && sp > 0.6 { let (len, loud) = if s.crouch { (1.35, 0.15) } else if s.sprinting { (2.45, 1.0) } else if m.ads > 0.5 { (1.8, 0.35) } else { (2.0, 0.6) };
+    if s.grounded && !s.swimming && s.slide <= 0.0 && sp > 0.6 { let (len, loud) = if s.crouch { (1.35, 0.15) } else if s.sprinting { (2.45, 1.0) } else if m.ads > 0.5 { (1.8, 0.35) } else { (2.0, 0.6) };
         s.stride += sp * dt / len; if s.stride >= 1.0 { s.stride = s.stride.fract(); ev.push(MoveEvent::Footstep { loud }) } } else if s.grounded { s.stride = 0.6 }
 }
 
@@ -272,24 +283,25 @@ fn embedded(w: &Near3, s: &MoveState) -> Option<f32> {
 /// Something was built around the actor and the gentle ways out (rising onto it, being squeezed sideways) got nowhere: they overlap it, or fit so tightly
 /// under it that no step in any direction is possible. Put them on the nearest free side: underneath where there is room to stand and move, else on top.
 /// Only what caught them may be passed through, so this never leads out of a closed box. Returns true if the actor was moved.
-fn free_if_caught(s: &mut MoveState, phys: &PhysWorld, wants: bool) -> bool {
-    const REACH: f32 = 1.6; const RISE: f32 = 4.4; let r = RADIUS + 0.4;
+/// `hung`: he hangs in the air between things of the world (a steep roof and a wall) and gets nowhere: the nearest place to stand, a little farther out but not as high.
+fn free_if_caught(s: &mut MoveState, phys: &PhysWorld, wants: bool, hung: bool) -> bool {
+    let (reach, rise) = if hung { (2.4, 2.6) } else { (1.6, 4.4) }; let r = RADIUS + 0.4;
     let overlap = with_near(phys, s.pos - vec3(r, 0.1, r), s.pos + vec3(r, HEIGHT + 0.1, r), s.water_level, |w| w.body(s.pos, STEP_UP, s.height(), 0.02).map_or(0.0, |c| c.1));
-    let held = overlap > 0.0 && overlap > s.overlap - 0.004 || wants && s.moved < 0.002; s.overlap = overlap; if !held { s.caught = 0; return false } s.caught = s.caught.saturating_add(1); if s.caught < 6 { return false }
+    let held = overlap > 0.0 && overlap > s.overlap - 0.004 || wants && s.moved < 0.002; s.overlap = overlap; if !hung { if !held { s.caught = 0; return false } s.caught = s.caught.saturating_add(1); if s.caught < 6 { return false }
     // retry a few times a second while nothing helps (truly walled in)
-    if s.caught > 6 { if s.caught > 25 { s.caught = 5 } return false }
-    with_near(phys, s.pos - vec3(REACH + r, 1.5, REACH + r), s.pos + vec3(REACH + r, RISE + HEIGHT + 0.5, REACH + r), s.water_level, |w| {
+    if s.caught > 6 { if s.caught > 25 { s.caught = 5 } return false } }
+    with_near(phys, s.pos - vec3(reach + r, 1.5, reach + r), s.pos + vec3(reach + r, rise + HEIGHT + 0.5, reach + r), s.water_level, |w| {
         let fits = |p: Vec3, h: f32| w.body(p, STEP_UP, h, 0.012).is_none();
         // room to take a step somewhere
         let roomy = |p: Vec3, h: f32| RING.iter().any(|d| { let (x, z) = (p.x + d.x * 0.35, p.z + d.y * 0.35); let y = match w.column(x, z, p.y + STEP_UP, p.y - SNAP) { Some(q) if w.walkable(&q, x, z, p.y) => q.y, Some(_) => return false, None => p.y }; fits(vec3(x, y, z), h) });
-        if overlap == 0.0 && roomy(s.pos, s.height()) { return false }
+        if !hung && overlap == 0.0 && roomy(s.pos, s.height()) { return false }
         // what caught us: anything overlapped, or hanging right over the head
         let (a, b) = (s.pos + Vec3::Y * (STEP_UP + RADIUS), s.pos + Vec3::Y * (s.height() - RADIUS)); let mut by = [Owner::Terrain; 12]; let mut nb = 0; let solid = |o: &Owner| matches!(o, Owner::Piece(_)); // the world was there first: it never lets anybody through
         for c in w.shapes { if let Some((n, d)) = capsule_shape(&c.shape, a, b, RADIUS + 0.35) { if (d > 0.35 + 0.012 || n.y < -0.3 && n.y > -0.99) && solid(&c.owner) && nb < by.len() && !by[..nb].contains(&c.owner) { by[nb] = c.owner; nb += 1 } } } let by = &by[..nb];
         let clear = |a: Vec3, b: Vec3| { let d = b - a; let l = d.length(); l < 1e-3 || [(a, d / l), (b, -d / l)].iter().all(|(o, d)| !w.shapes.iter().any(|c| !by.contains(&c.owner) && ray_shape(&c.shape, *o, *d, l).is_some())) };
         let mut best: Option<(f32, Vec3, bool)> = None;
-        for ring in 0..=8 { let q = ring as f32 / 8.0 * REACH; for d in &RING[..if ring == 0 { 1 } else { 8 }] {
-            let (x, z) = (s.pos.x + d.x * q, s.pos.z + d.y * q); let mut from = s.pos.y + RISE;
+        for ring in 0..=8 { let q = ring as f32 / 8.0 * reach; for d in &RING[..if ring == 0 { 1 } else { 8 }] {
+            let (x, z) = (s.pos.x + d.x * q, s.pos.z + d.y * q); let mut from = s.pos.y + rise;
             // every floor of this column, top down
             for _ in 0..8 { let Some(f) = w.column(x, z, from, s.pos.y - 1.2) else { break }; from = f.y - 0.05; if !w.walkable(&f, x, z, f.y - STEP_UP) || f.n.y < WALK_COS { if f.on == Some(Owner::Terrain) { break } continue }
                 let p = vec3(x, f.y, z); let dy = p.y - s.pos.y;
@@ -300,17 +312,3 @@ fn free_if_caught(s: &mut MoveState, phys: &PhysWorld, wants: bool) -> bool {
         let Some((_, p, crouch)) = best else { return false }; s.freeing = Some(p); s.crouch = crouch; s.auto_crouch = crouch; s.caught = 0; s.overlap = 0.0; true })
 }
 
-/// Skydive and glide: velocity targets, glider deployment.
-fn fly(s: &mut MoveState, i: &InputFrame, phys: &PhysWorld, m: &MoveMods, mv: Vec2, wish: Vec3, dt: f32, ev: &mut Vec<MoveEvent>) {
-    let floor = phys.ground(s.pos.x, s.pos.z).max(s.water_level); let below = phys.raycast(s.pos + Vec3::Y * 0.5, -Vec3::Y, AUTO_GLIDE + 10.0, |_| false).map_or(f32::MAX, |h| h.t - 0.5); let alt = (s.pos.y - floor).min(below);
-    if s.mode == MoveMode::Skydive { if alt < AUTO_GLIDE || i.jump_pressed { s.mode = MoveMode::Glide; s.jump_buf = 0.0; ev.push(MoveEvent::GliderOpened) } }
-    else if i.jump_pressed && alt > AUTO_GLIDE + 6.0 { s.mode = MoveMode::Skydive; s.jump_buf = 0.0; ev.push(MoveEvent::GliderClosed) }
-    s.jump_buf = 0.0; let fwd = yaw_dir(s.yaw); let k = m.speed_mul.clamp(0.0, 1.5);
-    let (target, rh, rv) = if s.mode == MoveMode::Skydive {
-        let dive = smoothstep(0.35, 1.2, -s.pitch) * if mv.y < -0.1 { 0.0 } else { 1.0 };
-        ((wish * lerp(13.0, 9.0, dive) + fwd * (dive * 7.0)) * k - Vec3::Y * lerp(28.0, 50.0, dive), 1.8, 1.3)
-    } else { // glide: 16 m/s at full forward, a slow drift hands-off, back = brake and creep backwards
-        let f = if mv.y >= 0.0 { lerp(4.0, 16.0, mv.y) } else { lerp(4.0, -4.0, -mv.y) }; let v = vec2(mv.x * 11.0, f).clamp_length_max(16.0);
-        ((fwd * v.y + yaw_right(s.yaw) * v.x) * k - Vec3::Y * 7.0, 2.6, 4.5) };
-    s.vel.x = damp(s.vel.x, target.x, rh, dt); s.vel.z = damp(s.vel.z, target.z, rh, dt); s.vel.y = damp(s.vel.y, target.y, rv, dt);
-}

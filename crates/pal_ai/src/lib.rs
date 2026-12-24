@@ -1,18 +1,22 @@
 //! Bots. They perceive through line of sight/hearing and act only by producing InputFrames.
 //!
 //! Call `think` once per simulation tick, before `Sim::step`. Everything is derived from the state of the sim, never from `Sim::events`, so it does not
-//! matter when the app drains those. Modules: `sense` (what a bot knows), `bot` (what it wants), `fight`/`build`/`loot`/`travel` (how it does it),
+//! matter when the app drains those. Modules: `sense` (what a bot knows), `bot` (what it wants), `fight`/`build`/`cover`/`loot`/`travel` (how it does it),
 //! `aim` (its hand), `nav` (where one can walk).
 pub mod aim;
 pub mod bot;
 pub mod build;
+pub mod cover;
 pub mod fight;
 pub mod loot;
+pub mod mates;
 pub mod names;
 pub mod nav;
+mod nearby;
 pub mod sense;
 pub mod travel;
 use bot::*;
+use mates::Squads;
 use nav::*;
 use pal_core::{interact::UseTarget, *};
 use pal_sim::*;
@@ -51,12 +55,13 @@ pub struct AiStats { /// seconds per activity over all bots (see `Act::NAMES`)
 const OBJ_CELL: f32 = 32.0;
 const OBJ_N: i32 = 64;
 /// Read-only helpers shared by all bots.
-pub struct Shared { objs: Vec<Vec<u32>> }
+pub struct Shared { objs: Vec<Vec<u32>>, /// walking distance to the next circle
+    pub way: WayField }
 impl Shared {
     fn new(sim: &Sim) -> Shared {
         let mut objs = vec![vec![]; (OBJ_N * OBJ_N) as usize];
         for (i, o) in sim.world.objects.iter().enumerate() { if o.harvest.is_some() && o.solid && !sim.objects[i].colliders.is_empty() { let (x, z) = cell(o.pos); objs[(z * OBJ_N + x) as usize].push(i as u32) } }
-        Shared { objs }
+        Shared { objs, way: WayField::new() }
     }
     pub fn objects_near(&self, p: Vec3, r: f32, mut f: impl FnMut(u32)) { let (a, b) = (cell(p - r), cell(p + r)); for z in a.1..=b.1 { for x in a.0..=b.0 { for &o in &self.objs[(z * OBJ_N + x) as usize] { f(o) } } } }
 }
@@ -68,12 +73,13 @@ struct Seen { shots: u32, seq: u32, step: f32 }
 pub struct AiDirector {
     bots: Vec<Option<Bot>>, nav: NavGrid, paths: PathService, shared: Shared, seen: Vec<Seen>, near: Vec<f32>, noises: Vec<Noise>, outside: Vec<Noise>,
     /// known player builds: id -> (mask, bounds)
-    pieces: BTreeMap<u32, (u16, Vec3, Vec3)>, scan: usize, gone: Vec<bool>, supplies: usize, planned: usize, claimed: Vec<Vec2>, cfg: AiConfig, seed: u64, crops: Option<CropMap>, /// lockers in a hole or cellar with only one way out
+    pieces: BTreeMap<u32, (u16, Vec3, Vec3)>, scan: usize, gone: Vec<bool>, supplies: usize, planned: usize, claimed: Vec<Vec2>, covers: Vec<Option<Vec3>>, squads: Squads, cfg: AiConfig, seed: u64, crops: Option<CropMap>, /// lockers in a hole or cellar with only one way out
     traps: Vec<bool>, pub tune: Tune, /// usable things bots may plan with; keep only what is available now. Sorted order must not depend on a HashMap
     pub uses: Vec<UseSpot>, pub stats: AiStats,
     /// Optional clock (milliseconds) for profiling; never influences a decision.
     pub clock: Option<fn() -> f64>, /// last tick in ms: world changes, hearing, bots, paths
-    pub prof: [f32; 4],
+    pub prof: [f32; 4], /// the costliest bot of the last tick: ms, who, whether he was thinking, rays he cast
+    pub heavy: (f32, ActorId, bool, u32),
 }
 impl AiDirector {
     pub fn new(sim: &Sim, cfg: AiConfig, seed: u64) -> Self {
@@ -82,14 +88,35 @@ impl AiDirector {
         // touch the search memory now rather than in the middle of a match
         let q = sim.world.lobby; paths.request(0, q, q + vec3(20.0, 0.0, 9.0)); paths.request(1, q, vec3(-q.x * 0.3 + 200.0, 10.0, -q.z * 0.3 + 200.0)); for _ in 0..40 { paths.run(&nav, &sim.phys, 4000) } paths.cancel(0); paths.cancel(1);
         let mut ai = AiDirector { bots, nav, paths, shared: Shared::new(sim), seen: vec![Seen::default(); n], near: vec![0.0; n], noises: vec![], outside: vec![], pieces: BTreeMap::new(), scan: 0, gone: vec![false; sim.objects.len()],
-            supplies: 0, planned: 0, claimed: vec![], cfg, seed, crops: None, traps: vec![], tune: Tune::default(), uses: vec![], stats: AiStats::default(), clock: None, prof: [0.0; 4] };
+            supplies: 0, planned: 0, claimed: vec![], covers: vec![None; n], squads: Squads::default(), cfg, seed, crops: None, traps: vec![], tune: Tune::default(), uses: vec![], stats: AiStats::default(), clock: None, prof: [0.0; 4], heavy: Default::default() };
         ai.find_traps(sim); ai
     }
     /// Let the AI play an actor that is not a bot (`--autoplay`, soak tests), or stop doing so.
     pub fn drive(&mut self, sim: &Sim, id: ActorId, on: bool) { self.drive_skill(sim, id, on, self.cfg.skill) }
     pub fn drive_skill(&mut self, sim: &Sim, id: ActorId, on: bool, skill: f32) {
         let i = id as usize; if i >= self.bots.len() { return }
-        if !on { self.bots[i] = None; self.paths.cancel(id) } else if self.bots[i].is_none() { let mut b = Bot::new(&sim.actors[i], skill, bot_seed(self.seed, id)); if sim.phase != Phase::Lobby { self.choose_drop(sim, &mut b) } self.bots[i] = Some(b) }
+        if !on { self.bots[i] = None; self.paths.cancel(id) } else if self.bots[i].is_none() { let mut b = Bot::new(&sim.actors[i], skill, bot_seed(self.seed, id)); b.senses.friends = self.squads.friends(id); if sim.phase != Phase::Lobby { self.choose_drop(sim, &mut b) } self.bots[i] = Some(b) }
+    }
+    /// Who plays together. Call right after `new`; without it everybody is alone.
+    pub fn set_teams(&mut self, plan: &TeamPlan) {
+        self.squads = Squads::new(&plan.team_of);
+        for (id, bot) in self.bots.iter_mut().enumerate() {
+            if let Some(bot) = bot {
+                bot.senses.friends = self.squads.friends(id as ActorId);
+            }
+        }
+    }
+    /// The marker of a person: his mates land there and go there.
+    pub fn set_wish(&mut self, id: ActorId, wish: Option<Vec2>) {
+        self.squads.set_wish(id, wish);
+    }
+    /// The mates treat this bot like a person: for `--autoplay` and trials.
+    pub fn stand_in(&mut self, id: ActorId) {
+        self.squads.stand_in(id);
+    }
+    /// What the teams know and want, for the display and for tests.
+    pub fn squads(&self) -> &Squads {
+        &self.squads
     }
     pub fn bot(&self, id: ActorId) -> Option<&Bot> { self.bots.get(id as usize)?.as_ref() }
     pub fn nav(&self) -> &NavGrid { &self.nav }
@@ -108,24 +135,31 @@ impl AiDirector {
     fn find_traps(&mut self, sim: &Sim) { let nav = &self.nav; self.traps = sim.chests.iter().map(|c| nav.sunken(&sim.phys, c.pos) && nav.ways_out(&sim.phys, c.pos) == 1).collect() }
     /// A sound made by something outside the sim (door, splash, explosion). Heard on the next tick by everyone within `radius`.
     pub fn noise(&mut self, who: ActorId, pos: Vec3, radius: f32) { if pos.is_finite() && self.outside.len() < 64 { self.outside.push(Noise { who, pos, kind: NoiseKind::Work, radius }) } }
+    /// Somebody attacks from the air along `dir`: everyone in or beside that lane takes cover. Call it every tick while it lasts.
+    pub fn raid(&mut self, sim: &Sim, who: ActorId, from: Vec3, dir: Vec3) {
+        if !(from.is_finite() && dir.is_normalized()) { return }
+        for (b, a) in self.bots.iter_mut().zip(&sim.actors) { if let Some(b) = b { if a.alive && a.id != who && a.mv.mode == MoveMode::Ground { b.warn(from, dir, a, sim.time) } } }
+    }
     /// Colliders inside this box changed (destroyed pump, parked vehicle): re-check where one can walk.
     pub fn mark_dirty(&mut self, lo: Vec3, hi: Vec3) { self.nav.mark_dirty(lo, hi) }
 
     /// Fill inputs for all bots (index = actor id). Budget: < 1.0 ms average for 49 bots on an M4; time-slice heavy thinking.
     pub fn think(&mut self, sim: &Sim, inputs: &mut [InputFrame]) {
-        let ck = self.clock; let t = || ck.map_or(0.0, |c| c()); let t0 = t(); self.watch_world(sim); let t1 = t(); self.listen(sim); let t2 = t();
+        self.heavy = Default::default(); let ck = self.clock; let t = || ck.map_or(0.0, |c| c()); let t0 = t(); self.watch_world(sim); let t1 = t(); self.listen(sim); let t2 = t();
+        self.squads.update(sim, &self.bots);
         if matches!(sim.phase, Phase::Transport) { // two flight plans per tick
             for _ in 0..2 { let i = self.planned; if i >= self.bots.len() { break } self.planned += 1; if let Some(mut b) = self.bots[i].take() { self.choose_drop(sim, &mut b); self.bots[i] = Some(b) } } }
+        if sim.storm.active { self.shared.way.run(&self.nav, sim.storm.next_center, sim.storm.next_radius, 260) }
         let n = sim.actors.len().min(self.bots.len()); let mut slots = 9; let start = sim.tick as usize;
         for k in 0..n {
             let i = (start + k) % n; let a = &sim.actors[i]; let Some(b) = self.bots[i].as_mut() else { continue };
-            if !a.alive { continue }
-            if (sim.tick + i as u64) % 20 == 0 { self.near[i] = sim.actors.iter().filter(|o| o.alive && o.id != a.id).map(|o| o.mv.pos.distance_squared(a.mv.pos)).fold(f32::MAX, f32::min).sqrt() }
+            if !a.alive { self.covers[i] = None; continue }
+            if (sim.tick + i as u64) % 20 == 0 { self.near[i] = sim.actors.iter().filter(|o| o.alive && !self.squads.same(a.id, o.id)).map(|o| o.mv.pos.distance_squared(a.mv.pos)).fold(f32::MAX, f32::min).sqrt() }
             let due = sim.tick >= b.next_think && a.mv.mode == MoveMode::Ground && slots > 0; let mut rays = 0;
             if due { slots -= 1; self.stats.thinks += 1;
                 let gap = if matches!(b.act, Act::Fight(_) | Act::Flee(_)) { 4 } else if self.near[i] < 70.0 { 6 } else if self.near[i] < 220.0 { 10 } else { 22 }; b.next_think = sim.tick + gap; }
-            let w = World { sim, nav: &self.nav, sh: &self.shared, tune: &self.tune, uses: &self.uses, crops: self.crops.as_ref(), traps: &self.traps };
-            let f = b.tick(&w, &mut self.paths, due, &mut rays); self.stats.rays += rays as u64; self.stats.act[b.act.index()] += DT;
+            let w = World { sim, nav: &self.nav, sh: &self.shared, tune: &self.tune, uses: &self.uses, crops: self.crops.as_ref(), traps: &self.traps, covers: &self.covers, squads: &self.squads };
+            let b0 = t(); let f = b.tick(&w, &mut self.paths, due, &mut rays); let took = (t() - b0) as f32; if took > self.heavy.0 { self.heavy = (took, i as u32, due, rays) } self.stats.rays += rays as u64; self.stats.act[b.act.index()] += DT; self.covers[i] = b.cover_spot();
             if let Some(o) = inputs.get_mut(i) { *o = f }
         }
         let t3 = t(); self.paths.run(&self.nav, &sim.phys, 420); let t4 = t(); self.prof = [t1 - t0, t2 - t1, t3 - t2, t4 - t3].map(|v| v as f32);
@@ -133,9 +167,12 @@ impl AiDirector {
 
     /// Keep the walkability grid in step with builds, broken scenery and landed crates.
     fn watch_world(&mut self, sim: &Sim) {
+        if sim.phase == Phase::Lobby { return } // what is built and broken now is undone at departure
         if sim.tick % 6 == 0 {
             let now = &sim.build.pieces; let nav = &mut self.nav;
-            self.pieces.retain(|id, v| { let keep = now.get(id).is_some_and(|p| p.mask == v.0); if !keep { nav.mark_dirty(v.1, v.2) } keep });
+            // in the order of the ids: the order in a HashMap differs from run to run, and squares are measured in the order they were marked
+            let mut gone: Vec<u32> = self.pieces.iter().filter(|(id, v)| now.get(id).is_none_or(|p| p.mask != v.0)).map(|(id, _)| *id).collect(); gone.sort_unstable();
+            for id in gone { if let Some(v) = self.pieces.remove(&id) { nav.mark_dirty(v.1, v.2) } }
             if self.pieces.len() != now.len() { let mut new: Vec<u32> = now.keys().filter(|k| !self.pieces.contains_key(k)).copied().collect(); new.sort_unstable();
                 for id in new { if let (Some(p), Some((c, h))) = (now.get(&id), sim.build.bounds(id)) { self.pieces.insert(id, (p.mask, c - h, c + h)); self.nav.mark_dirty(c - h, c + h) } } }
             while self.supplies < sim.supplies.len() && sim.supplies[self.supplies].landed { let p = sim.supplies[self.supplies].pos; self.nav.mark_dirty(p - 1.0, p + 1.5); self.supplies += 1 }
@@ -148,7 +185,7 @@ impl AiDirector {
         self.noises.clear(); if !matches!(sim.phase, Phase::Transport | Phase::Playing) { for (s, a) in self.seen.iter_mut().zip(&sim.actors) { *s = Seen { shots: a.shots, seq: a.action.seq, step: 0.0 } } return }
         for (s, a) in self.seen.iter_mut().zip(&sim.actors) {
             if !a.alive || a.mv.mode == MoveMode::Transport { continue } let mut put = |kind, radius| self.noises.push(Noise { who: a.id, pos: a.mv.pos, kind, radius });
-            if a.shots != s.shots { s.shots = a.shots; use ItemKind::*; put(NoiseKind::Shot, match a.held().map(|k| k.borrows().unwrap_or(k)) { Some(Sniper) => 260.0, Some(AssaultRifle | Launcher) => 180.0, Some(PumpShotgun | TacShotgun) => 150.0, _ => 130.0 }) }
+            if a.shots != s.shots { s.shots = a.shots; use ItemKind::*; put(NoiseKind::Shot, match a.held().map(|k| k.borrows().unwrap_or(k)) { Some(Sniper) => 260.0, Some(AssaultRifle | BattleRifle | Launcher) => 180.0, Some(PumpShotgun | TacShotgun) => 150.0, _ => 130.0 }) }
             if a.action.seq != s.seq { s.seq = a.action.seq; match a.action.kind { ActionKind::PlacePiece => put(NoiseKind::Build, 45.0), ActionKind::Swing => put(NoiseKind::Work, 38.0), ActionKind::Open => put(NoiseKind::Work, 22.0), ActionKind::Consume | ActionKind::Reload => put(NoiseKind::Work, 13.0), _ => {} } }
             let sp = bot::xz(a.mv.vel).length(); if sp > 0.6 && (!a.mv.grounded || a.mv.crouch || sp <= 2.5) && self.crops.as_ref().is_some_and(|m| m.height(bot::xz(a.mv.pos)) > 0.7) { s.step += sp * DT; if s.step > 3.0 { s.step = 0.0; put(NoiseKind::Step, 9.0) } } // stalks rustle even for somebody sneaking
             if a.mv.grounded && !a.mv.crouch && sp > 2.5 { s.step += sp * DT; if s.step > 5.0 { s.step = 0.0; put(NoiseKind::Step, if a.mv.sprinting { 27.0 } else { 18.0 }) } }
@@ -156,13 +193,29 @@ impl AiDirector {
         self.noises.append(&mut self.outside);
         for n in &self.noises { for (b, a) in self.bots.iter_mut().zip(&sim.actors) { if let Some(b) = b { if a.alive && a.id != n.who && a.mv.mode == MoveMode::Ground && a.mv.pos.distance_squared(n.pos) < n.radius * n.radius { b.senses.hear(n, a, sim.time, &mut b.rng) } } } }
     }
+    /// Mates of a bot land at another locker close to its own, right after it. False for everybody who chooses alone.
+    fn drop_beside(&mut self, sim: &Sim, b: &mut Bot) -> bool {
+        let Some(squad) = self.squads.of(b.id).filter(|s| s.lead != b.id) else { return false };
+        let rank = squad.members.iter().position(|m| *m == b.id).unwrap_or(1) as f32;
+        // no bot in the lead's place: that is a person, and `Bot::drop_with` follows him
+        let Some((land, jump_at)) = self.bot(squad.lead).map(|lead| (lead.land, lead.jump_at)) else { return true };
+        let free = |p: Vec3| !self.claimed.iter().any(|c| c.distance(bot::xz(p)) < 5.0);
+        let lockers = sim.chests.iter().filter(|c| !c.ammo && c.pos.distance(land) < 38.0 && free(c.pos));
+        let nearest = lockers.min_by(|x, y| x.pos.distance(land).total_cmp(&y.pos.distance(land))).map(|c| c.pos);
+        let spot = nearest.unwrap_or(land + math::yaw_dir(rank * 2.1) * 5.0);
+        b.land = self.nav.nearest(&sim.phys, spot, 6.0).unwrap_or(land);
+        b.jump_at = jump_at + rank * 0.22;
+        self.claimed.push(bot::xz(b.land));
+        true
+    }
     /// Pick a landing spot by loot, distance from the flight line and how many others already like the place.
     fn choose_drop(&mut self, sim: &Sim, b: &mut Bot) {
+        if self.drop_beside(sim, b) { return }
         let t = &sim.transport; let (p0, p1) = (bot::xz(t.from), bot::xz(t.to)); let d = (p1 - p0).normalize_or(Vec2::X); let len = p0.distance(p1); let speed = len / t.dur.max(1.0);
         let mut best = (f32::MIN, Vec3::ZERO, 0.0); let lobby = sim.world.lobby; let bold = b.t.aggro > 0.75;
         for _ in 0..90 {
             let target = if !sim.chests.is_empty() && b.rng.chance(0.93) { sim.chests[b.rng.below(sim.chests.len())].pos } else { let q = b.rng.in_disc() * 700.0; vec3(q.x, sim.phys.ground(q.x, q.y), q.y) };
-            let q = bot::xz(target); if sim.phys.ground(q.x, q.y) < 0.8 { continue } let along = (q - p0).dot(d); let off = (q - p0 - d * along).length(); let reach = ((t.from.y - target.y - 70.0) / 28.0 * 13.0 + 130.0).max(150.0);
+            let q = bot::xz(target); if sim.phys.ground(q.x, q.y) < 0.8 { continue } let along = (q - p0).dot(d); let off = (q - p0 - d * along).length(); let reach = ((t.from.y - target.y - 70.0) * if pal_move::NEW_AIR { 1.05 } else { 0.46 } + 130.0).max(150.0); // flat out in free fall 1.18 m for each metre of height, then the glide
             if off > reach || along < speed * 3.0 || along > len - speed * 2.0 { continue }
             // how taken the place is: everyone heading within a block or two counts, those next door the most
             let crowd: f32 = self.claimed.iter().map(|c| (-(c.distance(q) / 75.0).powi(2)).exp()).sum();

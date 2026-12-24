@@ -18,7 +18,6 @@ poi Sluicegate; face 0 0; wait 1.2; shot 18_cliff_sluicegate
 spot snow; face 120 -6; wait 1.2; shot 19_cliff_zenith
 tp -420 103; face 260 4; wait 1.2; shot 20_wires_kerfwood
 tp -146 -305; face 90 -14; wait 1.2; shot 21_road_end_low
-tp 440 170; birds gull 13; hold Ads 1; wait 0.8; shot 23_gulls; wait 0.6
 # Three clips, always from the same place. release.sh makes a strip of 12 numbered frames of each before the frames go.
 hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; film run 1.0; hold Forward 1.0; wait 1.2
 near nature/oak 1.9; wait 0.6; orbit 90 -4 3.2 1.2 0.8; down Fire; film blow 1.6; wait 1.7; up Fire; wait 0.6; orbit off

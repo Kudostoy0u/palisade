@@ -988,6 +988,7 @@ dependencies = [
  "pal_audio",
  "pal_build",
  "pal_character",
+ "pal_cloth",
  "pal_core",
  "pal_fx",
  "pal_gear",
@@ -1061,6 +1062,7 @@ dependencies = [
  "glam",
  "pal_character",
  "pal_core",
+ "pal_gear",
  "pal_preview",
  "rayon",
 ]

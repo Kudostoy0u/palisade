@@ -51,7 +51,7 @@ impl Probe {
         format!("{{\"look_event_to_picture_ms\":{},\"click_event_to_picture_ms\":{},\"event_to_read_ms\":{},\"read_to_picture_ms\":{},\"body_late_ms\":{},\"frames_without_tick\":{},\"frames_not_shown\":{},\"events_lost\":{}}}", stat(&self.look_ms), stat(&self.click_ms), stat(&self.wait_ms), stat(&self.pipe_ms), stat(&self.body_ms), self.idle, self.skipped, self.lost)
     }
 }
-fn stat(v: &[f32]) -> String {
+pub(crate) fn stat(v: &[f32]) -> String {
     if v.is_empty() { return "{\"n\":0}".into() } let mut s = v.to_vec(); s.sort_by(f32::total_cmp); let p = |q: f32| s.get(((s.len() as f32 * q).ceil() as usize).clamp(1, s.len()) - 1).copied().unwrap_or(0.0);
     format!("{{\"n\":{},\"p50\":{:.2},\"p95\":{:.2},\"p99\":{:.2},\"mean\":{:.2},\"max\":{:.2}}}", s.len(), p(0.5), p(0.95), p(0.99), s.iter().sum::<f32>() / s.len() as f32, p(1.0))
 }

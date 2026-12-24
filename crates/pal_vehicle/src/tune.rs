@@ -1,4 +1,4 @@
-//! Numbers of the three vehicles: geometry (shared by physics, seats, colliders and models) and driving feel.
+//! Numbers of the vehicles: geometry (shared by physics, seats, colliders and models) and driving feel.
 //! Model space: origin on the ground in the middle at rest height (skiff: lowest point of the keel), nose toward -Z, +X right, metres.
 use pal_core::*;
 
@@ -97,10 +97,25 @@ pub static SKIFF: Spec = Spec {
     push: 6.5, power: 66.0, top: 19.0, back: 4.5, brake: 5.0, lock: 0.62, lock_fast: 0.34, steer_rate: 4.0, grip: 0.0, grip_slide: 0.0, hand_grip: 0.0, tip: 0.0, gears: 1, wade: (99.0, 99.0),
     health: 600.0, tank: 300.0, ram: 0.35 };
 
-pub fn spec(k: VehicleKind) -> &'static Spec { match k { VehicleKind::Truck => &TRUCK, VehicleKind::Buggy => &BUGGY, VehicleKind::Skiff => &SKIFF } }
+pub fn spec(k: VehicleKind) -> &'static Spec { match k { VehicleKind::Truck => &TRUCK, VehicleKind::Buggy => &BUGGY, VehicleKind::Skiff => &SKIFF, VehicleKind::Plane => &PLANE } }
 
 /// How well tyres hold, and how much the ground slows them (1/s at speed).
 pub fn grip_of(s: Surface) -> (f32, f32) {
     use Surface::*;
     match s { Concrete | Brick => (1.0, 0.0), Metal => (0.92, 0.0), Wood => (0.95, 0.0), Dirt => (0.90, 0.02), Grass => (0.86, 0.04), Rock => (0.92, 0.02), Sand => (0.78, 0.10), Snow => (0.62, 0.05), Water => (0.72, 0.10), _ => (0.85, 0.03) }
 }
+
+/// "Turnstone". Only geometry and rules: how it flies stands in fly.rs. `size` is the body without the wings, so that people get in and out beside the seats and not at the wing tips.
+pub static PLANE: Spec = Spec {
+    kind: VehicleKind::Plane, mass: 900.0, com: v(0.0, 1.35, -0.6), size: v(1.3, 1.9, 7.2), mid: v(0.0, 1.40, 0.2),
+    wheels: &[w(-1.14, 0.44, -1.30, 0.44, 0.28, false, false), w(1.14, 0.44, -1.30, 0.44, 0.28, false, false), w(0.0, 0.76, 3.45, 0.17, 0.12, true, false)],
+    seats: &[
+        Seat { role: SeatRole::Driver, hip: v(0.0, 1.84, 0.26), yaw: 0.0, hands: [v(-0.13, 1.92, -0.18), v(0.13, 1.92, -0.18)], feet: [v(-0.16, 1.30, -0.46), v(0.16, 1.30, -0.46)], side: -1.0, arc: 0.0 },
+        Seat { role: SeatRole::Open, hip: v(0.0, 1.92, 1.44), yaw: 0.0, hands: [v(-0.44, 2.10, 1.20), v(0.44, 2.10, 1.20)], feet: [v(-0.14, 1.26, 0.92), v(0.14, 1.26, 0.92)], side: -1.0, arc: PI }],
+    balls: &crate::fly::BALLS,
+    boxes: &[(v(0.0, 1.50, -2.35), v(0.84, 0.92, 1.6)), (v(0.0, 1.38, 0.2), v(1.04, 0.86, 3.5)), (v(0.0, 1.62, 2.95), v(0.56, 0.62, 2.1)), (v(0.0, 2.76, -0.87), v(9.6, 0.13, 1.5)), (v(-2.1, 1.20, -0.85), v(3.2, 0.13, 1.3)), (v(2.1, 1.20, -0.85), v(3.2, 0.13, 1.3)),
+        (v(0.0, 1.79, 3.66), v(3.2, 0.08, 0.92)), (v(-1.62, 2.0, 3.65), v(0.08, 1.24, 1.0)), (v(1.62, 2.0, 3.65), v(0.08, 1.24, 1.0)), (v(-1.14, 0.44, -1.3), v(0.28, 0.80, 0.80)), (v(1.14, 0.44, -1.3), v(0.28, 0.80, 0.80))],
+    exhaust: v(0.58, 1.29, -0.72), bonnet: v(0.0, 1.95, -2.4), fuel_cap: v(-0.5, 1.7, -1.2),
+    droop: 0.0, bump: 0.0, damp_in: 0.0, damp_out: 0.0, bar: 0.0,
+    push: 6.0, power: 60.0, top: 38.0, back: 4.0, brake: 7.0, lock: 0.5, lock_fast: 0.2, steer_rate: 3.0, grip: 1.0, grip_slide: 0.8, hand_grip: 0.5, tip: 0.0, gears: 1, wade: (0.9, 1.4),
+    health: 550.0, tank: 150.0, ram: 0.11 };

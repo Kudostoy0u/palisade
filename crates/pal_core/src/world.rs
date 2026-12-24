@@ -28,7 +28,8 @@ pub struct WorldObject {
 pub struct Harvest { pub res: Resource, pub hp: f32, /// total resource awarded over full destruction
     pub yield_: u16 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LootKind { Floor, Chest, AmmoBox }
+pub enum LootKind { Floor, Chest, AmmoBox, /// one of the places where a bonded locker may stand: the match picks a few (`pal_sim`), the others hold an ordinary locker
+    Bonded }
 #[derive(Clone, Copy, Debug)]
 pub struct LootSpot { pub pos: Vec3, pub yaw: f32, pub kind: LootKind }
 #[derive(Clone, Debug)]

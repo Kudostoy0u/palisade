@@ -25,8 +25,8 @@ pub fn find(what: StoreKind, r: &mut Rng) -> Stack {
     use ItemKind::*; let s = |k: ItemKind, n: u32| Stack::new(k, match k { ShieldSmall => Rarity::Uncommon, _ => Rarity::Common }, n);
     match what {
         StoreKind::Fridge => [s(Bandage, 2), s(ShieldSmall, 1), s(Bandage, 1)][r.weighted(&[45.0, 30.0, 25.0])],
-        StoreKind::Till => match r.weighted(&[55.0, 30.0, 15.0]) { 0 => s(Metal, 15), 1 => s(AmmoLight, 12), _ => s(Bandage, 1) }, // coins are metal
-        StoreKind::ToolBag => match r.weighted(&[30.0, 25.0, 45.0]) { 0 => s(Metal, 20), 1 => s(Wood, 20), _ => [s(AmmoLight, 12), s(AmmoMedium, 10), s(AmmoShells, 4)][r.weighted(&[35.0, 35.0, 30.0])] } // half a pack,
+        StoreKind::Till => match r.weighted(&[55.0, 30.0, 15.0]) { 0 => s(Metal, 15), 1 => s(AmmoLight, 20), _ => s(Bandage, 1) }, // coins are metal
+        StoreKind::ToolBag => match r.weighted(&[30.0, 25.0, 45.0]) { 0 => s(Metal, 20), 1 => s(Wood, 20), _ => [s(AmmoLight, 20), s(AmmoMedium, 15), s(AmmoShells, 5)][r.weighted(&[35.0, 35.0, 30.0])] } // half a pack,
         StoreKind::CoolBox => [s(ShieldSmall, 1), s(Bandage, 2)][r.weighted(&[50.0, 50.0])],
     }
 }
@@ -67,6 +67,8 @@ impl Stores {
         for i in 0..self.busy.len().min(sim.actors.len()) { let a = &sim.actors[i]; let now = match a.interact { Some(Interact::Other(t)) if a.interact_t > 0.0 && t.owner == UseOwner::Living => Some(t.id), _ => None }; if now == self.busy[i] { continue } self.busy[i] = now;
             if let Some(s) = now.and_then(|o| self.by_object(o)) { let ev = LivingEvent::SearchStart { object: s.object, what: s.what, actor: i as u32, pos: s.pos }; sim.events.push(GameEvent::Living(ev)) } }
     }
+    /// The Courier leaves: nothing has been broken or searched.
+    pub(crate) fn restore(&mut self) { for s in &mut self.all { s.done = false; s.gone = false } self.dirty.clear(); }
     pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for k in self.dirty.drain(..) { f(self.all[k as usize].object, false) } }
     /// The searched ones: their static copy is hidden, this one is drawn.
     pub fn look(&self, w: &WorldData, object: u32) -> Option<Drawn> { let s = self.by_object(object)?; if !s.done || s.gone { return None } let o = w.objects.get(object as usize)?; Some(Drawn { object, mesh: s.open, pos: o.pos, rot: o.rot }) }

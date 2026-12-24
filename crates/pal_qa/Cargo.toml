@@ -8,7 +8,7 @@ default = ["sim"]
 # synthetic field: controller, weapons, inventory, building, fuzz
 sim = ["dep:pal_gear", "dep:pal_build", "dep:pal_sim"]
 # shipped island + AI: pulls in every prop, so only build it for match runs
-world = ["sim", "dep:pal_props", "dep:pal_world", "dep:pal_ai", "dep:pal_character"]
+world = ["sim", "dep:pal_props", "dep:pal_world", "dep:pal_living", "dep:pal_ai", "dep:pal_character"]
 
 [dependencies]
 glam.workspace = true
@@ -17,6 +17,7 @@ pal_core.workspace = true
 pal_gear = { workspace = true, optional = true }
 pal_props = { workspace = true, optional = true }
 pal_world = { workspace = true, optional = true }
+pal_living = { path = "../pal_living", optional = true }
 pal_build = { workspace = true, optional = true }
 pal_sim = { workspace = true, optional = true }
 pal_ai = { workspace = true, optional = true }
@@ -61,4 +62,12 @@ required-features = ["world"]
 
 [[bin]]
 name = "arsenal"
+required-features = ["world"]
+
+[[test]]
+name = "bots"
+required-features = ["world"]
+
+[[test]]
+name = "traps"
 required-features = ["world"]

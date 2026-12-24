@@ -3,7 +3,7 @@
 //! Gun space: x right, y up, f FORWARD (world z = -f). `plate` profiles are drawn in (f, y).
 use pal_core::material::Mat;
 use pal_core::mesh::*;
-use pal_core::math::{fbm3, lerp, saturate, Rng};
+use pal_core::math::{fbm3, lerp, saturate};
 use glam::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -255,17 +255,7 @@ pub fn tessellate(mut m: MeshData, max: f32) -> MeshData {
         m.idx = out; if !any { break } }
     m
 }
-/// AO bake. Vertices buried inside another part would go black and bleed into visible faces, so they borrow from visible neighbours.
-pub fn bake(mut m: MeshData, rays: usize, dist: f32, ground: bool) -> MeshData {
-    let bvh = TriBvh::new(&m); let mut rng = Rng::new(11); let dirs: Vec<Vec3> = (0..rays).map(|_| rng.on_sphere()).collect();
-    let fnrm: Vec<Vec3> = m.idx.chunks(3).map(|t| { let [a, b, c] = [0, 1, 2].map(|k| m.verts[t[k] as usize].p()); (b - a).cross(c - a) }).collect();
-    let mut ao: Vec<f32> = m.verts.par_iter().map(|v| { let n = v.n(); let o = v.p() + n * (dist * 0.012); let (mut occ, mut back) = (0.0, 0);
-        for d in &dirs { let d = (*d * 0.97 + n).normalize_or(n); let mut t = dist * 1.0001; if let Some((h, id)) = bvh.hit_tri(o, d, dist) { t = h; if fnrm[id as usize].dot(d) > 0.0 { back += 1; } }
-            if ground && d.y < -1e-4 { let q = -o.y / d.y; if q > 0.0 { t = t.min(q) } } if t < dist { occ += 1.0 - t / dist * 0.75 } }
-        if back * 2 > rays { -1.0 } else { (1.0 - occ / rays as f32).clamp(0.0, 1.0) } }).collect();
-    for _ in 0..3 { let mut acc = vec![(0.0f32, 0.0f32); ao.len()]; for t in m.idx.chunks(3) { for k in 0..3 { let i = t[k] as usize; if ao[i] >= 0.0 { continue } for q in 1..3 { let j = t[(k + q) % 3] as usize; if ao[j] >= 0.0 { acc[i].0 += ao[j]; acc[i].1 += 1.0 } } } } for (a, s) in ao.iter_mut().zip(acc) { if *a < 0.0 && s.1 > 0.0 { *a = s.0 / s.1 * 0.8 } } }
-    for (v, a) in m.verts.iter_mut().zip(ao) { v.col[3] = (lerp(0.2, 1.0, saturate(if a < 0.0 { 0.35 } else { a * 1.12 })) * 255.0) as u8; } m
-}
+pub use crate::rays::bake;
 /// Whole-object painterly grade: cooler/darker belly, warmer top.
 pub fn grade(mut m: MeshData, k: f32) -> MeshData { let (a, b) = m.bounds(); for v in &mut m.verts { if v.emis > 0 { continue } let d = 1.0 + 0.09 * fbm3(v.p() * (3.0 / (b - a).length().max(1e-3)), 2, 9); let t = saturate((v.pos[1] - a.y) / (b.y - a.y).max(1e-4)); let s = lerp(1.0 - k, 1.0 + k * 0.4, t) * d; let w = [lerp(0.97, 1.02, t), 1.0, lerp(1.05, 0.97, t)]; for c in 0..3 { v.col[c] = (v.col[c] as f32 * s * w[c]).clamp(0.0, 255.0) as u8 } } m }
 

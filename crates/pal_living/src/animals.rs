@@ -5,7 +5,7 @@
 //! Crows stand on open ground inland and make off in one line, straight away from whoever comes: the sky gives him away. Sparrows sit on roof ridges inland.
 //! One flock is one small state; where each bird is follows from it and the time, so nothing is stepped per bird.
 use pal_core::{glam::Vec3Swizzles, math::*, mesh::*, phys::*, *};
-use crate::loose::off;
+use crate::{aim, loose::off};
 use pal_sim::*;
 use std::f32::consts::{PI, TAU};
 
@@ -30,13 +30,6 @@ pub struct Flock { pub kind: BirdKind, pub at: Vec3, pub mood: Mood, /// seconds
     lost: u8, perch: [(Vec3, f32); MOST], pub gone: bool }
 /// How near a shot must pass to the middle of a bird.
 const HIT: f32 = 0.24;
-/// Where the crosshair line of a shot starts, if the shot leaves from its shooter (not a round already in flight). Birds are no solid bodies, so a bullet
-/// from the shoulder meets the crosshair line only behind them: whoever has a bird under the crosshair must hit it.
-fn sight(sim: &Sim, k: usize, from: Vec3, to: Vec3) -> Option<Vec3> {
-    let s = sim.actors.get(k)?; if from.distance_squared(s.mv.pos + Vec3::Y * 1.4) > 9.0 { return None }
-    let mut mv = s.mv.clone(); (mv.yaw, mv.pitch) = s.view(); let (o, d, _) = pal_move::aim(&mv, s.ads, &sim.phys, 0.1);
-    Some(o + d * (from - o).dot(d).clamp(0.0, (to - o).dot(d).max(0.0)))
-}
 const MOST: usize = 6; const FLOCKS: usize = 44; const APART: f32 = 75.0;
 /// climbing, landing, circle: seconds, metres, radians per second
 const CLIMB: f32 = 3.0; const DOWN: f32 = 4.6; const ROUND: f32 = 14.0; const HIGH: f32 = 13.0; const OMEGA: f32 = 0.5;
@@ -61,9 +54,12 @@ impl Flock {
     /// How close this body may come before they go up; 0 = it does not count. Height counts almost double: footsteps below a roof matter less.
     fn alarmed_by(&self, a: &Actor, wide: f32) -> bool { if !a.alive { return false } let r = match a.mv.mode { MoveMode::Ground if a.seat.is_some() => 20.0, MoveMode::Ground => if a.mv.crouch { 2.5 } else if a.mv.vel.xz().length() > 6.5 { 11.0 } else { 6.5 }, _ => 16.0 }; let d = a.mv.pos - self.at; vec3(d.x, d.y * 1.8, d.z).length() < (r + self.spread) * wide }
 }
-pub struct Animals { pub flocks: Vec<Flock>, mesh: [[Option<MeshId>; 6]; 3], time: f32 }
+pub struct Animals { pub flocks: Vec<Flock>, /// as they sat when the match was made
+    home: Vec<Flock>, mesh: [[Option<MeshId>; 6]; 3], time: f32 }
 impl Animals {
-    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Animals { Animals { flocks: settle(sim, reg), mesh: std::array::from_fn(|k| std::array::from_fn(|i| reg.get(&name_of(k, i)))), time: 0.0 } }
+    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Animals { let flocks = settle(sim, reg); Animals { home: flocks.clone(), flocks, mesh: std::array::from_fn(|k| std::array::from_fn(|i| reg.get(&name_of(k, i)))), time: 0.0 } }
+    /// The Courier leaves: every bird sits where it sat, none was hit.
+    pub(crate) fn restore(&mut self) { self.flocks.clone_from(&self.home); }
     /// After the sim's step.
     pub fn step(&mut self, sim: &mut Sim, from: usize, heard: &mut Vec<(ActorId, Vec3, f32)>) {
         self.time += DT; let tick = sim.tick; self.struck(sim, from); let n = sim.events.len();
@@ -81,18 +77,20 @@ impl Animals {
                 Mood::Land if f.t > DOWN + 1.0 => { f.mood = Mood::Sit; f.t = 0.0 } Mood::Leave if f.t > 16.0 => f.gone = true, _ => {} } }
     }
     /// Birds that a shot or a blast of this tick meets, where they are drawn at that moment. A wall in between has already ended the shot.
-    fn struck(&mut self, sim: &mut Sim, from: usize) {
-        let n = sim.events.len(); for e in from.min(n)..n { let (a, b, r, wide, actor) = match sim.events[e] { GameEvent::Tracer { actor, from, to, .. } => (from, to, HIT, 0.0, Some(actor)), GameEvent::Explosion { pos, radius } => (pos, pos, radius, radius, None), _ => continue }; let eye = actor.filter(|_| wide == 0.0).and_then(|k| sight(sim, k as usize, a, b));
+    fn struck(&mut self, sim: &mut Sim, from: usize) { let lines = &aim::lines(sim, from);
+        let n = sim.events.len(); for e in from.min(n)..n { let (a, b, r, wide, actor) = match sim.events[e] { GameEvent::Tracer { actor, from, to, .. } => (from, to, HIT, 0.0, Some(actor)), GameEvent::Explosion { pos, radius } => (pos, pos, radius, radius, None), _ => continue }; let line = aim::of(lines, e);
             // a blast takes all it reaches; a bullet takes one bird: the one nearest to the crosshair, or else the one nearest to the bullet's own line
             let mut best: Option<(bool, f32, usize, usize, Vec3)> = None; let dir = (b - a).normalize_or_zero();
-            for i in 0..self.flocks.len() { let f = &mut self.flocks[i]; if f.gone { continue } let reach = wide + match f.mood { Mood::Sit => f.spread + 1.0, Mood::Leave => 160.0, _ => 36.0 + f.k().away }; if off(f.at, a, b) > reach && eye.is_none_or(|o| off(f.at, o, b) > reach) { continue }
+            for i in 0..self.flocks.len() { let f = &mut self.flocks[i]; if f.gone { continue } let reach = wide + match f.mood { Mood::Sit => f.spread + 1.0, Mood::Leave => 160.0, _ => 36.0 + f.k().away }; if off(f.at, a, b) > reach && line.is_none_or(|l| { let (o, q) = l.far(); off(f.at, o, q) > reach }) { continue }
                 for k in 0..(f.birds as usize).min(MOST) { if f.lost >> k & 1 == 1 { continue } let pos = f.place(k, f.t) + if f.mood == Mood::Sit { Vec3::Y * (0.17 * f.k().size) } else { Vec3::ZERO };
                     if wide > 0.0 { if off(pos, a, b) <= r { f.lost |= 1 << k; sim.events.push(GameEvent::Living(LivingEvent::BirdHit { flock: i as u32, bird: k as u8, pos, dir, actor })) } continue }
-                    let near = r * f.k().size.max(0.6); let (sight, own) = (eye.map_or(f32::MAX, |o| off(pos, o, b)), off(pos, a, b));
+                    let near = r * f.k().size.max(0.6); let (sight, own) = (line.and_then(|l| l.on(&sim.phys, pos, near)).unwrap_or(f32::MAX), off(pos, a, b));
                     let c = if sight <= near { (false, sight, i, k, pos) } else if own <= near { (true, own, i, k, pos) } else { continue }; if best.is_none_or(|b| (c.0, c.1) < (b.0, b.1)) { best = Some(c) } }
                 if f.left() == 0 { f.gone = true } }
             if let Some((_, _, i, k, pos)) = best { let f = &mut self.flocks[i]; f.lost |= 1 << k; if f.left() == 0 { f.gone = true } sim.events.push(GameEvent::Living(LivingEvent::BirdHit { flock: i as u32, bird: k as u8, pos, dir, actor })) } }
     }
+    /// Birds hit in this match.
+    pub fn lost(&self) -> u32 { self.flocks.iter().map(|f| f.lost.count_ones()).sum() }
     pub fn draw(&self, eye: Vec3, range: f32, alpha: f32, mut out: impl FnMut(Beast)) { let set: [Option<[MeshId; 6]>; 3] = std::array::from_fn(|k| { let m = &self.mesh[k]; Some([m[0]?, m[1]?, m[2]?, m[3]?, m[4]?, m[5]?]) });
         for (i, f) in self.flocks.iter().enumerate() { let Some(m) = set[(f.kind as usize).min(2)] else { continue }; let big = f.k().size; if f.gone || f.at.distance_squared(eye) > (range + 22.0 + f.k().away).powi(2) { continue } let t = f.t + alpha.clamp(0.0, 1.0) * DT;
             for k in (0..(f.birds as usize).min(MOST)).filter(|k| f.lost >> k & 1 == 0) { let id = (i * MOST * 8 + k * 8) as u32; let p = f.place(k, t);

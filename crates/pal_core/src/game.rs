@@ -76,12 +76,17 @@ pub struct AnimInput {
     pub action_seq: u32,
     /// ground slope along forward direction, radians
     pub slope: f32,
+    /// seconds into the sprint slide, 0 when there is none (`MoveState::slide`)
+    pub slide: f32,
+    /// metres from the feet straight down to what a fast falling actor would land on (ground, floor, roof, water), at most 100; 0: not falling fast, or not known
+    pub drop: f32,
 }
 
 /// Things opened with the use key that spill loot. Append only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 #[repr(u8)]
-pub enum Container { Locker, AmmoCase, SupplyCrate }
+pub enum Container { Locker, AmmoCase, SupplyCrate, /// a locker under customs seal: better odds than an ordinary one, below a supply crate
+    Bonded }
 
 pub type ActorId = u32;
 #[derive(Clone, Copy, Debug)]
@@ -184,7 +189,9 @@ pub struct EditView { pub kind: PieceKind, /// cols*rows cells; true = selected 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats { pub average: f32, pub low1: f32, pub p95: f32, pub p99: f32 }
 #[derive(Clone, Debug)]
-pub struct HudState { /// settings pages; `pages` empty = none
+pub struct HudState { /// pages, discs and head of the lobby
+    pub lobby: crate::lobby::LobbyView, /// party and friends
+    pub social: crate::social::SocialView, /// settings pages; `pages` empty = none
     pub options: crate::options::OptionsView, /// where sounds come from, strongest first
     pub sounds: Vec<crate::options::SoundMark>, /// what was heard, in words, with its age in seconds; oldest first
     pub captions: Vec<(String, f32)>,
@@ -238,7 +245,7 @@ pub struct HudState { /// settings pages; `pages` empty = none
     pub team: Vec<crate::team::MateHud>,
 }
 // by hand: arrays longer than 32 have no Default
-impl Default for HudState { fn default() -> Self { HudState { home: Default::default(), team: Default::default(), build_hold: Default::default(), options: Default::default(), sounds: Default::default(), captions: Default::default(), screen: Default::default(), size: Default::default(), scale: Default::default(), time: Default::default(), dt: Default::default(), fps: Default::default(), gpu_ms: Default::default(), show_perf: Default::default(), frames: Default::default(), cam: Default::default(), health: Default::default(), shield: Default::default(), slots: Default::default(), selected: Default::default(), mag: Default::default(), reserve: Default::default(), item_name: Default::default(), item_rarity: Default::default(), res: Default::default(), build_mode: Default::default(), build_piece: Default::default(), build_mat: Default::default(), edit: Default::default(), shot_block: Default::default(), spread_px: Default::default(), crosshair: Default::default(), shotgun: Default::default(), scope: Default::default(), ads: Default::default(), hit_age: Default::default(), hit_head: Default::default(), hit_kill: Default::default(), damage_dirs: Default::default(), blows: Default::default(), numbers: Default::default(), feed: Default::default(), prompt: Default::default(), progress: Default::default(), alive: Default::default(), kills: Default::default(), storm_label: Default::default(), storm_secs: Default::default(), player_pos: Default::default(), yaw: Default::default(), zone: Default::default(), next_zone: Default::default(), transport: Default::default(), marker: Default::default(), in_storm: Default::default(), altitude: Default::default(), banner: Default::default(), elim_banner: Default::default(), location: Default::default(), place: Default::default(), damage_dealt: Default::default(), accuracy: Default::default(), survived: Default::default(), spectating: Default::default(), mouse: Default::default(), mouse_down: Default::default(), mouse_clicked: Default::default(), settings: Default::default(), loading: Default::default(), item_names: [""; ITEM_KINDS], build_denied: Default::default(), build_refusal: Default::default(), strengths: Default::default(), ending: Default::default(), earned: Default::default(), log: Default::default(), route: Default::default(), sandbox: Default::default(), vehicle: Default::default(), build_cost: Default::default() } } }
+impl Default for HudState { fn default() -> Self { HudState { lobby: Default::default(), social: Default::default(), home: Default::default(), team: Default::default(), build_hold: Default::default(), options: Default::default(), sounds: Default::default(), captions: Default::default(), screen: Default::default(), size: Default::default(), scale: Default::default(), time: Default::default(), dt: Default::default(), fps: Default::default(), gpu_ms: Default::default(), show_perf: Default::default(), frames: Default::default(), cam: Default::default(), health: Default::default(), shield: Default::default(), slots: Default::default(), selected: Default::default(), mag: Default::default(), reserve: Default::default(), item_name: Default::default(), item_rarity: Default::default(), res: Default::default(), build_mode: Default::default(), build_piece: Default::default(), build_mat: Default::default(), edit: Default::default(), shot_block: Default::default(), spread_px: Default::default(), crosshair: Default::default(), shotgun: Default::default(), scope: Default::default(), ads: Default::default(), hit_age: Default::default(), hit_head: Default::default(), hit_kill: Default::default(), damage_dirs: Default::default(), blows: Default::default(), numbers: Default::default(), feed: Default::default(), prompt: Default::default(), progress: Default::default(), alive: Default::default(), kills: Default::default(), storm_label: Default::default(), storm_secs: Default::default(), player_pos: Default::default(), yaw: Default::default(), zone: Default::default(), next_zone: Default::default(), transport: Default::default(), marker: Default::default(), in_storm: Default::default(), altitude: Default::default(), banner: Default::default(), elim_banner: Default::default(), location: Default::default(), place: Default::default(), damage_dealt: Default::default(), accuracy: Default::default(), survived: Default::default(), spectating: Default::default(), mouse: Default::default(), mouse_down: Default::default(), mouse_clicked: Default::default(), settings: Default::default(), loading: Default::default(), item_names: [""; ITEM_KINDS], build_denied: Default::default(), build_refusal: Default::default(), strengths: Default::default(), ending: Default::default(), earned: Default::default(), log: Default::default(), route: Default::default(), sandbox: Default::default(), vehicle: Default::default(), build_cost: Default::default() } } }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings { pub sens: f32, pub ads_sens: f32, pub fov: f32, pub volume: f32, pub music: f32, pub render_scale: f32, pub dynamic_res: bool, pub invert_y: bool, pub turbo_build: bool, pub show_fps: bool, /// with `show_fps`: average, lows and frame times too
     pub fps_detail: bool, /// no sliding, shaking or pulsing in the interface; fades stay
@@ -250,7 +257,8 @@ pub struct Settings { pub sens: f32, pub ads_sens: f32, pub fov: f32, pub volume
     pub minimap_turns: bool, /// metres from the centre of the small map to its edge. Taste, not an advantage: a hint at other
     /// players on that map (shots, steps, opened lockers) must use one fixed range for everybody, never this one
     pub minimap_range: f32, /// colours of enemy marks, rarities and the Squall: `pal_input::palette(vision)`
-    pub vision: Vision, /// text for important sounds
+    pub vision: Vision, /// colour of the team mates: 0 = every place its own, else that of place 1 to 4 for all of them
+    pub mate_colour: u8, /// text for important sounds
     pub captions: bool, /// marks around the crosshair showing where shots, steps and lockers are
     pub sound_ring: bool, /// graphics options, see [`crate::quality`]
     pub quality: crate::quality::Quality, /// wait for the display before showing a picture
@@ -264,7 +272,7 @@ pub struct Settings { pub sens: f32, pub ads_sens: f32, pub fov: f32, pub volume
     pub unfocused: f32, /// people in a match against the computer, the player among them
     pub players: u8, /// how well the opponents play, 0..1
     pub skill: f32 }
-impl Default for Settings { fn default() -> Self { Settings { sens: 1.0, ads_sens: 0.7, fov: 80.0, volume: 0.8, music: 0.5, render_scale: 0.67, dynamic_res: true, invert_y: false, turbo_build: true, show_fps: false, fps_detail: false, reduced_motion: false, scope_sens: 0.7, build_sens: 1.0, shake: 1.0, ui_scale: 1.0, minimap_turns: false, minimap_range: 150.0, vision: Vision::Normal, captions: false, sound_ring: false, quality: Default::default(), vsync: true, frame_limit: 0, fullscreen: true, display: 0, master: 1.0, interface_volume: 1.0, ambience: 1.0, unfocused: 0.2, players: 50, skill: 0.5 } } }
+impl Default for Settings { fn default() -> Self { Settings { sens: 1.0, ads_sens: 0.7, fov: 80.0, volume: 0.8, music: 0.5, render_scale: 0.67, dynamic_res: true, invert_y: false, turbo_build: true, show_fps: false, fps_detail: false, reduced_motion: false, scope_sens: 0.7, build_sens: 1.0, shake: 1.0, ui_scale: 1.0, minimap_turns: false, minimap_range: 150.0, vision: Vision::Normal, mate_colour: 0, captions: false, sound_ring: false, quality: Default::default(), vsync: true, frame_limit: 0, fullscreen: true, display: 0, master: 1.0, interface_volume: 1.0, ambience: 1.0, unfocused: 0.2, players: 50, skill: 0.5 } } }
 /// Colour-vision setting: which colours the player cannot tell apart well.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 #[repr(u8)]
@@ -282,7 +290,11 @@ pub struct Ending { pub won: bool, /// seconds since the deciding hit
     pub can_continue: bool, /// how many took part
     pub players: u32, /// eliminations of the player now being watched
     pub watch_kills: u32, /// one record or run worth a line under the place, with its number; known from 0.8 s on
-    pub record: Option<(String, u32)> }
+    pub record: Option<(String, u32)>, /// teams in the match, 0 when everybody plays alone; then the next three stay 0. `HudState::place` is the team's place
+    pub teams: u32, /// teams with somebody still playing
+    pub teams_left: u32, /// team mates still playing: while there are any, there is no place, no Continue and no recap
+    pub mates: u32, /// seconds between the player's own elimination and the end of the team: `age - late` is how long the place has been known
+    pub late: f32 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum EndCause { #[default] Rival, Squall, Fall, /// their own rocket or charge
     Own }
@@ -325,7 +337,9 @@ pub enum UiAction { Play, OpenSettings, Back, Resume, QuitToMenu, Quit, SetSetti
     SwapCommission(u8), /// put a finish on or take it off
     ToggleFinish(u8), /// the new finishes were looked at
     FinishesSeen, /// mode and places on the home screen
-    Home(crate::team::HomeAct) }
+    Home(crate::team::HomeAct), /// party and friends, see [`crate::social`]
+    Social(crate::social::SocialAct), /// pages of the lobby, see [`crate::lobby`]
+    Lobby(crate::lobby::LobbyAct) }
 
 #[cfg(test)]
 mod settings_tests {
@@ -339,5 +353,5 @@ mod settings_tests {
     impl Other for crate::quality::Quality { fn other(self) -> Self { crate::quality::Quality { grass: self.grass ^ 1, ..self } } }
     /// A new field that is missing here does not compile (no `..` in the pattern); one that the comparison forgets fails.
     macro_rules! every { ($($f:ident)*) => { #[test] fn comparing_sees_every_field() { let d = Settings::default(); let Settings { $($f: _),* } = d; assert!(d == d.clone()); $( let mut a = d; a.$f = a.$f.other(); assert!(a != d, "{} is not compared", stringify!($f)); )* } } }
-    every!(sens ads_sens fov volume music render_scale dynamic_res invert_y turbo_build show_fps fps_detail reduced_motion scope_sens build_sens shake ui_scale minimap_turns minimap_range vision captions sound_ring quality vsync frame_limit fullscreen display master interface_volume ambience unfocused players skill);
+    every!(sens ads_sens fov volume music render_scale dynamic_res invert_y turbo_build show_fps fps_detail reduced_motion scope_sens build_sens shake ui_scale minimap_turns minimap_range vision mate_colour captions sound_ring quality vsync frame_limit fullscreen display master interface_volume ambience unfocused players skill);
 }

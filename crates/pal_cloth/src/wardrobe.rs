@@ -14,7 +14,7 @@ pub fn ring(body: &[Capsule], y: f32, a: f32, b: f32, n: usize, gap: f32) -> Vec
 pub fn along(line: &[Vec3], u: f32) -> (Vec3, Vec3, f32) { if line.len() < 2 { return (line.first().copied().unwrap_or(Vec3::ZERO), Vec3::X, 0.1) } let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum(); let mut s = u.clamp(0.0, 1.0) * total; for w in line.windows(2) { let l = w[0].distance(w[1]); if s <= l + 1e-5 { return (w[0].lerp(w[1], s / l.max(1e-6)), (w[1] - w[0]).normalize_or(Vec3::X), total) } s -= l } let k = line.len(); (line[k - 1], (line[k - 1] - line[k - 2]).normalize_or(Vec3::X), total) }
 
 /// Outfit 0's folded survey tripod.
-pub const TRIPOD: Over = Over { joint: J::Chest as u8, a: vec2(0.196, 1.030), b: vec2(-0.265, 1.770), half: 0.060, za: 0.180, zb: 0.223 };
+pub const TRIPOD: Over = Over { joint: J::Chest as u8, a: vec2(0.194, 1.0235), b: vec2(-0.205, 1.640), half: 0.060, za: 0.172, zb: 0.223 };
 
 /// Outfit 0's field book on the left hip: add to the fitted body so the cape rides over it.
 pub const FIELD_BOOK: [Capsule; 2] = [Capsule::gear(J::Hips, vec3(-0.212, 0.958, 0.028), vec3(-0.212, 1.022, 0.028), 0.050), Capsule::gear(J::Hips, vec3(-0.212, 0.958, 0.084), vec3(-0.212, 1.022, 0.084), 0.050)];
@@ -34,7 +34,7 @@ pub fn datum(mesh: &MeshData, shoulder: &[Vec3], waist: &[Vec3], stand: &[Mat4])
 }
 
 /// Waxed survey canvas: heavier than a coat, stiffer than wool, so it hangs in few broad folds.
-pub const WAXED: Fabric = Fabric { mass: 0.80, air: 0.18, bend: 24.0, pleat: 40.0, shear: 120.0, damp: 10.0, calm: 60.0, friction: 0.38, gap: 0.017, flutter: 0.16, hem: 1.3 };
+pub const WAXED: Fabric = Fabric { mass: 0.80, air: 0.18, bend: 24.0, pleat: 40.0, shear: 120.0, damp: 20.0, calm: 60.0, friction: 0.38, gap: 0.017, flutter: 0.16, hem: 1.3 };
 pub const IVORY: [u8; 3] = [0xE9, 0xDC, 0xC2]; pub const DEEP: [u8; 3] = [0x26, 0x34, 0x5A]; pub const INK: [u8; 3] = [0x34, 0x46, 0x6F]; pub const CORAL: [u8; 3] = [0xEE, 0x63, 0x45]; pub const BRASS: [u8; 3] = [0xD9, 0x99, 0x3A];
 /// Uneven folds: phase in turns at `u`, five of them, no two the same width.
 fn folds(u: f32) -> f32 { 0.10 + u * 5.0 + 0.16 * (u * 9.0 + 0.6).sin() + 0.09 * (u * 17.0).sin() }
@@ -49,7 +49,7 @@ pub fn survey_cape(pins: &[Vec3], body: &[Capsule], over: Option<Over>) -> (Clot
         let round = (1.0 - u / 0.30).max(0.0); let out = vec3(-1.5 * round, 0.0, 1.0).normalize(); // 1 at the front edge on the left side, 0 on the back
         let x = lerp(t.x, lerp(-0.350, 0.165, u.powf(0.92)), v.powf(0.8)); let back = t.z.max(0.165) + 0.035 + 0.045 * v - 0.215 * round * round; let p = vec3(x, t.y - l * 0.985, lerp(t.z, back, smoothstep(0.0, 0.4, v))) + out * (0.030 * wave * open); let p = over.map_or(p, |o| p.with_z(p.z.min((o.limit(p) - 0.012).max(0.12)))); let p = clear(body, p, 0.014, ARMS);
         let front = over.map_or(f32::MAX, |o| (o.limit(p) - 0.006 - p.z).max(0.004));
-        let follow = if v == 0.0 { Follow::mix(J::Chest as usize, J::ClavL as usize, smoothstep(0.45, 0.0, u) * 0.25) } else { Follow::mix(J::Chest as usize, STEADY, smoothstep(0.0, 0.6, v)) };
+        let follow = if v == 0.0 { Follow::mix(J::Chest as usize, J::UpArmL as usize, smoothstep(0.46, 0.16, u)) } else { Follow::mix(J::Chest as usize, STEADY, smoothstep(0.0, 0.6, v)) };
         Node { pose: p, out, follow, pin: v == 0.0, back: 0.03 + 0.37 * v, front, side: (0.03 + 0.15 * v) * lerp(1.0, 0.35, u), open: lerp(0.35, 1.0, v) }
     });
     let mut look = Look { thick: 0.0105, hem: 0.028, ..Look::plain(Mat::Fabric, IVORY, DEEP) }; look.quads = [4, 2];

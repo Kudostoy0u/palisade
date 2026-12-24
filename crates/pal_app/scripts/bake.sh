@@ -19,5 +19,7 @@ exec tools/remote.sh --back "$C" env HAVE="$HAVE" NO_HERO="${NO_HERO:-}" bash -c
 back() { rm -rf shots/hero/*.png; (cd $H/cache && find . -type f | sed "s|^\./||" | while read -r f; do [ "$f" = items_cells.bin ] && continue; case "$HAVE" in *" $f "*) touch -d "2 days ago" "$f" ;; *) touch "$f" ;; esac; done); }; trap back EXIT
 PALISADE_HOME=$H cargo run --release -p pal_app -- --bake --mute "$@" | tee target/bake.out || exit 1
 A=$(sed -n "s/^hero missing //p" target/bake.out | tr "\n" " "); [ -n "$A" ] && [ -z "$NO_HERO" ] || exit 0
-cargo run --release -p pal_bake --features character,gear --example bake -- $A || exit 1
+# A new box misses packs that this Mac has. The list of the finished program names every file with its key: only what neither of the two has is made.
+A=$(PALISADE_HOME=$H cargo run -q --release -p pal_app -- --content-list | grep "^hero_" | while read -r f; do [ -e "$H/cache/$f" ] || case "$HAVE" in *" $f "*) ;; *) echo "$f" ;; esac; done | sed -E "s/^hero_(.*)_[0-9a-f]+(\..*)?$/\1/" | sort -u | tr "\n" " "); [ -n "$A" ] || { echo "all packs are on the Mac"; exit 0; }
+cargo run --release -p pal_bake --features character,gear,cloth --example bake -- $A || exit 1
 for f in shots/hero/hero_*_*.bin; do [ -e "$f" ] && mv "$f" $H/cache/; done; exit 0' bake "$@"

@@ -158,9 +158,11 @@ pub fn hand(p: Vec3, k: f32, t: f32) -> f32 {
     for z in [0.0212f32, 0.0, -0.0209] { d = ss(d, cone(q, r3(0.066 - sh, 0.0185, z * 0.8), r3(0.100 - sh, 0.0130, z), 0.0022, 0.0050), 0.004) }
     d = su(d, fing, 0.0040);
     let o = r3(WRIST, 0.0, 0.0); let (t0, t1, t2) = (TH0 - o, TH1 - o, TH2 - o); let tm = t1.lerp(t2, 0.52);
-    let th = su(cone(q, t0, t1, 0.0150, 0.0122), cone(q, t1, tm, 0.0120, 0.0112).min(cone(q, tm, t2, 0.0116, 0.0092)), 0.004);
+    let th = su(cone(q, t0, t1, 0.0150, 0.0122), cone(q, t1, tm, 0.0120, 0.0112).min(cone(q, tm, t2, 0.0116, 0.0092)), 0.004); let th = su(th, sphere(q, t1 + r3(0.0, 0.0012, 0.0), 0.0130), 0.004); let th = su(th, sphere(q, tm + r3(0.0, 0.0010, 0.0), 0.0121), 0.003); let th = su(th, sphere(q, tm.lerp(t2, 0.72) + r3(0.0, -0.0014, 0.0), 0.0108), 0.004); // both joints and the pad
     (su(d, th, 0.010) - g * (1.0 - 0.6 * smoothstep(0.085 - sh, 0.105 - sh, q.x))) * k
 }
+/// 1 on the thumb, 0 a centimetre away from it: simplifying has to treat it as a finger, not as part of the palm.
+pub fn on_thumb(p: Vec3, k: f32) -> f32 { let c = arm_co(ax(p)); let q = vec3((c.x - WRIST) / k, c.y / k, c.z / k); let o = vec3(WRIST, 0.0, 0.0); smoothstep(0.010, 0.001, cone(q, TH0 - o, TH1 - o, 0.0150, 0.0122).min(cone(q, TH1 - o, TH2 - o, 0.0122, 0.0092))) }
 /// Skin forearm + hand for rolled sleeves.
 pub fn bare_arm(f: &Form, p: Vec3, k: f32) -> f32 { su(f.arm(p).max(arm_co(ax(p)).x - WRIST - 0.01), hand(p, k, 0.0), 0.012) }
 

@@ -67,7 +67,7 @@ impl Ui {
     }
 
     /// A small line that belongs to a big one. It never stands bare on the world: a dry stroke of ink runs in under it first. `c` = middle of the line.
-    fn note(&self, cx: &mut Cx, c: Vec2, size: f32, s: &str, t: f32, seed: f32) {
+    pub(crate) fn note(&self, cx: &mut Cx, c: Vec2, size: f32, s: &str, t: f32, seed: f32) {
         if s.is_empty() || (t <= 0.0 && !self.still) { return } let tt = T::label(size).mid().world().a(if self.still { 1.0 } else { ease((t - 0.07) / BASE) }); let w = cx.p.tw(tt, s); let hh = size * 1.55;
         self.stroke(cx, c - vec2(w * 0.5 + hh * 0.9, 0.0), w + hh * 1.9, hh, fade(hex(0x10182C), 0.86), if self.still { 1.0 } else { ease(t / 0.20) }, seed, 0.55); cx.p.textc(tt, c.x, c.y, s);
     }
@@ -75,13 +75,20 @@ impl Ui {
     // ------------------------------------------------ the end ------------------------------------------------
     /// Your place, `t` seconds after it should appear. The figures drop in one after the other and hit the paint at 0.16 s; a line of your own follows.
     pub(crate) fn place_line(&mut self, cx: &mut Cx, t: f32, at: f32) {
-        let h = cx.h; let Some(e) = &h.ending else { return }; if t <= 0.0 { return } let still = self.still; let s = crate::ending::ordinal(h.place.max(1)).to_uppercase(); let of = format!("OF {}", e.players.max(h.place).max(1)); let near = h.place <= 5;
+        let h = cx.h; let Some(e) = &h.ending else { return }; if t <= 0.0 { return } let still = self.still; let s = crate::ending::ordinal(h.place.max(1)).to_uppercase(); let of = crate::ending::among(e, h.place).to_uppercase(); let near = crate::ending::close(e, h.place);
         let cap = 104.0; let st = if near { Style::gold(cap) } else { Style::cream(cap) }.shine(if still { -1.0 } else { (t - 0.34) / 0.55 }); let so = Style::cream(36.0).wear(0.3); let (w1, w2) = (width(&cx.p, st, &s), width(&cx.p, so, &of)); let full = w1 + 26.0 + w2; let x = cx.w * 0.5 - full * 0.5; let y = cx.hh * at + cx.s[1] + 52.0;
         let hit = t - 0.13; if hit > 0.0 || still { self.stroke(cx, vec2(x - 74.0, y - 8.0), full + 190.0, 62.0, fade(if near { hex(0x8E3B1E) } else { hex(0xC8402A) }, 0.95), if still { 1.0 } else { ease(hit / 0.26) }, 21.0, 1.0) }
         line(&mut cx.p, st, x, y, &s, |i| { let k = t - 0.035 * i as f32; if still { return Pose { a: ease(t / SLOW), ..Pose::REST } } let l = land(k, 0.15); Pose { off: vec2(0.12, -0.16) * (1.0 - l), scale: Vec2::splat(1.0 + 0.42 * (1.0 - l)), turn: -0.12 * (1.0 - l), a: ease(k / 0.06) } });
         line(&mut cx.p, so, x + w1 + 26.0, y, &of, |_| { let k = t - 0.20; if still { return Pose { a: ease(t / SLOW), ..Pose::REST } } Pose { off: vec2(1.6 * (1.0 - land(k, 0.16)), 0.0), a: ease(k / 0.08), ..Pose::REST } });
         // one line: a record if there is one, else who is left
-        let k = ease((t - 0.42) / SLOW); if k > 0.0 { let sub = match &e.record { Some((a, n)) => format!("{a} {n}"), None => match h.alive { n => format!("{n} still standing") } }; self.note(cx, vec2(cx.w * 0.5, y + 49.0), 21.0, &sub, t - 0.42, 35.0); }
+        let k = ease((t - 0.42) / SLOW); if k > 0.0 { let sub = match &e.record { Some((a, n)) => format!("{a} {n}"), None => standing(e.teams > 0, h.place) }; self.note(cx, vec2(cx.w * 0.5, y + 49.0), 21.0, &sub, t - 0.42, 35.0); }
+    }
+    /// The player is out, the team is not: says so where the place would stand, then leaves the picture to the mate being watched. The words come in one after the other, as at a win, only smaller and cooler: nothing is decided yet.
+    pub(crate) fn team_plays_on(&mut self, cx: &mut Cx, e: &Ending, at: f32) {
+        let t = e.age - 1.0; let out = 1.0 - ease((t - 5.0) / 0.4); if t <= 0.0 || out <= 0.0 { return } let still = self.still; let sv = cx.p.alpha; cx.p.alpha = sv * out; let s = "YOUR TEAM PLAYS ON"; let mut st = Style::cream(62.0).wear(0.35); let w = width(&cx.p, st, s); let fit = ((cx.w - 160.0) / w.max(1.0)).min(1.0); st.cap *= fit;
+        let full = w * fit; let x = cx.w * 0.5 - full * 0.5; let y = cx.hh * at + cx.s[1] + 34.0; self.stroke(cx, vec2(x - 60.0, y - 6.0), full + 150.0, 42.0, fade(hex(0xC8402A), 0.95), if still { 1.0 } else { ease((t - 0.08) / 0.34) }, 51.0, 1.0);
+        line(&mut cx.p, st, x, y, s, |i| { let k = t - 0.018 * i as f32; if still { return Pose { a: ease(t / SLOW), ..Pose::REST } } let l = land(k, 0.15); Pose { off: vec2(0.0, -0.14 * (1.0 - l)), scale: Vec2::splat(1.0 + 0.36 * (1.0 - l)), a: ease(k / 0.06), ..Pose::REST } });
+        let left = match e.teams_left { 1 => "1 team left".to_string(), n => format!("{n} teams left") }; if t > 0.5 || still { self.note(cx, vec2(cx.w * 0.5, y + 42.0), 23.0, &left, t - 0.5, 41.0) } cx.p.alpha = sv;
     }
     /// Who or what did it, at the foot: their weapon on a plate in its rarity colour, their name in the big face, how far away, how many they have. `out` 0..1 = leaving.
     pub(crate) fn culprit_strip(&mut self, cx: &mut Cx, t: f32, out: f32) {
@@ -108,10 +115,10 @@ impl Ui {
     }
     /// The win: three words in gold in the top quarter, each on its own beat, then light runs through them once. Two figures stand at the sides; the middle belongs to the winner.
     pub(crate) fn win_line(&mut self, cx: &mut Cx, t: f32, eliminated: u32, survived: f32) {
-        if t <= 0.0 { return } let still = self.still; let h = cx.h; let st = Style::gold(84.0).shine(if still { -1.0 } else { (t - 0.62) / 0.70 }); let words = ["LAST", "ONE", "STANDING"]; let gap = 32.0; let ws = words.map(|w| width(&cx.p, st, w)); let full = ws.iter().sum::<f32>() + gap * 2.0; let fit = ((cx.w - 160.0) / full).min(1.0); let st = Style { cap: st.cap * fit, ..st };
+        if t <= 0.0 { return } let still = self.still; let h = cx.h; let st = Style::gold(84.0).shine(if still { -1.0 } else { (t - 0.62) / 0.70 }); let mut words = crate::ending::title(h.ending.as_ref()).split(' '); let words: [&str; 3] = std::array::from_fn(|_| words.next().unwrap_or("")); let gap = 32.0; let ws = words.map(|w| width(&cx.p, st, w)); let full = ws.iter().sum::<f32>() + gap * 2.0; let fit = ((cx.w - 160.0) / full).min(1.0); let st = Style { cap: st.cap * fit, ..st };
         let x0 = cx.w * 0.5 - full * fit * 0.5; let y = cx.hh * 0.115 + cx.s[1] + 42.0; self.stroke(cx, vec2(x0 - 90.0, y - 8.0), full * fit + 230.0, 62.0, fade(hex(0x9A3A1C), 0.95), if still { 1.0 } else { ease((t - 0.10) / 0.50) }, 61.0, 1.0);
         let mut x = x0; for (n, w) in words.iter().enumerate() { let from = 0.17 * n as f32; line(&mut cx.p, st, x, y, w, |i| { let k = t - from - 0.012 * i as f32; if still { return Pose { a: ease(t / SLOW), ..Pose::REST } } let l = land(k, 0.16); Pose { off: vec2(0.0, -0.12 * (1.0 - l)), scale: Vec2::splat(1.0 + 0.38 * (1.0 - l)), a: ease(k / 0.06), ..Pose::REST } }); x += (ws[n] + gap) * fit }
-        let k = ease((t - 0.75) / SLOW); if k > 0.0 { let e = h.ending.as_ref(); let s = match e.and_then(|e| e.record.as_ref()) { Some((a, n)) => format!("{a} {n}"), None => format!("1st of {}", e.map_or(1, |e| e.players.max(1))) }; self.note(cx, vec2(cx.w * 0.5, y + 48.0), 25.0, &s, t - 0.75, 33.0); }
+        let k = ease((t - 0.75) / SLOW); if k > 0.0 { let e = h.ending.as_ref(); let s = match e.and_then(|e| e.record.as_ref()) { Some((a, n)) => format!("{a} {n}"), None => format!("1st {}", e.map_or_else(|| "of 1".to_string(), |e| crate::ending::among(e, 1))) }; self.note(cx, vec2(cx.w * 0.5, y + 48.0), 25.0, &s, t - 0.75, 33.0); }
         let secs = if survived.is_finite() { survived.max(0.0) as u32 } else { 0 }; for (n, (big, small)) in [(format!("{eliminated}"), if eliminated == 1 { "elimination" } else { "eliminations" }), (format!("{}:{:02}", secs / 60, secs % 60), "survived")].iter().enumerate() {
             let q = t - 1.05 - 0.22 * n as f32; if q <= 0.0 && !still { continue } let st = Style::cream(76.0).wear(0.5); let w = width(&cx.p, st, big); let c = cx.w * if n == 0 { 0.17 } else { 0.83 }; let y = cx.hh * 0.56; let l = if still { 1.0 } else { land(q, 0.15) }; let a = if still { ease(t / SLOW) } else { ease(q / 0.06) };
             self.stroke(cx, vec2(c - w * 0.5 - 40.0, y - 6.0), w + 110.0, 40.0, fade(hex(0xC8402A), 0.95), if still { 1.0 } else { ease((q - 0.10) / 0.24) }, 71.0 + 9.0 * n as f32, 1.0); line(&mut cx.p, st, c - w * 0.5, y, big, |_| Pose { off: vec2(0.0, -0.4 * (1.0 - l)), scale: Vec2::splat(1.0 + 0.6 * (1.0 - l)), a, ..Pose::REST }); self.note(cx, vec2(c, y + 42.0), 25.0, small, q - 0.14, 37.0 + n as f32 * 5.0); }
@@ -150,10 +157,10 @@ impl Ui {
     }
     /// The same line once more on the page: settled, no entrance, 480 x 90 units from (x, y).
     pub(crate) fn place_head(&mut self, cx: &mut Cx, x: f32, y: f32, won: bool) {
-        let h = cx.h; let base = y + 52.0; let (big, of, near, l) = if won { ("LAST ONE STANDING".to_string(), String::new(), true, String::new()) } else {
+        let h = cx.h; let base = y + 52.0; let (big, of, near, l) = if won { (crate::ending::title(h.ending.as_ref()).to_string(), String::new(), true, String::new()) } else {
             let Some(e) = &h.ending else { return }; let mut l = match e.cause { EndCause::Rival => format!("Eliminated by {}", e.by), EndCause::Squall => "Caught by the Squall".into(), EndCause::Fall => "Eliminated by a long way down".into(), EndCause::Own => "Eliminated by your own blast".into() };
             if e.cause == EndCause::Rival { if let Some(i) = e.item { l += ", "; l += &Self::name(h, i) } if e.distance.is_finite() { l += &format!(", from {} m", e.distance.round().max(0.0) as i32) } }
-            (crate::ending::ordinal(h.place.max(1)).to_uppercase(), format!("OF {}", e.players.max(h.place).max(1)), h.place <= 5, l) };
+            (crate::ending::ordinal(h.place.max(1)).to_uppercase(), crate::ending::among(e, h.place).to_uppercase(), crate::ending::close(e, h.place), l) };
         let mut st = if near { Style::gold(50.0) } else { Style::cream(50.0) }; let w = width(&cx.p, st, &big); if w > 440.0 { st.cap *= 440.0 / w } let so = Style::cream(20.0).wear(0.0); let (w1, w2) = (width(&cx.p, st, &big), if of.is_empty() { 0.0 } else { width(&cx.p, so, &of) });
         self.stroke(cx, vec2(x - 26.0, base - 5.0), w1 + w2 + if won { 70.0 } else { 110.0 }, 30.0, fade(if near { hex(0x8E3B1E) } else { hex(0xC8402A) }, 0.95), 1.0, 21.0, 1.0); line(&mut cx.p, st, x, base, &big, |_| Pose::REST); if !of.is_empty() { line(&mut cx.p, so, x + w1 + 13.0, base, &of, |_| Pose::REST); }
         let mut t = T::label(18.0).world(); let w = cx.p.tw(t, &l); if w > 480.0 { t.size *= (480.0 / w).max(0.7) } cx.p.textc(t, x, y + 78.0, &l);
@@ -184,5 +191,23 @@ impl Ui {
             // a dab of paint behind the gun, so that a dark one stands off the dark page
             self.stroke(cx, vec2(at - 8.0, y + 21.0), 112.0, 30.0, fade(hex(0xC8402A), 0.9 * a), if still { 1.0 } else { ease(k / 0.16) }, 47.0, 0.8);
             cx.p.item(g, c + vec2(2.5, 4.5), 88.0, fade(pal::DEEP, 0.5 * a)); cx.p.item(g, c, 88.0, fade(pal::WHITE, a)); let n = Self::name(h, g); let mut c = T::label(17.0).col(pal::DIM).a(a); let nw = cx.p.tw(c, &n); if nw > room { c.size *= (room / nw).max(0.6) } cx.p.textc(c, at, y + 56.0, &n); }
+    }
+}
+/// How many were left when the place was decided: always one less than the place. The live count goes on falling while the line is read, and
+/// "50th of 50" over "1 still standing" looks like a mistake.
+fn standing(teams: bool, place: u32) -> String {
+    let left = place.saturating_sub(1).max(1);
+    match (teams, left) {
+        (true, 1) => "1 team still standing".into(),
+        (true, n) => format!("{n} teams still standing"),
+        (false, n) => format!("{n} still standing"),
+    }
+}
+#[cfg(test)] mod numbers {
+    use super::*;
+    #[test] fn place_total_and_standing_agree() {
+        for (teams, place, line) in [(false, 50, "49 still standing"), (false, 2, "1 still standing"), (true, 12, "11 teams still standing"), (true, 2, "1 team still standing")] {
+            assert_eq!(standing(teams, place), line);
+        }
     }
 }

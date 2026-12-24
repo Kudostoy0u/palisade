@@ -21,6 +21,13 @@ pub(crate) fn fit(p: &Painter, mut t: T, s: &str, w: f32) -> (T, String) {
 }
 pub(crate) fn ordinal(n: u32) -> String { let e = match (n % 10, n % 100) { (_, 11..=13) => "th", (1, _) => "st", (2, _) => "nd", (3, _) => "rd", _ => "th" }; format!("{n}{e}") }
 
+/// Out of how many: "of 50", "of 12 teams".
+pub(crate) fn among(e: &Ending, place: u32) -> String { if e.teams > 0 { format!("of {} teams", e.teams.max(place)) } else { format!("of {}", e.players.max(place).max(1)) } }
+/// The headline of a win.
+pub(crate) fn title(e: Option<&Ending>) -> &'static str { if e.is_some_and(|e| e.teams > 0) { "LAST TEAM STANDING" } else { "LAST ONE STANDING" } }
+/// Worth the gold lettering: the last five, or the last three teams.
+pub(crate) fn close(e: &Ending, place: u32) -> bool { place <= if e.teams > 0 { 3 } else { 5 } }
+
 /// Where the count stands at one instant.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(crate) struct Count { /// lines that have landed, and seconds since the last one did
@@ -71,17 +78,17 @@ fn tile(cx: &mut Cx, q: R, item: Option<ItemKind>, rarity: Option<Rarity>, on: b
 impl Ui {
     /// Over the live match, from the deciding hit until the recap.
     pub(crate) fn ending_live(&mut self, cx: &mut Cx) {
-        let Some(e) = &cx.h.ending else { return }; let had = (self.en.placed, self.en.tagged); let now = (e.age >= 1.0, e.age >= 1.4); let mut b = self.en.beats; b.show = None; b.place |= now.0 && !had.0; b.tag |= now.1 && !had.1;
-        self.en = State { placed: now.0, tagged: now.1, beats: b, ..Default::default() }; self.place(cx, e.age - 1.0, 0.15); self.culprit(cx, e.age - 1.4); self.watching(cx); self.go_on(cx, e);
+        let Some(e) = &cx.h.ending else { return }; let had = (self.en.placed, self.en.tagged); let known = e.age - e.late; let now = (e.mates == 0 && known >= 1.0, e.age >= 1.4); let mut b = self.en.beats; b.show = None; b.place |= now.0 && !had.0; b.tag |= now.1 && !had.1;
+        self.en = State { placed: now.0, tagged: now.1, beats: b, ..Default::default() }; if e.mates > 0 { self.team_plays_on(cx, e, 0.15) } else { self.place(cx, known - 1.0, 0.15) } self.culprit(cx, e.age - 1.4); self.watching(cx); self.go_on(cx, e);
     }
     /// What the match came to, in one breath: used under the title and at the head of the recap.
     fn sum(h: &HudState) -> String { let s = h.survived.max(0.0) as u32; let out = match h.kills { 0 => "nobody eliminated".to_string(), n => format!("{n} eliminated") }; if s == 0 { out } else if s < 60 { format!("{out}, {s} s survived") } else { format!("{out}, {} min {:02} s survived", s / 60, s % 60) } }
     /// The win over the live picture: the winner stands in the middle, so the words keep to the top quarter. (The lettering is the Presentation lead's: `win_line` takes this place.)
     pub(crate) fn ending_won(&mut self, cx: &mut Cx) {
         let Some(e) = &cx.h.ending else { return }; let t = e.age - 1.3; let had = self.en.placed; let mut b = self.en.beats; b.show = None; b.place |= t >= 0.0 && !had; self.en = State { placed: t >= 0.0, beats: b, ..Default::default() }; /* one headline at a time: the last elimination leaves before the title comes */ if self.moments && t < 0.0 { let sv = cx.p.alpha; cx.p.alpha = sv * (-t / 0.16).min(1.0); self.elim_line(cx); cx.p.alpha = sv } if t <= 0.0 { return } if self.moments { self.win_line(cx, t, cx.h.kills, cx.h.survived); return self.go_on(cx, e) }
-        let k = if self.still { 1.0 } else { ease(t / 0.22) }; let sv = cx.p.alpha; let c = cx.w * 0.5; let y = cx.hh * 0.135 + cx.s[1]; let mut tt = T::sign(84.0).shade(0.95); let s = "LAST ONE STANDING"; let fit = (cx.w - 160.0) / cx.p.tw(tt, s).max(1.0); if fit < 1.0 { tt.size *= fit } tt.size *= 1.0 + 0.5 * (1.0 - k);
+        let k = if self.still { 1.0 } else { ease(t / 0.22) }; let sv = cx.p.alpha; let c = cx.w * 0.5; let y = cx.hh * 0.135 + cx.s[1]; let mut tt = T::sign(84.0).shade(0.95); let s = title(Some(e)); let fit = (cx.w - 160.0) / cx.p.tw(tt, s).max(1.0); if fit < 1.0 { tt.size *= fit } tt.size *= 1.0 + 0.5 * (1.0 - k);
         let w = cx.p.tw(tt, s); cx.p.alpha = sv * k; cx.p.text(tt, c - w * 0.5, y, s); let l = w * 0.5 * if self.still { 1.0 } else { ease((t - 0.18) / 0.22) }; cx.p.rect(r(c - l, y + 14.0, l * 2.0, 3.0), 0.0, pal::AMBER);
-        let line = format!("1st of {}, {}", e.players.max(1), Self::sum(cx.h)); cx.p.alpha = sv * ease((t - 0.35) / SLOW); cx.p.textc(T::label(27.0).mid().world(), c, y + 40.0, &line); cx.p.alpha = sv; self.go_on(cx, e);
+        let line = format!("1st {}, {}", among(e, 1), Self::sum(cx.h)); cx.p.alpha = sv * ease((t - 0.35) / SLOW); cx.p.textc(T::label(27.0).mid().world(), c, y + 40.0, &line); cx.p.alpha = sv; self.go_on(cx, e);
     }
     /// The mark with one stake down, and the place on a datum line.
     fn place(&mut self, cx: &mut Cx, t: f32, at: f32) {
@@ -91,7 +98,7 @@ impl Ui {
         let rise = std::array::from_fn(|i| if self.still { 1.0 } else { ease((t - 0.05 * i as f32) / 0.18) }); let rail = if self.still { 1.0 } else { ease((t - 0.22) / 0.16) };
         cx.p.mark(x + 1.5, y + 2.0, mh, rise, rail, Some(2), fade(pal::DEEP, 0.55)); cx.p.mark(x, y, mh, rise, rail, Some(2), pal::CORAL); cx.p.text(tt, x + mw + 20.0 + 10.0 * (1.0 - k) * mv, y, &s);
         let l = (pw * 0.5 - 18.0) * if self.still { 1.0 } else { ease((t - 0.12) / SLOW) }; cx.p.rect(r(c - l, y + 12.0, l * 2.0, 2.0), 0.0, pal::TEXT);
-        let left = match h.alive { 1 => "1 player left".to_string(), n => format!("{n} of {} players left", e.players.max(n)) }; cx.p.alpha = sv * ease((t - 0.2) / SLOW); cx.p.textc(T::label(19.0).mid(), c, y + 33.0, &left); cx.p.alpha = sv;
+        let left = if e.teams > 0 { format!("{} of {} teams left", e.teams_left, e.teams) } else { match h.alive { 1 => "1 player left".to_string(), n => format!("{n} of {} players left", e.players.max(n)) } }; cx.p.alpha = sv * ease((t - 0.2) / SLOW); cx.p.textc(T::label(19.0).mid(), c, y + 33.0, &left); cx.p.alpha = sv;
     }
     /// Who or what did it: a tag on the left edge, clear of the person it is about.
     fn culprit(&mut self, cx: &mut Cx, t: f32) {
@@ -126,7 +133,7 @@ impl Ui {
     }
     /// "One key continues", from the moment it does.
     fn go_on(&mut self, cx: &mut Cx, e: &Ending) {
-        if !e.can_continue { return } let k = ease((e.age - 1.2) / SLOW); let key = self.keys.jump.clone(); let t = T::label(22.0); let kw = key_w(&cx.p, 26.0, &key); let w = kw + 12.0 + cx.p.tw(t, "Continue") + 32.0; let q = r(cx.w - 28.0 - cx.s[2] - w, cx.hh - 24.0 - cx.s[3] - 46.0, w, 46.0); let sv = cx.p.alpha; cx.p.alpha = sv * k; cx.p.panel(q, 12.0, Cut::Tr, 1.0); cx.p.key(vec2(q.x + 16.0 + kw * 0.5, q.cy()), 26.0, &key, 0.0); cx.p.textc(t, q.x + 16.0 + kw + 12.0, q.cy(), "Continue"); cx.p.alpha = sv;
+        if !e.can_continue { return } let k = ease((e.age - e.late - 1.2) / SLOW); let key = self.keys.jump.clone(); let t = T::label(22.0); let kw = key_w(&cx.p, 26.0, &key); let w = kw + 12.0 + cx.p.tw(t, "Continue") + 32.0; let q = r(cx.w - 28.0 - cx.s[2] - w, cx.hh - 24.0 - cx.s[3] - 46.0, w, 46.0); let sv = cx.p.alpha; cx.p.alpha = sv * k; cx.p.panel(q, 12.0, Cut::Tr, 1.0); cx.p.key(vec2(q.x + 16.0 + kw * 0.5, q.cy()), 26.0, &key, 0.0); cx.p.textc(t, q.x + 16.0 + kw + 12.0, q.cy(), "Continue"); cx.p.alpha = sv;
     }
 
     /// What the app has to do for this frame's page. Ask once per frame, after `draw`.
@@ -170,8 +177,8 @@ impl Ui {
     }
     fn recap_head(&mut self, cx: &mut Cx, x: f32, y: f32, down: f32, won: bool) {
         if self.moments { self.place_head(cx, x, y, won) } else {
-        let h = cx.h; let (mh, s) = (62.0, if won { "LAST ONE STANDING".to_string() } else { ordinal(h.place.max(1)).to_uppercase() }); let rise = [1.0; 4]; cx.p.mark(x + 2.0, y + 56.0, mh, rise, 1.0, (!won).then_some(2), if won { pal::AMBER } else { pal::CORAL }); let tx = x + Painter::mark_w(mh) + 20.0;
-        let mut tt = T::sign(if won { 44.0 } else { 58.0 }); if won { tt.size *= ((352.0f32.min(cx.w * 0.28) + 90.0 - (tx - x)) / cx.p.tw(tt, &s).max(1.0)).min(1.0) } let w = cx.p.text(tt, tx, y + 56.0, &s); if !won { if let Some(e) = &h.ending { cx.p.text(T::label(21.0).col(pal::DIM), tx + w + 14.0, y + 56.0, &format!("of {}", e.players.max(h.place)));
+        let h = cx.h; let (mh, s) = (62.0, if won { title(h.ending.as_ref()).to_string() } else { ordinal(h.place.max(1)).to_uppercase() }); let rise = [1.0; 4]; cx.p.mark(x + 2.0, y + 56.0, mh, rise, 1.0, (!won).then_some(2), if won { pal::AMBER } else { pal::CORAL }); let tx = x + Painter::mark_w(mh) + 20.0;
+        let mut tt = T::sign(if won { 44.0 } else { 58.0 }); if won { tt.size *= ((352.0f32.min(cx.w * 0.28) + 90.0 - (tx - x)) / cx.p.tw(tt, &s).max(1.0)).min(1.0) } let w = cx.p.text(tt, tx, y + 56.0, &s); if !won { if let Some(e) = &h.ending { cx.p.text(T::label(21.0).col(pal::DIM), tx + w + 14.0, y + 56.0, &among(e, h.place));
             let who = match e.cause { EndCause::Rival if e.by.is_empty() => String::new(), EndCause::Rival => { let m = e.distance.round().max(1.0) as i32; match e.item { Some(i) => format!("Eliminated by {}, {}, {m} m away", e.by, Self::name(h, i)), None => format!("Eliminated by {}, {m} m away", e.by) } } EndCause::Squall => "Caught by the Squall".into(), EndCause::Fall => "Fell from too high up".into(), EndCause::Own => "Caught in your own blast".into() };
             let (t2, s2) = fit(&cx.p, T::label(21.0), &who, 520.0f32.min(cx.w * 0.42)); cx.p.textc(t2, x, y + 82.0, &s2); } }
         else { let (t2, s2) = fit(&cx.p, T::label(21.0), &Self::sum(h), 520.0f32.min(cx.w * 0.42)); cx.p.textc(t2, x, y + 82.0, &s2); }

@@ -12,7 +12,7 @@ pub const COURIER_HUBS: [Vec3; 2] = [Vec3::new(-8.6, 4.75, -1.0), Vec3::new(8.6,
 pub const COURIER_RAMP: Vec3 = Vec3::new(0.0, -1.95, 7.4);
 
 pub fn list() -> Vec<Entry> { vec![
-    ("gear/chest_closed", || chest(false)), ("gear/chest_open", || chest(true)), ("gear/ammo_box", ammo_box), ("gear/supply_crate", supply_crate),
+    ("gear/chest_closed", || chest(false)), ("gear/chest_open", || chest(true)), ("gear/bonded_closed", || bonded(false)), ("gear/bonded_open", || bonded(true)), ("gear/ammo_box", ammo_box), ("gear/supply_crate", supply_crate),
     ("gear/supply_chute", supply_chute), ("gear/glider", glider), ("gear/courier", courier), ("gear/courier_rotor", courier_rotor),
 ] }
 
@@ -48,10 +48,12 @@ fn prune(m: MeshData, min: f32) -> MeshData {
 /// Finish a model at the current level of detail. The level is cleared before the parallel bake: rayon may run another builder on this thread meanwhile.
 fn finish(a: Asm, edge: f32, ao: f32, ground: bool) -> MeshData { let l = LOW.with(|l| l.replace(0.0)); if l > 0.0 { Asm(prune(a.0, l)).done(edge * 2.5, ao, ground) } else { a.done(edge, ao, ground) } }
 /// Hand-tuned LOD chain (mesh, max distance) for this file's models; `None` = use the automatic one. Colliders come from the entry itself.
-pub fn lods(name: &str) -> Option<Vec<(MeshData, f32)>> {
-    let (near, far) = match name { "gear/chest_closed" | "gear/chest_open" => (0.09, 0.185), "gear/ammo_box" => (0.05, 0.12), "gear/supply_crate" => (0.10, 0.20), "gear/courier" => (0.45, 1.60), "gear/supply_chute" => (0.20, 0.50), "gear/glider" => (0.07, 0.20), "gear/courier_rotor" => (0.20, 0.50), _ => return None };
-    let f = list().into_iter().find(|e| e.0 == name)?.1; let full = f().0; let (a, b) = full.bounds(); let r = (b - a).length() * 0.5;
-    let at = |min: f32, far: bool| { FAR.with(|l| l.set(far)); LOW.with(|l| l.set(min)); f().0 }; Some(vec![(full, (r * 14.0).max(12.0)), (at(near, false), (r * 40.0).max(35.0)), (at(far, true), (r * 160.0).clamp(60.0, 1600.0))])
+pub fn lods(name: &str) -> Option<Vec<(MeshData, f32)>> { let f = list().into_iter().find(|e| e.0 == name)?.1; chain(name, &f().0) }
+/// The same for a model that is built already: `full` is what the entry of `name` returns.
+pub fn chain(name: &str, full: &MeshData) -> Option<Vec<(MeshData, f32)>> {
+    let (near, far) = match name { "gear/chest_closed" | "gear/chest_open" | "gear/bonded_closed" | "gear/bonded_open" => (0.09, 0.185), "gear/ammo_box" => (0.05, 0.12), "gear/supply_crate" => (0.10, 0.20), "gear/courier" => (0.45, 1.60), "gear/supply_chute" => (0.20, 0.50), "gear/glider" => (0.07, 0.20), "gear/courier_rotor" => (0.20, 0.50), _ => return None };
+    let f = list().into_iter().find(|e| e.0 == name)?.1; let (a, b) = full.bounds(); let r = (b - a).length() * 0.5;
+    let at = |min: f32, far: bool| { FAR.with(|l| l.set(far)); LOW.with(|l| l.set(min)); f().0 }; Some(vec![(full.clone(), (r * 14.0).max(12.0)), (at(near, false), (r * 40.0).max(35.0)), (at(far, true), (r * 160.0).clamp(60.0, 1600.0))])
 }
 
 // ---------- local paints: painted steel and cloth versions of the shared palette ----------
@@ -175,8 +177,23 @@ fn chest_lid(a: &mut Asm) {
 trait Pipe: Sized { fn pipe(self, a: &mut Asm); fn pipe_map(self, f: impl Fn(Self) -> MeshData) -> MeshData { f(self) } }
 impl Pipe for MeshData { fn pipe(self, a: &mut Asm) { a.add(self); } }
 
-fn chest(open: bool) -> Built {
-    let mut a = Asm::default(); let mut lid = Asm::default(); chest_base(&mut a); chest_lid(&mut lid); let base = Shape::boxy(vec3(0.0, SEAM * 0.5 + 0.01, 0.0), vec3(1.12, SEAM + 0.03, 0.63));
+fn chest(open: bool) -> Built { locker(open, false) }
+/// Bonded locker: the same case in ink steel under customs seal. Two brass bands over the lid, a lead seal on a wire, an amber lamp.
+fn bonded(open: bool) -> Built { locker(open, true) }
+/// The case in the colours of the bonded store.
+fn inked(m: MeshData) -> MeshData { let c = |p: Pt| MeshData::new().with(brick(1.0, 1.0, 1.0, 0.0).pt(p)).verts[0].col; let swap = [(c(TEAL_ST), c(BOND)), (c(TEAL_LO), c(BOND_LO)), (c(CORAL_ST), c(BRASS)), (c(CREAM), c(BRASS)), (c(SAND), c(STEEL_LT))]; m.map(|v| if let Some(s) = swap.iter().find(|s| s.0[..3] == v.col[..3]) { v.col[..3].copy_from_slice(&s.1[..3]) }) }
+const BOND: Pt = pt(Mat::MetalPainted, 0x2A3A66, 0.36); const BOND_LO: Pt = pt(Mat::MetalPainted, 0x1C274A, 0.3); const LEAD: Pt = pt(Mat::MetalBare, 0xAEB4BC, 0.5); const AMBER_LT: Pt = pt(Mat::Emissive, 0xFFB347, 0.0).glow(150);
+fn bond_base(a: &mut Asm) {
+    for x in [-0.27, 0.27f32] { a.add(slab(&rrect(x, 0.225, 0.085, 0.36, 0.01, 1), &[], 0.618, 0.008).pt(BRASS)); for y in [0.10, 0.33f32] { for z in [-0.311, 0.311f32] { a.add(rivet(0.013).rx(if z < 0.0 { -FRAC_PI_2 } else { FRAC_PI_2 }).at(vec3(x, y, z)).pt(STEEL_LT)); } } }
+}
+fn bond_lid(a: &mut Asm, sealed: bool) {
+    let y0 = SEAM + 0.032; let slope = |p: Vec3| vec3(p.x * (1.0 - 0.10 * (p.y - y0)), p.y, p.z * (1.0 - 0.75 * (p.y - y0).max(0.0))); for x in [-0.27, 0.27f32] { a.add(slab(&rrect(x, y0 + 0.125, 0.085, 0.226, 0.01, 1), &[], 0.630, 0.008).warp(slope).pt(BRASS)); }
+    // the wire through both hasps and the lead seal on it: gone once somebody has opened it
+    if sealed { a.add(tube(&[vec3(-0.06, y0 + 0.05, -0.318), vec3(-0.035, SEAM - 0.02, -0.334), vec3(0.0, SEAM - 0.05, -0.34), vec3(0.035, SEAM - 0.02, -0.334), vec3(0.06, y0 + 0.05, -0.318)], &[0.006], 6).pt(STEEL_LT)); a.add(turn(&[(0.0, 0.0), (0.052, 0.0), (0.058, 0.008), (0.054, 0.02), (0.04, 0.024), (0.0, 0.024)], 0.002, 18).rx(-FRAC_PI_2).at(vec3(0.0, SEAM - 0.085, -0.325)).pt(LEAD)); a.add(mark(0.05, 0.005).at(vec3(0.0, SEAM - 0.085, -0.352)).pt(BOND)); }
+    a.add(block(0.10, 0.03, 0.10, 0.008).at(vec3(0.0, y0 + 0.240, 0.0)).pt(STEEL_DK)); a.add(turn(&[(0.0, 0.0), (0.032, 0.0), (0.032, 0.02), (0.022, 0.042), (0.0, 0.048)], 0.0, 14).at(vec3(0.0, y0 + 0.254, 0.0)).pt(AMBER_LT));
+}
+fn locker(open: bool, bond: bool) -> Built {
+    let mut a = Asm::default(); let mut lid = Asm::default(); chest_base(&mut a); chest_lid(&mut lid); if bond { a.0 = inked(a.0); lid.0 = inked(lid.0); bond_base(&mut a); bond_lid(&mut lid, !open) } let base = Shape::boxy(vec3(0.0, SEAM * 0.5 + 0.01, 0.0), vec3(1.12, SEAM + 0.03, 0.63));
     if !open { a.add(lid.0); return (finish(a, 0.62, 0.25, true), vec![Shape::boxy(vec3(0.0, 0.335, 0.0), vec3(1.12, 0.67, 0.63))]) }
     // lid liner: glowing perimeter, waffle foam
     let y0 = SEAM + 0.032; lid.add(deck(&rrect(0.0, 0.0, 0.93, 0.45, 0.03, 2), &[rrect(0.0, 0.0, 0.895, 0.415, 0.03, 2)], 0.012, 0.0).at(vec3(0.0, y0 + 0.016, 0.0)).pt(SEAM_LT)); lid.add(deck(&rrect(0.0, 0.0, 0.895, 0.415, 0.03, 2), &[], 0.02, 0.0).at(vec3(0.0, y0 + 0.014, 0.0)).pt(FOAM));

@@ -52,7 +52,7 @@ pub(crate) fn reading(from: Vec2, to: Vec2) -> String {
 }
 
 impl Ui {
-    /// The rose in the upper left corner of the chart `area`: coral needle for where the player looks, amber for the
+    /// The rose in the upper left corner of the chart `area`: the player's arrow for where the player looks, amber for the
     /// marker.
     pub(crate) fn rose(&mut self, cx: &mut Cx, area: R) {
         let h = cx.h;
@@ -61,10 +61,11 @@ impl Ui {
         let before = cx.p.alpha;
         cx.p.alpha *= self.rose_alpha(cx.dt, q);
         dial(&mut cx.p, q.c());
+        crate::team::team_on_rose(cx, q.c());
         if let Some(marker) = h.marker {
-            pointer(&mut cx.p, q.c(), bearing(me, marker));
+            pointer(&mut cx.p, q.c(), bearing(me, marker), 1.0, pal::AMBER);
         }
-        needle(&mut cx.p, q.c(), heading(h.yaw));
+        arrow(&mut cx.p, q.c(), heading(h.yaw));
         cx.p.alpha = before;
     }
 
@@ -101,33 +102,34 @@ fn dial(p: &mut Painter, c: Vec2) {
     }
 }
 
-/// Two-sided needle: the coral half shows where the player looks.
-fn needle(p: &mut Painter, c: Vec2, bearing: f32) {
+/// The player's own arrow, as it stands on the chart: where the player looks. Not a needle, because the red
+/// end of a needle means north to everybody; north is the coral N on the dial.
+fn arrow(p: &mut Painter, c: Vec2, bearing: f32) {
     let along = on_dial(bearing);
     let side = vec2(-along.y, along.x);
-    let (tip, tail, half) = (c + along * 38.0, c - along * 17.0, 5.4);
-    let edge = [tip + along * 2.6, c + side * (half + 1.5), tail - along * 2.6, c - side * (half + 1.5)];
-    p.poly(&edge, pal::DEEP);
-    // one lit and one shaded face on each half
-    p.poly(&[tip, c + side * half, c], hex(0xD94E30));
-    p.poly(&[tip, c, c - side * half], hex(0xFF8263));
-    p.poly(&[c, c + side * half, tail], hex(0x9AA6B8));
-    p.poly(&[c, tail, c - side * half], hex(0xD5DBE3));
-    p.disc(c, 3.0, 0.0, 0.0, pal::DEEP);
-    p.disc(c, 1.7, 0.0, 0.0, pal::CHALK);
+    let half = |grow: f32, sign: f32| {
+        let wing = c - along * (15.0 + grow) + side * sign * (13.0 + grow);
+        [c + along * (25.0 + grow * 1.9), wing, c - along * (7.5 - grow * 0.4)]
+    };
+    for sign in [-1.0, 1.0] {
+        p.poly(&half(2.2, sign), pal::DEEP);
+    }
+    // one lit and one shaded face
+    p.poly(&half(0.0, -1.0), hex(0xFFC766));
+    p.poly(&half(0.0, 1.0), hex(0xE89A2C));
 }
 
-/// Amber wedge on the rim, pointing outwards to the marker.
-fn pointer(p: &mut Painter, c: Vec2, bearing: f32) {
+/// Wedge on the rim, pointing outwards to a marker or a mate. `size` 1 is that of the player's own marker.
+pub(crate) fn pointer(p: &mut Painter, c: Vec2, bearing: f32, size: f32, colour: Col) {
     let along = on_dial(bearing);
     let side = vec2(-along.y, along.x);
     let wedge = |grow: f32| {
-        let tip = c + along * (SIZE * 0.5 + 4.0 + grow * 1.5);
-        let base = c + along * (SIZE * 0.5 - 9.0 - grow);
-        [tip, base + side * (6.0 + grow), base - side * (6.0 + grow)]
+        let tip = c + along * (SIZE * 0.5 + 4.0 * size + grow * 1.5);
+        let base = c + along * (SIZE * 0.5 - 9.0 * size - grow);
+        [tip, base + side * (6.0 * size + grow), base - side * (6.0 * size + grow)]
     };
     p.poly(&wedge(1.6), pal::DEEP);
-    p.poly(&wedge(0.0), pal::AMBER);
+    p.poly(&wedge(0.0), colour);
 }
 
 /// Thin line from the player to the marker with its reading at the middle. Both ends are places on the screen.
@@ -172,10 +174,10 @@ mod tests {
             // the chart has north up and one scale for both axes, so the line on it is the run itself
             let line = (marker - me).normalize();
             assert!((on_dial(found) - line).length() < 1e-4, "rose and line {i}");
-            // looking straight at the marker puts it in the middle of the tape, and the needle on the wedge
+            // looking straight at the marker puts it in the middle of the tape, and the arrow on the wedge
             let yaw = -want;
             assert!(on_tape(found, heading(yaw), 100.0).abs() < 0.05, "tape {i}");
-            assert!((on_dial(heading(yaw)) - on_dial(found)).length() < 1e-4, "needle {i}");
+            assert!((on_dial(heading(yaw)) - on_dial(found)).length() < 1e-4, "arrow {i}");
         }
     }
 

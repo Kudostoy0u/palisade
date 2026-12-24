@@ -2,6 +2,7 @@
 use crate::building::{Bld, Roof, Use};
 use crate::plan::*;
 use pal_core::*;
+pub mod beaches; pub mod bonded;
 pub mod coast;
 pub mod r_high;
 pub mod r_lantern;
@@ -14,8 +15,11 @@ pub mod r_east;
 pub mod r_water;
 pub mod r_kerf;
 pub mod r_quill;
+pub mod r_rig;
 pub mod inland;
+pub mod landmarks; pub mod littles;
 pub mod sites;
+pub mod towns;
 pub mod upland;
 
 /// Wall colours for the kit's timber houses (multipliers), roof colours, front accents.
@@ -63,21 +67,22 @@ impl Site<'_> {
 }
 
 /// The regions in the order they are laid out. A later pad wins where two overlap; the first named place is also the lobby.
-pub const REGIONS: &[(&str, fn(&mut Plan, u64))] = &[("high", r_high::region), ("kerf", r_kerf::region), ("quill", r_quill::region), ("lantern", r_lantern::region), ("city", r_city::region), ("north", r_north::region), ("farm", r_farm::region), ("south", r_south::region), ("plain", r_plain::region), ("east", r_east::region), ("water", r_water::region)];
+pub const REGIONS: &[(&str, fn(&mut Plan, u64))] = &[("high", r_high::region), ("kerf", r_kerf::region), ("quill", r_quill::region), ("lantern", r_lantern::region), ("city", r_city::region), ("north", r_north::region), ("farm", r_farm::region), ("south", r_south::region), ("plain", r_plain::region), ("east", r_east::region), ("water", r_water::region), ("rig", r_rig::region)];
 /// Rebuilt versions that wait beside the old ones, by the same keys. A region enters this list when its file has a `region_new`.
-pub const NEW: &[(&str, fn(&mut Plan, u64))] = &[("city", r_city::region_new), ("north", r_north::region_new), ("farm", r_farm::region_new)];
+pub const NEW: &[(&str, fn(&mut Plan, u64))] = &[("plain", r_plain::region_new), ("rig", r_rig::region_new), ("high", r_high::region_new), ("city", r_city::region_new), ("north", r_north::region_new), ("farm", r_farm::region_new), ("east", r_east::region_new), ("water", r_water::region_new), ("lantern", r_lantern::region_new), ("kerf", r_kerf::region_new), ("quill", r_quill::region_new)];
 /// The keys whose new version the game builds. Decided here and nowhere else: never by the match seed, never by the network.
-pub const NEW_ON: &[&str] = &["farm", "north"];
+/// Keep the list on one line: `pal_app/scripts/regions_off.py` reads it. "lantern" is for previews only: a stamped release takes it out (`PAL_OFF=lantern`) until docs/ORDERS.md says that its ten questions are answered.
+pub const NEW_ON: &[&str] = &["water", "kerf", "quill", "east", "farm", "north", "high", "rig", "plain"];
 /// The regions in the order of `REGIONS`, with the new version for every key in `on`. A key without a new version changes nothing and is named in a warning.
 pub fn layout(on: &[&str]) -> Vec<(&'static str, fn(&mut Plan, u64))> {
     for k in on.iter().filter(|k| !NEW.iter().any(|n| n.0 == **k)) { eprintln!("pal_world: no new version of region \"{k}\"; the old one stays. New versions exist for: {}", NEW.iter().map(|n| n.0).collect::<Vec<_>>().join(", ")) }
     REGIONS.iter().map(|r| (r.0, NEW.iter().find(|n| n.0 == r.0 && on.contains(&n.0)).map_or(r.1, |n| n.1))).collect() }
 /// Physical data of a region's own mesh, asked for by `out::info`.
-pub fn info(name: &str) -> Option<crate::out::Info> { let (key, n) = name.split_once('/')?; match key { "high" => r_high::info(n), "kerf" => r_kerf::info(n), "quill" => r_quill::info(n), "lantern" => r_lantern::info(n), "city" => r_city::info(n), "north" => r_north::info(n), "farm" => r_farm::info(n), "south" => r_south::info(n), "plain" => r_plain::info(n), "east" => r_east::info(n), "water" => r_water::info(n), _ => None } }
+pub fn info(name: &str) -> Option<crate::out::Info> { let (key, n) = name.split_once('/')?; match key { "high" => r_high::info(n), "kerf" => r_kerf::info(n), "quill" => r_quill::info(n), "lantern" => r_lantern::info(n), "city" => r_city::info(n), "north" => r_north::info(n), "farm" => r_farm::info(n), "south" => r_south::info(n), "plain" => r_plain::info(n), "east" => r_east::info(n), "water" => r_water::info(n), "town" => towns::info(n), "rig" => r_rig::info(n), _ => None } }
 /// Does this mesh belong to a region's own list?
 pub fn regional(name: &str) -> bool { name.split_once('/').is_some_and(|q| REGIONS.iter().any(|r| r.0 == q.0)) }
 /// Areas of docs/REGIONS.md (key, x0, x1, z0, z1); where they overlap the first one listed wins.
-pub const AREAS: &[(&str, f32, f32, f32, f32)] = &[("city", 0., 340., -170., 170.), ("city", -50., 0., -170., 60.), ("lantern", 380., 720., -200., 60.), ("farm", -480., 0., 360., 950.), ("water", -200., 220., 170., 950.), ("plain", -950., -480., 130., 620.), ("quill", 115., 540., -950., -200.), ("north", -230., 115., -950., -200.), ("kerf", -950., -170., -140., 130.), ("high", -950., -230., -950., -140.), ("south", 220., 950., 230., 900.), ("east", 540., 1000., -600., 330.)];
+pub const AREAS: &[(&str, f32, f32, f32, f32)] = &[("rig", -940., -820., 555., 675.), ("city", 0., 340., -170., 170.), ("city", -50., 0., -170., 60.), ("lantern", 380., 720., -200., 60.), ("farm", -480., 0., 360., 950.), ("water", -200., 220., 170., 950.), ("plain", -950., -480., 130., 620.), ("quill", 115., 540., -950., -200.), ("north", -230., 115., -950., -200.), ("kerf", -950., -170., -140., 130.), ("high", -950., -230., -950., -140.), ("south", 220., 950., 230., 900.), ("east", 540., 1000., -600., 330.)];
 /// Region a point belongs to; what no area covers goes to the nearest one.
 pub fn region_of(p: Vec2) -> &'static str { AREAS.iter().map(|a| ((vec2(a.1, a.3) - p).max(p - vec2(a.2, a.4)).max(Vec2::ZERO).length(), a.0)).fold((f32::MAX, ""), |m, a| if a.0 < m.0 { a } else { m }).1 }
 /// The one or two regions heard and felt at a point, strongest first, shares summing to 1: they cross over within 20 m on either side of a border.

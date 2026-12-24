@@ -6,7 +6,10 @@ const L_SPOT: u8 = 200;
 #[derive(Default)]
 pub(crate) struct Spots { at: [Option<(u32, AmbienceKind)>; SPOTS], bell: [f64; SPOTS], /// trolleys: smoothed speed, and whether this stop has been announced
     speed: [(f32, bool); SPOTS], seen: f64, live: bool }
+/// What hangs on a player's own hands. `pal_sandbox` puts the actor's number into the lower half of these keys; distance alone does not tell, because the ear is the camera, metres behind the body.
+fn holder(a: &Ambience) -> Option<ActorId> { (matches!(a.kind, AmbienceKind::Trolley | AmbienceKind::Reel | AmbienceKind::Winch) && matches!(a.key >> 16, 0x6000 | 0x7100 | 0x7200)).then_some(a.key & 0xffff) }
 impl Audio {
+    fn own(&self, a: &Ambience) -> bool { holder(a).map_or(a.pos.distance(self.l.pos) < 3.2, |h| h == self.me) }
     /// Leaks, alarms, fires and hoses near the player: call every frame with what `Sandbox::ambience` reports. Things left out fade away.
     pub fn sandbox(&mut self, all: &[Ambience]) {
         let c = self.clock; self.spots.seen = c; self.spots.live = true; let ear = self.l.pos; let mut pick: [Option<(f32, usize)>; SPOTS] = [None; SPOTS];
@@ -20,9 +23,13 @@ impl Audio {
                 let s = &mut self.spots.speed[k]; let slow = s.0 - q; s.0 += (q - s.0) * 0.06; if slow < 0.02 { s.1 = false } let brake = slow > 0.09 && !s.1; if brake { s.1 = true; self.play(Sfx::LineBrake, Play { pos: Some(a.pos), gain: 0.6 + 0.5 * q, ..Play::default() }) }
             }
             // from three quarters of what the line bears it creaks, faster and faster: let go now
-            if a.kind == AmbienceKind::Reel && q > 0.72 && c >= self.spots.bell[k] { let u = (q - 0.72) / 0.28; self.spots.bell[k] = c + (0.34 - 0.22 * u) as f64; let own = a.pos.distance(ear) < 3.2; self.play(Sfx::LineStrain, Play { pos: (!own).then_some(a.pos), gain: 0.55 + 0.45 * u, rate: 0.95 + 0.35 * u, ..Play::default() }) }
+            if a.kind == AmbienceKind::Reel && q > 0.72 && c >= self.spots.bell[k] { let u = (q - 0.72) / 0.28; self.spots.bell[k] = c + (0.34 - 0.22 * u) as f64; let own = self.own(&a); self.play(Sfx::LineStrain, Play { pos: (!own).then_some(a.pos), gain: 0.55 + 0.45 * u, rate: 0.95 + 0.35 * u, ..Play::default() }) }
             let (id, gain, rate, thr) = match a.kind { // under one's own trolley the cable is an arm's length away and must not drown the world
-                AmbienceKind::Trolley => { let own = a.pos.distance(ear) < 3.2; (Sfx::LoopTrolley, (0.25 + 0.75 * q.powf(0.7)) * if own { 0.24 } else { 1.0 }, 0.55 + 0.75 * q, if own { 0.0 } else { 0.6 }) } AmbienceKind::FuelLeak => (Sfx::LoopLeak, 0.35 + 0.65 * q, 0.85 + 0.2 * q, 0.0), AmbienceKind::FuelAlarm => (Sfx::LoopBoil, 0.4 + 0.6 * q, 0.85 + 0.6 * q, 1.0), AmbienceKind::Fire => (Sfx::VehicleFire, (0.6 + 0.25 * a.size.clamp(0.0, 4.0)) * q.sqrt(), 0.92, 0.0), AmbienceKind::Hose => (Sfx::LoopHose, 1.0, 1.0, 0.0), AmbienceKind::Pool => (Sfx::LoopPool, (0.45 + 0.12 * a.size.clamp(0.0, 4.0)) * (0.4 + 0.6 * q), 1.12 - 0.06 * a.size.clamp(0.0, 4.0), 0.0), AmbienceKind::Reel => (Sfx::LoopReel, 0.5 + 0.5 * q, 0.55 + 1.15 * q.powf(1.4), 0.0), AmbienceKind::Ripple => (Sfx::LoopRipple, 0.5 + 0.5 * q, 1.0, 0.0), #[allow(unreachable_patterns)] _ => continue };
+                AmbienceKind::Trolley => { let own = self.own(&a); (Sfx::LoopTrolley, (0.25 + 0.75 * q.powf(0.7)) * if own { 0.24 } else { 1.0 }, 0.55 + 0.75 * q, if own { 0.0 } else { 0.6 }) } AmbienceKind::FuelLeak => (Sfx::LoopLeak, 0.35 + 0.65 * q, 0.85 + 0.2 * q, 0.0), AmbienceKind::FuelAlarm => (Sfx::LoopBoil, 0.4 + 0.6 * q, 0.85 + 0.6 * q, 1.0), AmbienceKind::Fire => (Sfx::VehicleFire, (0.6 + 0.25 * a.size.clamp(0.0, 4.0)) * q.sqrt(), 0.92, 0.0), AmbienceKind::Hose => (Sfx::LoopHose, 1.0, 1.0, 0.0), AmbienceKind::Pool => (Sfx::LoopPool, (0.45 + 0.12 * a.size.clamp(0.0, 4.0)) * (0.4 + 0.6 * q), 1.12 - 0.06 * a.size.clamp(0.0, 4.0), 0.0), AmbienceKind::Reel => (Sfx::LoopReel, 0.5 + 0.5 * q, 0.55 + 1.15 * q.powf(1.4), 0.0), AmbienceKind::Ripple => (Sfx::LoopRipple, 0.5 + 0.5 * q, 1.0, 0.0), 
+                // one's own motor is a hand's breadth away and stays under steps and shots; somebody else's says that a player is flying in
+                AmbienceKind::Winch => if self.own(&a) { (Sfx::LoopWinch, 0.20 + 0.10 * q, 0.62 + 0.50 * q, 0.0) } else { (Sfx::LoopWinch, 0.70 + 0.30 * q, 0.62 + 0.50 * q, 0.6) },
+                AmbienceKind::Campfire => (Sfx::LoopCampfire, q.sqrt(), 1.0, 0.0),
+                #[allow(unreachable_patterns)] _ => continue };
             self.send(Cmd::Loop(LoopSet { slot: L_SPOT + k as u8, id: id as u16, gain, rate, lp: 20_000.0, pos: Some(a.pos), occ: 0.38 * self.indoors, wide: false, threat: thr }));
             // the bell strikes faster and faster until it blows; the event has struck it once already, and two strokes at once would only be louder
             if a.kind == AmbienceKind::FuelAlarm && c >= self.spots.bell[k] { self.spots.bell[k] = c + (0.30 - 0.20 * q) as f64; self.play(Sfx::FuelBell, Play { pos: Some(a.pos), gain: 0.85, rate: 1.0 + 0.12 * q, threat: 1.6, ..Play::default() }) }
@@ -44,6 +51,7 @@ impl Audio {
             // the blow is GameEvent::Explosion of the same tick; this is the burning fuel and falling sheet metal
             FuelBlast { pos, drum, .. } => { let delay = travel(pos.distance(self.l.pos)); self.play(Sfx::Fireball, Play { pos: Some(pos), delay: delay + 2400, gain: if drum { 0.7 } else { 1.0 }, rate: if drum { 1.2 } else { 0.95 }, occ, ..Play::default() }); if !drum { self.play(Sfx::WreckFall, Play { pos: Some(pos), delay: delay + 17_000, occ, ..Play::default() }) } }
             FireOut { pos } => self.play(Sfx::FireOut, Play { pos: Some(pos), occ, ..Play::default() }),
+            FireLit { actor, pos } => self.play(Sfx::FireLight, Play { pos: Some(pos), gain: if me(actor) { 1.2 } else { 1.0 }, occ, ..Play::default() }), FireDown { pos } => self.play(Sfx::FireOut, Play { pos: Some(pos), gain: 0.6, rate: 1.1, occ, ..Play::default() }),
             RefuelStart { pos, .. } => self.play(Sfx::Nozzle, Play { pos: Some(pos), occ, ..Play::default() }), RefuelStop { pos, .. } => self.play(Sfx::Nozzle, Play { pos: Some(pos), rate: 0.86, occ, ..Play::default() }),
             PoolEnter { actor, pos } => self.who(Sfx::PoolIn, me(actor), pos, if me(actor) { 0.7 } else { 1.0 }, occ), PoolLeave { actor, pos } => self.who(Sfx::PoolOut, me(actor), pos, if me(actor) { 0.7 } else { 1.0 }, occ),
             // charge coming back gives the bather away; for the bather it stays in the background

@@ -12,7 +12,7 @@ struct Pipe { hz: f32, /// one engine cycle: when each cylinder fires (in pulses
     loose: f32, /// valve gear: level, Hz
     tick: (f32, f32) }
 /// pulses per second of the low and the high layer of each engine, in `VehicleKind` order
-pub const HZ: [[f32; 2]; 3] = [[36.0, 74.0], [56.0, 128.0], [54.0, 112.0]];
+pub const HZ: [[f32; 2]; pal_core::VehicleKind::ALL.len()] = [[36.0, 74.0], [56.0, 128.0], [54.0, 112.0], [40.0, 88.0]];
 const TRUCK_LOW: Pipe = Pipe { hz: 36.0, beats: &[(0.0, 1.0), (1.0, 0.78), (2.0, 0.93), (3.0, 0.70)], len: 0.0080, gas: 0.30, tone: &[(92.0, 2.2, 9.0), (215.0, 2.0, 7.0), (470.0, 1.6, 5.0)], lp: 1500.0, drive: 1.6, loose: 0.10, tick: (0.07, 2100.0) };
 const TRUCK_HIGH: Pipe = Pipe { hz: 74.0, beats: &[(0.0, 1.0), (1.0, 0.84), (2.0, 0.95), (3.0, 0.78)], len: 0.0042, gas: 0.42, tone: &[(148.0, 2.0, 8.0), (330.0, 1.8, 8.0), (820.0, 1.4, 5.0)], lp: 3000.0, drive: 2.2, loose: 0.07, tick: (0.05, 2600.0) };
 const BUGGY_LOW: Pipe = Pipe { hz: 56.0, beats: &[(0.0, 1.0), (0.80, 0.74)], len: 0.0030, gas: 0.22, tone: &[(205.0, 2.4, 8.0), (560.0, 2.2, 8.0), (1450.0, 1.4, 9.0), (2900.0, 1.4, 9.0)], lp: 5600.0, drive: 1.9, loose: 0.12, tick: (0.10, 3300.0) };
@@ -43,6 +43,13 @@ pub fn skiff_low(r: &mut Rng) -> S {
     s.map(|t, x| x * (0.62 + a.iter().map(|&(k, p)| (t * cyc(k, l) + p).sin()).sum::<f32>() * 0.13).max(0.08)).mix(wraps(r, l, ev).cut(l), 1.1, 0.0)
 }
 pub fn skiff_high(r: &mut Rng) -> S { pipe(r, &SKIFF_HIGH) }
+// Eight open stubs with nothing behind them, and four wooden blades that chop the air: the blades pass once every second pulse.
+const PLANE_LOW: Pipe = Pipe { hz: 40.0, beats: &[(0.0, 1.0), (1.0, 0.86), (2.0, 0.97), (3.0, 0.80), (4.0, 0.94), (5.0, 0.83), (6.0, 1.0), (7.0, 0.76)], len: 0.0052, gas: 0.75, tone: &[(80.0, 1.6, 9.0), (290.0, 1.0, -9.0), (520.0, 1.0, -7.0), (1700.0, 1.0, 6.0), (3200.0, 1.2, 6.0)], lp: 6000.0, drive: 1.7, loose: 0.15, tick: (0.05, 2400.0) };
+const PLANE_HIGH: Pipe = Pipe { hz: 88.0, beats: &[(0.0, 1.0), (1.0, 0.90), (2.0, 0.98), (3.0, 0.86)], len: 0.0034, gas: 0.55, tone: &[(88.0, 1.6, 7.0), (240.0, 1.0, -6.0), (1250.0, 1.0, 9.0), (2500.0, 1.2, 6.0)], lp: 5200.0, drive: 2.3, loose: 0.05, tick: (0.02, 2400.0) };
+fn blades(r: &mut Rng, s: S, hz: f32) -> S { let l = s.secs(); let w = cyc((hz * l).round(), l); let air = looped(S::pink(l + X, r).bp(1500.0, 0.8), X).cut(l).norm(); s.map(|t, x| x * (0.82 + 0.18 * (t * w).sin())).mix(air.map(|t, x| x * (0.5 + 0.5 * (t * w).sin()).powi(3)), 0.55, 0.0) }
+pub fn plane_low(r: &mut Rng) -> S { let s = pipe(r, &PLANE_LOW); blades(r, s, 20.0) }
+pub fn plane_high(r: &mut Rng) -> S { let s = pipe(r, &PLANE_HIGH); blades(r, s, 44.0) }
+pub fn start_plane(r: &mut Rng) -> S { let c = catch(9.0, 30.0, 0.80, 1.75); S::zero(1.75).mix(starter(r, 0.84, 104.0, 4.5), 0.55, 0.0).mix(puffs(r, 1.75, 74.0, 1900.0, &c), 1.0, 0.0).drive(1.5).finish(0.4) }
 /// straight-cut gears singing when the wheels push the engine
 pub fn gear_whine(r: &mut Rng) -> S {
     let l = 3.0; let air = looped(S::noise(l + 0.3, r).bp(1500.0, 3.0), 0.3).norm(); let w = move |t: f32, hz: f32| (t * cyc((hz * l).round(), l)).sin();

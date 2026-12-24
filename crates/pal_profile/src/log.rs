@@ -23,7 +23,8 @@ impl Fate {
 pub struct MatchResult { /// Unix seconds, as given to `begin`
     pub when: u64, /// 0 = unknown (interrupted)
     pub place: u32, pub players: u32, pub secs: u32, pub elims: u32, pub damage: u32, pub places: u32, pub lockers: u32, pub pieces: u32, pub shots: u32, pub hits: u32, pub marks: u32, pub outfit: u8, pub ending: Fate,
-    /// where the player first touched ground, "" for open country
+    /// in Duo, Trio and Squad `place` is the team's
+    pub team: TeamSize, /// where the player first touched ground, "" for open country
     pub landed: String, pub by: String, pub with: String }
 /// Given when a match starts.
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,7 +41,7 @@ pub struct LocalTick { /// seconds of match time since the last call; 0 while pa
     pub circle: u32 }
 /// Given when a match ends for the player.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct MatchEnd<'a> { /// final place; the number still standing if the player leaves early
+pub struct MatchEnd<'a> { /// final place, the team's in a team mode; the number still standing (players or teams) if the player leaves early
     pub place: u32, /// trigger pulls and trigger pulls that hit
     pub shots: u32, pub hits: u32, /// display names of who and what ended it, "" if nobody
     pub by: &'a str, pub with: &'a str }
@@ -63,7 +64,8 @@ pub struct OpenCommission { pub title: Arc<str>, pub note: &'static str, pub pro
     pub single: bool }
 /// Everything the end-of-match page shows. The `marks` of `lines` add up to `earned`.
 #[derive(Clone, Debug)]
-pub struct Ledger { pub lines: Vec<Line>, pub earned: u32, pub result: MatchResult, pub before: RankView, pub after: RankView, pub unlocked: Vec<&'static Unlock>,
+pub struct Ledger { pub lines: Vec<Line>, pub earned: u32, /// for the shop, paid with the marks
+    pub chits: u32, pub result: MatchResult, pub before: RankView, pub after: RankView, pub unlocked: Vec<&'static Unlock>,
     /// the three commissions as they stood when the match ended; finished ones have `done`
     pub commissions: Vec<OpenCommission>, /// what replaced the finished ones, and any that stood untouched for three matches
     pub fresh: Vec<OpenCommission>, pub new_places: Vec<Arc<str>>, /// personal bests, worded: "Best finish yet: 7th"
@@ -72,15 +74,16 @@ pub struct Ledger { pub lines: Vec<Line>, pub earned: u32, pub result: MatchResu
 #[derive(Clone, Debug)]
 struct Place { name: Arc<str>, pos: Vec2, radius: f32 }
 #[derive(Clone, Debug)]
-pub(crate) struct Live { pub info: MatchInfo, pub n: Tally, pub charted: Vec<Arc<str>>, pub landed: Option<Arc<str>>, pub reach: u32, /// left the Courier: from here on the match counts
+pub(crate) struct Live { pub info: MatchInfo, pub team: TeamSize, pub n: Tally, pub charted: Vec<Arc<str>>, pub landed: Option<Arc<str>>, pub reach: u32, /// left the Courier: from here on the match counts
     pub counted: bool, pub secs: f32, pub metres: f32, pub damage: f32,
-    started: bool, down: bool, over: bool, grounded: bool, dwell: (usize, f32), last: Option<Vec3>, head_armed: bool, bitten: bool, ending: Option<Fate>, told: [bool; SLOTS] }
+    started: bool, down: bool, over: bool, grounded: bool, dwell: (usize, f32), last: Option<Vec3>, head_armed: bool, bitten: bool, ending: Option<Fate>, told: [bool; SLOTS], /// the same tally for each region, see quests.rs
+    pub regional: crate::quests::Regional, pub guns: [u32; ITEM_KINDS] }
 impl Live {
     pub(crate) fn new(info: MatchInfo) -> Live {
-        Live { info, n: [0; METRICS], charted: Vec::with_capacity(PLACES_MAX), landed: None, reach: 0, counted: info.ground_start, secs: 0.0, metres: 0.0, damage: 0.0, started: info.ground_start, down: false, over: false,
-            grounded: false, dwell: (usize::MAX, 0.0), last: None, head_armed: false, bitten: false, ending: None, told: [false; SLOTS] }
+        Live { info, team: TeamSize::Solo, n: [0; METRICS], charted: Vec::with_capacity(PLACES_MAX), landed: None, reach: 0, counted: info.ground_start, secs: 0.0, metres: 0.0, damage: 0.0, started: info.ground_start, down: false, over: false,
+            grounded: false, dwell: (usize::MAX, 0.0), last: None, head_armed: false, bitten: false, ending: None, told: [false; SLOTS], regional: Default::default(), guns: [0; ITEM_KINDS] }
     }
-    fn get(&self, m: Metric) -> u32 { self.n[m as usize] }
+    pub(crate) fn get(&self, m: Metric) -> u32 { self.n[m as usize] }
     /// What this match adds to a commission.
     fn gained(&self, s: &Slot) -> u32 { if s.def.metric == Metric::NamedPlace { s.place.as_ref().is_some_and(|p| self.charted.contains(p)) as u32 } else { self.get(s.def.metric) } }
     /// Whole minutes played: three seconds on the island are not a minute.
@@ -94,14 +97,18 @@ pub struct Profile {
     pub(crate) rank_floor: u32, pub(crate) matches: u32, pub(crate) wins: u32, pub(crate) totals: [u64; METRICS], pub(crate) secs: u64, pub(crate) shots: u64, pub(crate) hits: u64, pub(crate) bests: Bests,
     pub(crate) charted: Vec<Arc<str>>, pub(crate) results: VecDeque<MatchResult>, pub(crate) slots: Vec<Slot>, pub(crate) draws: u32, pub(crate) recent: Vec<String>, pub(crate) swap_left: bool,
     pub(crate) earned: Vec<&'static Unlock>, pub(crate) unseen: Vec<&'static Unlock>, pub(crate) loadout: Loadout, /// lines of a newer version, kept and written back
-    pub(crate) extras: Vec<String>, pub(crate) live: Option<Live>, places: Arc<[Place]>, names: Vec<Arc<str>>, notices: Notices, dirty: bool,
+    pub(crate) extras: Vec<String>, pub(crate) live: Option<Live>, places: Arc<[Place]>, names: Vec<Arc<str>>, pub(crate) notices: Notices, dirty: bool, /// chits and what was bought with them, see chits.rs
+    pub(crate) purse: crate::chits::Purse, /// quest rewards, see claims.rs
+    pub(crate) claims: crate::claims::Claims, /// quests of the day, the week and the regions, see quests.rs
+    pub(crate) quests: crate::quests::QuestLog, /// eliminations with each item, by its number
+    pub(crate) guns: [u32; ITEM_KINDS],
 }
 impl Profile {
     /// An empty log. `seed` decides the commissions; any number will do (the clock is fine).
     pub fn new(seed: u64) -> Profile { let mut p = Profile::blank(seed); p.refill(); p }
     pub(crate) fn blank(seed: u64) -> Profile {
         Profile { seed, marks: 0, rank_floor: 1, matches: 0, wins: 0, totals: [0; METRICS], secs: 0, shots: 0, hits: 0, bests: Bests::default(), charted: vec![], results: VecDeque::with_capacity(HISTORY + 1), slots: vec![], draws: 0, recent: vec![],
-            swap_left: true, earned: vec![], unseen: vec![], loadout: Loadout::default(), extras: vec![], live: None, places: Arc::new([]), names: vec![], notices: Notices::default(), dirty: false }
+            swap_left: true, earned: vec![], unseen: vec![], loadout: Loadout::default(), extras: vec![], live: None, places: Arc::new([]), names: vec![], notices: Notices::default(), dirty: false, purse: Default::default(), claims: Default::default(), quests: Default::default(), guns: [0; ITEM_KINDS] }
     }
     /// Tell the log which places exist: once after loading the world. A commission for a place that is gone gets replaced.
     pub fn set_places(&mut self, pois: &[Poi]) {
@@ -125,7 +132,9 @@ impl Profile {
 
     // ------------------------------------------------ during a match
     /// Start watching a match. Do not call it for demos, benchmarks, autoplay or practice: without `begin` every other call does nothing.
-    pub fn begin(&mut self, info: MatchInfo) { self.live = Some(Live::new(info)); self.notices.reset(); }
+    pub fn begin(&mut self, info: MatchInfo) { self.begin_mode(info, MatchMode::default()) }
+    /// The same for a match in any mode. In a team mode the match ends with the team, not with the player: call `finish` then.
+    pub fn begin_mode(&mut self, info: MatchInfo, mode: MatchMode) { self.end_returns(); self.live = Some(Live { team: mode.team, ..Live::new(info) }); self.notices.reset(); }
     /// Forget the match under way (cheats were used, for example). Nothing is earned.
     pub fn abandon(&mut self) { if self.live.take().is_some_and(|l| l.counted) { self.dirty = true } self.notices.reset(); }
     /// True between `begin` and `finish`.
@@ -133,14 +142,17 @@ impl Profile {
     /// Every GameEvent of the match, in order. Cheap; never allocates.
     pub fn event(&mut self, e: &GameEvent) {
         use {GameEvent as E, Metric as M};
-        let Some(l) = &mut self.live else { return }; if l.over { return } let me = l.info.local;
+        let Some(l) = &mut self.live else { return }; let me = l.info.local;
+        // every member of the winning team gets this event, in the order of their ids: a mate's may come first, and the player may be out by then
+        if let (E::MatchWon { actor }, true) = (e, l.started) { l.over = true; if *actor == me { l.ending = Some(Fate::Won) } return }
+        if l.over { return }
         if let E::TransportStart = e { l.started = true; return }
         if !l.started { return }
         match *e {
-            E::MatchWon { actor } => { l.over = true; if actor == me { l.ending = Some(Fate::Won) } return }
             E::Eliminated { actor, by, .. } if actor == me => { if !l.down { l.down = true; l.ending = Some(if l.bitten { Fate::Squall } else if by.is_some_and(|b| b != me) { Fate::Beaten } else { Fate::Fall }) } return }
             // a rocket may still land after its owner is out
-            E::Eliminated { by: Some(b), pos, .. } if b == me => {
+            E::Eliminated { by: Some(b), item, pos, .. } if b == me => {
+                if let Some(n) = item.and_then(|item| l.guns.get_mut(item as usize)) { *n = n.saturating_add(1) }
                 let d = l.last.map_or(0.0, |p| p.distance(pos)); l.reach = l.reach.max(d as u32); if d < CLOSE_M { self.add(M::CloseElims, 1) } else if d > FAR_M { self.add(M::FarElims, 1) }
                 self.add(M::Elims, 1); self.notices.push(Line::new(LineKind::Elimination, 1, ELIM));
             }
@@ -150,7 +162,7 @@ impl Profile {
                 l.damage += amount.max(0.0); let whole = (l.damage as u32).saturating_sub(l.get(M::Damage)); let head = head && std::mem::take(&mut l.head_armed); self.add(M::Damage, whole); if head { self.add(M::HeadHits, 1) }
             }
             _ if l.down => return,
-            E::Opened { actor, what, .. } if actor == me => { self.opened(match what { Container::Locker => Found::Locker, Container::AmmoCase => Found::AmmoCase, Container::SupplyCrate => Found::SupplyCrate }); return }
+            E::Opened { actor, what, .. } if actor == me => { self.opened(match what { Container::Locker | Container::Bonded => Found::Locker, Container::AmmoCase => Found::AmmoCase, Container::SupplyCrate => Found::SupplyCrate }); return }
             E::TransportJump { actor, .. } if actor == me && !l.counted => { l.counted = true; self.notices.push(Line::new(LineKind::Crossing, 1, CROSSING)); self.dirty = true }
             E::StormDamage { actor } if actor == me => l.bitten = true,
             E::Shot { actor, .. } if actor == me => l.head_armed = true,
@@ -182,7 +194,9 @@ impl Profile {
     /// Once per rendered frame after the frame's events. Charts places, counts circles, distance and time, and ages the on-screen lines. Never allocates.
     pub fn tick(&mut self, t: &LocalTick) {
         let dt = if t.dt.is_finite() { t.dt.max(0.0) } else { 0.0 }; self.notices.update(dt);
+        let region = self.story_at(vec2(t.pos.x, t.pos.z));
         let Some(l) = &mut self.live else { return }; if !l.started || l.down || l.over || dt == 0.0 || !t.pos.is_finite() { return }
+        l.regional.stay(region.filter(|_| l.counted && t.mode != MoveMode::Transport), dt);
         l.secs += dt; l.bitten = false; let circles = t.circle.min(8);
         let on_foot = t.mode == MoveMode::Ground && l.counted; let from = l.last.replace(t.pos); let q = vec2(t.pos.x, t.pos.z);
         if let (true, Some(p)) = (on_foot && l.grounded, from) { let d = vec2(p.x, p.z).distance(q); if d < 12.0 * dt + 0.5 { l.metres += d } }
@@ -204,7 +218,7 @@ impl Profile {
         self.notices.push(Line::named(if new { LineKind::NewPlace } else { LineKind::Place }, name.clone(), PLACE + if new { NEW_PLACE } else { 0 }));
         self.add(Metric::Places, 1); if new { self.add(Metric::NewPlaces, 1) } self.dirty = true;
     }
-    fn add(&mut self, m: Metric, n: u32) { if let Some(l) = &mut self.live { let v = &mut l.n[m as usize]; *v = v.saturating_add(n) } }
+    fn add(&mut self, m: Metric, n: u32) { if let Some(l) = &mut self.live { let v = &mut l.n[m as usize]; *v = v.saturating_add(n); l.regional.add(m, n) } }
     fn milestone(&mut self, kind: LineKind, steps: &[(u32, u32)], before: u32, after: u32) { for s in steps { if before < s.0 && after >= s.0 { self.notices.push(Line::new(kind, s.0, s.1)) } } }
     /// Announce commissions the moment they are done.
     fn check(&mut self) {
@@ -212,7 +226,10 @@ impl Profile {
         for (i, s) in self.slots.iter().enumerate().take(SLOTS) {
             if !l.told[i] && s.progress.saturating_add(l.gained(s)) >= s.def.target { l.told[i] = true; self.notices.push(Line::named(LineKind::Commission, s.title.clone(), s.def.marks)) }
         }
+        self.announce_quests();
     }
+    /// Named places on the island; 0 before `set_places`.
+    pub fn places_known(&self) -> u32 { self.names.len() as u32 }
     /// The line to show in the match right now.
     pub fn notice(&self) -> Option<&Notice> { self.notices.shown.as_ref() }
     /// Marks earned so far in this match (without placement), for a pause page. Allocates: not for every frame.
@@ -223,30 +240,33 @@ impl Profile {
     /// (or `begin` was not called): then the match is not counted at all.
     pub fn finish(&mut self, end: &MatchEnd) -> Option<Ledger> {
         let mut l = self.live.take()?; self.notices.reset(); if !l.counted { return None }
-        let players = l.info.players.max(end.place).max(1); let ending = l.ending.unwrap_or_default(); let won = ending == Fate::Won; let place = if won { 1 } else { end.place };
+        let ending = l.ending.unwrap_or_default(); let won = ending == Fate::Won; let place = if won { 1 } else { end.place };
+        let standing = Standing::new(place, l.info.players, l.team); let Standing { paid, players, .. } = standing;
         l.n[Metric::Minutes as usize] = l.minutes();
-        if place > 0 { l.n[Metric::Halves as usize] = (place * 2 <= players) as u32; l.n[Metric::Tens as usize] = (place <= 10 && players > 10) as u32; }
-        let lines = self.price(&l, Some((place, players))); let earned: u32 = lines.iter().map(|x| x.marks).sum(); let before = self.rank(); let who = |s: &str| if won { String::new() } else { s.to_string() };
+        if place > 0 { l.n[Metric::Halves as usize] = (paid * 2 <= players) as u32; l.n[Metric::Tens as usize] = (paid <= 10 && players > 10) as u32; }
+        let lines = self.price(&l, Some(standing)); let earned: u32 = lines.iter().map(|x| x.marks).sum(); let before = self.rank(); let who = |s: &str| if won { String::new() } else { s.to_string() };
         let result = MatchResult { when: l.info.when, place, players, secs: l.secs as u32, elims: l.get(Metric::Elims), damage: l.get(Metric::Damage), places: l.get(Metric::Places), lockers: l.get(Metric::Lockers), pieces: l.get(Metric::Pieces),
-            shots: end.shots, hits: end.hits.min(end.shots), marks: earned, outfit: l.info.outfit, ending, landed: l.landed.as_deref().unwrap_or("").into(), by: who(end.by), with: who(end.with) };
+            shots: end.shots, hits: end.hits.min(end.shots), marks: earned, outfit: l.info.outfit, ending, team: l.team, landed: l.landed.as_deref().unwrap_or("").into(), by: who(end.by), with: who(end.with) };
         Some(self.bank(l, result, lines, before))
     }
     /// Pay out a match that the game never finished (found in the file at the next start).
     pub(crate) fn bank_interrupted(&mut self) -> Option<Ledger> { self.live.as_mut()?.ending = Some(Fate::Interrupted); self.finish(&MatchEnd::default()) }
     fn bank(&mut self, l: Live, result: MatchResult, lines: Vec<Line>, before: RankView) -> Ledger {
-        let (mut commissions, mut fresh) = (vec![], vec![]);
+        let (mut commissions, mut fresh) = (vec![], vec![]); let had = self.chits();
         for s in self.slots.iter_mut().take(SLOTS) {
             let shown = Slot { progress: s.progress.saturating_add(l.gained(s)).min(s.def.target), ..s.clone() }; s.progress = if s.def.single && shown.progress < s.def.target { 0 } else { shown.progress }; commissions.push(view(&shown));
         }
         self.matches += 1; self.wins += (result.ending == Fate::Won) as u32; self.secs += result.secs as u64; self.shots += result.shots as u64; self.hits += result.hits as u64; self.marks += result.marks as u64;
         for (t, n) in self.totals.iter_mut().zip(l.n) { *t += n as u64 }
+        for (t, n) in self.guns.iter_mut().zip(l.guns) { *t = t.saturating_add(n) }
+        self.count_quests(&l);
         let new_places: Vec<Arc<str>> = l.charted.iter().filter(|c| !self.charted.contains(c)).cloned().collect(); self.charted.extend(new_places.iter().cloned());
         let records = self.records(&l, &result); let unlocked = self.promote(); self.unseen.extend(unlocked.iter());
         self.results.push_front(result.clone()); self.results.truncate(HISTORY); self.swap_left = true;
         // new commissions see the updated averages and chart; a finished one keeps its row until its replacement is drawn, so it is not drawn again at once
         for i in 0..self.slots.len().min(SLOTS) { self.slots[i].age += 1; let o = &self.slots[i]; if o.progress >= o.def.target || o.progress == 0 && o.age >= STALE || !self.possible(i) { let s = self.draw(); fresh.push(view(&s)); self.slots[i] = s } }
         self.dirty = true;
-        Ledger { earned: result.marks, lines, before, after: self.rank(), unlocked, commissions, fresh, new_places, records, result }
+        Ledger { chits: self.chits().saturating_sub(had), earned: result.marks, lines, before, after: self.rank(), unlocked, commissions, fresh, new_places, records, result }
     }
     /// Raise the stored rank to what the marks say and hand out everything up to it.
     pub(crate) fn promote(&mut self) -> Vec<&'static Unlock> {
@@ -255,7 +275,8 @@ impl Profile {
     }
     fn records(&mut self, l: &Live, r: &MatchResult) -> Vec<String> {
         let b = &mut self.bests; let mut out = vec![]; let first = self.matches == 1;
-        if r.place > 0 && (b.place == 0 || r.place < b.place) { b.place = r.place; if !first && r.place > 1 { out.push(format!("Best finish yet: {}", Ordinal(r.place))) } }
+        // a place among teams says something else than one among players: only a match alone sets this record
+        if r.team == TeamSize::Solo && r.place > 0 && (b.place == 0 || r.place < b.place) { b.place = r.place; if !first && r.place > 1 { out.push(format!("Best finish yet: {}", Ordinal(r.place))) } }
         if r.elims > b.elims { b.elims = r.elims; if !first && r.elims > 1 { out.push(format!("Most eliminations in a match: {}", r.elims)) } }
         if r.places > b.places { b.places = r.places; if !first && r.places > 1 { out.push(format!("Most places visited in a match: {}", r.places)) } }
         if l.reach > b.reach { b.reach = l.reach; if !first && l.reach > 60 { out.push(format!("Longest elimination: {} m", l.reach)) } }
@@ -264,11 +285,11 @@ impl Profile {
         out
     }
     /// The only place where a match turns into marks.
-    fn price(&self, l: &Live, end: Option<(u32, u32)>) -> Vec<Line> {
+    fn price(&self, l: &Live, end: Option<Standing>) -> Vec<Line> {
         use {LineKind as K, Metric as M}; let mut v = Vec::with_capacity(16); let g = |m| l.get(m);
         { let mut put = |k, n: u32, marks: u32| if n > 0 && marks > 0 { v.push(Line::new(k, n, marks)) };
         // the place and the eliminations first: a rank-up stops the count for a moment, and these two are what the player is waiting for
-        if let Some((place, players)) = end { put(K::Placement, place + 1, placement(place, players)) }
+        if let Some(s) = end { put(if l.team == TeamSize::Solo { K::Placement } else { K::TeamPlacement }, s.place + 1, placement(s.paid, s.players)) }
         put(K::Elimination, g(M::Elims), g(M::Elims).saturating_mul(ELIM));
         if self.matches == 0 { put(K::FirstEntry, 1, FIRST_ENTRY) }
         if !l.info.ground_start { put(K::Crossing, 1, CROSSING) }
@@ -278,7 +299,7 @@ impl Profile {
         put(K::FieldTime, l.minutes(), l.minutes() * MINUTE); }
         for x in &mut v { match x.kind {
             // place 0 means unknown, which `put` would have skipped
-            K::Placement => { x.n -= 1; x.of = end.map_or(0, |e| e.1) }
+            K::Placement | K::TeamPlacement => { x.n -= 1; x.of = end.map_or(0, |s| s.of) }
             K::Place if x.n == 1 => x.name = l.charted.first().cloned(), K::NewPlace if x.n == 1 => x.name = l.charted.iter().find(|c| !self.charted.contains(c)).cloned(), _ => {} } }
         for s in self.slots.iter().take(SLOTS) { if s.progress.saturating_add(l.gained(s)) >= s.def.target { v.push(Line::named(K::Commission, s.title.clone(), s.def.marks)) } }
         v
@@ -321,20 +342,21 @@ impl Profile {
     }
 
     // ------------------------------------------------ unlocks
-    pub fn has(&self, id: &str) -> bool { self.earned.iter().any(|u| u.id == id) }
+    pub fn has(&self, id: &str) -> bool { self.earned.iter().any(|u| u.id == id) || self.has_bought(id) || self.claims.has_ware(id) }
+    pub(crate) fn touch(&mut self) { self.dirty = true }
     /// Unlocks not looked at yet, for a badge. Clear them with `mark_seen` when the page has been opened.
     pub fn unseen(&self) -> &[&'static Unlock] { &self.unseen }
     pub fn mark_seen(&mut self) { if !self.unseen.is_empty() { self.unseen.clear(); self.dirty = true } }
     pub fn loadout(&self) -> &Loadout { &self.loadout }
     /// Wear an unlock. False if it is unknown or not earned.
     pub fn equip(&mut self, id: &str) -> bool {
-        let Some(u) = unlock(id).filter(|u| self.has(u.id)) else { return false };
+        let Some(u) = crate::stock::finish(id).filter(|u| self.has(u.id)) else { return false };
         if let Some(s) = self.loadout.slot(u.kind, u.outfit.unwrap_or(0)) { *s = Some(u); self.dirty = true; true } else { false }
     }
     /// Back to standard issue. `outfit` matters only for `UnlockKind::Outfit`.
     pub fn unequip(&mut self, kind: UnlockKind, outfit: u8) { if let Some(s) = self.loadout.slot(kind, outfit) { *s = None; self.dirty = true } }
     /// True once after something worth saving happened. Check it every frame; it fires about ten times in a full match.
-    pub fn take_dirty(&mut self) -> bool { std::mem::take(&mut self.dirty) }
+    pub fn take_dirty(&mut self) -> bool { std::mem::take(&mut self.dirty) && !self.is_staged() }
 }
 /// What the player opened.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

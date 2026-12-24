@@ -20,7 +20,7 @@ impl MatchResult {
     /// How it went, in one line: "Port Ballast. Eliminated by Ode, Sandpiper SMG".
     pub fn line(&self) -> String {
         let mut s = String::new(); if !self.landed.is_empty() { let _ = write!(s, "{}. ", self.landed); }
-        match self.ending { Fate::Won => s += "Last one standing", Fate::Squall => s += "Caught by the Squall", Fate::Fall => s += "A long way down", Fate::Left => s += "Left early", Fate::Interrupted => s += "Match cut short",
+        match self.ending { Fate::Won if self.team != pal_core::TeamSize::Solo => s += "Last team standing", Fate::Won => s += "Last one standing", Fate::Squall => s += "Caught by the Squall", Fate::Fall => s += "A long way down", Fate::Left => s += "Left early", Fate::Interrupted => s += "Match cut short",
             Fate::Beaten => { s += "Eliminated"; if !self.by.is_empty() { let _ = write!(s, " by {}", self.by); } if !self.with.is_empty() { let _ = write!(s, ", {}", self.with); } } }
         s
     }
@@ -42,7 +42,7 @@ impl Profile {
             unlock: last.map_or(String::new(), |l| l.unlocked.iter().map(|u| full_name(u)).collect::<Vec<_>>().join(", ")),
             commissions: open.iter().map(|c| { let mut v = pal_core::CommissionView::default(); (v.text, v.have, v.need) = (c.title.to_string(), c.progress, c.target); v }).collect(), notes: open.iter().map(|c| c.note.to_string()).collect(),
             steps: last.map_or(vec![], |l| l.rank_steps()), records: last.map_or(vec![], |l| l.records.clone()), notice: std::mem::take(&mut out.notice),
-            stats: self.stat_rows().into_iter().map(|(k, v)| (k.to_string(), v)).collect(), recent: self.results().map(|m| (m.place, m.players, m.marks, m.line())).collect(),
+            stats: self.stat_rows().into_iter().map(|(k, v)| (k.to_string(), v)).collect(), recent: self.results().map(|m| (m.place, teams_of(m.players, m.team), m.marks, m.line())).collect(),
             finishes: UNLOCKS.iter().enumerate().map(|(i, u)| FinishView { kind: u.kind.label().into(), name: u.name.into(), rank: i as u32 + 2, main: u.main, accent: u.accent, have: self.has(u.id), worn: self.worn(u), fresh: self.unseen().iter().any(|x| x.id == u.id) }).collect(),
             can_swap: self.can_set_aside(), stake: self.loadout().stake.map(|u| u.main),
             ..Default::default()

@@ -47,12 +47,12 @@ pub fn siding() -> Baked {
 
 /// Striped paper, neutral for tinting: 12.5 cm stripes, and in every other one a small surveyor's mark (plumb bob under a cross line) in half drop. 2 m tile.
 pub fn wallpaper() -> Baked {
-    let mut cv = Canvas::new(grey(0.86), 0.8); let sf = Strokes::get();
-    cv.each(|x, y, u, v, p| { let s = u * 16.0; let odd = (s as i32) & 1 == 1; let e = 0.5 - (s.fract() - 0.5).abs(); let line = smoothstep(0.022, 0.010, (e - 0.075).abs()); let k = 0.875 - odd as u32 as f32 * 0.050 - line * 0.045 + sf.fine(x, y) * 0.007 + tn(u, v, 2, 3, 631) * 0.014; p.c = warm(grey(k), 0.012); p.h = tn(u, v, 100, 1, 632) * 0.12; });
-    let (ink, soft) = (hex(0xB9B2A6), hex(0xCAC4B8));
+    let mut cv = Canvas::new(grey(0.881), 0.8); let sf = Strokes::get();
+    cv.each(|x, y, u, v, p| { let s = u * 16.0; let odd = (s as i32) & 1 == 1; let e = 0.5 - (s.fract() - 0.5).abs(); let line = smoothstep(0.022, 0.010, (e - 0.075).abs()); let k = 0.896 - odd as u32 as f32 * 0.050 - line * 0.045 + sf.fine(x, y) * 0.007 + tn(u, v, 2, 3, 631) * 0.014; p.c = warm(grey(k), 0.012); p.h = tn(u, v, 100, 1, 632) * 0.12; });
+    let (ink, soft) = (hex(0xBEB6AA), hex(0xCFC9BD));
     for c in 0..8 { for r in 0..8 { let o = vec2((c as f32 * 2.0 + 0.5) * 64.0, (r as f32 + if c & 1 == 1 { 0.5 } else { 0.0 } + 0.25) * 128.0); let px = |c: Vec3| move |_: f32, _: f32| Px { c, h: 0.4, r: 0.72 };
         cv.ribbon([o + vec2(-10.0, -20.0), o + vec2(0.0, -23.0), o + vec2(10.0, -20.0)], 6, |t| 1.5 * (1.0 - (t * 2.0 - 1.0).powi(4) * 0.7), px(ink)); cv.ribbon([o + vec2(0.0, -26.0), o + vec2(0.0, -10.0), o + vec2(0.0, 3.0)], 6, |_| 0.9, px(soft));
-        cv.leaf(&Leaf { base: o + vec2(0.0, 1.0), ang: PI * 0.5, len: 23.0, hw: 6.4, bend: 0.0, shape: petal }, |s, t| Px { c: if (s - 0.30).abs() < 0.05 { hex(0xDDD8CE) } else if t > 0.0 { ink } else { soft }, h: 0.5, r: 0.7 }); } }
+        cv.leaf(&Leaf { base: o + vec2(0.0, 1.0), ang: PI * 0.5, len: 23.0, hw: 6.4, bend: 0.0, shape: petal }, |s, t| Px { c: if (s - 0.30).abs() < 0.05 { hex(0xE2DDD3) } else if t > 0.0 { ink } else { soft }, h: 0.5, r: 0.7 }); } }
     finish(cv, Fin { edge: 0.03, cav: 0.05, light: 0.03, scale: 1.0, ..Default::default() })
 }
 

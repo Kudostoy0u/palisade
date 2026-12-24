@@ -17,14 +17,15 @@ struct Spec {
     snags: &'static [(f32, f32, f32)], bark: Rgb, moss: f32, flare: f32, pal: Palette, card: (f32, f32), /// leaf coverage multiplier
     dens: f32, /// opaque heart of each lobe, fraction of its radius
     core: f32, birch: bool, base: Vec2, scale: f32, /// extra shoulders per lobe
-    sat: u32,
+    sat: u32, /// share of the wind lean: 1 in the open, 0 for a street tree that was tied to a stake
+    lean: f32,
 }
 struct Skel { trunk: Vec<Vec3>, tf: f32, stems: Vec<(Vec<Vec3>, f32)>, limbs: Vec<(Vec<Vec3>, f32)>, twigs: Vec<(Vec<Vec3>, f32)>, crown: Vec<Blob>, roots: Vec<(Vec<Vec3>, f32)>, top: f32 }
 
-fn shear(p: Vec3) -> Vec3 { let y = p.y.max(0.0); p + Vec3::X * LEAN * y * smoothstep(-1.0, 3.0, y) }
+fn shear(p: Vec3, lean: f32) -> Vec3 { let y = p.y.max(0.0); p + Vec3::X * LEAN * lean * y * smoothstep(-1.0, 3.0, y) }
 
 fn skeleton(s: &Spec) -> Skel {
-    let k = s.scale; let mut r = Rng::new(s.seed); let b = vec3(s.base.x, 0.0, s.base.y); let v = |x: f32, y: f32, z: f32| shear(vec3(x, y, z) * k) + b * (1.0 + y * 0.12); let w = s.r * k;
+    let k = s.scale; let mut r = Rng::new(s.seed); let b = vec3(s.base.x, 0.0, s.base.y); let v = |x: f32, y: f32, z: f32| shear(vec3(x, y, z) * k, s.lean) + b * (1.0 + y * 0.12); let w = s.r * k;
     let mut wob = |a: f32| { let q = r.in_disc() * a; vec3(q.x, 0.0, q.y) };
     let f = v(0.0, s.fork, 0.0) + wob(w * 0.55); let tip = |t: (f32, f32, f32)| v(t.0, t.1, t.2);
     let stem = |a: Vec3, e: Vec3, n1: Vec3, n2: Vec3| { let d = e - a; let h = vec3(d.x, 0.0, d.z); [a + h * 0.42 + Vec3::Y * d.y * 0.30 + n1, a + h * 0.76 + Vec3::Y * d.y * 0.64 + n2, e] };
@@ -115,13 +116,23 @@ fn grow(specs: &[Spec]) -> Built {
 
 // ---------------------------------------------------------------- species
 const OAK: Palette = Palette { dark: [51, 88, 58], mid: [71, 114, 29], lite: [136, 149, 8], alt: [107, 121, 13], jitter: 0.4, snow: 0.0 };
-const BASE: Spec = Spec { seed: 1, r: 0.45, fork: 2.6, stems: &[], lobes: &[], snags: &[], bark: [226, 200, 168], moss: 0.6, flare: 1.0, pal: OAK, card: (1.05, 1.55), dens: 1.0, core: 0.60, birch: false, base: Vec2::ZERO, scale: 1.0, sat: 2 };
+const BASE: Spec = Spec { seed: 1, r: 0.45, fork: 2.6, stems: &[], lobes: &[], snags: &[], bark: [226, 200, 168], moss: 0.6, flare: 1.0, pal: OAK, card: (1.05, 1.55), dens: 1.0, core: 0.60, birch: false, base: Vec2::ZERO, scale: 1.0, sat: 2, lean: 1.0 };
 
 fn oak_young() -> Built { grow(&[Spec { seed: 5, r: 0.15, fork: 1.9, stems: &[(0.15, 4.3, 0.1), (-0.8, 3.2, 0.4)], lobes: &[(0.2, 4.1, 0.0, 1.35, 0.95), (-0.95, 3.0, 0.45, 0.95, 0.85), (0.95, 2.95, -0.45, 0.85, 0.85)], moss: 0.2, flare: 0.7, card: (0.7, 1.05), pal: Palette { mid: [79, 121, 26], ..OAK }, ..BASE }]) }
 fn oak_a() -> Built { grow(&[Spec { seed: 11, stems: &[(0.9, 7.4, 0.3), (-2.3, 6.0, -0.5)], lobes: &[(0.7, 7.5, 0.3, 2.25, 0.80), (3.1, 5.7, 0.7, 1.80, 0.78), (-2.6, 6.1, -0.5, 1.95, 0.80), (0.3, 5.0, -2.7, 1.50, 0.76), (0.2, 5.5, 2.8, 1.60, 0.78), (-3.7, 4.1, 1.0, 1.05, 0.75), (4.2, 4.0, -1.1, 0.95, 0.75)], ..BASE }]) }
 fn oak_b() -> Built { grow(&[Spec { seed: 27, r: 0.54, fork: 1.75, stems: &[(1.4, 5.9, -0.6), (-2.6, 5.2, 0.6), (0.6, 5.0, 2.8)], lobes: &[(1.5, 6.1, -0.7, 2.10, 0.72), (-2.7, 5.5, 0.5, 2.00, 0.70), (0.5, 5.3, 3.0, 1.60, 0.72), (4.3, 4.6, 0.4, 1.60, 0.70), (-0.6, 4.7, -3.2, 1.45, 0.70), (-4.8, 3.8, -0.8, 1.20, 0.72), (3.5, 3.6, -2.7, 0.95, 0.75)], moss: 0.8, flare: 1.15, pal: Palette { dark: [55, 88, 54], mid: [83, 116, 26], lite: [146, 148, 4], alt: [119, 117, 20], ..OAK }, ..BASE }]) }
 fn oak_c() -> Built { grow(&[Spec { seed: 43, r: 0.44, fork: 4.2, stems: &[(-0.5, 9.8, 0.2), (1.9, 8.0, -0.6)], lobes: &[(-0.7, 10.0, 0.2, 1.95, 0.95), (2.0, 8.1, -0.7, 1.75, 0.90), (-2.2, 7.4, 0.9, 1.60, 0.88), (0.4, 7.0, 2.3, 1.35, 0.85), (-0.6, 6.2, -2.2, 1.25, 0.82), (2.7, 5.6, 1.2, 0.95, 0.80)], pal: Palette { dark: [43, 82, 60], mid: [59, 106, 37], lite: [117, 143, 22], alt: [86, 114, 29], ..OAK }, ..BASE }]) }
 fn oak_old() -> Built { grow(&[Spec { seed: 61, r: 0.82, fork: 2.3, stems: &[(1.0, 8.2, 1.0), (-3.4, 7.0, -0.8), (3.6, 6.4, -1.6)], lobes: &[(0.8, 8.7, 1.1, 2.60, 0.74), (-3.7, 7.3, -0.9, 2.35, 0.74), (4.3, 6.8, -1.7, 2.15, 0.72), (0.2, 6.6, 4.0, 1.75, 0.70), (-5.7, 5.4, 1.0, 1.55, 0.72), (6.3, 5.2, 0.6, 1.50, 0.72), (-0.6, 5.8, -3.6, 1.75, 0.70)], snags: &[(2.2, 3.4, 3.2), (5.2, 4.4, 2.2)], moss: 1.0, flare: 1.35, bark: [214, 194, 168], card: (1.2, 1.75), pal: Palette { dark: [52, 84, 56], mid: [73, 108, 29], lite: [138, 144, 20], alt: [115, 112, 26], ..OAK }, ..BASE }]) }
+
+/// Street trees: a round, lightly clipped crown over a bare trunk, clear to 2.6 m even at the smallest size the city uses (0.92). Named `oak_` because
+/// harvest, felling, falling leaves and the colour on the map all go by that prefix. No roots and no lean: they stand in an iron grate (`city/tree_grate`).
+const STREET: Spec = Spec { r: 0.155, fork: 2.75, bark: [208, 190, 164], moss: 0.0, flare: 0.0, card: (0.62, 0.92), core: 0.66, sat: 0, lean: 0.0, pal: Palette { dark: [52, 88, 50], mid: [86, 124, 32], lite: [152, 164, 30], alt: [116, 134, 24], jitter: 0.3, snow: 0.0 }, ..BASE };
+/// Ball, 6 m.
+fn oak_street_a() -> Built { grow(&[Spec { seed: 131, stems: &[(0.05, 5.3, 0.0), (0.75, 4.5, 0.35), (-0.70, 4.6, -0.40)], lobes: &[(0.0, 4.62, 0.0, 1.24, 1.02), (0.76, 4.66, 0.16, 0.92, 0.96), (0.10, 4.56, 0.80, 0.88, 0.96), (-0.74, 4.68, 0.26, 0.92, 0.96), (-0.32, 4.58, -0.76, 0.88, 0.96), (0.50, 4.66, -0.64, 0.86, 0.96), (0.44, 3.98, 0.30, 0.86, 0.82), (-0.48, 3.96, 0.20, 0.86, 0.82), (0.04, 3.98, -0.50, 0.84, 0.82), (0.34, 5.30, 0.16, 0.88, 0.94), (-0.36, 5.28, -0.10, 0.90, 0.94)], ..STREET }]) }
+/// Upright oval, 7 m.
+fn oak_street_b() -> Built { grow(&[Spec { seed: 137, r: 0.165, stems: &[(0.0, 6.2, 0.05), (0.60, 4.7, -0.30), (-0.55, 5.2, 0.35)], lobes: &[(0.0, 4.80, 0.0, 1.10, 1.22), (0.68, 4.42, 0.26, 0.80, 1.05), (-0.22, 4.34, 0.74, 0.78, 1.05), (-0.72, 4.50, -0.20, 0.80, 1.05), (0.20, 4.40, -0.74, 0.78, 1.05), (-0.04, 3.76, 0.0, 0.84, 0.80), (0.46, 5.48, 0.26, 0.78, 1.05), (-0.50, 5.56, -0.06, 0.80, 1.05), (0.02, 6.06, 0.04, 0.82, 0.95)], ..STREET }]) }
+/// Low and broad, 5.4 m, a little fuller on one side.
+fn oak_street_c() -> Built { grow(&[Spec { seed: 149, r: 0.17, stems: &[(-0.05, 4.9, 0.0), (0.95, 4.2, -0.30), (-0.85, 4.3, 0.45)], lobes: &[(0.0, 4.34, 0.0, 1.26, 0.92), (0.92, 4.38, -0.10, 0.94, 0.88), (0.42, 4.30, 0.84, 0.90, 0.88), (-0.52, 4.36, 0.78, 0.90, 0.88), (-0.94, 4.44, -0.10, 0.96, 0.88), (-0.38, 4.32, -0.84, 0.90, 0.88), (0.54, 4.36, -0.76, 0.88, 0.88), (0.52, 3.82, 0.32, 0.92, 0.70), (-0.56, 3.82, 0.24, 0.92, 0.70), (0.04, 3.80, -0.58, 0.90, 0.70), (0.44, 4.88, 0.14, 0.92, 0.84), (-0.46, 4.92, -0.06, 0.94, 0.84)], ..STREET }]) }
 
 const CRIMSON: Palette = Palette { dark: [134, 46, 64], mid: [210, 66, 52], lite: [250, 132, 70], alt: [224, 134, 56], jitter: 0.35, snow: 0.0 };
 /// Green maple: yellower and lighter than the oaks, so mixed woods show two greens.
@@ -150,5 +161,5 @@ fn poplar_old() -> Built { grow(&[Spec { seed: 97, r: 0.42, fork: 2.6, stems: &[
 
 fn oak_snow_a() -> Built { grow(&[Spec { seed: 12, r: 0.44, fork: 2.3, stems: &[(0.6, 6.8, 0.2), (-2.2, 5.6, 0.4)], lobes: &[(0.5, 7.0, 0.2, 2.10, 0.74), (-2.6, 5.7, 0.4, 1.75, 0.72), (2.9, 5.2, -0.5, 1.65, 0.72), (0.2, 4.7, -2.6, 1.35, 0.72), (0.4, 4.9, 2.6, 1.40, 0.72)], bark: [206, 192, 184], moss: 0.0, pal: Palette { dark: [66, 96, 98], mid: [98, 128, 104], lite: [146, 164, 122], alt: [150, 136, 98], jitter: 0.3, snow: 0.9 }, ..BASE }]) }
 
-pub fn entries() -> Vec<Entry> { vec![("oak_a", oak_a), ("oak_b", oak_b), ("oak_c", oak_c), ("oak_young", oak_young), ("oak_old", oak_old), ("maple_a", maple_a), ("maple_b", maple_b), ("maple_c", maple_c), ("maple_young", maple_young), ("maple_old", maple_old),
+pub fn entries() -> Vec<Entry> { vec![("oak_a", oak_a), ("oak_b", oak_b), ("oak_c", oak_c), ("oak_young", oak_young), ("oak_old", oak_old), ("oak_street_a", oak_street_a), ("oak_street_b", oak_street_b), ("oak_street_c", oak_street_c), ("maple_a", maple_a), ("maple_b", maple_b), ("maple_c", maple_c), ("maple_young", maple_young), ("maple_old", maple_old),
     ("birch_a", birch_a), ("birch_b", birch_b), ("birch_young", birch_young), ("birch_old", birch_old), ("poplar_a", poplar_a), ("poplar_young", poplar_young), ("poplar_old", poplar_old), ("oak_snow_a", oak_snow_a)] }
