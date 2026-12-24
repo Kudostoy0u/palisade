@@ -91,17 +91,17 @@ fn footways_lie_flat() {
         let c = vec2(o.pos.x, o.pos.z); if let Some(p) = g.plan.pois.iter().filter(|p| p.named).min_by(|a, b| a.pos.distance(c).total_cmp(&b.pos.distance(c))) { let e: &mut (usize, usize) = tris.entry(p.name.clone()).or_default(); e.0 += 1; e.1 += a.lods[0].tris() }
         for v in &a.lods[0].verts { let q = o.pos + o.rot * v.p(); let h = q.y - w.terrain.hf.height(q.x, q.z); if h > 0.075 { bad.push(format!("{} at {} stands {:.3} m proud", a.name, o.pos, h)); break } }
         for (x, z) in [(-1.0f32, -0.6f32), (0.0, -1.2), (-1.0, -1.8)] { let q = o.pos + o.rot * vec3(x, 0.0, z); let h = q.y + 0.03 - w.terrain.hf.height(q.x, q.z); if h < 0.0 { bad.push(format!("{} at {}: ground comes through by {:.3} m", a.name, o.pos, -h)) } } }
-    println!("{n} footway pieces, (pieces, triangles close up) by town: {tris:?}"); assert!(n > 100, "{n}"); assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+    println!("{n} footway pieces, (pieces, triangles close up) by town: {tris:?}"); assert!(n >= 669, "{n} footway pieces, there were 669: some street has a gap now; look before you change this number"); assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }
-/// The stone block under a house goes into the ground: its underside (1.5 m down) is nowhere above the lowest ground under its corners.
+/// Ruts, broken tar and road repairs lie on the ground like paint: nothing solid, nowhere more than a few centimetres proud, hardly ever cut by the terrain; wear covers at most a fifth of the tar.
 #[test]
-fn foundations_reach_the_ground() {
-    let g = world(); let w = &g.world; let all: Vec<_> = w.objects.iter().filter(|o| { let n = &reg().asset(o.mesh).name; n.starts_with("kit/") && n.contains("/foundation") }).collect(); let n = all.len(); let mut bad = vec![];
-    for o in &all { let r = 2.4 * o.scale; let low = [(-r, -r), (r, -r), (-r, r), (r, r)].iter().map(|(x, z)| w.terrain.hf.height(o.pos.x + x, o.pos.z + z)).fold(f32::MAX, f32::min); let gap = o.pos.y - 1.5 * o.scale - low; if gap <= 0.02 { continue }
-        // the piers of a bridge are such blocks one on top of the other: only the lowest has to stand in the ground
-        if all.iter().any(|q| (q.pos.x - o.pos.x).abs() < 0.05 && (q.pos.z - o.pos.z).abs() < 0.05 && (0.1..1.5 * o.scale + 0.02).contains(&(o.pos.y - q.pos.y))) { continue } bad.push(format!("{} at {} hangs {gap:.2} m clear", reg().asset(o.mesh).name, o.pos)) }
-    for o in &w.objects { let n = &reg().asset(o.mesh).name; let p = vec2(o.pos.x, o.pos.z); if n.contains("/stairs_ext") && g.plan.decks.iter().any(|d| p.cmpge(d.0).all() && p.cmple(d.1).all()) { bad.push(format!("{n} at {} stands on a deck", o.pos)) } }
-    println!("{n} foundations"); assert!(bad.is_empty(), "{} of {n}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+fn road_strips_lie_flat() {
+    let g = world(); let w = &g.world; let mut n = std::collections::BTreeMap::<String, usize>::new(); let mut bad = vec![]; let (mut under, mut all) = (0usize, 0usize); let mut wear = 0.0f32;
+    for o in &w.objects { let a = reg().asset(o.mesh); if !["world/rut", "world/wear", "world/tar_end"].iter().any(|p| a.name.starts_with(p)) { continue } *n.entry(a.name.clone()).or_default() += 1; if o.solid || !a.shapes.is_empty() { bad.push(format!("{} is solid", a.name)) } if (o.rot * Vec3::Y).y < 0.95 { bad.push(format!("{} at {} is steep or upside down", a.name, o.pos)) }
+        let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN); for v in &a.lods[0].verts { lo = lo.min(v.p()); hi = hi.max(v.p()); let q = o.pos + o.rot * (v.p() * o.scale); let h = q.y - w.terrain.hf.height(q.x, q.z); all += 1; if h < 0.0 { under += 1 } if h > 0.13 { bad.push(format!("{} at {} stands {h:.3} m proud", a.name, o.pos)); break } } if a.name.starts_with("world/wear") { wear += (hi.x - lo.x) * (hi.z - lo.z) } }
+    let tar: f32 = g.plan.roads.iter().filter(|r| r.cover == plan::Cover::Asphalt).map(|r| terrain::road_line(r).windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() * r.half * 2.0).sum(); let cuts = terrain::breaks(&g.plan); println!("road strips {n:?}; {under} of {all} corners under the ground; wear on {:.1} % of the tar; {} broken ends", wear / tar * 100.0, cuts.len());
+    for s in 0..terrain::BREAKS { for i in -20..20 { let t = i as f32 / 20.0; let k = (terrain::break_curve(s, t + 0.05) - terrain::break_curve(s, t)) / 0.05 / 3.6; assert!(k.abs() < 0.72, "outline {s} is too steep: {k}") } }
+    assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n")); assert!(wear < tar * 0.2); assert!(under * 50 < all, "{under} of {all} corners under the ground"); assert!(n.get("world/rut_a").copied().unwrap_or(0) > 40, "{n:?}");
 }
 /// One fixed island: the land is the same whatever seed is passed, and the game's seed gives the same objects and loot spots every time (a match seed never gets here).
 #[test]
@@ -116,6 +116,16 @@ fn natural_ground_stays() {
     let g = terrain::build(ISLAND_SEED, &plan::Plan::default()); let got: Vec<f32> = (0..25).map(|k| g.h(vec2((k % 5) as f32 * 310.0 - 620.0, (k / 5) as f32 * 310.0 - 620.0))).collect(); let was = [36.548298f32, 58.904865, 26.649275, 20.478346, 15.51489, 34.720177, 59.999794, 46.167633, 45.772827, 35.061234, 8.658727, 42.248863, 25.27499, 22.676413, -1.1774303, 26.126047, 18.999514, 0.7585809, 27.05922, 6.4389005, 0.7334231, 17.734894, 15.306463, 2.4881537, 17.081217];
     assert!(got.iter().zip(&was).all(|(a, b)| (a - b).abs() < 1e-3), "the natural ground has moved: {got:?}");
 }
+/// The stone block under a house goes into the ground: its underside (1.5 m down) is nowhere above the lowest ground under its corners.
+#[test]
+fn foundations_reach_the_ground() {
+    let g = world(); let w = &g.world; let all: Vec<_> = w.objects.iter().filter(|o| { let n = &reg().asset(o.mesh).name; n.starts_with("kit/") && n.contains("/foundation") }).collect(); let n = all.len(); let mut bad = vec![];
+    for o in &all { let r = 2.4 * o.scale; let low = [(-r, -r), (r, -r), (-r, r), (r, r)].iter().map(|(x, z)| w.terrain.hf.height(o.pos.x + x, o.pos.z + z)).fold(f32::MAX, f32::min); let gap = o.pos.y - 1.5 * o.scale - low; if gap <= 0.02 { continue }
+        // the piers of a bridge are such blocks one on top of the other: only the lowest has to stand in the ground
+        if all.iter().any(|q| (q.pos.x - o.pos.x).abs() < 0.05 && (q.pos.z - o.pos.z).abs() < 0.05 && (0.1..1.5 * o.scale + 0.02).contains(&(o.pos.y - q.pos.y))) { continue } bad.push(format!("{} at {} hangs {gap:.2} m clear", reg().asset(o.mesh).name, o.pos)) }
+    for o in &w.objects { let n = &reg().asset(o.mesh).name; let p = vec2(o.pos.x, o.pos.z); if n.contains("/stairs_ext") && g.plan.decks.iter().any(|d| p.cmpge(d.0).all() && p.cmple(d.1).all()) { bad.push(format!("{n} at {} stands on a deck", o.pos)) } }
+    println!("{n} foundations"); assert!(bad.is_empty(), "{} of {n}:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+}
 /// The tar breaks off once: no loose scrap of it lies in the dirt beyond the end of a road.
 #[test]
 fn no_loose_tar() {
@@ -125,4 +135,26 @@ fn no_loose_tar() {
             while let Some((x, z)) = st.pop() { c += 1; for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] { let (q, s) = (x + a, z + b); if q.abs() > r || s.abs() > r { rim = true; continue } if !done[id(q, s)] && at(q, s) { done[id(q, s)] = true; st.push((q, s)) } } }
             if !rim && c < 60 { bad.push(format!("{c} m2 of tar at ({}, {}) beyond the end of {:?}", e.x as i32 + x0, e.y as i32 + z0, g.plan.roads[*i].name)) } } } }
     println!("{seen_ends} ends of tar"); assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+/// The pieces laid along the tar touch tar one can see: the band at a broken end is no stripe in the dirt, and no earth shows between a road and its gravel strip.
+#[test]
+fn strips_touch_the_tar() {
+    let g = world(); let t = &g.world.terrain; let n = t.hf.n; let shows = |q: Vec2| { let f = (q + WORLD_HALF).clamp(Vec2::ZERO, Vec2::splat(n as f32 - 1.001)); let (x, z) = (f.x as usize, f.y as usize); let k = f.fract(); let at = |a: usize, b: usize| t.splat_b[(z + b) * n + x + a][2] as f32; let v = math::lerp(math::lerp(at(0, 0), at(1, 0), k.x), math::lerp(at(0, 1), at(1, 1), k.x), k.y); v >= terrain::TAR_SHOWS as f32 };
+    let mut bad = vec![]; let cuts = terrain::breaks(&g.plan); let mut worst = 1.0f32; for b in &cuts { let v = b.u.perp(); let (mut hit, mut all, mut loose) = (0, 0, 0); for i in -7..=7 { let q = b.c + v * (i as f32 / 10.0 * b.half); let edge = q - b.u * b.past(q); for back in [0.0f32, 0.6, 1.2, 1.8] { all += 1; hit += shows(edge - b.u * back) as i32 } loose += shows(edge + b.u * 2.6) as i32 } let part = hit as f32 / all as f32; worst = worst.min(part); if part < 0.9 || loose > 0 { bad.push(format!("the end at {} of {:?}: {:.0} % of the tar before the band shows, {loose} of 15 points beyond it", b.c, g.plan.roads[b.road].name, part * 100.0)) } }
+    let (mut strips, mut gaps) = (0usize, vec![]); for o in &g.world.objects { let name = &reg().asset(o.mesh).name; if !name.starts_with("world/edge_tar") { continue } strips += 1; let p = o.pos + o.rot * vec3(0.0, 0.0, 0.25); if !shows(vec2(p.x, p.z)) { gaps.push(o.pos) } }
+    println!("{} broken ends, least tar before the band {:.0} %; {} of {strips} strips with earth between them and the tar", cuts.len(), worst * 100.0, gaps.len()); assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), cuts.len(), bad.join("\n")); assert!(strips > 100, "{strips}"); assert!(gaps.len() * 50 < strips, "{} of {strips} strips do not touch the tar, e.g. {:?}", gaps.len(), &gaps[..gaps.len().min(8)]);
+}
+/// Regions cross over at a border instead of switching: one alone in the middle of an area, about half and half on the line, never a jump.
+#[test]
+fn regions_cross_over() {
+    use places::*; for a in AREAS { let c = vec2((a.1 + a.2) * 0.5, (a.3 + a.4) * 0.5); assert!(REGIONS.iter().any(|r| r.0 == a.0), "{} is no region", a.0); let w = region_weights(c); assert!(w[0].1 + w[1].1 > 0.999 && region_of(c) == w[0].0) }
+    assert_eq!(region_weights(vec2(170., 0.))[0], ("city", 1.0)); let share = |x: f32, k: &str| region_weights(vec2(x, 500.)).iter().find(|w| w.0 == k).map_or(0.0, |w| w.1);
+    let mut last = share(-40., "water"); assert_eq!(last, 0.0); for i in 1..=80 { let s = share(-40. + i as f32, "water"); assert!((s - last).abs() < 0.12, "jump at {i}"); last = s } assert!(last > 0.999 && (0.35..0.65).contains(&share(0., "water")));
+}
+/// Banks beside level ground in the places: how much of them is steeper than grass holds (35 degrees) and than bare rock starts (45).
+#[test]
+fn banks_beside_pads() {
+    let g = world(); let hf = &g.world.terrain.hf; let mut rows = vec![]; for q in g.plan.pois.iter().filter(|q| q.named) { let r = q.radius + 40.0; let near: Vec<_> = g.plan.pads.iter().filter(|a| (a.c - q.pos).abs().cmplt(a.half + r).all()).collect(); let (mut a35, mut a45, mut worst) = (0usize, 0usize, (0.0f32, Vec2::ZERO)); let n = r as i32;
+        for z in -n..=n { for x in -n..=n { let p = q.pos + vec2(x as f32, z as f32); let h = hf.height(p.x, p.y); if h < 0.5 { continue } let d = near.iter().map(|a| ((p - a.c).abs() - a.half).max(Vec2::ZERO).length()).fold(f32::MAX, f32::min); if !(0.5..24.0).contains(&d) { continue } let s = vec2(hf.height(p.x + 1.0, p.y) - hf.height(p.x - 1.0, p.y), hf.height(p.x, p.y + 1.0) - hf.height(p.x, p.y - 1.0)).length() * 0.5; if s > 0.7 { a35 += 1 } if s > 1.0 { a45 += 1 } if s > worst.0 { worst = (s, p) } } }
+        rows.push(format!("BANK {:<18} {a35:5} m2 over 35 deg, {a45:5} over 45, steepest {:.0} deg at ({:.0}, {:.0})", q.name, worst.0.atan().to_degrees(), worst.1.x, worst.1.y)) } println!("{}", rows.join("\n"));
 }

@@ -10,7 +10,7 @@ use winit::{application::ApplicationHandler, dpi::{LogicalSize, PhysicalPosition
 struct Ready { assets: Assets, fx: pal_fx::Fx, renderer: Renderer }
 type LoadResult = Result<Moved<Ready>, String>;
 enum Stage { /// loading screen drawn by a tiny renderer while worker threads generate content
-    Boot { r: Renderer, ui: pal_ui::Ui, prog: Arc<Progress>, rx: mpsc::Receiver<LoadResult>, t: f32 }, Run { r: Renderer, g: Box<Game> }, Empty }
+    Boot { r: Renderer, ui: pal_ui::Ui, prog: Arc<Progress>, rx: mpsc::Receiver<LoadResult>, t: f32, pics: crate::pictures::Pictures }, Run { r: Renderer, g: Box<Game> }, Empty }
 struct Host {
     opts: Opts, paths: Paths, cfg: Config, win: Option<Window>, stage: Stage, input: Input, pads: Pads, mods: ModifiersState, locked: bool, focused: bool, occluded: bool, last: Instant, start: Instant, fps: f32, bench: Option<Bench>, bench_t: f32, runner: Option<Runner>, code: i32, refresh_ms: f32, last_cursor: Vec2, started: bool, run: Option<crate::perf::MatchRun>, wake: winit::event_loop::EventLoopProxy<()>, /// window and display as last set from the settings
     shown: (bool, u8), in_settings: bool, best: Level,
@@ -74,7 +74,7 @@ impl Host {
         let now = Instant::now(); let dt = (now - self.last).as_secs_f32().min(0.5); self.last = now; self.fps += (1.0 / dt.max(1e-4) - self.fps) * (dt * 3.0).min(1.0);
         let Some(w) = &self.win else { return }; let sz = w.inner_size(); let size = vec2(sz.width as f32, sz.height as f32); let scale = w.scale_factor() as f32;
         match std::mem::replace(&mut self.stage, Stage::Empty) {
-            Stage::Boot { mut r, mut ui, prog, rx, t } => {
+            Stage::Boot { mut r, mut ui, prog, rx, t, mut pics } => {
                 match rx.try_recv() {
                     Ok(Ok(Moved(ready))) => {
                         let mut g = Box::new(Game::new(self.opts.clone(), self.cfg.clone(), self.paths.clone(), ready.assets, ui, ready.fx)); let mut nr = ready.renderer; nr.resize(sz.width, sz.height); if let Some(d) = &self.opts.match_run { nr.track_shown(); let px = std::sync::Mutex::new(self.wake.clone()); let px = Arc::new(px); match crate::perf::MatchRun::new(&mut nr, d, move || { let _ = px.lock().unwrap_or_else(|e| e.into_inner()).send_event(()); }) { Ok(m) => self.run = Some(m), Err(e) => return self.fatal(el, &e) } } if let Err(e) = attach(w, &nr) { return self.fatal(el, &e) } g.set_safe_area(safe_area(w));
@@ -82,8 +82,9 @@ impl Host {
                     }
                     Ok(Err(e)) => return self.fatal(el, &e), Err(mpsc::TryRecvError::Disconnected) => return self.fatal(el, "Loading stopped unexpectedly"), Err(_) => {}
                 }
+                pics.serve(&mut ui, &mut r, true);
                 let mut s = scene::FrameScene { time: t, dt, ..Default::default() }; let hud = HudState { screen: Screen::Loading, size, scale, time: t, dt, loading: prog.get(), settings: self.cfg.prefs.base, ..Default::default() }; ui.frame(&hud, &mut s.ui); r.render(&s);
-                self.stage = Stage::Boot { r, ui, prog, rx, t: t + dt };
+                self.stage = Stage::Boot { r, ui, prog, rx, t: t + dt, pics };
             }
             Stage::Run { mut r, mut g } => {
                 for n in self.pads.update(&mut self.input, dt) { match n { PadNotice::Connected(n) => crate::info!("input", "controller connected: {n}"), PadNotice::Disconnected { name, in_use } => { crate::info!("input", "controller gone: {name}"); if in_use { g.focus_lost(&mut self.input) } } } }
@@ -128,7 +129,7 @@ impl ApplicationHandler for Host {
             let _ = tx.send(r);
         });
         if let Err(e) = th { return self.fatal(el, &format!("Could not start loading: {e}")) }
-        self.win = Some(w); self.stage = Stage::Boot { r, ui, prog, rx, t: 0.0 }; self.last = Instant::now(); let s = self.win.as_ref().map(|w| w.inner_size()); if let Some(s) = s { self.resized(s) }
+        self.win = Some(w); let pics = crate::pictures::Pictures::new(&self.paths, auto); self.stage = Stage::Boot { r, ui, prog, rx, t: 0.0, pics }; self.last = Instant::now(); let s = self.win.as_ref().map(|w| w.inner_size()); if let Some(s) = s { self.resized(s) }
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
         match e {
@@ -143,8 +144,9 @@ impl ApplicationHandler for Host {
                 let down = event.state == ElementState::Pressed; if self.mods.super_key() && down { if k == winit::keyboard::KeyCode::KeyF && !event.repeat { self.toggle_fullscreen() } return }
                 // the search field takes letters; arrows, Enter and Esc still belong to the menu
                 if let Stage::Run { g, .. } = &mut self.stage { if down && g.screen == Screen::Settings && g.options.typing() { use winit::keyboard::KeyCode as K; if k == K::Backspace { g.options.typed("\u{8}"); return } if let Some(t) = event.text.as_ref().filter(|t| t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c))) { g.options.typed(t); return } } }
+                if let (Stage::Boot { ui, .. }, true, winit::keyboard::KeyCode::Space) = (&mut self.stage, down && !event.repeat, k) { ui.next_tip() }
                 if !event.repeat { if let Some(k) = Key::parse(&format!("{k:?}")) { self.input.button(Btn::Key(k), down) } } },
-            WindowEvent::MouseInput { state, button, .. } => { let n = match button { MouseButton::Left => 1, MouseButton::Right => 2, MouseButton::Middle => 3, MouseButton::Back => 4, MouseButton::Forward => 5, MouseButton::Other(n) => n.min(250) as u8 + 1 }; self.input.button(Btn::Mouse(n), state == ElementState::Pressed) }
+            WindowEvent::MouseInput { state, button, .. } => { let n = match button { MouseButton::Left => 1, MouseButton::Right => 2, MouseButton::Middle => 3, MouseButton::Back => 4, MouseButton::Forward => 5, MouseButton::Other(n) => n.min(250) as u8 + 1 }; if let (Stage::Boot { ui, .. }, ElementState::Pressed) = (&mut self.stage, state) { ui.next_tip() } self.input.button(Btn::Mouse(n), state == ElementState::Pressed) }
             WindowEvent::MouseWheel { delta, .. } => { let l = match delta { MouseScrollDelta::LineDelta(_, y) => y.clamp(-3.0, 3.0), MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32 }; if let Stage::Run { g, .. } = &mut self.stage { if g.screen == Screen::Playing || self.input.capturing().is_some() { self.input.wheel(l) } else { g.scroll_ui(l) } } }
             WindowEvent::CursorMoved { position, .. } => { self.last_cursor = vec2(position.x as f32, position.y as f32); if !self.locked { self.input.mouse = self.last_cursor } }
             _ => {}

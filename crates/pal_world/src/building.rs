@@ -36,13 +36,14 @@ pub struct Bld { pub style: &'static str, pub gx: i32, pub gz: i32, pub w: i32, 
     pub roof_tint: [u8; 3], /// ridge runs front to back (needs even `w`)
     pub front_gable: bool, /// different kit style from the first floor up (brick base with siding above, ...)
     pub upper: Option<&'static str>, /// loot multiplier for this building
-    pub loot: f32, /// paint finish 0..3 of the kit; 255 = chosen so that no neighbour of the same style repeats it
+    pub loot: f32, /// paint finish 0..3 of the kit, cabins also 4 (dusk blue, only on request); 255 = chosen so that no neighbour of the same style repeats it
     pub finish: u8, /// no automatic furniture and no automatic loot: the rooms are furnished by hand (`Y::Floor`)
     pub bare: bool, /// wallpaper, tiles and panelling on the room side of every wall (suburb, brick, modern)
     pub lined: bool, /// stands on piles over water or a slope: no pad under it, no yard and no worn ground around it; the region builds piles and the way in
-    pub piles: bool }
+    pub piles: bool, /// slopes and ridge of another kit (`thatch`) on this building's walls; gables and porch stay with the walls
+    pub roof_style: Option<&'static str> }
 impl Bld {
-    pub fn new(style: &'static str, usage: Use, w: i32, d: i32, storeys: i32, roof: Roof) -> Self { Bld { style, gx: 0, gz: 0, w, d, face: 0, y: f32::NAN, storeys, roof, usage, tint: [255; 3], accent: [255; 3], hall: false, loft: 0, porch: false, roof_access: false, seed: 0, roof_tint: [255; 3], front_gable: false, upper: None, loot: 1.0, finish: 255, bare: false, lined: false, piles: false } }
+    pub fn new(style: &'static str, usage: Use, w: i32, d: i32, storeys: i32, roof: Roof) -> Self { Bld { style, gx: 0, gz: 0, w, d, face: 0, y: f32::NAN, storeys, roof, usage, tint: [255; 3], accent: [255; 3], hall: false, loft: 0, porch: false, roof_access: false, seed: 0, roof_tint: [255; 3], front_gable: false, upper: None, loot: 1.0, finish: 255, bare: false, lined: false, piles: false, roof_style: None } }
     pub fn tint(mut self, t: u32) -> Self { self.tint = mesh::rgb(t); self }
     pub fn accent(mut self, t: u32) -> Self { self.accent = mesh::rgb(t); self }
     pub fn hall(mut self, loft: i32) -> Self { self.hall = true; self.loft = loft; self }
@@ -57,6 +58,7 @@ impl Bld {
     pub fn finish(mut self, f: u8) -> Self { self.finish = f; self }
     pub fn lined(mut self) -> Self { self.lined = true; self }
     pub fn piles(mut self) -> Self { self.piles = true; self }
+    pub fn roof_style(mut self, style: &'static str) -> Self { self.roof_style = Some(style); self }
     /// World-space footprint (min, max).
     pub fn rect(&self) -> (Vec2, Vec2) { let (a, b) = if self.face % 2 == 0 { (self.w, self.d) } else { (self.d, self.w) }; let lo = vec2(self.gx as f32, self.gz as f32) * 5.0; (lo, lo + vec2(a as f32, b as f32) * 5.0) }
     /// Local facade space (x along the front, z into the depth, front at z = 0 looking -Z) to world.
@@ -113,7 +115,7 @@ impl Dims {
     fn of(&self, n: &str) -> (Vec3, Vec3) { self.0.get(n).copied().unwrap_or((vec3(-0.5, 0.0, -0.5), vec3(0.5, 1.0, 0.5))) }
 }
 const STYLES: [&str; 6] = ["suburb", "brick", "barn", "modern", "industrial", "cabin"];
-const KIT_DIMS: [&str; 19] = ["awning", "sign_blank", "chimney", "porch", "wall_bay", "stairs_ext", "landing", "balcony", "leanto", "dormer", "downpipe", "hood", "awning_small", "cooler", "vent_wall", "vent_roof", "aerial", "ceiling_light", "door_panel"];
+const KIT_DIMS: [&str; 21] = ["corner_l", "pilaster", "awning", "sign_blank", "chimney", "porch", "wall_bay", "stairs_ext", "landing", "balcony", "leanto", "dormer", "downpipe", "hood", "awning_small", "cooler", "vent_wall", "vent_roof", "aerial", "ceiling_light", "door_panel"];
 /// (half width, sill) of wall_window / wall_window2 openings per style.
 fn windows(style: &str) -> [(f32, f32); 2] { match style { "brick" => [(0.8, 0.8), (1.8, 0.7)], "barn" => [(0.75, 1.15), (1.8, 1.15)], "modern" => [(1.75, 0.7), (2.15, 0.7)], "industrial" => [(1.85, 1.75), (2.05, 1.05)], "cabin" => [(0.75, 1.0), (1.75, 1.0)], _ => [(0.85, 0.9), (1.75, 0.9)] } }
 
@@ -149,8 +151,8 @@ impl Party {
 fn finishes(style: &str) -> [[u8; 3]; 4] { match style { "suburb" => [[250, 238, 210], [138, 174, 200], [246, 190, 154], [178, 214, 186]], "brick" => [[196, 106, 84], [242, 231, 206], [230, 180, 104], [162, 198, 192]], "barn" => [[168, 68, 56], [224, 178, 98], [196, 190, 178], [124, 152, 120]], "modern" => [[244, 238, 224], [224, 166, 134], [104, 122, 152], [194, 206, 184]], "industrial" => [[92, 150, 150], [230, 182, 84], [238, 228, 204], [150, 104, 128]], _ => [[206, 150, 90], [128, 88, 62], [126, 138, 96], [184, 176, 160]] } }
 /// Finish and remaining tint of a building: authored finish, else the finish nearest to a strong tint, else the one least used among neighbours of the same style.
 fn look(all: &[Bld], done: &[(u8, [u8; 3])], b: &Bld) -> (u8, [u8; 3]) { let v = |c: [u8; 3]| vec3(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0; let t = v(b.tint); let strong = t.max_element() - t.min_element() > 0.16; let near = |c: Vec3| { let d = c - t; d.dot(d) };
-    let main = if b.style == "suburb" || b.upper == Some("suburb") { "suburb" } else { b.style }; if b.finish < 4 { return (b.finish, if strong { WHITE } else { b.tint }) } let c = finishes(main); if strong { let k = (0..4).min_by(|x, y| near(v(c[*x])).total_cmp(&near(v(c[*y])))).unwrap_or(0); return (k as u8, WHITE) }
-    let (lo, hi) = b.rect(); let m = (lo + hi) * 0.5; let mut use_ = [0.0f32; 4]; for (o, l) in all.iter().zip(done) { if o.style != b.style { continue } let (lo, hi) = o.rect(); let d = m.distance((lo + hi) * 0.5); if d < 70.0 { use_[l.0 as usize & 3] += 1.0 / (d * d).max(1.0) } } let k0 = (b.seed >> 7) as usize; let k = (0..4).map(|k| (k + k0) % 4).min_by(|x, y| use_[*x].total_cmp(&use_[*y])).unwrap_or(0); (k as u8, b.tint) }
+    let main = if b.style == "suburb" || b.upper == Some("suburb") { "suburb" } else { b.style }; if b.finish < 4 || (b.finish == 4 && b.style == "cabin") { return (b.finish, if strong { WHITE } else { b.tint }) } let c = finishes(main); if strong { let k = (0..4).min_by(|x, y| near(v(c[*x])).total_cmp(&near(v(c[*y])))).unwrap_or(0); return (k as u8, WHITE) }
+    let (lo, hi) = b.rect(); let m = (lo + hi) * 0.5; let mut use_ = [0.0f32; 4]; for (o, l) in all.iter().zip(done) { if o.style != b.style || l.0 > 3 { continue } let (lo, hi) = o.rect(); let d = m.distance((lo + hi) * 0.5); if d < 70.0 { use_[l.0 as usize & 3] += 1.0 / (d * d).max(1.0) } } let k0 = (b.seed >> 7) as usize; let k = (0..4).map(|k| (k + k0) % 4).min_by(|x, y| use_[*x].total_cmp(&use_[*y])).unwrap_or(0); (k as u8, b.tint) }
 
 /// Lining for a kind of room, as `pal_props::kit` names them; sheds, cabins and ruins show their own boards.
 fn finish_of(k: Room) -> Option<&'static str> { use Room::*; Some(match k { Bed => "bed", Office | Lab => "study", Living | Lounge => "living", Kitchen | Shop | Bath => "kitchen", Hall => "hall", Work | Storage | Depot => "store", Barn | Cabin | Ruin | Roof => return None }) }
@@ -219,6 +221,11 @@ impl<'a> Asm<'a> {
     fn top(&self) -> i32 { self.lane.map_or(0, |l| l.flights) }
     fn style(&self, s: i32) -> &'static str { if s > 0 { self.b.upper.unwrap_or(self.b.style) } else { self.b.style } }
     fn part(&mut self, s: i32, part: &str, p: Vec3, q: u8, tint: [u8; 3]) { let name = format!("kit/{}/{part}", self.style(s)); self.parts.push(Part { name, p, yaw: (q & 3) as f32 * FRAC_PI_2, tint, door: false }) }
+    /// One slope or ridge. A roof of another kit has its own end pieces: `_l` is open on the part's own -X side, `_r` on +X. `at` of `run` cells along the ridge.
+    fn cover(&mut self, s: i32, part: &str, p: Vec3, q: u8, at: i32, run: i32, tint: [u8; 3]) {
+        let Some(st) = self.b.roof_style else { return self.part(s, part, p, q, tint) }; let end = if run < 2 { "" } else if at == 0 { if q % 4 == 0 || q % 4 == 3 { "_l" } else { "_r" } } else if at == run - 1 { if q % 4 == 0 || q % 4 == 3 { "_r" } else { "_l" } } else { "" };
+        let part = match (part, end) { ("roof_slope", "_l") => "gable_end_l", ("roof_slope", "_r") => "gable_end_r", ("roof_ridge", "_l") => "ridge_end_l", ("roof_ridge", "_r") => "ridge_end_r", (o, _) => o };
+        self.parts.push(Part { name: format!("kit/{st}/{part}"), p, yaw: (q & 3) as f32 * FRAC_PI_2, tint: WHITE, door: false }) }
     /// Part attached to wall panel i of side q.
     fn on(&mut self, s: i32, part: &str, q: u8, i: i32, tint: [u8; 3]) { let p = panel(self.b, q, i); self.part(s, part, vec3(p.x, s as f32 * 4.0, p.y), q, tint) }
     fn has(&self, s: i32, part: &str) -> bool { self.dims.0.contains_key(format!("kit/{}/{part}", self.style(s)).as_str()) }
@@ -367,7 +374,12 @@ impl<'a> Asm<'a> {
             for q in 0..4u8 { for i in 0..side_len(b, q) { let e = self.ext[s as usize][q as usize][i as usize]; let p = panel(b, q, i); let n = match e { E::Party => { if self.party.other_wall(self.n, edge_key(b, q, i, b.lvl() + s)).is_some_and(|o| (o as usize) < self.n) { continue } "inner_wall" } E::Win if s == 0 && q == 0 && self.bay == Some(i) => "wall_bay", E::Win => "wall_window", E::Win2 => "wall_window2", E::Door => "wall_door", E::Wide => "wall_wide", _ => "wall" }; self.part(s, n, vec3(p.x, y, p.y), q, if e == E::Party { WHITE } else { t }) } }
             // corner posts, plus pilasters that give long masonry and sheet-metal fronts a rhythm
             for z in 0..=d { for x in 0..=w { let k = vert_key(b, x, z, b.lvl() + s); let corner = (x == 0 || x == w) && (z == 0 || z == d); let own = self.party.post.get(&k); let pil = !corner && own.is_none() && w >= 4 && matches!(self.style(s), "brick" | "industrial" | "modern") && (z == 0 || z == d) && (x % 2 == 0 && w % 2 == 0 || w % 3 == 0 && x % 3 == 0) && [x - 1, x].iter().all(|i| self.ext[s as usize][if z == 0 { 0 } else { 2 }][*i as usize] != E::Party);
-                if (corner && own == Some(&(self.n as u32))) || pil { self.part(s, "corner", vec3(x as f32 * 5.0, y, z as f32 * 5.0), 0, t) } } } }
+                let at = vec3(x as f32 * 5.0, y, z as f32 * 5.0); if pil && self.has(s, "pilaster") { self.part(s, "pilaster", at, if z == 0 { 0 } else { 2 }, t); continue }
+                if !(corner && own == Some(&(self.n as u32))) && !pil { continue }
+                // at a free outside corner the post keeps out of the room; where a neighbour touches, or a side is open, it stays square
+                let (north, west) = (z == 0, x == 0); let side = |q: u8, i: i32| { let e = self.ext[s as usize][q as usize][i as usize]; e == E::Party || !wallish(e) }; let g = b.to_world(at.x, 0.0, at.z);
+                let free = corner && !side(if north { 0 } else { 2 }, (x - 1).max(0)) && !side(if west { 1 } else { 3 }, (z - 1).max(0)) && !self.party.rects.iter().enumerate().any(|(n, r)| n != self.n && g.x > r.0.x - 0.2 && g.x < r.1.x + 0.2 && g.z > r.0.y - 0.2 && g.z < r.1.y + 0.2);
+                if free && self.has(s, "corner_l") { self.part(s, "corner_l", at, match (north, west) { (true, true) => 0, (false, true) => 1, (false, false) => 2, (true, false) => 3 }, t) } else { self.part(s, "corner", at, 0, t) } } } }
         // partitions
         for f in 0..self.fl.len() { let s = self.fl[f].s; if s >= b.storeys { continue } for z in 0..d { for x in 0..w { let i = self.at(x, z); if self.fl[f].room[i] < 0 { continue } for q in 0..4u8 { let e = self.fl[f].edge[i][q as usize]; let v = DV[q as usize]; let line = self.cell_mid(x, z) + nv(q) * 2.5; let p = vec3(line.x, s as f32 * 4.0, line.y);
             if !self.inside(x + v.0, z + v.1) { continue } if q >= 2 && matches!(e, E::Wall | E::Door) { self.part(s, if e == E::Door { "inner_door" } else { "inner_wall" }, p, q, WHITE) }
@@ -392,8 +404,8 @@ impl<'a> Asm<'a> {
     fn roofing(&mut self) {
         let (b, w, d, st) = (self.b, self.w, self.d, self.b.storeys); let y = st as f32 * 4.0; let (t, rt) = (self.tint, self.roof_tint); let lv = b.lvl() + st; let last = st - 1;
         let ceiling = self.roof != Roof::Flat && !self.open;
-        for z in 0..d { for x in 0..w { let c = self.cell_mid(x, z); if ceiling { self.part(last, "floor", vec3(c.x, y, c.y), 0, WHITE) } let q = match self.roof { Roof::Flat => { if let Some(l) = self.well(st).filter(|l| l.cell() == (x, z)) { self.part(last, "floor_stairwell", vec3(c.x, y, c.y), l.dir, WHITE) } else { self.part(last, "roof_flat", vec3(c.x, y - 0.25, c.y), 0, rt) } continue } Roof::Shed => 2, Roof::Gable if self.across => if x % 2 == 0 { 1 } else { 3 }, Roof::Gable => if z % 2 == 0 { 0 } else { 2 } }; self.part(last, "roof_slope", vec3(c.x, y, c.y), q, rt) } }
-        if self.roof == Roof::Gable { let (pairs, run) = if self.across { (w / 2, d) } else { (d / 2, w) }; for p in 0..pairs { for i in 0..run { let (a, c) = (p as f32 * 10.0 + 5.0, i as f32 * 5.0 + 2.5); let (x, z) = if self.across { (a, c) } else { (c, a) }; self.part(last, "roof_ridge", vec3(x, y + 2.5, z), self.across as u8, rt) } } }
+        for z in 0..d { for x in 0..w { let c = self.cell_mid(x, z); if ceiling { self.part(last, "floor", vec3(c.x, y, c.y), 0, WHITE) } let q = match self.roof { Roof::Flat => { if let Some(l) = self.well(st).filter(|l| l.cell() == (x, z)) { self.part(last, "floor_stairwell", vec3(c.x, y, c.y), l.dir, WHITE) } else { self.part(last, "roof_flat", vec3(c.x, y - 0.25, c.y), 0, rt) } continue } Roof::Shed => 2, Roof::Gable if self.across => if x % 2 == 0 { 1 } else { 3 }, Roof::Gable => if z % 2 == 0 { 0 } else { 2 } }; let (at, run) = if self.across { (z, d) } else { (x, w) }; self.cover(last, "roof_slope", vec3(c.x, y, c.y), q, at, run, rt) } }
+        if self.roof == Roof::Gable { let (pairs, run) = if self.across { (w / 2, d) } else { (d / 2, w) }; for p in 0..pairs { for i in 0..run { let (a, c) = (p as f32 * 10.0 + 5.0, i as f32 * 5.0 + 2.5); let (x, z) = if self.across { (a, c) } else { (c, a) }; self.cover(last, "roof_ridge", vec3(x, y + 2.5, z), self.across as u8, i, run, rt) } } }
         let mut ends: std::collections::BTreeMap<(i32, i32), u8> = Default::default();
         for q in 0..4u8 { for i in 0..side_len(b, q) { let k = edge_key(b, q, i, lv); if self.party.other_wall(self.n, k).is_some() || self.party.front.get(&k).is_some_and(|o| *o as usize != self.n && !(self.roof == Roof::Shed && q == 0 && (*o as usize) > self.n)) { continue } let p = panel(b, q, i); let rim = self.party.other_rim(self.n, k).map(|o| o as usize); let gable_end = |a: bool| if a { q % 2 == 0 } else { q % 2 == 1 };
             match self.roof {
@@ -582,7 +594,9 @@ impl<'a> Asm<'a> {
         let b = self.b; let (o0, l0) = (out.objs.len(), out.loot.len()); let ya = b.yaw(); let mut info = BldInfo { top: self.top(), ..Default::default() }; let mut base = vec![]; let y_of = |f: usize| self.fl[f].s as f32 * 4.0;
         for (f, fl) in self.fl.iter().enumerate() { base.push(info.rooms.len()); for r in &fl.rooms { info.rooms.push(RoomInfo { storey: fl.s, kind: r.kind, cells: r.cells.iter().map(|c| { let p = b.to_world(c.0 as f32 * 5.0 + 2.5, 0.0, c.1 as f32 * 5.0 + 2.5); (vec2(p.x, p.z) - 2.5, vec2(p.x, p.z) + 2.5) }).collect(), anchor: b.to_world(r.anchor.x, y_of(f), r.anchor.y) }) }
             for z in 0..self.d { for x in 0..self.w { for q in 0..4u8 { let e = fl.edge[self.at(x, z)][q as usize]; let v = DV[q as usize]; let ext = !self.inside(x + v.0, z + v.1); if !matches!(e, E::Door | E::Wide) || fl.room[self.at(x, z)] < 0 || (!ext && q < 2 && fl.s < b.storeys) || (b.usage == Use::Ruin && self.ext[0][q as usize][if q % 2 == 0 { x } else { z } as usize] == E::Open) { continue } let p = self.cell_mid(x, z) + nv(q) * 2.5; let h = p - tv(q) * if e == E::Wide { 1.6 } else { 0.63 }; info.doors.push(DoorInfo { pos: b.to_world(p.x, y_of(f), p.y), yaw: ya + q as f32 * FRAC_PI_2, half: if e == E::Wide { 1.6 } else { 0.65 }, exterior: ext, hinge: b.to_world(h.x, y_of(f), h.y), style: if fl.s < b.storeys { self.style(fl.s) } else { b.style }, finish: self.finish, leaf: None }) } } } }
-        for p in &self.parts { let pos = b.to_world(p.p.x, p.p.y, p.p.z); let painted = (self.finish > 0).then(|| format!("{}.{}", p.name, ['a', 'b', 'c', 'd'][self.finish as usize & 3])).filter(|n| out.reg.get(n).is_some()); let name = painted.as_deref().unwrap_or(&p.name);
+        for p in &self.parts { let pos = b.to_world(p.p.x, p.p.y, p.p.z); let painted = (self.finish > 0).then(|| format!("{}.{}", p.name, ['a', 'b', 'c', 'd', 'e'][(self.finish as usize).min(4)])).filter(|n| out.reg.get(n).is_some()); let other = b.roof_style.and_then(|st| p.name.strip_prefix("kit/").and_then(|n| n.strip_prefix(st)).and_then(|n| n.strip_prefix('/'))).map(|part| { /* the house finish says nothing about this roof: old reed, or one with a fresh patch */
+                let plain = if part.contains("ridge") { "roof_ridge" } else { "roof_slope" }; let patched = format!("{}.b", p.name); if b.seed % 3 == 0 && out.reg.get(&patched).is_some() { patched } else if out.reg.get(&p.name).is_some() { p.name.clone() } else { let k = format!("kit/{}/{plain}", b.roof_style.unwrap_or(b.style)); if out.reg.get(&k).is_some() { k } else { format!("kit/{}/{plain}", b.upper.filter(|_| b.storeys > 1).unwrap_or(b.style)) } } });
+            let name = other.as_deref().or(painted.as_deref()).unwrap_or(&p.name);
             if p.door { let i = crate::out::info(name); let n = out.objs.len(); out.put_info(name, pos, Quat::from_rotation_y(ya + p.yaw), 1.0, p.tint, crate::out::Info { harvest: None, solid: false, ..i }); if out.objs.len() > n { if let Some(q) = info.doors.iter_mut().find(|q| q.hinge.distance(pos) < 0.05) { q.leaf = Some(n) } } } else { out.yaw(name, pos, ya + p.yaw, p.tint) } }
         info.annex = self.annex.clone();
         for i in &self.items { let p = b.to_world(i.p.x, y_of(i.fl) + i.y, i.p.y); if let Some(kind) = i.loot { out.loot.push(LootSpot { pos: p, yaw: math::wrap_angle(ya + i.yaw), kind }) } else { let n = out.objs.len(); out.yaw(i.name, p, ya + i.yaw, i.tint); if out.objs.len() > n { info.furniture.push((n, base[i.fl] + i.room)) } } }

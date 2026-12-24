@@ -1,6 +1,31 @@
 """See tools/gpu.sh. Commands run from the workspace root."""
-import mmap, os, re, signal, subprocess, sys
-import pallib as P
+import mmap, os, re, signal, subprocess, sys, time
+import farmac as F, laptop, pallib as P
+
+
+class Owner:
+    """While the owner plays, the GPU is his (Director, 23 Dec 22:40): nothing starts, and what runs stands still until he has stopped. The slot stays taken meanwhile, so nobody overtakes."""
+    def __init__(self): self.held, self.due = [], 0.0
+    def wait(self):
+        said = False
+        while laptop.playing() is not None:
+            if not said: print("       the owner is playing: this job starts when he has stopped", file=sys.stderr, flush=True); said = True
+            time.sleep(5)
+    def look(self, pid):
+        """Every 3 s beside a running job: stand still, or go on."""
+        if time.monotonic() < self.due: return
+        self.due = time.monotonic() + 3; plays = laptop.playing() is not None
+        if plays:
+            if not self.held: print("       the owner is playing: this job stands still until he has stopped", file=sys.stderr, flush=True)
+            for p in laptop.below(laptop.table(), [pid]) - set(self.held): self.send(p, signal.SIGSTOP); self.held.append(p)
+        elif self.held: self.go()
+    def go(self):
+        for p in self.held: self.send(p, signal.SIGCONT)
+        self.held = []
+    @staticmethod
+    def send(p, n):
+        try: os.kill(p, n)
+        except OSError: pass
 
 
 def cold(cmd):
@@ -32,20 +57,34 @@ if script:
     with open(script, errors="replace") as f: text = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
     if "mac.sh run" in text and "target/mac/" not in text and "gpu.sh" not in text:
         print(f"       {os.path.basename(script)} runs without the GPU slot: mac.sh run in it takes the slot for each program", file=sys.stderr, flush=True); os.execvp(sys.argv[1], sys.argv[1:])
+def here():
+    """Runs the command on this Mac, inside the slot, and returns its exit code."""
+    if hit and P.window_refused(hit, use=True): sys.exit(2)      # the permission may have ended while this waited
+    # A game start took 318 % of the processor (23 Dec): nice 15 and three threads for whatever runs here, unless the caller set the number. Real measuring runs (PAL_GPU=measure, the Director's word) start as they are
+    gentle = P.gpu_kind(sys.argv[1:]) != "measure"; nice = os.path.basename(sys.argv[1]) == "nice"      # do not add to a nice of the caller's
+    if gentle: os.environ.setdefault("RAYON_NUM_THREADS", "3")
+    owner.wait()
+    if line := cold(sys.argv[1:]): print(line, file=sys.stderr, flush=True)
+    p = subprocess.Popen(sys.argv[1:], preexec_fn=(lambda: os.nice(max(0, 15 - os.nice(0)))) if gentle and not nice else None)
+    for s in (signal.SIGINT, signal.SIGTERM): signal.signal(s, lambda n, _: (p.send_signal(n), owner.go()))      # the slot is released only when the command has ended
+    while True:
+        try: return p.wait(1.0)
+        except subprocess.TimeoutExpired: owner.look(p.pid)
+        if not hit and (kids := P.window_children(p.pid)) and P.window_refused(kids[0][1], use=True):      # a script started it in a way the check above could not see
+            P.end_chain(p.pid, p.poll); return 2      # the slot goes to the next one only when nothing of this job lives
+
+
+owner, job, far = Owner(), None, F.Slot(sys.argv[1:])
+try: job = None if hit else F.plan(sys.argv[1:])      # None without a rented Mac, and for everything that must stay here
+except Exception as e: print(f"       rented Mac: {e!r}; this job runs here", file=sys.stderr, flush=True)
 try:
-    with P.gpu_slot(wait=float(os.environ.get("PAL_GPU_WAIT", 1800)), what=sys.argv[1:]):
-        if hit and P.window_refused(hit, use=True): sys.exit(2)      # the permission may have ended while this waited
-        # A game start took 318 % of the processor (23 Dec): nice 15 and three threads for whatever runs here, unless the caller set the number. Real measuring runs (PAL_GPU=measure, the Director's word) start as they are
-        gentle = P.gpu_kind(sys.argv[1:]) != "measure"; nice = os.path.basename(sys.argv[1]) == "nice"      # do not add to a nice of the caller's
-        if gentle: os.environ.setdefault("RAYON_NUM_THREADS", "3")
-        if line := cold(sys.argv[1:]): print(line, file=sys.stderr, flush=True)
-        p = subprocess.Popen(sys.argv[1:], preexec_fn=(lambda: os.nice(max(0, 15 - os.nice(0)))) if gentle and not nice else None)
-        for s in (signal.SIGINT, signal.SIGTERM): signal.signal(s, lambda n, _: p.send_signal(n))      # the slot is released only when the command has ended
-        while True:
-            try: code = p.wait(1.0); break
-            except subprocess.TimeoutExpired: pass
-            if not hit and (kids := P.window_children(p.pid)) and P.window_refused(kids[0][1], use=True):      # a script started it in a way the check above could not see
-                P.end_chain(p.pid, p.poll); code = 2; break      # the slot goes to the next one only when nothing of this job lives
+    code = None
+    while code is None:
+        with P.gpu_slot(wait=float(os.environ.get("PAL_GPU_WAIT", 1800)), what=sys.argv[1:], far=far.take if job else None) as where:
+            if where == "here": code = here(); break
+            try: code = F.run(job, owner.wait)
+            finally: far.free()
+        job = None      # it could not run there: it queues here
 except TimeoutError as e: P.fail(str(e)); sys.exit(5)
 except P.AlreadyWaiting as e: P.fail(str(e)); sys.exit(6)
 except OSError as e: P.fail(f"{sys.argv[1]}: {e.strerror}"); sys.exit(127)

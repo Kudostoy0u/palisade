@@ -11,11 +11,10 @@ Tests with a clock (qa/TESTPLAN.md, "Tests with a clock") are kept out of the bi
 qa/known_red.txt (QA writes, Head of production approves), one test per line:  crate | test | bug | owner | number | ends | state
   number: a piece of the test's output with the known value in braces, {520} of 3136 views fail; the largest value found must not be above it, and the text must be there. Or: none
   ends:   the promotion (PAL_PROMO) from which the exception no longer counts.   state: only `approved` counts.   Missing or broken file, or more than ten approved lines: no exceptions."""
-import concurrent.futures, os, re, sys, time, tomllib
+import concurrent.futures, json, os, re, sys, time, tomllib
 LIVE = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../.."); sys.path.insert(0, LIVE + "/tools")
 import pallib as P, crate_tests as C
 SKIP = ("pal_render",)                                  # exists on macOS only; the draw check of green.sh runs its shaders
-SLOW = ("pal_qa",)                                      # a job of its own: it plays matches
 EXTRA = {"pal_qa": "--release"}; LEAVE = {"pal_qa": "--skip fuzz_brawl"}   # fuzz_brawl: 10 to 40 minutes; QA runs it, with the ignored tests, on the same candidate
 NOT = "Left to QA: fuzz_brawl and the ignored tests"
 
@@ -180,22 +179,23 @@ def main():
     def after(c): x = " ".join(filter(None, [LEAVE.get(c), *("--skip " + t for t in clock.get(c, []))])); return " -- " + x if x else ""
     # pal_world judges the island with the real meshes: without this cache (made in the same lane) its tests see boxes and fail once a new region is switched on.
     CACHE = "cargo run --release -p pal_world --features props --example cache_props 2>&1"
-    # Two jobs in one checkout: remote.sh ends a job after an hour, and pal_qa plays matches for minutes. A crate that did not get its turn is missing below and stops the promotion.
-    def job(names):
-        sh = "rc=0; for c in " + " ".join(names) + "; do t=$SECONDS; echo \"== crate $c\"; [ $c != pal_world ] || " + CACHE + " || { rc=1; echo \"== red $c: no cache of the real meshes\"; }; x=\"--no-fail-fast\"; case $c in " + " ".join(f"{c}) x=\"--no-fail-fast {args(c)}{after(c)}\" ;;" for c in names) + " esac; cargo test -p $c $x 2>&1 || { rc=1; echo; echo \"== red $c\"; }; echo; echo \"== done $c $((SECONDS-t)) s\"; done; exit $rc"
-        return P.run([tree + "/tools/remote.sh", "bash", "-c", sh], timeout=5400, cwd=tree, env=lane)
+    # One job for all crates (tools/test_all.py): compiled once, then every test program side by side. The clock tests wait in a second job until everything is compiled, then run on
+    # processors of their own. A crate that did not get its turn has no "done" line and stops the promotion.
+    mark = f"{time.time():.0f}"; spec = lambda c: json.dumps(dict(crate=c, args=args(c).split(), after=after(c).split()[1:]) | (dict(first=CACHE) if c == "pal_world" else {}))
+    def big(): return P.run([tree + "/tools/remote.sh", "python3", "tools/test_all.py", "--built", "target/tests_built=" + mark, *map(spec, have)], timeout=5400, cwd=tree, env=lane)
+    sh = "; ".join(f"echo '== clock {c}'; if bash /work/bin/timing.sh 3 cargo test -p {c} {args(c)} -- --include-ignored --nocapture {' '.join(ts)} 2>&1; then echo '== clock {c}: PASS'; else echo '== clock {c}: FAIL'; fi" for c, ts in sorted(clock.items()) if c in have)
+    until = f"for i in $(seq 1500); do [ \"$(cat target/tests_built 2>/dev/null)\" != {mark} ] || break; sleep 2; done; "
+    def timed(wait): return P.run([tree + "/tools/remote.sh", "bash", "-c", wait + sh], timeout=5400, cwd=tree, env=lane)[1] if sh else ""
     t0 = time.time()
     raw = C.GREEN + "/tests.raw"
     if rest:
         if not os.path.exists(raw) or os.path.getmtime(raw) < os.path.getmtime(C.GREEN + "/next.source"): print("tests.raw is not from this source: run the whole gate"); return 2
         with open(raw, errors="replace") as f: runs = [(0, f.read(), "", False)]
+        craw = timed("")
     else:
-        with concurrent.futures.ThreadPoolExecutor(2) as pool: runs = list(pool.map(job, [g for g in ([c for c in have if c not in SLOW], [c for c in have if c in SLOW]) if g]))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool: x, y = pool.submit(big), pool.submit(timed, until); runs = [x.result()]; craw = y.result()
+        with open(raw, "w") as f: f.write(runs[0][1])
     log = "\n".join(x[1] for x in runs); late = any(x[3] for x in runs); secs = time.time() - t0; cut = [c for c in have if f"\n== done {c}" not in log]
-    if not rest:
-        with open(raw, "w") as f: f.write(log)
-    sh = "; ".join(f"echo '== clock {c}'; if bash /work/bin/timing.sh 3 cargo test -p {c} {args(c)} -- --include-ignored --nocapture {' '.join(ts)} 2>&1; then echo '== clock {c}: PASS'; else echo '== clock {c}: FAIL'; fi" for c, ts in sorted(clock.items()) if c in have)
-    craw = P.run([tree + "/tools/remote.sh", "bash", "-c", sh], timeout=3600, cwd=tree, env=lane)[1] if sh else ""
     with open(C.GREEN + "/clock.raw", "w") as f: f.write(craw)
     slow = [f"clock tests of {c} ({', '.join(ts)}): {'too slow in most of three runs' if f'== clock {c}: FAIL' in craw else 'did not finish'}" for c, ts in sorted(clock.items()) if c in have and f"== clock {c}: PASS" not in craw]
     for l in craw.splitlines():
@@ -208,7 +208,7 @@ def main():
     if why: print(f"qa/known_red.txt does not count: {why}")
     elif promo is None: print("PAL_PROMO is not set: no known failure counts")
     bad, used, old = judge(r, log, ok); bad += slow; [print("RED: " + b) for b in bad]; [print(f"known failure is green now, take the line out: {o}") for o in old]
-    print(f"{sum(c['passed'] for c in r.values())} tests passed in {len(r)} crates ({secs / 60:.0f} min), {len(bad)} red; clock tests alone, three runs: {len([c for c in clock if c in have]) - len(slow)} of {len([c for c in clock if c in have])} crates in time; known failures: {', '.join(used) or 'none'}. {NOT}"); return 1 if bad else 0
+    print(f"{sum(c['passed'] for c in r.values())} tests passed in {len(r)} crates ({secs / 60:.0f} min), {len(bad)} red; clock tests on processors of their own, three runs: {len([c for c in clock if c in have]) - len(slow)} of {len([c for c in clock if c in have])} crates in time; known failures: {', '.join(used) or 'none'}. {NOT}"); return 1 if bad else 0
 
 
 if __name__ == "__main__": sys.exit(main())

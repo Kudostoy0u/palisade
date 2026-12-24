@@ -256,7 +256,27 @@ impl<'a> Painter<'a> {
     /// Vertically centred on cap height.
     pub fn textc(&mut self, t: T, x: f32, cy: f32, s: &str) -> f32 { let cap = self.font.face(t.face).cap * t.size; self.text(t, x, cy + cap * 0.5, s) }
     /// Greedy word wrap; returns the height used.
-    pub fn wrap(&mut self, t: T, x: f32, y: f32, w: f32, lh: f32, s: &str) -> f32 { let mut line = String::new(); let mut yy = y; for word in s.split(' ') { let cand = if line.is_empty() { word.to_string() } else { format!("{line} {word}") }; if self.tw(t, &cand) > w && !line.is_empty() { self.text(t, x, yy, &line); yy += lh; line = word.into() } else { line = cand } } self.text(t, x, yy, &line); yy + lh - y }
+    pub fn wrap(&mut self, t: T, x: f32, y: f32, w: f32, lh: f32, s: &str) -> f32 {
+        let lines = self.lines(t, w, s);
+        for (i, line) in lines.iter().enumerate() {
+            self.text(t, x, y + lh * i as f32, line);
+        }
+        lh * lines.len() as f32
+    }
+    /// Breaks `s` at its spaces into lines of at most `w` design units. A single longer word stays whole.
+    pub fn lines(&self, t: T, w: f32, s: &str) -> Vec<String> {
+        let (mut done, mut line) = (vec![], String::new());
+        for word in s.split(' ') {
+            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if self.tw(t, &longer) > w && !line.is_empty() {
+                done.push(std::mem::replace(&mut line, word.to_string()));
+            } else {
+                line = longer;
+            }
+        }
+        done.push(line);
+        done
+    }
     /// Keycap chip centred at c: ink with a cream line, coral while held. Returns its width.
     pub fn key(&mut self, c: Vec2, h: f32, label: &str, hot: f32) -> f32 {
         let icon = match label { "LMB" => Some(Icon::MouseL), "RMB" => Some(Icon::MouseR), "MMB" => Some(Icon::Mouse), _ => None }; if let Some(i) = icon { self.icon_w(i, c, h * 1.25, mix(pal::TEXT, pal::CORAL, hot)); return h * 1.1 }

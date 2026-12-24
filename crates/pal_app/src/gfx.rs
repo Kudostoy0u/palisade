@@ -24,6 +24,7 @@ mod null {
         pub fn set_world(&mut self, _: Arc<WorldData>) {}
         pub fn set_object_visible(&mut self, _: u32, _: bool) {}
         pub fn show_all_objects(&mut self) {}
+        pub fn set_ui_picture(&mut self, _: scene::UiTex, _: Option<&Image>) -> Result<(), String> { Ok(()) }
         pub fn stats(&self) -> RenderStats { RenderStats::default() }
         /// A 1x1 image: there is no GPU here, and a blank full-size picture could be mistaken for a rendering bug.
         pub fn capture(&mut self, _: &FrameScene, _: u32, _: u32) -> Image { Image::new(1, 1) }

@@ -7,18 +7,29 @@ use pal_core::*;
 /// Board of the given section running from a to b (any slope), `up` = world up projected.
 pub fn beam(g: &mut G, a: Vec3, b: Vec3, w: f32, h: f32, bev: f32, square: u8, p: Paint) {
     let d = b - a; let l = d.length(); if l < 1e-4 { return } let z = d / l; let x = Vec3::Y.cross(z).normalize_or(Vec3::X); let y = z.cross(x); let m = Mat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), a.extend(1.0));
-    g.xf(m, |g| g.board(vec3(-w * 0.5, -h * 0.5, 0.0), vec3(w * 0.5, h * 0.5, l), bev, 0, square, p));
+    let butt = if g.lod > 0 { square & (NZ | PZ) } else { 0 }; // ends that meet a post are not built from 32 m on
+    g.xf(m, |g| g.board(vec3(-w * 0.5, -h * 0.5, 0.0), vec3(w * 0.5, h * 0.5, l), bev, butt, square, p));
+}
+/// Post, hand rail and infill colours of a style's railing, and the width of its posts.
+fn rail_paints(st: St) -> (Paint, Paint, Paint, f32) {
+    let p = pal(st); let (post, rail, bal) = match st { St::Suburb => (CREAM, p.trim_in, CREAM), St::Brick => (p.trim_in, p.beam, p.trim_in), St::Barn => (p.trim_in, p.trim_in, p.trim_in), St::Modern => (DARK, p.accent, DARK), St::Industrial => (p.trim_in, p.trim_in, p.trim_in), St::Cabin => (p.trim, p.trim_in, p.trim) };
+    (post, rail, bal, match st { St::Cabin => 0.13, St::Barn => 0.11, St::Modern | St::Industrial => 0.05, _ => 0.095 })
+}
+/// Level guard rail along a line of points as it reads from 32 m on: one post per point, the hand rail and one low rail, no balusters.
+pub fn rail_plain(g: &mut G, st: St, pts: &[Vec3]) {
+    let (post, rail, _, pw) = rail_paints(st); let h = 0.92;
+    for q in pts { g.board(*q - vec3(pw * 0.5, 0.0, pw * 0.5), *q + vec3(pw * 0.5, h + 0.09, pw * 0.5), 0.0, NY, 0, post) }
+    for w in pts.windows(2) { for (y, t) in [(h, 0.085), (0.4, 0.05)] { beam(g, w[0] + Vec3::Y * y, w[1] + Vec3::Y * y, t, 0.06, 0.0, NZ | PZ, rail) } }
 }
 /// 0.95 m guard rail from a to b following the slope. `fine`: use thin LOD-friendly balusters.
 pub fn railing(g: &mut G, st: St, a: Vec3, b: Vec3, _fine: bool) {
-    let p = pal(st); let l = vec2(b.x - a.x, b.z - a.z).length(); let up = Vec3::Y; let at = |f: f32, y: f32| a.lerp(b, f) + up * y; let lod = g.lod; let h = 0.92;
-    let (post, rail, bal) = match st { St::Suburb => (CREAM, p.trim_in, CREAM), St::Brick => (p.trim_in, p.beam, p.trim_in), St::Barn => (p.trim_in, p.trim_in, p.trim_in), St::Modern => (DARK, p.accent, DARK), St::Industrial => (p.trim_in, p.trim_in, p.trim_in), St::Cabin => (p.trim, p.trim_in, p.trim) }; let pw = match st { St::Cabin => 0.13, St::Barn => 0.11, St::Modern | St::Industrial => 0.05, _ => 0.095 };
+    let p = pal(st); let l = vec2(b.x - a.x, b.z - a.z).length(); let up = Vec3::Y; let at = |f: f32, y: f32| a.lerp(b, f) + up * y; let lod = g.lod; let h = 0.92; let (post, rail, bal, pw) = rail_paints(st);
     for f in [0.0, 1.0] { let q = at(f, 0.0); g.board(q - vec3(pw * 0.5, 0.0, pw * 0.5), q + vec3(pw * 0.5, h + 0.09, pw * 0.5), if l > 4.0 { 0.012 } else { 0.0 }, NY, 0, post) } beam(g, at(0.0, h), at(1.0, h), if st == St::Modern { 0.07 } else { 0.085 }, 0.06, 0.016, NZ | PZ, rail); if lod > 1 { return }
     match st {
         St::Modern => { let m = 3; for i in 1..m { let q = at(i as f32 / m as f32, 0.0); g.board(q - vec3(0.02, 0.0, 0.02), q + vec3(0.02, h, 0.02), 0.0, NY | PY, 0, post) } let n = (b - a).cross(up).normalize_or(Vec3::X); for s in [-1.0f32, 1.0] { let o = n * s * 0.006; g.quad([at(0.02, 0.1) + o, at(0.98, 0.1) + o, at(0.98, h - 0.06) + o, at(0.02, h - 0.06) + o], n * s, p.glass) } }
         St::Industrial => { for y in [0.12, 0.5] { beam(g, at(0.0, y), at(1.0, y), 0.04, 0.04, 0.0, NZ | PZ, rail) } let m = (l / 1.3).ceil() as i32; for i in 1..m { let q = at(i as f32 / m as f32, 0.0); g.board(q - vec3(0.022, 0.0, 0.022), q + vec3(0.022, h, 0.022), 0.0, NY | PY, 0, post) } }
         St::Barn => { for y in [0.3, 0.6] { beam(g, at(0.0, y), at(1.0, y), 0.04, 0.13, 0.01, NZ | PZ, rail) } if l > 2.0 { let q = at(0.5, 0.0); g.board(q - vec3(0.045, 0.0, 0.045), q + vec3(0.045, h, 0.045), 0.0, NY | PY, 0, post) } }
-        _ => { beam(g, at(0.0, 0.1), at(1.0, 0.1), 0.05, 0.05, 0.0, NZ | PZ, rail); let step = if st == St::Cabin { 0.32 } else { 0.28 } * if lod == 0 { 1.0 } else { 2.0 }; let n = (l / step).round() as i32; let w = if st == St::Cabin { 0.035 } else { 0.021 }; for i in 1..n { let q = at(i as f32 / n as f32, 0.0); g.board(q + vec3(-w, 0.1, -w), q + vec3(w, h - 0.02, w), 0.0, NY | PY, 0, bal) } }
+        _ => { beam(g, at(0.0, 0.1), at(1.0, 0.1), 0.05, 0.05, 0.0, NZ | PZ, rail); let step = if st == St::Cabin { 0.32 } else { 0.28 } * if lod == 0 { 1.0 } else { 3.0 }; let n = (l / step).round() as i32; let w = if st == St::Cabin { 0.035 } else { 0.021 }; for i in 1..n { let q = at(i as f32 / n as f32, 0.0); g.board(q + vec3(-w, 0.1, -w), q + vec3(w, h - 0.02, w), 0.0, NY | PY, 0, bal) } }
     }
 }
 

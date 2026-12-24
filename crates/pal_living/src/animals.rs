@@ -1,12 +1,20 @@
-//! Gulls. A handful sits on a roof ridge or on the sand, looks about, and goes up with a cry when somebody comes too close, when a shot falls or something
+//! Gulls, crows and sparrows. Gulls: a handful sits on a roof ridge or on the sand, looks about, and goes up with a cry when somebody comes too close, when a shot falls or something
 //! blows up. They circle, and come back when it has been quiet for a while. So they tell everybody who looks up that somebody is there.
-//! They belong to the match: the same for all players, and bots hear them. Nobody can hurt them; they are always gone in time.
+//! They belong to the match: the same for all players, and bots hear them. A shot or a blast that meets one turns it into a burst of feathers; the others fly on
+//! without it.
+//! Crows stand on open ground inland and make off in one line, straight away from whoever comes: the sky gives him away. Sparrows sit on roof ridges inland.
 //! One flock is one small state; where each bird is follows from it and the time, so nothing is stepped per bird.
 use pal_core::{glam::Vec3Swizzles, math::*, mesh::*, phys::*, *};
+use crate::loose::off;
 use pal_sim::*;
 use std::f32::consts::{PI, TAU};
 
 pub const NAMES: [&str; 6] = ["animals/gull_sit", "animals/gull_body", "animals/gull_arm_l", "animals/gull_arm_r", "animals/gull_hand_l", "animals/gull_hand_r"];
+/// What differs from one bird to the next: size against the gull, how far from their place they circle, how high, and the way they are heard (metres).
+struct Kind { mesh: &'static str, size: f32, away: f32, high: f32, round: f32, heard: f32, most: usize, apart: f32 }
+const KINDS: [Kind; 3] = [Kind { mesh: "gull", size: 1.0, away: 8.0, high: 1.0, round: 1.0, heard: 32.0, most: FLOCKS, apart: APART },
+    Kind { mesh: "crow", size: 0.92, away: 62.0, high: 0.9, round: 0.8, heard: 30.0, most: 26, apart: 120.0 }, Kind { mesh: "sparrow", size: 0.42, away: 22.0, high: 0.4, round: 0.5, heard: 14.0, most: 24, apart: 90.0 }];
+const PARTS: [&str; 6] = ["sit", "body", "arm_l", "arm_r", "hand_l", "hand_r"];
 /// Something alive to draw. `id` stays the same for the same part of the same animal: for motion vectors.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Beast { pub id: u32, pub mesh: MeshId, pub pos: Vec3, pub rot: Quat }
@@ -17,19 +25,33 @@ pub enum Mood { /// on their perches
     Land, /// their roof is gone, so they go too
     Leave }
 #[derive(Clone, Debug)]
-pub struct Flock { pub at: Vec3, pub mood: Mood, /// seconds in this mood
-    pub t: f32, stay: f32, off: Vec2, turn: f32, seed: u32, spread: f32, on: Option<u32>, birds: u8, perch: [(Vec3, f32); MOST], gone: bool }
+pub struct Flock { pub kind: BirdKind, pub at: Vec3, pub mood: Mood, /// seconds in this mood
+    pub t: f32, stay: f32, off: Vec2, turn: f32, seed: u32, spread: f32, on: Option<u32>, birds: u8, /// bit k: bird k was hit and is gone for good
+    lost: u8, perch: [(Vec3, f32); MOST], pub gone: bool }
+/// How near a shot must pass to the middle of a bird.
+const HIT: f32 = 0.24;
+/// Where the crosshair line of a shot starts, if the shot leaves from its shooter (not a round already in flight). Birds are no solid bodies, so a bullet
+/// from the shoulder meets the crosshair line only behind them: whoever has a bird under the crosshair must hit it.
+fn sight(sim: &Sim, k: usize, from: Vec3, to: Vec3) -> Option<Vec3> {
+    let s = sim.actors.get(k)?; if from.distance_squared(s.mv.pos + Vec3::Y * 1.4) > 9.0 { return None }
+    let mut mv = s.mv.clone(); (mv.yaw, mv.pitch) = s.view(); let (o, d, _) = pal_move::aim(&mv, s.ads, &sim.phys, 0.1);
+    Some(o + d * (from - o).dot(d).clamp(0.0, (to - o).dot(d).max(0.0)))
+}
 const MOST: usize = 6; const FLOCKS: usize = 44; const APART: f32 = 75.0;
 /// climbing, landing, circle: seconds, metres, radians per second
 const CLIMB: f32 = 3.0; const DOWN: f32 = 4.6; const ROUND: f32 = 14.0; const HIGH: f32 = 13.0; const OMEGA: f32 = 0.5;
 const SHOULDER: Vec3 = Vec3::new(0.055, 0.045, -0.035); const ARM: f32 = 0.27;
 
 impl Flock {
+    fn k(&self) -> &'static Kind { &KINDS[(self.kind as usize).min(2)] }
+    /// Is bird `k` part of this flock and still alive?
+    pub fn has(&self, k: usize) -> bool { k < self.birds as usize && self.lost >> k & 1 == 0 }
+    fn left(&self) -> u8 { self.birds.saturating_sub(self.lost.count_ones() as u8) }
     fn h(&self, k: usize, n: i32) -> f32 { hash2(self.seed as i32 ^ (k as i32 * 131), n, 77) }
-    fn circle(&self, k: usize, t: f32) -> Vec3 { let r = ROUND * (0.7 + 0.6 * self.h(k, 1)); let a = self.turn * OMEGA * (0.85 + 0.3 * self.h(k, 2)) * t + self.h(k, 3) * 1.6 + self.off.y.atan2(self.off.x); let c = self.at + vec3(self.off.x, 0.0, self.off.y) * 8.0; c + vec3(a.cos() * r, HIGH * (0.8 + 0.5 * self.h(k, 4)) + (t * 0.7 + self.h(k, 5) * TAU).sin() * 0.9, a.sin() * r) }
+    fn circle(&self, k: usize, t: f32) -> Vec3 { let r = ROUND * self.k().round * (0.7 + 0.6 * self.h(k, 1)); let a = self.turn * OMEGA * (0.85 + 0.3 * self.h(k, 2)) * t + self.h(k, 3) * 1.6 + self.off.y.atan2(self.off.x); let c = self.at + vec3(self.off.x, 0.0, self.off.y) * self.k().away; c + vec3(a.cos() * r, HIGH * self.k().high * (0.8 + 0.5 * self.h(k, 4)) + (t * 0.7 + self.h(k, 5) * TAU).sin() * 0.9, a.sin() * r) }
     fn ease(x: f32) -> f32 { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }
     /// Where bird `k` is, `t` seconds into the mood.
-    fn place(&self, k: usize, t: f32) -> Vec3 { let p = self.perch[k % MOST].0; match self.mood {
+    pub fn place(&self, k: usize, t: f32) -> Vec3 { let p = self.perch[k % MOST].0; match self.mood {
         Mood::Sit => p,
         Mood::Up => { let t = (t - self.h(k, 6) * 0.45).max(0.0); let q = self.circle(k, t); let s = Self::ease(t / CLIMB); vec3(lerp(p.x, q.x, s), lerp(p.y, q.y, 1.0 - (1.0 - (t / CLIMB).min(1.0)).powi(2)), lerp(p.z, q.z, s)) }
         Mood::Land => { let q = self.circle(k, self.stay + t - self.h(k, 6) * 0.45); let s = Self::ease((t - self.h(k, 6) * 0.9) / DOWN); vec3(lerp(q.x, p.x, s), lerp(q.y, p.y, 1.0 - (1.0 - s).powf(1.5)), lerp(q.z, p.z, s)) }
@@ -39,12 +61,12 @@ impl Flock {
     /// How close this body may come before they go up; 0 = it does not count. Height counts almost double: footsteps below a roof matter less.
     fn alarmed_by(&self, a: &Actor, wide: f32) -> bool { if !a.alive { return false } let r = match a.mv.mode { MoveMode::Ground if a.seat.is_some() => 20.0, MoveMode::Ground => if a.mv.crouch { 2.5 } else if a.mv.vel.xz().length() > 6.5 { 11.0 } else { 6.5 }, _ => 16.0 }; let d = a.mv.pos - self.at; vec3(d.x, d.y * 1.8, d.z).length() < (r + self.spread) * wide }
 }
-pub struct Animals { pub flocks: Vec<Flock>, mesh: [Option<MeshId>; 6], time: f32 }
+pub struct Animals { pub flocks: Vec<Flock>, mesh: [[Option<MeshId>; 6]; 3], time: f32 }
 impl Animals {
-    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Animals { Animals { flocks: settle(sim, reg), mesh: NAMES.map(|n| reg.get(n)), time: 0.0 } }
+    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Animals { Animals { flocks: settle(sim, reg), mesh: std::array::from_fn(|k| std::array::from_fn(|i| reg.get(&name_of(k, i)))), time: 0.0 } }
     /// After the sim's step.
-    pub fn step(&mut self, sim: &mut Sim, heard: &mut Vec<(ActorId, Vec3, f32)>) {
-        self.time += DT; let tick = sim.tick; let n = sim.events.len();
+    pub fn step(&mut self, sim: &mut Sim, from: usize, heard: &mut Vec<(ActorId, Vec3, f32)>) {
+        self.time += DT; let tick = sim.tick; self.struck(sim, from); let n = sim.events.len();
         for i in 0..self.flocks.len() { let f = &mut self.flocks[i]; if f.gone { continue } f.t += DT;
             let calm = matches!(f.mood, Mood::Sit | Mood::Land); let mut who: Option<(Option<ActorId>, Vec3)> = None;
             if calm { // each flock looks round ten times a second, and listens always
@@ -52,26 +74,39 @@ impl Animals {
                 if who.is_none() { for e in sim.events.get(..n).unwrap_or(&[]) { let near = |p: Vec3, r: f32| p.distance_squared(f.at) < r * r; match *e { GameEvent::Shot { actor, muzzle, .. } if near(muzzle, 45.0) => { who = Some((Some(actor), muzzle)); break } GameEvent::Explosion { pos, .. } if near(pos, 90.0) => { who = Some((None, pos)); break } _ => {} } } } }
             let homeless = f.mood != Mood::Leave && f.on.is_some_and(|o| !sim.objects.get(o as usize).is_some_and(|o| o.alive)); let from = who.map_or(f.at, |w| w.1);
             if who.is_some() || homeless { let sat = f.mood == Mood::Sit; let a = (f.at - from).xz(); f.off = a.normalize_or(Vec2::from_angle(f.h(0, 9) * TAU)); f.turn = if hash2(tick as i32, i as i32, 3) < 0.5 { 1.0 } else { -1.0 }; f.stay = 20.0 + 14.0 * hash2(tick as i32, i as i32, 4);
-                if homeless { f.mood = Mood::Leave } else if sat { f.mood = Mood::Up } else { continue } f.t = 0.0; let (pos, count, actor) = (f.at, f.birds, who.and_then(|w| w.0)); sim.events.push(GameEvent::Living(LivingEvent::GullsUp { flock: i as u32, pos, count, actor })); if let Some(a) = actor { if heard.len() < 64 { heard.push((a, pos, 32.0)) } } continue }
+                if homeless { f.mood = Mood::Leave } else if sat { f.mood = Mood::Up } else { continue } f.t = 0.0; let (pos, count, actor, kind) = (f.at, f.left(), who.and_then(|w| w.0), f.kind); sim.events.push(GameEvent::Living(if kind == BirdKind::Gull { LivingEvent::GullsUp { flock: i as u32, pos, count, actor } } else { LivingEvent::BirdsUp { flock: i as u32, kind, pos, count, actor } })); if let Some(a) = actor { if heard.len() < 64 { heard.push((a, pos, f.k().heard)) } } continue }
             match f.mood {
                 // a turned-back landing would jump: they only come down once nobody is near, and then they do land
                 Mood::Up if f.t >= f.stay => { if sim.actors.iter().any(|a| f.alarmed_by(a, 1.7)) || blocked(f, &sim.phys) { f.stay += 6.0 } else { f.mood = Mood::Land; f.stay = f.t; f.t = 0.0 } }
                 Mood::Land if f.t > DOWN + 1.0 => { f.mood = Mood::Sit; f.t = 0.0 } Mood::Leave if f.t > 16.0 => f.gone = true, _ => {} } }
     }
-    pub fn draw(&self, eye: Vec3, range: f32, alpha: f32, mut out: impl FnMut(Beast)) { let Some(m) = self.mesh.iter().copied().collect::<Option<Vec<MeshId>>>() else { return };
-        for (i, f) in self.flocks.iter().enumerate() { if f.gone || f.at.distance_squared(eye) > (range + 30.0).powi(2) { continue } let t = f.t + alpha.clamp(0.0, 1.0) * DT;
-            for k in 0..(f.birds as usize).min(MOST) { let id = (i * MOST * 8 + k * 8) as u32; let p = f.place(k, t);
+    /// Birds that a shot or a blast of this tick meets, where they are drawn at that moment. A wall in between has already ended the shot.
+    fn struck(&mut self, sim: &mut Sim, from: usize) {
+        let n = sim.events.len(); for e in from.min(n)..n { let (a, b, r, wide, actor) = match sim.events[e] { GameEvent::Tracer { actor, from, to, .. } => (from, to, HIT, 0.0, Some(actor)), GameEvent::Explosion { pos, radius } => (pos, pos, radius, radius, None), _ => continue }; let eye = actor.filter(|_| wide == 0.0).and_then(|k| sight(sim, k as usize, a, b));
+            // a blast takes all it reaches; a bullet takes one bird: the one nearest to the crosshair, or else the one nearest to the bullet's own line
+            let mut best: Option<(bool, f32, usize, usize, Vec3)> = None; let dir = (b - a).normalize_or_zero();
+            for i in 0..self.flocks.len() { let f = &mut self.flocks[i]; if f.gone { continue } let reach = wide + match f.mood { Mood::Sit => f.spread + 1.0, Mood::Leave => 160.0, _ => 36.0 + f.k().away }; if off(f.at, a, b) > reach && eye.is_none_or(|o| off(f.at, o, b) > reach) { continue }
+                for k in 0..(f.birds as usize).min(MOST) { if f.lost >> k & 1 == 1 { continue } let pos = f.place(k, f.t) + if f.mood == Mood::Sit { Vec3::Y * (0.17 * f.k().size) } else { Vec3::ZERO };
+                    if wide > 0.0 { if off(pos, a, b) <= r { f.lost |= 1 << k; sim.events.push(GameEvent::Living(LivingEvent::BirdHit { flock: i as u32, bird: k as u8, pos, dir, actor })) } continue }
+                    let near = r * f.k().size.max(0.6); let (sight, own) = (eye.map_or(f32::MAX, |o| off(pos, o, b)), off(pos, a, b));
+                    let c = if sight <= near { (false, sight, i, k, pos) } else if own <= near { (true, own, i, k, pos) } else { continue }; if best.is_none_or(|b| (c.0, c.1) < (b.0, b.1)) { best = Some(c) } }
+                if f.left() == 0 { f.gone = true } }
+            if let Some((_, _, i, k, pos)) = best { let f = &mut self.flocks[i]; f.lost |= 1 << k; if f.left() == 0 { f.gone = true } sim.events.push(GameEvent::Living(LivingEvent::BirdHit { flock: i as u32, bird: k as u8, pos, dir, actor })) } }
+    }
+    pub fn draw(&self, eye: Vec3, range: f32, alpha: f32, mut out: impl FnMut(Beast)) { let set: [Option<[MeshId; 6]>; 3] = std::array::from_fn(|k| { let m = &self.mesh[k]; Some([m[0]?, m[1]?, m[2]?, m[3]?, m[4]?, m[5]?]) });
+        for (i, f) in self.flocks.iter().enumerate() { let Some(m) = set[(f.kind as usize).min(2)] else { continue }; let big = f.k().size; if f.gone || f.at.distance_squared(eye) > (range + 22.0 + f.k().away).powi(2) { continue } let t = f.t + alpha.clamp(0.0, 1.0) * DT;
+            for k in (0..(f.birds as usize).min(MOST)).filter(|k| f.lost >> k & 1 == 0) { let id = (i * MOST * 8 + k * 8) as u32; let p = f.place(k, t);
                 if f.sits(k, t) { // looks about: a new direction now and then, a small bow
                     let s = self.time * (0.22 + 0.12 * f.h(k, 11)) + f.h(k, 12) * 9.0; let turn = |n: f32| (hash2(n as i32, k as i32 + i as i32 * 9, 5) - 0.5) * 1.9; let a = Flock::ease((s.fract() - 0.86) / 0.14); let bow = (s.fract() * 11.0).sin().max(0.0).powi(6) * 0.16 * (f.h(k, 13) + 0.2);
                     out(Beast { id, mesh: m[0], pos: p, rot: Quat::from_rotation_y(f.perch[k].1 + lerp(turn(s.floor()), turn(s.floor() + 1.0), a)) * Quat::from_rotation_x(-bow) }); continue }
                 let v = (f.place(k, t + 0.04) - p) / 0.04; let w = (f.place(k, t + 0.3) - f.place(k, t + 0.26)) / 0.04; let yaw = (-v.x).atan2(-v.z); let mut turn = (-w.x).atan2(-w.z) - yaw; turn = (turn + PI).rem_euclid(TAU) - PI;
                 let flare = if f.mood == Mood::Land { Flock::ease((t - f.h(k, 6) * 0.9) / DOWN * 3.0 - 2.0) } else { 0.0 }; let pitch = (v.y.atan2(v.xz().length()) * 0.6).clamp(-0.5, 0.7) * (1.0 - flare) + flare * 0.55; let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z((turn * 1.1).clamp(-0.7, 0.7)) * Quat::from_rotation_x(pitch);
                 // hard strokes on the way up and just before landing, else some strokes and a long glide
-                let work = if f.mood == Mood::Up { 1.0 - Flock::ease((t - CLIMB) / 1.5) } else if f.mood == Mood::Leave { 1.0 } else { flare }; let bout = Flock::ease((t * 0.42 + f.h(k, 7) * TAU).sin() * 2.5 - 0.4).max(work); let ph = t * TAU * lerp(2.6, 4.4, work) + f.h(k, 8) * TAU; let up = lerp(0.1, 0.12 + 0.72 * ph.sin(), bout); let hand = lerp(-0.16, 0.6 * (ph - 1.2).sin() - 0.12, bout); let bob = Vec3::Y * (-ph.cos() * 0.035 * bout);
-                let pos = p + Vec3::Y * 0.16 + bob; out(Beast { id, mesh: m[1], pos, rot });
-                for s in [0usize, 1] { let q = if s == 0 { -1.0 } else { 1.0 }; let r = rot * Quat::from_rotation_z(up * q); let at = pos + rot * vec3(SHOULDER.x * q, SHOULDER.y, SHOULDER.z); out(Beast { id: id + 1 + s as u32, mesh: m[2 + s], pos: at, rot: r }); out(Beast { id: id + 3 + s as u32, mesh: m[4 + s], pos: at + r * vec3(ARM * q, 0.0, 0.0), rot: r * Quat::from_rotation_z(hand * q) }) } } }
+                let work = if f.mood == Mood::Up { 1.0 - Flock::ease((t - CLIMB) / 1.5) } else if f.mood == Mood::Leave { 1.0 } else { flare }; let bout = Flock::ease((t * 0.42 + f.h(k, 7) * TAU).sin() * 2.5 - 0.4).max(work); let ph = t * TAU * lerp(2.6, 4.4, work) * big.powf(-0.7) + f.h(k, 8) * TAU; let up = lerp(0.1, 0.12 + 0.72 * ph.sin(), bout); let hand = lerp(-0.16, 0.6 * (ph - 1.2).sin() - 0.12, bout); let bob = Vec3::Y * (-ph.cos() * 0.035 * bout);
+                let pos = p + Vec3::Y * (0.16 * big) + bob * big; out(Beast { id, mesh: m[1], pos, rot });
+                for s in [0usize, 1] { let q = if s == 0 { -1.0 } else { 1.0 }; let r = rot * Quat::from_rotation_z(up * q); let at = pos + rot * (vec3(SHOULDER.x * q, SHOULDER.y, SHOULDER.z) * big); out(Beast { id: id + 1 + s as u32, mesh: m[2 + s], pos: at, rot: r }); out(Beast { id: id + 3 + s as u32, mesh: m[4 + s], pos: at + r * vec3(ARM * big * q, 0.0, 0.0), rot: r * Quat::from_rotation_z(hand * q) }) } } }
     }
-    pub fn hash(&self, u: &mut impl FnMut(u64)) { for f in &self.flocks { u(f.mood as u64 | (f.gone as u64) << 4); u(f.t.to_bits() as u64); u(f.stay.to_bits() as u64) } }
+    pub fn hash(&self, u: &mut impl FnMut(u64)) { for f in &self.flocks { u(f.mood as u64 | (f.gone as u64) << 4 | (f.lost as u64) << 8); u(f.t.to_bits() as u64); u(f.stay.to_bits() as u64) } }
 }
 /// Has somebody built something where they want to sit?
 fn blocked(f: &Flock, phys: &PhysWorld) -> bool { f.perch.iter().take(f.birds as usize).any(|p| phys.raycast(p.0 + Vec3::Y * 2.5, Vec3::NEG_Y, 2.35, |_| false).is_some()) }
@@ -88,8 +123,23 @@ fn settle(sim: &Sim, reg: &MeshRegistry) -> Vec<Flock> {
         let n = 3 + rng.below(4); let mut perch = [(p, yaw); MOST]; let mut got = 0; for k in 0..n * 3 { if got == n { break } let q = if on.is_some() { let d = Quat::from_rotation_y(yaw) * Vec3::X; p + d * (k as f32 * 0.62 - n as f32 * 0.8 + rng.range(-0.14, 0.14)) } else { p + yaw_dir(rng.range(0.0, TAU)) * rng.range(0.6, 3.4) };
             let Some(h) = phys.raycast(q + Vec3::Y * 6.0, Vec3::NEG_Y, 9.0, |_| false) else { continue }; let good = if let Some(i) = on { h.nrm.y > 0.3 && h.pos.y > p.y - 0.5 && matches!(h.owner, Owner::Object(o) if o == i || ridge.get(sim.world.objects[o as usize].mesh.0 as usize) == Some(&true)) } else { h.owner == Owner::Terrain && h.pos.y > 0.2 };
             if good && perch[..got].iter().all(|x| x.0.distance_squared(h.pos) > 0.2) { perch[got] = (h.pos, rng.range(-PI, PI)); got += 1 } }
-        if got < 3 { continue } let at = perch[..got].iter().map(|p| p.0).sum::<Vec3>() / got as f32; let spread = perch[..got].iter().map(|p| p.0.distance(at)).fold(0.0, f32::max); all.push(Flock { at, mood: Mood::Sit, t: 0.0, stay: 0.0, off: Vec2::X, turn: 1.0, seed: rng.below(1 << 30) as u32, spread, on, birds: got as u8, perch, gone: false }) } }
-    all
+        if got < 3 { continue } let at = perch[..got].iter().map(|p| p.0).sum::<Vec3>() / got as f32; let spread = perch[..got].iter().map(|p| p.0.distance(at)).fold(0.0, f32::max); all.push(Flock { kind: BirdKind::Gull, at, mood: Mood::Sit, t: 0.0, stay: 0.0, off: Vec2::X, turn: 1.0, seed: rng.below(1 << 30) as u32, spread, on, birds: got as u8, lost: 0, perch, gone: false }) } }
+    inland(sim, &ridge, &coast, &mut all); all
+}
+/// Crows on open ground and sparrows on roofs, away from the shore. Their own dice, so that the gulls keep their places.
+fn inland(sim: &Sim, ridge: &[bool], coast: &impl Fn(Vec2, f32) -> bool, all: &mut Vec<Flock>) {
+    let hf = &sim.world.terrain.hf; let phys = &sim.phys; let mut rng = Rng::new(0xC4_0375); let half = (hf.n - 1) as f32 * hf.spacing * 0.5; let mid = hf.origin + Vec2::splat(half);
+    let mut roofs: Vec<(Vec3, f32)> = sim.world.objects.iter().filter(|o| ridge.get(o.mesh.0 as usize) == Some(&true) && !coast(o.pos.xz(), 60.0)).map(|o| (o.pos, yaw_of(o.rot))).collect(); for i in (1..roofs.len()).rev() { roofs.swap(i, rng.below(i + 1)) }
+    let level = |p: Vec2, y: f32| [Vec2::X, Vec2::Y].iter().all(|d| (hf.height(p.x + d.x * 3.0, p.y + d.y * 3.0) - y).abs() < 0.6);
+    let open: Vec<(Vec3, f32)> = (0..2500).filter_map(|_| { let p = mid + vec2(rng.range(-half, half), rng.range(-half, half)); let y = hf.height(p.x, p.y); ((2.0..48.0).contains(&y) && level(p, y) && !coast(p, 40.0)).then_some((vec3(p.x, y, p.y), 0.0)) }).collect();
+    for (kind, spots, ground) in [(BirdKind::Crow, &open, true), (BirdKind::Sparrow, &roofs, false)] { let q = &KINDS[kind as usize]; let mut got = 0;
+        for &(p, yaw) in spots { if got == q.most { break } if all.iter().any(|f| f.at.xz().distance(p.xz()) < if f.kind == kind { q.apart } else { 45.0 }) { continue }
+            let want = 4 + rng.below(3); let mut perch = [(p, yaw); MOST]; let mut n = 0; for k in 0..want * 3 { if n == want { break } let at = if ground { p + yaw_dir(rng.range(0.0, TAU)) * rng.range(0.8, 5.0) } else { p + Quat::from_rotation_y(yaw) * Vec3::X * (k as f32 * 0.31 - want as f32 * 0.5 + rng.range(-0.08, 0.08)) };
+                let Some(h) = phys.raycast(at + Vec3::Y * 6.0, Vec3::NEG_Y, 9.0, |_| false) else { continue }; let good = if ground { h.owner == Owner::Terrain } else { h.nrm.y > 0.3 && h.pos.y > p.y - 0.5 && matches!(h.owner, Owner::Object(o) if sim.world.objects.get(o as usize).is_some_and(|o| ridge.get(o.mesh.0 as usize) == Some(&true))) };
+                if good && perch[..n].iter().all(|x| x.0.distance_squared(h.pos) > if ground { 0.4 } else { 0.03 }) { perch[n] = (h.pos, rng.range(-PI, PI)); n += 1 } }
+            if n < 4 { continue } let at = perch[..n].iter().map(|p| p.0).sum::<Vec3>() / n as f32; let spread = perch[..n].iter().map(|p| p.0.distance(at)).fold(0.0, f32::max); got += 1;
+            let on = if ground { None } else { phys.raycast(perch[0].0 + Vec3::Y, Vec3::NEG_Y, 2.0, |_| false).and_then(|h| match h.owner { Owner::Object(o) => Some(o), _ => None }) };
+            all.push(Flock { kind, at, mood: Mood::Sit, t: 0.0, stay: 0.0, off: Vec2::X, turn: 1.0, seed: rng.below(1 << 30) as u32, spread, on, birds: n as u8, lost: 0, perch, gone: false }) } }
 }
 fn yaw_of(q: Quat) -> f32 { let d = q * Vec3::NEG_Z; (-d.x).atan2(-d.z) }
 
@@ -119,5 +169,8 @@ fn arm() -> MeshData { wing(ARM, |u| -0.07 - 0.02 * u, |u| 0.105 - 0.015 * u, |p
 fn hand() -> MeshData { wing(0.36, |u| -0.09 + 0.17 * u * u, |u| 0.09 + 0.1 * u * (1.0 - u * 0.1), |p| if p.x > 0.62 && p.x < 0.72 && p.y > 0.05 { WHITE } else if p.x > 0.5 { INK } else { SLATE }) }
 fn flip(m: MeshData) -> MeshData { let mut m = m.map(|v| { v.pos[0] = -v.pos[0]; v.nrm[0] = v.nrm[0].saturating_neg() }); for t in m.idx.chunks_exact_mut(3) { t.swap(1, 2) } m }
 /// After `models::register`.
-pub fn register(reg: &mut MeshRegistry) { if reg.get(NAMES[0]).is_some() { return } let k = Vec3::splat(1.18); let far = |m: &MeshData| m.simplified(0.35, 0.06);
-    for (n, m) in NAMES.iter().zip([sitting(), body(), flip(arm()), arm(), flip(hand()), hand()]) { let m = m.scaled(k); let f = far(&m); reg.add_lods(n, vec![(m, 22.0), (f, 190.0)], vec![]); } }
+fn name_of(kind: usize, part: usize) -> String { format!("animals/{}_{}", KINDS[kind.min(2)].mesh, PARTS[part.min(5)]) }
+/// The gull's shape in the colours of the other two. Crow: ink all over with a blue shine on the back; sparrow: brown back, cream belly.
+fn dress(kind: usize, m: MeshData) -> MeshData { if kind == 0 { return m } m.map(|v| { let c = [v.col[0], v.col[1], v.col[2]]; let up = v.n().y > 0.2; let n = if kind == 1 { match c { BILL | FOOT | INK => [0x1B, 0x1D, 0x26], SLATE => [0x2B, 0x31, 0x44], _ if up => [0x2E, 0x33, 0x45], _ => [0x22, 0x25, 0x31] } } else { match c { BILL => [0x4A, 0x3A, 0x33], FOOT => [0xB0, 0x7A, 0x60], INK => [0x3E, 0x2C, 0x26], SLATE => [0x8A, 0x5E, 0x40], _ if up => [0x9A, 0x6A, 0x48], _ => [0xDD, 0xCB, 0xAC] } }; v.col[..3].copy_from_slice(&n) }) }
+pub fn register(reg: &mut MeshRegistry) { if reg.get(NAMES[0]).is_some() { return } let far = |m: &MeshData| m.simplified(0.35, 0.06);
+    for (kind, q) in KINDS.iter().enumerate() { let k = Vec3::splat(1.18 * q.size); for (i, m) in [sitting(), body(), flip(arm()), arm(), flip(hand()), hand()].into_iter().enumerate() { let m = dress(kind, m).scaled(k); let f = far(&m); reg.add_lods(&name_of(kind, i), vec![(m, 22.0 * q.size.max(0.6)), (f, 190.0 * q.size)], vec![]); } } }

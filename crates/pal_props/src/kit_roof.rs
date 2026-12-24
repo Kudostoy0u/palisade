@@ -51,16 +51,25 @@ pub fn roof_ridge_shapes() -> Vec<Shape> { vec![Shape::boxy(vec3(0.0, 0.19, 0.0)
 /// Stairwell hole in plan (x, z).
 pub const WELL: Rect = rect(-1.2, 1.2, -2.3, 2.3);
 pub fn floor(st: St, lod: u8, well: bool) -> MeshData {
-    let p = pal(st); let mut late = G::new(lod); let mut g = G::new(lod); let holes = if well { vec![WELL] } else { vec![] }; let fit = vec2(5.0, 5.0);
+    if well && lod > 1 { return floor_far(st) }
+    let p = pal(st); let mut late = G::new(lod); let mut g = G::new(lod); let holes = if well { vec![WELL] } else { vec![] }; let fit = vec2(5.0, 5.0); let cw = if well && lod == 0 { 0.05 } else { -1.0 };
     g.xf(lay(), |g| { let f = p.floor; let top: Vec<Seg> = if lod == 0 && st == St::Industrial { vec![seg(-2.5, -0.014, -2.482, 0.0, f.k(0.8)), seg(-2.482, 0.0, 2.482, 0.0, f), seg(2.482, 0.0, 2.5, -0.014, f.k(0.8))] } else { vec![seg(-2.5, 0.0, 2.5, 0.0, f)] };
-        g.sheet(&Sheet { side: -1.0, off: 0.0, along_y: false, segs: &top, c0: -2.5, c1: 2.5, holes: &holes, cw: if well { 0.05 } else { -1.0 }, clip: None, fit }); g.sheet(&Sheet { side: 1.0, off: 0.25, along_y: true, segs: &flat(-2.5, 2.5, p.ceil), c0: -2.5, c1: 2.5, holes: &holes, cw: if well { 0.05 } else { -1.0 }, clip: None, fit }) });
+        g.sheet(&Sheet { side: -1.0, off: 0.0, along_y: false, segs: &top, c0: -2.5, c1: 2.5, holes: &holes, cw, clip: None, fit }); g.sheet(&Sheet { side: 1.0, off: 0.25, along_y: true, segs: &flat(-2.5, 2.5, p.ceil), c0: -2.5, c1: 2.5, holes: &holes, cw, clip: None, fit }) });
     let e = 0.002; for (a, b, n) in [(vec2(-2.5, -2.5), vec2(2.5, -2.5), -Vec3::Z), (vec2(-2.5, 2.5), vec2(2.5, 2.5), Vec3::Z), (vec2(-2.5, -2.5), vec2(-2.5, 2.5), -Vec3::X), (vec2(2.5, -2.5), vec2(2.5, 2.5), Vec3::X)] { let k = |q: Vec2, y: f32| vec3(q.x, y, q.y) - n * e; g.quad([k(a, -0.25), k(b, -0.25), k(b, 0.0), k(a, 0.0)], n, if st == St::Modern || st == St::Industrial { p.raw } else { p.trim_in }) }
     if lod < 2 && matches!(st, St::Barn | St::Cabin | St::Brick | St::Industrial) { let n = 4; for i in 0..n { let x = -2.5 + 5.0 * (i as f32 + 0.5) / n as f32; if well && x.abs() < 1.25 { continue }
-        if st == St::Industrial { g.board(vec3(x - 0.02, -0.25, -2.5), vec3(x + 0.02, -0.42, 2.5), 0.0, PY | NZ | PZ, 0, p.beam); g.board(vec3(x - 0.09, -0.42, -2.5), vec3(x + 0.09, -0.45, 2.5), 0.0, NZ | PZ, 0, p.beam) } else { g.board(vec3(x - 0.065, -0.25, -2.5), vec3(x + 0.065, -0.41, 2.5), 0.014, PY, NZ | PZ, p.beam) } } }
+        if st == St::Industrial { g.board(vec3(x - 0.02, -0.25, -2.5), vec3(x + 0.02, -0.42, 2.5), 0.0, PY | NZ | PZ, 0, p.beam); g.board(vec3(x - 0.09, -0.42, -2.5), vec3(x + 0.09, -0.45, 2.5), 0.0, NZ | PZ, 0, p.beam) } else { g.board(vec3(x - 0.065, -0.25, -2.5), vec3(x + 0.065, -0.41, 2.5), 0.014, if lod > 0 { PY | NZ | PZ } else { PY }, NZ | PZ, p.beam) } } }
     if well { let w = WELL; let q = p.trim_in; let t = 0.03; let y1 = 0.012; // lining and guard rail on three sides; open where the stairs arrive (-Z)
-        for (a, b) in [(vec3(w.x0 - t, -0.27, w.y0 - t), vec3(w.x0 + t, y1, w.y1 + t)), (vec3(w.x1 - t, -0.27, w.y0 - t), vec3(w.x1 + t, y1, w.y1 + t)), (vec3(w.x0 + t, -0.27, w.y1 - t), vec3(w.x1 - t, y1, w.y1 + t)), (vec3(w.x0 + t, -0.27, w.y0 - t), vec3(w.x1 - t, 0.002, w.y0 + 0.01))] { g.board(a, b, 0.006, 0, 0, q) }
-        for (a, b) in [((w.x0, w.y1), (w.x0, w.y0)), ((w.x1, w.y1), (w.x1, w.y0)), ((w.x0, w.y1), (w.x1, w.y1))] { super::misc::railing(&mut late, st, vec3(a.0, 0.0, a.1), vec3(b.0, 0.0, b.1), true) } }
+        let ends = [NX | NZ | PZ, PX | NZ | PZ, NX | PX | PZ, NX | PX | NZ]; // in the slab or against the next board: left out from 32 m on
+        for (k, (a, b)) in [(vec3(w.x0 - t, -0.27, w.y0 - t), vec3(w.x0 + t, y1, w.y1 + t)), (vec3(w.x1 - t, -0.27, w.y0 - t), vec3(w.x1 + t, y1, w.y1 + t)), (vec3(w.x0 + t, -0.27, w.y1 - t), vec3(w.x1 - t, y1, w.y1 + t)), (vec3(w.x0 + t, -0.27, w.y0 - t), vec3(w.x1 - t, 0.002, w.y0 + 0.01))].into_iter().enumerate() { g.board(a, b, 0.006, if lod > 0 { ends[k] } else { 0 }, 0, q) }
+        if lod > 0 { super::misc::rail_plain(&mut late, st, &[vec3(w.x0, 0.0, w.y0), vec3(w.x0, 0.0, w.y1), vec3(w.x1, 0.0, w.y1), vec3(w.x1, 0.0, w.y0)]) } else { for (a, b) in [((w.x0, w.y1), (w.x0, w.y0)), ((w.x1, w.y1), (w.x1, w.y0)), ((w.x0, w.y1), (w.x1, w.y1))] { super::misc::railing(&mut late, st, vec3(a.0, 0.0, a.1), vec3(b.0, 0.0, b.1), true) } } }
     if lod < 2 { g.bake(0.5, &MeshData::new()).with(late.m) } else { g.m.with(late.m) }
+}
+/// `floor_stairwell` from 95 m on: a ring of four strips above and below and the slab's edge; the opening stays open, rail and lining are gone.
+fn floor_far(st: St) -> MeshData {
+    let p = pal(st); let mut g = G::new(2); let w = WELL; let edge = if st == St::Modern || st == St::Industrial { p.raw } else { p.trim_in };
+    for (x0, x1, z0, z1) in [(-2.5, w.x0, -2.5, 2.5), (w.x1, 2.5, -2.5, 2.5), (w.x0, w.x1, -2.5, w.y0), (w.x0, w.x1, w.y1, 2.5)] { for (y, n, q) in [(0.0f32, Vec3::Y, p.floor), (-0.25, Vec3::NEG_Y, p.ceil)] { g.quad([vec3(x0, y, z0), vec3(x1, y, z0), vec3(x1, y, z1), vec3(x0, y, z1)], n, q) } }
+    for k in 0..4 { let q = Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_2); let e = 2.498; g.quad([q * vec3(-2.5, -0.25, -e), q * vec3(2.5, -0.25, -e), q * vec3(2.5, 0.0, -e), q * vec3(-2.5, 0.0, -e)], q * Vec3::NEG_Z, edge) }
+    g.m
 }
 /// Slab boxes; guard rails are a bottom and a top bar so shots pass between the balusters but bodies do not.
 pub fn floor_shapes(well: bool) -> Vec<Shape> {

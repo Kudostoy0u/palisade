@@ -48,6 +48,13 @@ fragment float4 final_fs(FsQ in [[stage_in]], constant PostU& U [[buffer(0)]], c
     if (U.fx.z > 0) t *= 1 - U.fx.z * 0.45 * smoothstep(0.80, 1.0, length(uv * sz - sz * 0.5) / (sz.y * 0.46));
     float3 s = to_srgb(t); uint sd = uint(p.x) * 1973u + uint(p.y) * 9277u + uint(U.m.x * 60) * 26699u; s += (hash01(sd) + hash01(sd) - 1) / 255.0; return float4(s, 1);
 }
+// `final_fs` for the usual frame: nobody hurt or healed, no scope, outside the squall. Same picture, without the work for those effects; colours are read as half.
+fragment float4 final_calm_fs(FsQ in [[stage_in]], constant PostU& U [[buffer(0)]], constant float4& E [[buffer(1)]], texture2d<half> col [[texture(0)]], texture2d<half> bloom [[texture(1)]]) {
+    float2 uv = in.uv; float2 sz = float2(col.get_width(), col.get_height()); uint2 m = uint2(sz) - 1, p = min(uint2(in.pos.xy), m); half3 h = col.read(p).rgb, n = col.read(uint2(p.x, max(p.y, 1u) - 1)).rgb, s = col.read(uint2(p.x, min(p.y + 1, m.y))).rgb, e = col.read(uint2(min(p.x + 1, m.x), p.y)).rgb, w = col.read(uint2(max(p.x, 1u) - 1, p.y)).rgb;
+    half3 mn = min(min(min(n, s), min(e, w)), h), mxx = max(max(max(n, s), max(e, w)), h); h = clamp(h + (h - (n + s + e + w) * 0.25h) * half(U.m.z), mn, mxx);
+    float2 q = (uv - 0.5) * float2(sz.x / sz.y, 1); float3 c = (float3(h) + float3(bloom.sample(s_lin, uv).rgb) * U.m.w) * (0.62 * E.x * (1 - 0.16 * smoothstep(0.18, 1.05, dot(q, q))));
+    float3 t = tonemap(c); t = saturate(mix(float3(luma(t)), t, 0.96)); t = mix(t, t * t * (3 - 2 * t), 0.14); float3 o = to_srgb(t); uint sd = uint(p.x) * 1973u + uint(p.y) * 9277u + uint(U.m.x * 60) * 26699u; o += (hash01(sd) + hash01(sd) - 1) / 255.0; return float4(o, 1);
+}
 // ---- UI ----
 struct UiV { packed_float2 pos; packed_float2 uv; uchar4 col; uint mode; packed_float4 rect; packed_float4 extra; };
 struct UO { float4 pos [[position]]; float2 uv; float4 col; float4 rect; float4 extra [[flat]]; uint mode [[flat]]; };

@@ -39,7 +39,7 @@ mod moments;
 mod screens;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] mod sign;
 mod motion;
-mod finds; mod options; mod rack; mod tackle; mod wheel;
+mod finds; mod loading; mod options; mod rack; mod rose; mod tackle; mod tips; mod wheel;
 pub mod soft;
 use draw::*;
 use motion::*;
@@ -159,7 +159,8 @@ pub struct Ui {
     pub(crate) font: font::Font, pub(crate) sheet: icons::IconSheet,
     pub keys: Keys, /// rotate the minimap so forward is up (default: north up)
     pub minimap_rotate: bool, /// metres from centre to edge
-    pub minimap_range: f32, pub outfit: usize, pub outfit_names: Vec<String>,
+    pub minimap_range: f32, pub outfit: usize, pub outfit_names: Vec<String>, /// seconds since the outfit was changed, and which way
+    pub(crate) outfit_t: f32, pub(crate) outfit_d: i8,
     /// scope holdover: drop angle per metre = gravity / (2 * speed^2) of the scoped projectile (default 260 m/s, 11 m/s^2)
     pub scope_drop: f32, /// the Items texture is the big sheet of `pal_core::item_atlas` (default: the old 8 x 3 one)
     pub new_items: bool, /// small key letters above slots and pieces: on for the first matches, then a setting
@@ -173,6 +174,8 @@ pub struct Ui {
     /// how open the screen being drawn is (eased 0..1), and whether it is the one just left (drawn fading, inert)
     pub(crate) tk: tackle::State, fi: finds::Finds, pub(crate) wh: wheel::State, pub(crate) en: ending::State, pub(crate) en_tag: f32, pub(crate) open: f32, pub(crate) ghost: bool, leaving: Option<(Screen, f32)>, pub(crate) still: bool,
     navq: Vec<Nav>, pub(crate) foc: Vec<(u32, R, bool)>, foc_new: Vec<(u32, R, bool)>, pub(crate) focus: u32, pub(crate) foc_vis: bool, foc_r: Option<R>, foc_k: f32, pub(crate) primary: u32, pub(crate) fire: u32, pub(crate) adj: i32,
+    pub(crate) load: loading::Loading, /// how solid the rose of the big map is, see rose.rs
+    pub(crate) rose_k: f32,
     pub(crate) carry: Option<u8>, pub(crate) map_cur: Option<Vec2>, pub(crate) map_me: Vec2, pub(crate) map_kk: f32, pub(crate) map_half: Vec2, last_size: Vec2, last_mouse: Vec2, pub(crate) help: u32,
 }
 /// Frame context: everything is in design units.
@@ -186,8 +189,8 @@ pub fn font_atlas_file() -> Vec<u8> { let (f, px) = font::drawn(); font::encode(
 impl Ui {
     pub fn new() -> (Ui, UiTextures) {
         let ((font, fpx), (sheet, icons)) = rayon::join(font::build, icons::build); let tex = UiTextures { font: (font.w, font.h, fpx), icons };
-        (Ui { font, sheet, keys: Keys::default(), moments: false, recolour: vec![], bars: 0..0, minimap_rotate: false, minimap_range: 150.0, outfit: 0, outfit_names: vec![], scope_drop: 11.0 / (2.0 * 260.0 * 260.0), new_items: true, key_hints: true, safe: None, pois: vec![], prev: Screen::Menu, screen_t: 0.0, ptr: Ptr::default(), hot: HashMap::new(), hovered: 0, held: 0,
-            an: Anim::default(), map_c: Vec2::ZERO, map_z: 1.0, map_zt: 1.0, map_drag: None, wheel: 0.0, drag_slot: None, contours: screens::contours(), tk: Default::default(), fi: Default::default(), wh: Default::default(), en: Default::default(), en_tag: 0.0, open: 1.0, ghost: false, leaving: None, still: false, navq: vec![], foc: vec![], foc_new: vec![], focus: 0, foc_vis: false, foc_r: None, foc_k: 0.0, primary: 0, fire: 0, adj: 0, carry: None, map_cur: None, map_me: Vec2::ZERO, map_kk: 1.0, map_half: Vec2::ONE, last_size: Vec2::ZERO, last_mouse: Vec2::ZERO, help: 0 }, tex)
+        (Ui { font, sheet, keys: Keys::default(), moments: false, recolour: vec![], bars: 0..0, minimap_rotate: false, minimap_range: 150.0, outfit: 0, outfit_names: vec![], outfit_t: 9.0, outfit_d: 0, scope_drop: 11.0 / (2.0 * 260.0 * 260.0), new_items: true, key_hints: true, safe: None, pois: vec![], prev: Screen::Menu, screen_t: 0.0, ptr: Ptr::default(), hot: HashMap::new(), hovered: 0, held: 0,
+            an: Anim::default(), map_c: Vec2::ZERO, map_z: 1.0, map_zt: 1.0, map_drag: None, wheel: 0.0, drag_slot: None, contours: screens::contours(), tk: Default::default(), fi: Default::default(), wh: Default::default(), en: Default::default(), en_tag: 0.0, open: 1.0, ghost: false, leaving: None, still: false, navq: vec![], foc: vec![], foc_new: vec![], focus: 0, foc_vis: false, foc_r: None, foc_k: 0.0, primary: 0, fire: 0, adj: 0, load: Default::default(), rose_k: 1.0, carry: None, map_cur: None, map_me: Vec2::ZERO, map_kk: 1.0, map_half: Vec2::ONE, last_size: Vec2::ZERO, last_mouse: Vec2::ZERO, help: 0 }, tex)
     }
     /// Labels for the maps.
     pub fn set_pois(&mut self, p: &[Poi]) { self.pois = p.iter().map(|p| (p.name.clone(), p.pos, p.named)).collect() }

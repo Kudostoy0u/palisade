@@ -29,6 +29,8 @@ word() { local n rc; for n in $(seq 1 720); do rc=0; WORD="$(python3 "$LIVE/crat
 # PAL_PIN and PAL_KEEP replace crates in next/ and leave their names in PINNED for the stamp.
 PINNED=; pins() { local c; [ -z "${PAL_PIN:-}" ] || for c in "$PAL_PIN"/crates/*/; do rsync -rlpc --delete "$c" "$G/next/crates/$(basename "$c")/"; PINNED="$PINNED $(basename "$c") (from $PAL_PIN)"; done
   for c in ${PAL_KEEP:-}; do [ -d "$G/good/crates/$c" ] || { echo "PAL_KEEP: no $c in the verified copy"; exit 2; }; rsync -rlpc --delete "$G/good/crates/$c/" "$G/next/crates/$c/"; PINNED="$PINNED $c (last verified)"; done; [ -z "$PINNED" ] || echo "pinned:$PINNED"; }
+# release.sh runs the ignored tests outside QA's list beside the gate; the count waits for them (at most 20 minutes) and reads their log.
+extra() { local i; [ -d "$G/release" ] && [ -f "$G/release/gate.txt" ] && ! grep -q "^end" "$G/release/gate.txt" || return 0; for i in $(seq 1 240); do grep -q "^end" "$G/release/slow.txt" 2>/dev/null && break; sleep 5; done; [ ! -f "$G/extra.raw" ] || printf %s "$G/extra.raw"; }
 WHY='could not compile|FAILED|panicked|not running|MISSING NAMES|still starting|no build came back|No space left'
 # Both halves run to their end, so that one pass shows everything that is red. Nothing is copied to good/ and nothing stamped before both have passed.
 gate() { local L="$G/check.log" T="$G/tests.log" a b p
@@ -36,7 +38,7 @@ gate() { local L="$G/check.log" T="$G/tests.log" a b p
   rm -f "$G/tests.raw"; (cd "$G/next" && tests) > "$T" 2>&1 & p=$!; (cd "$G/next" && verify) > "$L" 2>&1; a=$?; echo "types, pal_app, island, draws: $([ $a = 0 ] && echo pass || echo RED) $(date +%T)"; wait $p; b=$?
   echo "tests of all crates: $([ $b = 0 ] && echo pass || echo RED) $(date +%T)  $(tail -1 "$T")"
   if [ $a = 0 ] && [ $b = 0 ]; then WORD=; [ -z "${PAL_QA:-}" ] || { echo "waiting for QA's word in $G/qa_word.txt"; word || b=4; }; fi
-  COUNT="$(python3 "$LIVE/crates/pal_app/scripts/gate_tests.py" --count "$G/next" "$(cat "$G/next.source")" "$G/qa_word.txt" "$G/tests.raw" "$L" 2>&1)" || { [ $a$b != 00 ] || b=3; }; echo "$COUNT"
+  COUNT="$(python3 "$LIVE/crates/pal_app/scripts/gate_tests.py" --count "$G/next" "$(cat "$G/next.source")" "$G/qa_word.txt" "$G/tests.raw" "$L" $(extra) 2>&1)" || { [ $a$b != 00 ] || b=3; }; echo "$COUNT"
   [ $a = 0 ] && [ $b = 0 ] && return 0
   echo "NOT green ($(date +%T)), nothing promoted:"; [ $a = 0 ] || grep -m5 -E "$WHY" "$L" | cut -c1-200; [ $b = 0 ] || tail -12 "$T" | cut -c1-200; return 1; }
 # PAL_BEFORE_STAMP=<program>: a condition from outside the tests (an answer somebody owes). It waits until the answer is there; anything but exit 0 stamps nothing.
@@ -65,7 +67,7 @@ resume)
   wait $p; b=$?; T="$(tail -1 "$G/tests.log")"; echo "crate tests: $([ $b = 0 ] && echo pass || echo RED) $(date +%T)  $T"
   [ $a = 0 ] && [ $b = 0 ] || { grep -m5 -E "$WHY" "$L" | cut -c1-200; tail -5 "$L" | cut -c1-200; exit 1; }
   WORD=; if [ -n "${PAL_QA:-}" ]; then echo "waiting for QA's word"; word || exit 1; fi
-  COUNT="$(python3 "$LIVE/crates/pal_app/scripts/gate_tests.py" --count "$G/next" "$S" "$G/qa_word.txt" "$G/tests.raw" "$L" 2>&1)" || { echo "$COUNT"; exit 1; }; echo "$COUNT"
+  COUNT="$(python3 "$LIVE/crates/pal_app/scripts/gate_tests.py" --count "$G/next" "$S" "$G/qa_word.txt" "$G/tests.raw" "$L" $(extra) 2>&1)" || { echo "$COUNT"; exit 1; }; echo "$COUNT"
   promote "$ALL" "$T" "$COUNT" "${WORD:-QA ran nothing extra on this copy}" ${PINNED:+"pinned:$PINNED"}; echo "green: $(date +%T)" ;;
 mine)
   lock; was="$(sed -n 1p "$G/good/STAMP" 2>/dev/null)"

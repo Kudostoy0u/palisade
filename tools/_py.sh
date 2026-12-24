@@ -22,8 +22,9 @@ laptop_wait() {
   while [ -z "${PAL_NO_WAIT:-}" ] && [ -f "$f" ]; do
     t=$(<"$f"); if [ $(( $(date +%s) - ${t%% *} )) -gt 120 ]; then t="${t%% *} noguard the guard of this laptop is not running"; fi
     case "$t" in *" free "*) return 0 ;; esac
+    case "${PAL_BOX:-}:$t" in 1:*" remote "*) return 0 ;; esac      # the owner plays: only tools whose work runs on the build box go on
     # the brake holds only the start of new work; the result of a job that has ended comes home (Director, 23 Dec 21:00). remote.sh sets this for that one step
-    case "${PAL_RESULT:-}$t" in 1*" brake "*) return 0 ;; esac
+    case "${PAL_RESULT:-}:$t" in 1:*" brake "*|1:*" remote "*) return 0 ;; esac
     [ "$n" -lt 120 ] || { echo "       gave up after 30 min: ${t#* }. Ask the Director, do not work around it." >&2; exit 3; }
     [ -n "$told" ] || { echo "       waiting for the owner's laptop to calm down (${t#* }); this starts by itself" >&2; told=1; }
     n=$((n+1)); sleep 15

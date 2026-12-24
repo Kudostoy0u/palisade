@@ -1,0 +1,40 @@
+PALISADE  -  release 6A, 23 December
+====================================
+Double-click PALISADE.app, choose "Play solo". 50 players, you and 49 bots. Esc opens the pause menu; "Drop again" after a match starts the next one.
+All of it is inside the app, nothing is downloaded. It needs an Apple Silicon Mac with macOS 14.
+
+KEYS (a controller works too)
+  Move            W A S D          Jump            Space (also leaves the Courier, and opens the glider)
+  Sprint          left Shift       Crouch, slide   left Ctrl or C
+  Fire            left mouse       Aim             right mouse
+  Reload          R                Pick up, open, get in   E
+  Pickaxe         F                Items           1 to 5, or the mouse wheel;  drop: H
+  Build: wall     Q                Build: floor    Z
+  Build: ramp     X                Build: pyramid  V
+  Rotate a piece  R                Material        right mouse or T (while building)
+  Edit a piece    G                Build mode      B
+  Map             M                Backpack        Tab
+  Full screen     F11              Frame times     F3               Screenshot  F12
+  In a car: W and S drive, A and D steer, E gets out.
+
+NEW IN THIS BUILD
+  - The farm at Barrowmead: farmhouse, barns, fields, a pond and carts.
+  - Balls and buckets roll when you kick or shoot them, swings move.
+  - Roads end in broken asphalt, cables hang between the poles, cliffs have loose rocks.
+  - A new look for the menu, and a loading screen with tips.
+  - The big map has a compass.
+  - Grass bends in the storm wind.
+  - Editing a wall has its own sounds.
+  - A car on its side shows how to put it back on its wheels.
+
+KNOWN TO BE WRONG
+  - Solo only. Squads and online play are being built and are not in this game yet.
+  - The pickaxe swings the same way every time, and before the flight you cannot harvest or build yet.
+  - Bots hit too well at a distance and stay too long inside their boxes. Their steps are hard to hear.
+  - Hanging from a cargo line does not look right yet: the body does not hang from the handle.
+  - In a corner of a small built box the camera can lose sight of you.
+  - In tall wheat, grass close to the camera can hide much of the picture.
+  - Under water the swimmer can look too white.
+  - After you are eliminated the view can end up inside a tree for a moment.
+  - The Graphics page in Settings is still empty; low, medium and high come next. Sharpness is under Display, keys under Key bindings.
+  - Six more guns (SCAR, SPAS-12, minigun and others) and most outfits are not finished and not in this build.

@@ -76,7 +76,7 @@ pub fn register(reg: &mut MeshRegistry) {
     let doors: Vec<String> = reg.meshes.iter().filter(|m| crate::furnish::is_door(&m.name)).map(|m| m.name.to_string()).collect();
     for whole in LIST.iter().map(|l| l.0).chain(doors.iter().map(|d| d.as_str())) { let Some(id) = reg.get(whole) else { continue }; if reg.get(&name_of(whole, 0)).is_some() { continue } let a = reg.asset(id); let Some(m) = a.lods.iter().find(|l| l.tris() <= 2200).or(a.lods.last()) else { continue };
         let p: Vec<MeshData> = parts(m); for (k, p) in p.into_iter().enumerate() { let (lo, hi) = p.bounds(); let c = (lo + hi) * 0.5; let p = p.at(-c); let lods = if p.tris() > 120 { let far = p.simplified(0.3, 0.05); vec![(p, 14.0), (far, 90.0)] } else { vec![(p, 90.0)] }; reg.add_lods(&name_of(whole, k), lods, vec![Shape::boxy(c, hi - lo)]); } }
-    crate::trees::register(reg); crate::remains::register(reg); crate::animals::register(reg);
+    crate::trees::register(reg); crate::remains::register(reg); crate::lamps::register(reg); crate::swings::register(reg); crate::animals::register(reg);
 }
 /// One part at the moment of the break, in world space. The fields are those of `pal_fx::Chunk`.
 #[derive(Clone, Copy, Debug)]

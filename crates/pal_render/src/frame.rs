@@ -43,7 +43,8 @@ pub fn cascade(i: usize, cam: &Camera) -> Cascade {
 pub const BLOOM: usize = 6;
 pub struct Targets {
     pub w: u32, pub h: u32, pub aw: u32, pub ah: u32,
-    pub hdr: Tex, pub alb: Tex, pub nrm: Tex, pub misc: Tex, pub mot: Tex, pub zc: Tex, pub depth: Tex, pub hdr2: Tex, pub react: Tex, pub ao: [Tex; 2], pub up: [Tex; 2], pub bloom: Vec<(Tex, u32, u32)>, pub bloom_up: Vec<Tex>,
+    pub hdr: Tex, pub alb: Tex, pub nrm: Tex, pub misc: Tex, pub mot: Tex, pub zc: Tex, /// view depth in metres at half resolution, 0 = sky (ambient occlusion)
+    pub zh: Tex, pub depth: Tex, pub hdr2: Tex, pub react: Tex, pub ao: [Tex; 2], pub up: [Tex; 2], pub bloom: Vec<(Tex, u32, u32)>, pub bloom_up: Vec<Tex>,
     pub scaler: Option<Retained<ProtocolObject<dyn MTLFXTemporalScaler>>>, pub out: Option<Tex>,
     // temporal state
     pub prev_vp: Mat4, pub prev_cam: Vec3, pub prev_time: f32, pub frame: u32, pub fresh: bool, pub which: usize,
@@ -61,7 +62,7 @@ impl Targets {
             unsafe { uc = s.colorTextureUsage(); um = s.motionTextureUsage(); ud = s.depthTextureUsage(); uo = s.outputTextureUsage(); ur = s.reactiveTextureUsage(); } }
         let (mut bloom, mut bloom_up) = (vec![], vec![]); for i in 0..BLOOM as u32 { let (bw, bh) = ((w >> (i + 2)).max(1), (h >> (i + 2)).max(1)); bloom.push((g.tex(TexDesc::new(bw, bh, F::RG11B10Float).rw(), "bloom")?, bw, bh)); bloom_up.push(g.tex(TexDesc::new(bw, bh, F::RG11B10Float).rw(), "bloom up")?) }
         let up = |l| g.tex(TexDesc::new(w, h, HDR).rw().rt().usage(uo), l); let ao = || g.tex(TexDesc::new(aw / 2 + 1, ah / 2 + 1, F::RG16Float).rw(), "ao"); let up0 = up("upscaled")?;
-        Ok(Targets { w, h, aw, ah, hdr: g.tex(d(HDR).rt(), "hdr")?, alb: g.tex(d(GBUF[1]).tile_only(), "albedo tile")?, nrm: g.tex(d(GBUF[2]).tile_only(), "normal tile")?, misc: g.tex(d(GBUF[3]).tile_only(), "misc tile")?, mot: g.tex(d(GBUF[4]).rt().usage(um), "motion")?, zc: g.tex(d(GBUF[5]).rt(), "depth copy")?, depth: g.tex(d(F::Depth32Float).rt().usage(ud), "depth")?, hdr2: g.tex(d(HDR).rt().usage(uc), "hdr composite")?, react: g.tex(d(F::R8Unorm).rt().usage(ur), "reactive")?,
+        Ok(Targets { w, h, aw, ah, hdr: g.tex(d(HDR).rt(), "hdr")?, alb: g.tex(d(GBUF[1]).tile_only(), "albedo tile")?, nrm: g.tex(d(GBUF[2]).tile_only(), "normal tile")?, misc: g.tex(d(GBUF[3]).tile_only(), "misc tile")?, mot: g.tex(d(GBUF[4]).rt().usage(um), "motion")?, zc: g.tex(d(GBUF[5]).rt(), "depth copy")?, zh: g.tex(TexDesc::new(aw / 2 + 1, ah / 2 + 1, F::R32Float).rw(), "half depth")?, depth: g.tex(d(F::Depth32Float).rt().usage(ud), "depth")?, hdr2: g.tex(d(HDR).rt().usage(uc), "hdr composite")?, react: g.tex(d(F::R8Unorm).rt().usage(ur), "reactive")?,
             ao: [ao()?, ao()?], up: [if scaler.is_some() { up0.clone() } else { up("upscaled b")? }, up0], bloom, bloom_up, scaler, out: if offscreen { Some(g.tex(TexDesc::new(w, h, F::BGRA8Unorm).rt(), "offscreen")?) } else { None }, prev_vp: Mat4::IDENTITY, prev_cam: Vec3::ZERO, prev_time: 0.0, frame: 0, fresh: true, which: 0 })
     }
 }

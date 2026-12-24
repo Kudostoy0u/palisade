@@ -181,6 +181,7 @@ pub fn wall(st: St, lod: u8, x0: f32, x1: f32, ops: &[Op], rise: Option<f32>) ->
     if ops.len() == 2 { for v in &mut m.verts { if v.pos[2] < -T + 0.06 && v.flags & 1 != 0 && ops.iter().any(|o| v.pos[1] > o.r.y0 - 0.4 && v.pos[1] < o.r.y1 + 0.4 && ((v.pos[0] - o.r.x0).abs() < 2e-3 || (v.pos[0] - o.r.x1).abs() < 2e-3)) { v.col[3] = v.col[3].max(222) } } }
     // long ribs and boards only have vertices at their buried ends: keep those open so the whole strip does not go dark
     for v in &mut m.verts { if v.pos[2] < -T + 0.04 && v.nrm[1].unsigned_abs() < 60 && (v.pos[1] < 0.005 || v.pos[1] > H - 0.005) && v.flags & 1 != 0 { v.col[3] = v.col[3].max(228) } }
+    even_seams(&mut m, T); if segs.len() <= 5 && rise.is_none() { even_front(&mut m) }
     if rise.is_none() { weather(&mut m, &sills, if st == St::Industrial { 0.9 } else { 0.1 }, H, 0.21) }
     m
 }
@@ -215,7 +216,16 @@ pub fn partition(st: St, lod: u8, door: bool) -> MeshData {
     let p = pal(st); let mut g = G::new(lod); let ops: Vec<Op> = if door { vec![DOOR] } else { vec![] }; let holes: Vec<Rect> = ops.iter().map(|o| o.r).collect(); let (x0, x1) = (-2.5, 2.5);
     for s in [-1.0, 1.0] { let inn = if matches!(st, St::Suburb | St::Brick) { let y = if st == St::Brick { 1.1 } else { 0.95 }; vec![seg(0.0, 0.0, y, 0.0, p.low_in), seg(y, 0.0, FRIEZE, 0.0, p.wall_in), seg(FRIEZE, 0.0, HI, 0.0, p.ceil.mat(Mat::Plaster))] } else { flat(0.0, HI, p.wall_in) }; g.sheet(&Sheet { side: s, off: TI, along_y: true, segs: &inn, c0: x0, c1: x1, holes: &holes, cw: 0.12, clip: None, fit: vec2(5.0, H) }); if lod == 0 { interior_trim(&mut g, st, &p, x0, x1, &ops, s, TI, false) } for o in &ops { casing_int(&mut g, o, &p, s, TI) } }
     for (x, n) in [(x0, -1.0), (x1, 1.0)] { g.quad([vec3(x, 0.0, -TI), vec3(x, HI, -TI), vec3(x, HI, TI), vec3(x, 0.0, TI)], Vec3::X * n, p.raw) } g.quad([vec3(x0, HI, -TI), vec3(x1, HI, -TI), vec3(x1, HI, TI), vec3(x0, HI, TI)], Vec3::Y, p.raw); for o in &ops { reveals(&mut g, o, TI, p.trim_in) }
-    if lod < 2 { let oc = occluder(-7.0, 7.0, -4.0, 4.0, 0.0).with(occluder(-7.0, 7.0, -4.0, 4.0, 3.75)); g.bake(0.8, &oc) } else { g.m }
+    if lod < 2 { let oc = occluder(-7.0, 7.0, -4.0, 4.0, 0.0).with(occluder(-7.0, 7.0, -4.0, 4.0, 3.75)); let mut m = g.bake(0.8, &oc); even_seams(&mut m, TI); m } else { g.m }
+}
+/// Baked shade of the room side along both ends of a panel: the same on every panel. A window panel has points right under the rail there and a door panel has none, which showed as a hard edge between the two.
+pub(super) fn even_seams(m: &mut MeshData, t: f32) {
+    for v in &mut m.verts { if v.pos[0].abs() > 2.49 && (v.pos[2].abs() - t).abs() < 0.004 && v.nrm[2].unsigned_abs() > 118 && !(t == T && v.pos[2] < 0.0) { v.col[3] = if v.pos[1] < 0.02 || v.pos[1] > 3.7 { 205 } else { 238 } } }
+}
+/// The same for the outside of flat panels (brick, plaster). Boards, logs and ribs have the same rows on every panel and need nothing.
+pub(super) fn even_front(m: &mut MeshData) {
+    let ao = |y: f32| if y < 0.2 { 200.0 } else if y < 3.6 { 250.0 } else { 216.0 };
+    for v in &mut m.verts { if v.pos[0].abs() > 2.49 && (v.pos[2] + T).abs() < 0.004 && v.nrm[2].unsigned_abs() > 118 { let (a, b, f) = edge_mix(v.pos[1]); v.col[3] = (ao(a) + (ao(b) - ao(a)) * f) as u8 } }
 }
 /// 0.35 m corner post, identical on all four faces so its rotation never matters.
 pub fn corner(st: St, lod: u8) -> MeshData { post(st, lod, Post::Full) }

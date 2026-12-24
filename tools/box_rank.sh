@@ -1,13 +1,14 @@
 # ON THE BUILD BOX, installed as /work/bin/rank.sh. Sourced by the shell of every job in /work/lanes, before the job: by remote.sh, and through ~/.profile for older copies of it.
 # It decides who gets the processors when there are more jobs than processors, by kernel groups (cgroups), so that it holds for rustc and test programs too:
 #   promo   lanes promo*, green*, mac_green*, and those in /work/promolanes (lane, from when: epoch)   before everything else, up to 48 processors
+#           on the box for releases (/work/releasebox, written by `remote.sh release`) also qa*; its guests, the merge gates, come behind them as builds
 #   gate    tools/check.sh --crate X of the live tree (lane pal_x, cargo -p pal_x --message-format json), until the time in /work/gatefirst: level with promo, up to 16; later a build
 #   build   compiling, checks, ordinary tests      up to 16
 #   long    trials and bakes (LONG below)          behind the builds, up to 16, at most 4 at once (/work/places), none may start between the two times in /work/nolong
 #           lanes in /work/firstlong (one per line, Production's word) start at once, also in that time; they stay long: 16 processors, behind everything else
 # Nothing here may ever stop a job: every step that fails is skipped. Log: /work/rank.log
 LONG='(^|[^a-z_])(robust|bots|gun_search|walk_exam|soak)([^a-z_]|$)|--bin arsenal|--bake|example bake|pal_bake|-p pal_qa|fuzz'
-pal_class() { case "$1" in promo*|green*|mac_green*) echo promo; return ;; esac
+pal_class() { case "$1" in promo*|green*|mac_green*) echo promo; return ;; qa*) [ ! -e /work/releasebox ] || { echo promo; return; } ;; esac
   [ -z "$(awk -v l="$1" -v t="$(date +%s)" '$1 == l && t >= $2' /work/promolanes 2>/dev/null)" ] || { echo promo; return; }
   case "$2" in "cargo "*" -p $1 --message-format json"*) [ "$(date +%s)" -ge "$(cat /work/gatefirst 2>/dev/null || echo 0)" ] || { echo gate; return; } ;; esac
   case "$2" in "cargo check"*|"cargo clippy"*|"cargo build"*|*"--target aarch64-apple-darwin"*) echo build; return ;; esac; if [[ "$2" =~ $LONG ]]; then echo long; else echo build; fi; }

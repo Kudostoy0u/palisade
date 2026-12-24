@@ -7,12 +7,15 @@ use pal_sim::Sim;
 
 /// Leaves away from their resting place are drawn this far; the static copy of all others has its own range.
 const RANGE: f32 = 170.0;
+/// Birds are small but move, and a flock in the air is news.
+const BIRDS: f32 = 260.0;
 
 pub struct Link { pub live: Living, /// where moving leaves were in the last frame and in this one, for motion vectors
     /// by object and mesh: a felled tree is several pieces of one object
     was: Vec<(u32, MeshId, Mat4)>, now: Vec<(u32, MeshId, Mat4)>, /// leaves that are see-through now, and how much
     veils: Vec<(u32, f32)>, /// what is left of a car: drawn in its own colours, or the oil under a red car looks like blood
-    wrecks: Vec<MeshId> }
+    wrecks: Vec<MeshId>, /// parts of birds in the last frame and in this one: moving ones only
+    flew: Vec<(u32, Mat4)>, fly: Vec<(u32, Mat4)> }
 /// How see-through a leaf in the way becomes, and how long it takes to go and to come back (3C).
 const VEIL: (f32, f32, f32) = (0.82, 0.12, 0.18);
 /// A leaf nearer to the lens than this (m) is in the way, wherever the player stands.
@@ -27,7 +30,7 @@ fn in_the_way(x: Mat4, lo: Vec3, hi: Vec3, eye: Vec3, feet: Vec3) -> bool {
         for k in 0..3 { if d[k].abs() < 1e-6 { if e[k] < lo[k] || e[k] > hi[k] { return false } continue } let (p, q) = ((lo[k] - e[k]) / d[k], (hi[k] - e[k]) / d[k]); a = a.max(p.min(q)); b = b.min(p.max(q)) } a <= b })
 }
 impl Link {
-    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Link { let l = Living::new(sim, reg); crate::info!("living", "{} doors", l.door_ids().len()); Link { live: l, was: Vec::with_capacity(256), now: Vec::with_capacity(256), veils: Vec::with_capacity(8), wrecks: WRECKS.iter().filter_map(|n| reg.get(n)).collect() } }
+    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Link { let l = Living::new(sim, reg); crate::info!("living", "{} doors", l.door_ids().len()); Link { live: l, was: Vec::with_capacity(256), now: Vec::with_capacity(256), veils: Vec::with_capacity(8), wrecks: WRECKS.iter().filter_map(|n| reg.get(n)).collect(), flew: Vec::with_capacity(256), fly: Vec::with_capacity(256) } }
     /// Bots walk through closed doors on their map, because they open them on the way.
     pub fn attach(&self, sim: &Sim, ai: &mut AiDirector) { ai.set_doors(sim, self.live.door_ids()) }
     pub fn think(&mut self, sim: &Sim, inputs: &mut [InputFrame], ai: Option<&AiDirector>) {
@@ -49,6 +52,10 @@ impl Link {
                 if in_the_way(x, a.min, a.max, cam.pos, b) { let up = dt / VEIL.1; match veils.iter_mut().find(|k| k.0 == i) { Some(k) => k.1 = (k.1 + dt / VEIL.2 + up).min(1.0), None => veils.push((i, up.clamp(0.01, 1.0))) } } }
             if let Some(k) = veils.iter().find(|k| k.0 == i) { n.fx.z = -VEIL.0 * k.1.clamp(0.0, 1.0) }
             n.tint = if wrecks.contains(&d.mesh) { Vec4::ONE } else { crate::scene::lin([o.tint[0], o.tint[1], o.tint[2]]).extend(1.0) }; out.instances.push((d.mesh, n)) });
+        if self.live.alive { std::mem::swap(&mut self.flew, &mut self.fly); self.fly.clear(); let (flew, fly) = (&self.flew, &mut self.fly); let mut hint = 0;
+            // birds come in the same order every frame, so the place of the last one found is where the next one is
+            self.live.animals.draw(cam.pos, BIRDS, alpha, |b| { let x = Mat4::from_rotation_translation(b.rot, b.pos); fly.push((b.id, x)); let was = (0..flew.len()).map(|k| (hint + k) % flew.len()).take(64).find(|k| flew[*k].0 == b.id); if let Some(k) = was { hint = k + 1 }
+                if v.sees(b.pos, 0.8) { let mut n = Instance::new(x); if let Some(k) = was { n.prev = flew[k].1 } out.instances.push((b.mesh, n)) } }) }
     }
 }
 /// `door [DIST]`: stand before the nearest closed door and look at its middle.
@@ -58,6 +65,12 @@ pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> {
     // From where one stands now if that works, so a script can choose the side; else the most open side.
     let d = a.opt(1, 1.8)?; let side = (me - p) * vec3(1.0, 0.0, 1.0); let q = p + side.normalize_or(Vec3::Z) * d;
     if side.length() < 9.0 { let y = m.sim.phys.raycast(q + Vec3::Y * 0.5, Vec3::NEG_Y, 4.0, |_| false).map_or(m.sim.phys.ground(q.x, q.z), |h| h.pos.y); cheats::put(m, 0, vec3(q.x, y, q.z)) } else { cheats::stand_before(m, p, d) } cheats::aim_at(m, p); Ok(())
+}
+/// `birds gull|crow|sparrow [DIST] [SIDE]`: stand DIST metres from the nearest flock that sits, crouched steps away, and aim at its first bird, or SIDE metres beside it.
+pub fn birds(m: &mut Match, a: &Args) -> Result<(), String> {
+    let me = m.me().mv.pos; let l = m.extra.living.as_ref().ok_or("no living world in this match")?;
+    let f = l.live.animals.flocks.iter().filter(|f| !f.gone && f.mood == pal_living::animals::Mood::Sit && format!("{:?}", f.kind).eq_ignore_ascii_case(a.s(1))).min_by(|x, y| x.at.distance_squared(me).total_cmp(&y.at.distance_squared(me))).ok_or("no such flock sits")?;
+    let k = (0..6).find(|k| f.has(*k)).unwrap_or(0); let bird = f.place(k, 0.0) + Vec3::Y * 0.17; cheats::stand_before(m, vec3(f.at.x, m.sim.phys.ground(f.at.x, f.at.z), f.at.z), a.opt(2, 16.0)?); let d = (bird - m.me().mv.pos).normalize_or(Vec3::Z); cheats::aim_at(m, bird + d.cross(Vec3::Y).normalize_or_zero() * a.opt(3, 0.0)?); Ok(())
 }
 /// `search fridge|till|toolbag|coolbox [DIST]`: stand before the nearest one nobody has searched and look at it.
 pub fn search(m: &mut Match, a: &Args) -> Result<(), String> {

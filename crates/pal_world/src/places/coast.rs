@@ -40,7 +40,7 @@ pub fn lanternmouth(p: &mut Plan, seed: u64) { let mut s = Site::new(p, "Lantern
     s.bld(-40., 35., 2, sh(3, 3, 3, Roof::Flat).roof_access()); s.bld(-25., 35., 2, Bld::new("suburb", Use::Shop, 3, 2, 2, Roof::Gable).tint(BLUE).accent(TEAL)); s.bld(-9., 33., 2, Bld::new("brick", Use::Inn, 3, 4, 2, Roof::Flat).tint(0xF6E2C8).accent(AMBER));
     s.bld(18., 35., 2, Bld::new("brick", Use::Shop, 2, 3, 3, Roof::Gable).front_gable().accent(CORAL)); s.bld(28., 35., 2, Bld::new("suburb", Use::Shop, 2, 3, 2, Roof::Gable).front_gable().tint(STRAW).accent(TEAL)); s.bld(43., 35., 2, sh(4, 2, 2, Roof::Gable));
     // landward side of the block, fronts on High Street
-    s.bld(-37., -1., 0, sh(4, 2, 2, Roof::Gable).roof_tint(0xE8A080)); s.bld(-9., 0., 0, sh(3, 3, 2, Roof::Flat)); s.bld(20., 0., 0, sh(3, 3, 3, Roof::Flat).tint(0xF0D8C0).roof_access()); s.bld(42., -1., 0, Bld::new("suburb", Use::Shop, 4, 2, 2, Roof::Gable).tint(ROSE).accent(INK));
+    s.bld(-37., -1., 0, sh(4, 2, 2, Roof::Gable).roof_tint(0xE8A080)); s.bld(-9., 0., 0, sh(3, 3, 2, Roof::Flat)); s.bld(20., 0., 0, sh(3, 3, 3, Roof::Flat).tint(0xF0D8C0).roof_access()); s.bld(42., -1., 0, Bld::new("suburb", Use::Shop, 4, 2, 2, Roof::Gable).tint(ROSE).accent(INK_CLOTH));
     // courtyards between the rows
     s.prop("nature/oak_b", -34., 17.5, 0.6); s.prop("bench", -30., 17., W); s.prop("planter", -38., 15., 0.); s.prop("market_stall", 30., 17., S); s.stores(45., 17.); s.prop("picnic_table", -44., 19., 0.2); s.loot(LootKind::Chest, 38., 19.5, 0.); s.loot(LootKind::Floor, -20., 20., 0.);
     // north side of High Street: fish hall (nobody else has one) and three small houses under the bank

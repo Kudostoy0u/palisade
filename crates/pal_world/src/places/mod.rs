@@ -20,7 +20,7 @@ pub mod upland;
 
 /// Wall colours for the kit's timber houses (multipliers), roof colours, front accents.
 pub const CREAM: u32 = 0xFFF4DA; pub const BLUE: u32 = 0x92BCD8; pub const PEACH: u32 = 0xFFC6A0; pub const MINT: u32 = 0xBCE0C2; pub const STRAW: u32 = 0xF5DC96; pub const ROSE: u32 = 0xF2B4A8;
-pub const TEAL: u32 = 0x2B9A98; pub const CORAL: u32 = 0xEE6345; pub const AMBER: u32 = 0xF0A93C; pub const INK: u32 = 0x26345A; pub const PLUM: u32 = 0x7C4A6B; pub const MUSTARD: u32 = 0xD8A038;
+pub const TEAL: u32 = 0x2B9A98; pub const CORAL: u32 = 0xEE6345; pub const AMBER: u32 = 0xF0A93C; pub const INK: u32 = 0x26345A; /* ink for awnings: on cloth the dark one goes black in the shade */ pub const INK_CLOTH: u32 = 0x3A508A; pub const PLUM: u32 = 0x7C4A6B; pub const MUSTARD: u32 = 0xD8A038;
 
 /// A lot turned so that its street lies toward local -Z.
 #[derive(Clone, Copy)]
@@ -67,7 +67,7 @@ pub const REGIONS: &[(&str, fn(&mut Plan, u64))] = &[("high", r_high::region), (
 /// Rebuilt versions that wait beside the old ones, by the same keys. A region enters this list when its file has a `region_new`.
 pub const NEW: &[(&str, fn(&mut Plan, u64))] = &[("city", r_city::region_new), ("north", r_north::region_new), ("farm", r_farm::region_new)];
 /// The keys whose new version the game builds. Decided here and nowhere else: never by the match seed, never by the network.
-pub const NEW_ON: &[&str] = &["north"];
+pub const NEW_ON: &[&str] = &["farm", "north"];
 /// The regions in the order of `REGIONS`, with the new version for every key in `on`. A key without a new version changes nothing and is named in a warning.
 pub fn layout(on: &[&str]) -> Vec<(&'static str, fn(&mut Plan, u64))> {
     for k in on.iter().filter(|k| !NEW.iter().any(|n| n.0 == **k)) { eprintln!("pal_world: no new version of region \"{k}\"; the old one stays. New versions exist for: {}", NEW.iter().map(|n| n.0).collect::<Vec<_>>().join(", ")) }
@@ -80,3 +80,7 @@ pub fn regional(name: &str) -> bool { name.split_once('/').is_some_and(|q| REGIO
 pub const AREAS: &[(&str, f32, f32, f32, f32)] = &[("city", 0., 340., -170., 170.), ("city", -50., 0., -170., 60.), ("lantern", 380., 720., -200., 60.), ("farm", -480., 0., 360., 950.), ("water", -200., 220., 170., 950.), ("plain", -950., -480., 130., 620.), ("quill", 115., 540., -950., -200.), ("north", -230., 115., -950., -200.), ("kerf", -950., -170., -140., 130.), ("high", -950., -230., -950., -140.), ("south", 220., 950., 230., 900.), ("east", 540., 1000., -600., 330.)];
 /// Region a point belongs to; what no area covers goes to the nearest one.
 pub fn region_of(p: Vec2) -> &'static str { AREAS.iter().map(|a| ((vec2(a.1, a.3) - p).max(p - vec2(a.2, a.4)).max(Vec2::ZERO).length(), a.0)).fold((f32::MAX, ""), |m, a| if a.0 < m.0 { a } else { m }).1 }
+/// The one or two regions heard and felt at a point, strongest first, shares summing to 1: they cross over within 20 m on either side of a border.
+pub fn region_weights(p: Vec2) -> [(&'static str, f32); 2] { let mut seen: Vec<(&'static str, f32)> = vec![(region_of(p), 1.0)];
+    for ring in 1..=4 { for k in 0..16 { let a = (k as f32 + 0.5 * (ring % 2) as f32) / 16.0 * std::f32::consts::TAU; let r = 20.0 * (ring as f32 / 4.0).sqrt(); let key = region_of(p + Vec2::from_angle(a) * r); match seen.iter_mut().find(|s| s.0 == key) { Some(s) => s.1 += 1.0, None => seen.push((key, 1.0)) } } }
+    seen.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0))); let (a, b) = (seen[0], seen.get(1).copied().unwrap_or(("", 0.0))); let sum = a.1 + b.1; [(a.0, a.1 / sum), (b.0, b.1 / sum)] }

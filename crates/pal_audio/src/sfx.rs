@@ -386,6 +386,18 @@ MoverSettle:    3, -19.0, 20.0, 220.0, 170, 0.20, 0.03, 0.0, 2, World, false, |r
 // ---- a flock goes up: somebody is there
 GullWings:      4, -18.5, 13.0, 150.0, 120, 0.22, 0.06, 0.2, 3, World, false, |r, _| wings(r);
 GullCry:        4, -21.0, 14.0, 170.0, 110, 0.30, 0.06, 0.0, 3, World, false, gull;
+SmallWings:     3, -21.0, 7.0, 70.0, 110, 0.16, 0.08, 0.0, 3, World, false, |r, _| flutter(r);
+CrowCaw:        4, -19.5, 16.0, 190.0, 110, 0.30, 0.07, 0.0, 3, World, false, |r, _| caw(r);
+SparrowChirp:   4, -23.0, 7.0, 75.0, 90, 0.20, 0.08, 0.0, 3, World, false, |r, _| chirps(r);
+FeatherPuff:    3, -20.0, 9.0, 85.0, 130, 0.14, 0.05, 0.0, 3, World, false, |r, _| feather_puff(r);
+// ---- small things that roll, tip and crumble: heard by whoever is near
+BallAir:        4, -20.0, 5.0, 46.0, 120, 0.12, 0.05, 0.0, 3, World, false, |r, _| ball(r, 168.0, 0.075);
+BallHard:       4, -19.0, 5.0, 46.0, 120, 0.12, 0.05, 0.0, 3, World, false, |r, _| ball(r, 232.0, 0.035);
+ConeKnock:      4, -19.5, 5.0, 50.0, 130, 0.12, 0.06, 0.0, 3, World, false, |r, _| cone(r);
+BottleRing:     4, -21.0, 5.0, 48.0, 120, 0.14, 0.09, 0.0, 3, World, false, |r, _| bottle(r);
+TinClank:       4, -21.0, 5.0, 48.0, 120, 0.14, 0.09, 0.0, 3, World, false, |r, _| tin(r);
+PailKnock:      3, -21.0, 4.0, 42.0, 120, 0.12, 0.06, 0.0, 2, World, false, |r, _| pail(r);
+SandFall:       3, -22.0, 4.0, 34.0, 120, 0.08, 0.05, 0.0, 2, World, false, |r, _| sand_fall(r);
 // ---- things that move people, and the fire that mends them
 HookShot:       4, -15.0, 6.0, 130.0, 170, 0.14, 0.04, 0.4, 3, World, false, |r, _| gadget::shot(r);
 HookBite:       4, -17.0, 6.0, 90.0, 160, 0.12, 0.04, 0.2, 3, World, false, |r, _| gadget::bite(r);
@@ -623,7 +635,7 @@ fn place_metal(r: &mut Rng) -> S {
 fn blip(f: f32, tau: f32, h: f32) -> S { modal(tau * 7.0, &[(f, 1.0, tau), (f * 2.0, h, tau * 0.6), (f * 3.0, h * 0.4, tau * 0.4)]) }
 fn edit_start(r: &mut Rng) -> S { S::zero(0.26).mix(slide(r, 0.10, 1400.0, 3600.0), 0.5, 0.0).mix(blip(587.3, 0.03, 0.4), 0.6, 0.02).mix(blip(880.0, 0.04, 0.4), 0.8, 0.075).finish(0.08) }
 fn edit_tick(r: &mut Rng) -> S { S::zero(0.09).mix(blip(1174.7, 0.012, 0.5), 1.0, 0.0).mix(click(r, 3000.0, 0.7), 0.5, 0.0).finish(0.03) }
-fn edit_confirm(r: &mut Rng) -> S { S::zero(0.36).mix(swing(r).cut(0.25), 0.55, 0.0).mix(clack(r, 0.9, 1.0), 1.0, 0.085).mix(wood(r, 260.0, 0.2, 0.8), 0.7, 0.085).mix(blip(880.0, 0.045, 0.3), 0.32, 0.088).mix(blip(1174.7, 0.05, 0.3), 0.32, 0.125).finish(0.12) }
+fn edit_confirm(r: &mut Rng) -> S { S::zero(0.36).mix(swing(r).cut(0.25), 0.55, 0.0).mix(clack(r, 0.9, 1.0), 1.0, 0.006).mix(wood(r, 260.0, 0.2, 0.8), 0.7, 0.006).mix(blip(880.0, 0.045, 0.3), 0.32, 0.009).mix(blip(1174.7, 0.05, 0.3), 0.32, 0.046).finish(0.12) }
 fn denied(r: &mut Rng) -> S { let t = |f: f32| osc(0.09, W::Tri, 0.0, move |_| f).dec(0.003, 0.028); S::zero(0.24).mix(t(196.0), 1.0, 0.0).mix(t(174.6), 1.0, 0.085).mix(wood(r, 240.0, 0.1, 0.5), 0.6, 0.0).mix(wood(r, 210.0, 0.1, 0.5), 0.6, 0.085).lp(2600.0).finish(0.06) }
 
 // ---------------------------------------------------------------- combat cues (heard dry, by the local player only)
@@ -782,10 +794,28 @@ fn bird_a(r: &mut Rng, _: usize) -> S { let mut s = S::zero(0.2); let mut t = 0.
 fn bird_b(r: &mut Rng, _: usize) -> S { let f = r.range(4300.0, 5200.0); let rate = r.range(24.0, 32.0); let l = r.range(0.45, 0.8); sine(l, move |t| f + 500.0 * (TAU * rate * t).sin()).map(move |t, x| x * (0.5 - 0.5 * (TAU * rate * t).cos()) * (std::f32::consts::PI * t / l).sin().max(0.0)).finish(0.05) }
 fn bird_c(r: &mut Rng, _: usize) -> S { let f = r.range(560.0, 680.0); let mut s = S::zero(1.1); for (at, l, k) in [(0.0, 0.16, 1.0), (0.24, 0.36, 1.12), (0.70, 0.22, 0.98)] { s = s.mix(chirp(l, f * k, f * k * 0.96, f * 0.05).mix(chirp(l, f * k * 2.0, f * k * 1.92, 0.0), 0.12, 0.0), 0.9, at) } s.lp(2500.0).finish(0.1) }
 /// seven birds leave at once: each beats fast and hard, then slower and further off
+/// a pillow's breath and a flutter that thins out
+fn feather_puff(r: &mut Rng) -> S { let f = r.range(520.0, 680.0); let mut s = S::zero(0.8).mix(S::noise(0.2, r).bp(f, 0.7).dec(0.004, 0.045), 1.0, 0.0).mix(thud(120.0, 0.03, 0.15), 0.5, 0.0); let mut t = 0.05; for i in 0..6 { s = s.mix(S::noise(0.07, r).bp(1500.0 - 110.0 * i as f32, 0.9).swell(0.016, 0.01, 0.02).norm(), 0.42 * 0.72f32.powi(i), t); t += r.range(0.055, 0.085) } s.finish(0.25) }
+/// a skin full of air: one round tone that falls a little, and the slap of the contact
+fn ball(r: &mut Rng, f: f32, ring: f32) -> S { let f = f * r.range(0.95, 1.05); S::zero(0.4).mix(sine(0.35, move |t| f * (1.0 + 0.35 * (-t / 0.012).exp())).dec(0.001, ring), 1.0, 0.0).mix(sine(0.2, move |_| f * 2.31).dec(0.001, ring * 0.4), 0.3, 0.0).mix(S::noise(0.05, r).bp(1100.0, 0.7).dec(0.0004, 0.009), 0.6, 0.0).finish(0.1) }
+/// hollow plastic on the ground, twice, and the rubber foot after it
+fn cone(r: &mut Rng) -> S { let f = r.range(330.0, 390.0); let b = |r: &mut Rng, k: f32| body(0.2, r, f * k, &[(1.0, 1.0, 0.034), (2.13, 0.6, 0.02), (3.4, 0.3, 0.012)], 0.05); S::zero(0.5).mix(b(r, 1.0), 1.0, 0.0).mix(b(r, 1.12), 0.55, 0.095).mix(thud(140.0, 0.022, 0.12), 0.6, 0.0).mix(thud(110.0, 0.02, 0.1), 0.4, 0.1).mix(slide(r, 0.16, 1500.0, 900.0), 0.16, 0.11).finish(0.12) }
+fn pail(r: &mut Rng) -> S { let f = r.range(520.0, 610.0); S::zero(0.4).mix(body(0.22, r, f, &[(1.0, 1.0, 0.04), (1.72, 0.6, 0.026), (2.9, 0.35, 0.014)], 0.05), 1.0, 0.0).mix(clack(r, 1.7, 0.6), 0.35, 0.07).mix(thud(170.0, 0.016, 0.1), 0.5, 0.0).finish(0.1) }
+/// an empty bottle: a clear ring with a dull neck note under it
+fn bottle(r: &mut Rng) -> S { let f = r.range(2050.0, 2450.0); S::zero(0.6).mix(body(0.45, r, f, &[(1.0, 1.0, 0.085), (1.58, 0.55, 0.06), (2.42, 0.4, 0.04), (0.42, 0.35, 0.03)], 0.03), 1.0, 0.0).mix(clack(r, 2.6, 0.5), 0.35, 0.0).finish(0.15) }
+fn tin(r: &mut Rng) -> S { let f = r.range(960.0, 1160.0); S::zero(0.4).mix(body(0.24, r, f, &[(1.0, 1.0, 0.03), (1.83, 0.8, 0.024), (2.71, 0.6, 0.018), (4.1, 0.4, 0.01)], 0.08), 1.0, 0.0).mix(clack(r, 2.0, 0.9), 0.45, 0.004).finish(0.1) }
+fn sand_fall(r: &mut Rng) -> S { S::zero(0.8).mix(S::noise(0.6, r).bp(1900.0, 0.5).swell(0.03, 0.05, 0.16), 1.0, 0.0).mix(thud(95.0, 0.035, 0.15), 0.6, 0.0).mix(bits(r, 0.55, 26, 1800.0, 5200.0, 3.0), 0.3, 0.02).finish(0.25) }
 fn wings(r: &mut Rng) -> S {
     let l = 1.45; let mut s = S::zero(l); for b in 0..7 { let (mut t, mut dt, f) = (0.02 * b as f32 + r.range(0.0, 0.10), r.range(0.085, 0.115), r.range(700.0, 1250.0)); while t < l - 0.14 { let far = t / l; let n = S::noise(0.09, r).bp(f * (1.0 - 0.25 * far), 0.8).swell(0.022, 0.012, 0.022).norm(); s = s.mix(n, (1.0 - far).powf(1.3) * r.range(0.6, 1.0), t); dt *= 1.05; t += dt * r.range(0.94, 1.06) } }
     s.mix(rustle(r, 0.5, 14), 0.35, 0.0).finish(0.4)
 }
+/// small wings: faster and lighter than a gull's
+fn flutter(r: &mut Rng) -> S { let l = 0.7; let mut s = S::zero(l); for b in 0..5 { let (mut t, f) = (0.015 * b as f32 + r.range(0.0, 0.05), r.range(1500.0, 2600.0)); while t < l - 0.06 { let far = t / l; let n = S::noise(0.04, r).bp(f, 0.9).swell(0.01, 0.006, 0.012).norm(); s = s.mix(n, (1.0 - far).powf(1.2) * r.range(0.6, 1.0), t); t += r.range(0.042, 0.055) } } s.finish(0.2) }
+/// two or three hoarse calls, each falling a little
+fn caw(r: &mut Rng) -> S { let f = r.range(410.0, 500.0); let mut s = S::zero(1.1); let mut t = 0.0; for i in 0..2 + r.below(2) { let l = r.range(0.2, 0.28); let k = f * (1.0 - 0.03 * i as f32); let rough = S::noise(l, r).bp(1500.0, 0.9).norm();
+    let v = osc(l, W::Saw, 0.0, move |x| k * (0.92 + 0.16 * smooth(0.0, 0.04, x) - 0.24 * x / l)).map(move |x, v| v * (0.72 + 0.28 * (x * TAU * 74.0).sin())).mix(rough, 0.45, 0.0).bp(1250.0, 0.9).map(move |x, v| v * smooth(0.0, 0.02, x) * smooth(l, l - 0.07, x)).norm(); s = s.mix(v, 0.9, t); t += l + r.range(0.07, 0.13) } s.finish(0.08) }
+/// a scatter of short clear notes that jump up and down
+fn chirps(r: &mut Rng) -> S { let mut s = S::zero(0.8); let mut t = 0.0; for _ in 0..4 + r.below(4) { let l = r.range(0.035, 0.075); let (a, b) = (r.range(3300.0, 4300.0), r.range(3800.0, 5200.0)); s = s.mix(osc(l, W::Sin, 0.0, move |x| a + (b - a) * (std::f32::consts::PI * x / l).sin()).map(move |x, v| v * (std::f32::consts::PI * x / l).sin().max(0.0)), r.range(0.5, 0.9), t); t += l + r.range(0.03, 0.08) } s.finish(0.05) }
 fn gull(r: &mut Rng, _: usize) -> S { let f = r.range(1050.0, 1250.0); let mut s = S::zero(0.4); let mut t = 0.0; for i in 0..2 + r.below(3) { let l = r.range(0.18, 0.3); let k = f * (1.0 - 0.05 * i as f32); s = s.mix(osc(l, W::Saw, 0.0, move |x| k * (0.75 + 0.45 * smooth(0.0, 0.05, x) - 0.35 * x / l)).bp(2300.0, 1.2).map(move |x, v| v * (std::f32::consts::PI * x / l).sin().max(0.0)), 0.9, t); t += l + 0.05 } s.finish(0.05) }
 
 // ---------------------------------------------------------------- loops (seamless; modulators complete whole cycles)

@@ -1,0 +1,4 @@
+# QA-010, 3C's camera repair in motion: crouched and aiming beside a cabin window, stepping past the frame and turning. Run with --film; class look; one clip.
+play ground; freeze on; storm off; god on; give AssaultRifle Rare 1; ammo 90
+tp -398.5 -705.5; press Slot1; face -15.5 -13.2; press Crouch; wait 1.2; down Ads; wait 0.8; shot window_still
+film window 3.0; hold Left 0.5; look -25 0 1.0; wait 1.0; hold Right 1.0; look 50 0 1.0; wait 1.2; look -25 0 0.6; wait 0.9; up Ads; quit

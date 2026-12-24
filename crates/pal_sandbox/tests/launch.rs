@@ -41,3 +41,14 @@ fn every_model_named_here_exists() {
     let mut r = MeshRegistry::new(); pal_sandbox::register(&mut r); for (k, n) in [(models::CORD, "sandbox/grapple_cord"), (models::TRAMPOLINE, "sandbox/trampoline"), (models::BLOWHOLE, "sandbox/blowhole")] { assert_eq!(models::NAMES[k], n) }
     for n in models::NAMES { assert!(!n.starts_with("sandbox/") || r.get(n).is_some(), "{n}") } assert_eq!(models::NAMES.contains(&"gear/launch_pad"), kinds::HELD);
 }
+#[test]
+fn bots_glide_out_of_the_squall_and_towards_the_circle() {
+    // in the Squall, hurt in a fight, and calm with a long way to go; the third argument is what the brain says about it
+    for (case, storm, hurt) in [("squall", true, false), ("fight", false, true), ("way", false, false)] {
+        let (mut s, mut sb) = rig(FAR, None); let k = 1; s.actors[k].mv.pos = vec3(0.0, Y, 0.0); arm(&mut s, k, ItemKind::LaunchPad); s.actors[k].slots[0].as_mut().unwrap().count = 2; s.actors[k].bot = true; s.actors[0].bot = false; s.actors[0].mv.pos = vec3(300.0, Y, 300.0);
+        s.storm.active = !hurt; s.storm.next_center = vec2(0.0, -200.0); s.storm.next_radius = 20.0; let from = s.actors[k].mv.pos; let mut a = bots::Assist::new(&s); let (mut top, mut set, mut thrown, mut far) = (0.0f32, 0, 0, 0.0f32);
+        for t in 0..900 { let mut i = idle(&s); s.actors[k].in_storm = storm && a.padded == 0; if hurt && t < 90 { s.actors[k].health = 40.0; s.actors[k].shield = 0.0; s.actors[k].last_damage_time = s.time } a.run(&mut sb, &s, &mut i, &|_| true); sb.before(&mut s, &mut i); s.step(&i); sb.after(&mut s);
+            for e in &s.events { match e { GameEvent::Sandbox(SandboxEvent::PadPlaced { .. }) => set += 1, GameEvent::Sandbox(SandboxEvent::Launched { .. }) => thrown += 1, _ => {} } } s.events.clear(); let p = s.actors[k].mv.pos; top = top.max(p.y - Y); if a.padded == 0 { far = (p - from).xz().length() } if a.padded > 0 { break } }
+        println!("{case}: {far} m, {top} m high"); assert_eq!((a.padded, set, thrown), (1, 1, 1), "{case}: {far} {top}"); assert!(far > 35.0 && top > 18.0, "{case}: {far} {top}"); assert!(s.actors[k].alive); if !hurt { assert!(s.actors[k].mv.pos.z < -35.0, "{case}: towards the circle, {}", s.actors[k].mv.pos) }
+    }
+}

@@ -12,7 +12,10 @@ pub mod animals;
 pub mod bots;
 pub mod doors;
 pub mod furnish;
+pub mod lamps;
+pub mod swings;
 pub mod leaf;
+pub mod loose;
 pub mod models;
 pub mod movers;
 pub mod remains;
@@ -32,17 +35,17 @@ pub struct Drawn { pub object: u32, pub mesh: MeshId, pub pos: Vec3, pub rot: Qu
 
 /// The one switch for falling trees in the whole game. false: a tree vanishes at the last blow and leaves no stump, as before.
 pub const TREES_FALL: bool = true;
-/// Gulls. false until pal_app draws them: nobody shall hear or fear birds that cannot be seen.
+/// Gulls. pal_app draws them (`connect/living.rs`): nobody shall hear or fear birds that cannot be seen.
 pub const ANIMALS: bool = false;
 pub struct Living { pub doors: Doors, pub stores: Stores, pub trees: trees::Trees, /// Trees fall and leave a stump. Whoever draws keeps the last matrix per object AND mesh: a felled tree is several pieces of one object
     pub fell: bool, /// Animals move, make noise and are noticed by bots.
-    pub alive: bool, pub remains: remains::Remains, pub movers: movers::Movers, pub animals: animals::Animals, /// what each mesh is full of, and what has already been reported broken
+    pub alive: bool, pub remains: remains::Remains, pub movers: movers::Movers, pub animals: animals::Animals, pub loose: loose::Loose, pub lamps: lamps::Lamps, pub swings: swings::Swings, /// what each mesh is full of, and what has already been reported broken
     full: Vec<Option<BreakKind>>, broke: Vec<bool>, mark: usize, /// per actor: what a bot wants to use this tick, and the door it means to close behind itself
     claim: Vec<Option<u32>>, behind: Vec<Option<bots::Behind>>, hunt: Vec<bots::Hunt>, /// what could be heard in the last tick
     heard: Vec<(ActorId, Vec3, f32)> }
 impl Living {
     /// After `Sim::new`. The world must have been through [`furnish`].
-    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Living { Living { doors: Doors::new(sim, reg), stores: Stores::new(sim, reg), trees: trees::Trees::new(sim, reg), fell: TREES_FALL, alive: ANIMALS, remains: remains::Remains::new(sim, reg), movers: movers::Movers::new(sim, reg, movers::RUNNING), animals: animals::Animals::new(sim, reg), full: shards::table(reg), broke: vec![false; sim.world.objects.len()], mark: 0, hunt: vec![bots::Hunt::default(); sim.actors.len()], claim: vec![None; sim.actors.len()], behind: vec![None; sim.actors.len()], heard: Vec::with_capacity(64) } }
+    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Living { Living { doors: Doors::new(sim, reg), stores: Stores::new(sim, reg), trees: trees::Trees::new(sim, reg), fell: TREES_FALL, alive: ANIMALS, remains: remains::Remains::new(sim, reg), movers: movers::Movers::new(sim, reg, movers::RUNNING), animals: animals::Animals::new(sim, reg), loose: loose::Loose::new(sim, reg), lamps: lamps::Lamps::new(sim, reg), swings: swings::Swings::new(sim, reg), full: shards::table(reg), broke: vec![false; sim.world.objects.len()], mark: 0, hunt: vec![bots::Hunt::default(); sim.actors.len()], claim: vec![None; sim.actors.len()], behind: vec![None; sim.actors.len()], heard: Vec::with_capacity(64) } }
     /// Doors by object id, ascending: passable for navigation, open or not.
     pub fn door_ids(&self) -> &[u32] { self.doors.ids() }
     /// What the use key could do for this actor right now.
@@ -66,7 +69,8 @@ impl Living {
             LivingEvent::DoorClose { actor: Some(a), pos, loud, .. } => self.heard.push((a, pos, 14.0 * (loud / 0.65).min(1.0))),
             LivingEvent::DoorKnock { actor, pos, .. } | LivingEvent::DoorRattle { actor, pos, .. } => self.heard.push((actor, pos, 10.0)),
             LivingEvent::SearchStart { actor, pos, .. } => self.heard.push((actor, pos, 8.0)), _ => {} } } } }
-        if self.alive { self.animals.step(sim, &mut self.heard) }
+        if self.alive { self.animals.step(sim, from, &mut self.heard) }
+        self.loose.step(sim, from, &mut self.heard); self.lamps.step(sim, from); self.swings.step(sim, from);
         if self.fell { self.trees.step(sim, &mut self.heard) }
         self.mark = sim.events.len(); }
     /// What bots could hear in the last tick: (who made it, where, how far it carries in metres).
@@ -74,11 +78,11 @@ impl Living {
     /// What an object of the world falls into, from where it is at that moment: a door from the angle it hung at. Else like [`shards::bits`]. Empty: use the plain effect.
     pub fn bits(&self, w: &WorldData, reg: &MeshRegistry, object: u32) -> Vec<shards::Bit> { let Some(o) = w.objects.get(object as usize) else { return vec![] }; match self.doors.by_object(object).filter(|d| d.object == object) { Some(d) => { let mut o = o.clone(); o.pos = d.hinge.pos; o.rot = d.hinge.rot(d.angle); shards::bits(reg, &o) } None => shards::bits(reg, o) } }
     /// (object, show its static copy?) since the last call.
-    pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { self.doors.drain_visible(&mut f); self.stores.drain_visible(&mut f); self.movers.drain_visible(f) }
+    pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { self.doors.drain_visible(&mut f); self.stores.drain_visible(&mut f); self.loose.drain_visible(&mut f); self.lamps.drain_visible(&mut f); self.swings.drain_visible(&mut f); self.movers.drain_visible(f) }
     /// Everything of ours within `range` of the eye that is drawn apart from the static world. `alpha` 0..1 between the last two ticks.
-    pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alpha: f32, mut f: impl FnMut(Drawn)) { self.doors.draw(eye, range, alpha, |object, pos, rot| if let Some(o) = w.objects.get(object as usize) { f(Drawn { object, mesh: o.mesh, pos, rot }) }); self.stores.draw(w, eye, range, &mut f); self.trees.draw(w, eye, range, alpha, &mut f); self.remains.draw(eye, range, &mut f); self.movers.draw(eye, range, alpha, f, |o| w.objects.get(o as usize).map(|o| o.mesh)) }
+    pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alpha: f32, mut f: impl FnMut(Drawn)) { self.doors.draw(eye, range, alpha, |object, pos, rot| if let Some(o) = w.objects.get(object as usize) { f(Drawn { object, mesh: o.mesh, pos, rot }) }); self.stores.draw(w, eye, range, &mut f); self.trees.draw(w, eye, range, alpha, &mut f); self.remains.draw(eye, range, &mut f); self.loose.draw(w, eye, range, alpha, &mut f); self.lamps.draw(w, eye, range, |o| !self.broke.get(o as usize).copied().unwrap_or(false), &mut f); self.swings.draw(w, eye, range, alpha, |o| !self.broke.get(o as usize).copied().unwrap_or(false), &mut f); self.movers.draw(eye, range, alpha, f, |o| w.objects.get(o as usize).map(|o| o.mesh)) }
     /// How one object looks now, if not like its static copy (for effects that shake it).
-    pub fn look(&self, w: &WorldData, object: u32, alpha: f32) -> Option<Drawn> { self.doors.pose(object, alpha).and_then(|(pos, rot)| Some(Drawn { object, mesh: w.objects.get(object as usize)?.mesh, pos, rot })).or_else(|| self.stores.look(w, object)) }
+    pub fn look(&self, w: &WorldData, object: u32, alpha: f32) -> Option<Drawn> { self.doors.pose(object, alpha).and_then(|(pos, rot)| Some(Drawn { object, mesh: w.objects.get(object as usize)?.mesh, pos, rot })).or_else(|| self.stores.look(w, object)).or_else(|| self.loose.look(w, object, alpha)).or_else(|| self.lamps.look(w, object)) }
     /// Hash of all gameplay state, for determinism tests.
-    pub fn hash(&self) -> u64 { let mut h = 0xcbf2_9ce4_8422_2325u64; let mut u = |x: u64| { h = (h ^ x).wrapping_mul(0x0000_0100_0000_01B3); h ^= h >> 31 }; self.doors.hash(&mut u); self.stores.hash(&mut u); self.trees.hash(&mut u); self.remains.hash(&mut u); self.movers.hash(&mut u); self.animals.hash(&mut u); h }
+    pub fn hash(&self) -> u64 { let mut h = 0xcbf2_9ce4_8422_2325u64; let mut u = |x: u64| { h = (h ^ x).wrapping_mul(0x0000_0100_0000_01B3); h ^= h >> 31 }; self.doors.hash(&mut u); self.stores.hash(&mut u); self.trees.hash(&mut u); self.remains.hash(&mut u); self.movers.hash(&mut u); self.animals.hash(&mut u); self.loose.hash(&mut u); self.lamps.hash(&mut u); self.swings.hash(&mut u); h }
 }

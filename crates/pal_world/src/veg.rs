@@ -117,7 +117,7 @@ fn polar(a: f32, d: f32) -> Vec2 { vec2(a.cos(), a.sin()) * d }
 struct Cx<'a> { seed: u64, sd: u32, g: &'a Ground, plan: &'a Plan, occ: &'a Occ, f: Fields, dims: HashMap<&'static str, Dim>, /// in front of building doors: keep view and path free
     doors: Vec<(Vec2, Vec2)> }
 const ALL: &[&str] = &["oak_a", "oak_b", "oak_c", "maple_a", "maple_b", "birch_a", "birch_b", "pine_a", "pine_b", "pine_c", "pine_snow_a", "pine_snow_b", "oak_snow_a", "palm_a", "palm_b", "dead_tree", "oak_young", "oak_old", "maple_c", "maple_young", "maple_old", "birch_young", "birch_old", "poplar_a", "poplar_young", "poplar_old", "pine_young", "pine_old", "pine_c_young", "pine_c_old", "pine_snow_young", "palm_young", "dead_tree_b", "bush_a", "bush_b", "bush_c", "bush_snow", "fern_a", "flowers_a", "flowers_b", "reeds_a", "grass_tuft_a", "mushroom_a",
-    "rock_s_a", "rock_s_b", "rock_m_a", "rock_m_b", "rock_l_a", "rock_l_b", "rock_snow_a", "cliff_a", "cliff_b", "cliff_c", "arch_a", "sea_stack_a", "log_a", "stump_a"];
+    "rock_s_a", "rock_s_b", "rock_m_a", "rock_m_b", "rock_l_a", "rock_l_b", "rock_snow_a", "rock_l_a_bare", "rock_l_b_bare", "rock_m_a_bare", "cliff_a", "cliff_b", "cliff_c", "arch_a", "sea_stack_a", "log_a", "stump_a"];
 const PETALS: [[u8; 3]; 5] = [[244, 116, 92], [250, 246, 236], [168, 132, 226], [252, 212, 84], [246, 156, 176]];
 
 impl Cx<'_> {
@@ -195,6 +195,8 @@ impl Cx<'_> {
     // ---------------------------------------------------------------- layers
 
     /// Rock walls dressed onto genuinely steep ground, facing downhill.
+    /// Lowers a wall until its skirt is under the ground at the middle and towards all four sides, however it is turned and leaned.
+    fn buried(&self, name: &str, rot: Quat, s: f32, c: Vec2, y: f32) -> f32 { let m = self.dim(name); let mid = (m.lo + m.hi) * 0.5; let gap = [(0.0f32, 0.0f32), (0.75, 0.0), (-0.75, 0.0), (0.0, 0.75), (0.0, -0.75)].iter().map(|(a, b)| { let e = rot * (vec3(mid.x + (m.hi.x - mid.x) * a, m.lo.y * 0.75, mid.z + (m.hi.z - mid.z) * b) * s); y + e.y - self.g.h(c + vec2(e.x, e.z)) }).fold(0.0f32, f32::max); y - gap }
     fn cliffs(&self) -> Vec<Cand> {
         cells(self.seed, 1, 2.5, |r, p, v| { if self.f.steep[di(p)] > 2.0 || self.g.h(p) < -1.0 { return } let gr = grad(self.g, p); let sl = gr.length(); if sl < STEEP { return } let d = -gr / sl;
             // extent of the face up and down the fall line, tolerating narrow ledges
@@ -205,15 +207,26 @@ impl Cx<'_> {
             let name = *r.pick(if drop < 8.0 { &["cliff_b", "cliff_a", "cliff_b"] } else { &["cliff_a", "cliff_b", "cliff_c"] }); let m = self.dim(name); let tall = m.hi.y * 0.9;
             // one wall covers a low face from its foot; high faces are tiled in tiers wherever the dart fell
             let single = drop < tall * 1.3; let s = if single { ((drop + 1.0) / tall).clamp(0.62, 1.34) } else { r.range(0.95, 1.3) }; let at = if single { foot - d * ((up + down) * 0.3).min(2.2) } else { p };
+            // an upright wall in the middle of a slope that is no cliff pokes out like a shelf: there only bedrock shows, half sunk and in groups, not sprinkled evenly; walls stand at the crest and the foot
+            let steepness = sl.atan().to_degrees(); if !single && !quarry && steepness < 60.0 && up > 6.0 && down > 6.0 { if fbm2(p / 13.0, 2, self.sd + 611) > 0.10 && r.chance(0.85) { let (s, name) = (r.range(1.0, 2.3), *r.pick(&[("rock_l_a", "rock_l_a_bare"), ("rock_l_b", "rock_l_b_bare"), ("rock_m_a", "rock_m_a_bare")])); let name = if self.dims.contains_key(name.1) { name.1 } else { name.0 }; if self.occ.disc(p, 2.7 * s) & (ROAD | SOLID) == 0 { v.push(Cand { layer: L_CLIFF, key: r.u32(), name, class: Class::Rock, p, r: 1.6 * s, sep: 0.0, scale: s, rot: Quat::from_rotation_y((-d.x).atan2(-d.y) + r.range(-0.5, 0.5)), tint: self.stone(r, p), /* square to the slope and more than half in it: a low hump, no overhang to wedge under */ seat: Seat::Lie(1.0, 0.54), thin: false }) } } return }
+            // and the wall leans back into the slope, by no more than 25 degrees
+            let lean = if single || quarry { 0.0 } else { ((84.0 - steepness) * 0.8).clamp(0.0, 25.0).to_radians() };
             // the model's tall columns stand at about z = -1.3, its low steps in front of them
             let (w, body, front, back) = (m.hx() * s, 1.3 * s, -m.lo.z * s, m.hi.z * s); let c = at + d * (if quarry { 0.1 } else { 0.5 } - body); let side = d.perp();
-            let rot = Quat::from_rotation_y((-d.x).atan2(-d.y) + r.range(-0.1, 0.1)) * Quat::from_rotation_z(r.range(-0.04, 0.04)) * Quat::from_rotation_x(r.range(0.0, 0.05));
-            // keep the whole footprint (and a margin in front) off roads and solids
-            let mut a = -w; while a <= w { for q in [c + d * (front + 1.0), c, c - d * back] { let q = q + side * a; if self.occ.disc(q, 1.0) & (ROAD | SOLID) != 0 { return } } a += 2.0 }
-            let edge = |f: f32| [-0.9, -0.45, 0.0, 0.45, 0.9].map(|k| self.g.h(c + d * f + side * w * k)).iter().fold((f32::MAX, f32::MIN), |a, h| (a.0.min(*h), a.1.max(*h))); let (mid, toe) = (edge(body), edge(front * 0.92)); if mid.1 - mid.0 > 0.6 * m.hi.y * s { return }
-            let bq = c - d * back * 0.8; let hb = self.g.h(bq); let flat = grad(self.g, bq).length() < 0.6; let proud = if quarry { -0.3 } else if flat { r.range(-0.1, 0.8) } else { r.range(0.6, 2.4) };
-            let y = (mid.0 - 0.3).min(toe.0 - m.lo.y * s * 0.7).min(hb + proud - m.hi.y * s);
-            v.push(Cand { layer: L_CLIFF, key: r.u32(), name, class: Class::Cliff, p: c, r: w, sep: if single { r.range(0.58, 0.70) } else { r.range(0.60, 0.78) }, scale: s, rot, tint: self.stone(r, p), seat: Seat::At(y), thin: false }) })
+            let rot = Quat::from_rotation_y((-d.x).atan2(-d.y) + r.range(-0.1, 0.1)) * Quat::from_rotation_z(r.range(-0.04, 0.04)) * Quat::from_rotation_x(lean + r.range(0.0, 0.05));
+            let flat_proud = r.range(-0.1, 0.8); let slope_proud = r.range(0.6, 2.4); let (sl_, cl) = (lean.sin(), lean.cos());
+            let seat = |c: Vec2| -> Option<f32> {
+                // keep the whole footprint (and a margin in front) off roads and solids
+                let mut a = -w; while a <= w { for q in [c + d * (front + 1.0), c, c - d * back] { let q = q + side * a; if self.occ.disc(q, 1.0) & (ROAD | SOLID) != 0 { return None } } a += 2.0 }
+                let edge = |f: f32| [-0.9, -0.45, 0.0, 0.45, 0.9].map(|k| self.g.h(c + d * f + side * w * k)).iter().fold((f32::MAX, f32::MIN), |a, h| (a.0.min(*h), a.1.max(*h))); let (mid, toe) = (edge(body), edge(front * 0.92)); if mid.1 - mid.0 > 0.6 * m.hi.y * s { return None }
+                let bq = c - d * back * 0.8; let hb = self.g.h(bq); let flat = grad(self.g, bq).length() < 0.6; let proud = if quarry { -0.3 } else if flat { flat_proud } else { slope_proud * cl };
+                // leaning back lifts the front edge of the base
+                Some((mid.0 - 0.3 - body * sl_).min(toe.0 - m.lo.y * s * 0.7 - front * sl_).min(hb + proud - m.hi.y * s * cl)) };
+            let Some(y) = seat(c) else { return }; let y = { let b = self.buried(name, rot, s, c, y); if !single && !quarry && y - b > 1.0 { return } b }; let (key, tint, sep) = (r.u32(), self.stone(r, p), if single { r.range(0.58, 0.70) } else { r.range(0.60, 0.78) });
+            v.push(Cand { layer: L_CLIFF, key, name, class: Class::Cliff, p: c, r: w, sep, scale: s, rot, tint, seat: Seat::At(y), thin: false });
+            // on a high face the same layer of rock goes on beside it: a band, not a single shelf
+            if !single && !quarry { let more = 1 + r.below(2) as i32; let first = if r.chance(0.5) { 1.0f32 } else { -1.0 }; for k in 0..more { let q = c + side * (first * if k == 0 { 1.55 } else { -1.55 } * w); let gq = grad(self.g, q + d * body); if gq.length() < STEEP || (-gq.normalize()).dot(d) < 0.8 { continue } let Some(yq) = seat(q) else { continue }; if (yq - y).abs() > 1.6 { continue }
+                let name = *r.pick(&["cliff_a", "cliff_b", "cliff_c"]); let k = self.dim(name); if (k.hi.y / m.hi.y - 1.0).abs() > 0.35 { continue } let (rot, s) = (rot * Quat::from_rotation_y(r.range(-0.08, 0.08)), s * m.hi.y / k.hi.y); let yb = self.buried(name, rot, s, q, yq); if yq - yb > 2.0 { continue } v.push(Cand { layer: L_CLIFF, key: key.wrapping_add(1), name, class: Class::Cliff, p: q, r: k.hx() * s, sep: 0.6, scale: s, rot, tint, seat: Seat::At(yb), thin: false }) } } })
     }
     /// Stacks and arches standing off the boldest stretches of coast.
     fn sea(&self) -> Vec<Cand> {
@@ -333,6 +346,18 @@ const MAX_R: f32 = 3.8;
 /// Heights at which the sampled base rectangle just disappears into the ground.
 fn seat(g: &Ground, p: Vec2, rot: Quat, d: &Dim, s: f32, inset: f32) -> f32 { let mut y = g.h(p); for x in [-1.0f32, -0.5, 0.0, 0.5, 1.0] { for z in [-1.0f32, 0.0, 1.0] { let k = if x.abs() + z.abs() > 1.6 { 0.8 } else { 1.0 }; let c = (d.lo + d.hi) * 0.5; let q = rot * (vec3(c.x + d.hx() * x * k * inset, 0.0, c.z + d.hz() * z * k * inset) * s); y = y.min(g.h(p + vec2(q.x, q.z)) - q.y) } } y }
 
+/// Where two groves meet, a tree whose nearest neighbour is of another kind takes that kind, so the border runs between groups instead of through single trees.
+/// Snow, palms, dead wood, rows and landmark trees stay what they are.
+fn join_groves(cx: &Cx, keep: &mut [Cand]) -> usize { let mut changed = 0;
+    const MAIN: [(&str, &[&str]); 7] = [("oak", &["oak_a", "oak_b", "oak_c"]), ("maple_b", &["maple_b"]), ("maple_c", &["maple_c"]), ("maple_a", &["maple_a"]), ("birch", &["birch_a", "birch_b"]), ("pine_c", &["pine_c"]), ("pine", &["pine_a", "pine_b"])];
+    let kind = |n: &str| -> Option<usize> { if n.contains("snow") { None } else if n == "maple_young" { Some(1) } else if n == "maple_old" { Some(2) } else { MAIN.iter().position(|m| n.starts_with(m.0)) } };
+    let mut at: Vec<Vec<u32>> = vec![vec![]; (GN * GN) as usize]; for (i, c) in keep.iter().enumerate() { if c.class == Class::Tree { at[(Grid::ix(c.p.y) * GN + Grid::ix(c.p.x)) as usize].push(i as u32) } }
+    for i in 0..keep.len() { let c = keep[i]; if c.class != Class::Tree || c.layer == L_LANDMARK || c.layer == L_LINE { continue } let Some(k) = kind(c.name) else { continue }; let mut best = (64.0f32, usize::MAX);
+        for y in (Grid::ix(c.p.y) - 1).max(0)..=(Grid::ix(c.p.y) + 1).min(GN - 1) { for x in (Grid::ix(c.p.x) - 1).max(0)..=(Grid::ix(c.p.x) + 1).min(GN - 1) { for j in &at[(y * GN + x) as usize] { let d = keep[*j as usize].p.distance_squared(c.p); if *j as usize != i && d < best.0 { best = (d, *j as usize) } } } }
+        if best.1 == usize::MAX { continue } let o = keep[best.1]; let Some(q) = kind(o.name) else { continue }; if q == k { continue } let list = MAIN[q].1; let name = list[c.key as usize % list.len()]; if !cx.dims.contains_key(name) { continue }
+        // the new crown stays inside the old one's room: a little smaller if need be, and never a dwarf
+        let scale = c.scale.min((cx.dim(c.name).r() * c.scale + 0.35) / cx.dim(name).r().max(0.1)); if scale < c.scale * 0.72 { continue } keep[i] = Cand { name, scale, r: 0.45 * scale, tint: o.tint, ..c }; changed += 1 } changed }
+
 /// Fills the natural parts of the island. Never on roads, water, pads' interiors or authored props (see `Occ`).
 pub fn scatter(seed: u64, g: &Ground, plan: &Plan, occ: &mut Occ, out: &mut Out) {
     let sd = (seed as u32).wrapping_mul(31).wrapping_add(0x7ee5); let t0 = std::time::Instant::now(); let dims = ALL.iter().filter_map(|n| out.bounds(&format!("nature/{n}")).map(|(lo, hi)| (*n, Dim { lo, hi }))).collect();
@@ -340,15 +365,19 @@ pub fn scatter(seed: u64, g: &Ground, plan: &Plan, occ: &mut Occ, out: &mut Out)
     let cx = Cx { seed: seed ^ 0x5EED_1EAF, sd, g, plan, occ, f: Fields::new(sd, g, occ, &plan.snowlines), dims, doors }; let t1 = std::time::Instant::now();
     type Layer<'a> = fn(&Cx<'a>) -> Vec<Cand>; let layers: [Layer; 13] = [Cx::cliffs, Cx::sea, Cx::scree, Cx::shore_rocks, Cx::landmarks, Cx::lines, Cx::open, Cx::palms, Cx::banks, Cx::woods, Cx::yards, Cx::shrubs, Cx::floor];
     let mut cand: Vec<Cand> = layers.par_iter().map(|l| l(&cx)).collect::<Vec<_>>().concat(); cand.par_sort_by_key(|c| (c.layer, c.key)); let t2 = std::time::Instant::now();
-    let mut grid = Grid::new(); let mut keep: Vec<Cand> = Vec::with_capacity(40_000);
-    for c in cand.iter() { let margin = match c.class { Class::Tree => 5.0, Class::Bush => 3.5, _ => 1.0 }; if (c.class != Class::Cliff && plan.no_wild(c.p, margin)) || (c.class == Class::Cliff && plan.tame(c.p)) || (matches!(c.class, Class::Tree | Class::Bush) && g.water_at(c.p).is_some()) || !grid.free(c) { continue } match c.class {
+    let edges = plan.crop_edges(); let mut grid = Grid::new(); let mut keep: Vec<Cand> = Vec::with_capacity(40_000);
+    for c in cand.iter() { let margin = match c.class { Class::Tree => 5.0, Class::Bush => 3.5, _ => 1.0 }; if (c.class != Class::Cliff && plan.no_wild_in(&edges, c.p, margin)) || (c.class == Class::Cliff && plan.tame(c.p)) || (matches!(c.class, Class::Tree | Class::Bush) && g.water_at(c.p).is_some()) || !grid.free(c) { continue } match c.class {
         Class::Cliff => { let d = cx.dim(c.name); let ax = c.rot * Vec3::X; let ax = vec2(ax.x, ax.z); let half = d.hx() * c.scale; let r = (d.hz() * c.scale).min(MAX_R); grid.put(c.p, half, Class::Cliff); let n = (half / 3.0).ceil() as i32; for i in -n..=n { let a = i as f32 / n as f32 * (half - r * 0.6).max(0.0); grid.put(c.p + ax * a, r, Class::Rock) } }
         _ => grid.put(c.p, c.r.min(MAX_R), c.class) } keep.push(*c) }
     // even thinning if a class outgrew its budget; a patch shares one key, so whole drifts go and the rest stay dense
     for (class, cap) in CAP { let n = keep.iter().filter(|c| c.class == class).count(); let soft = keep.iter().filter(|c| c.class == class && c.thin).count(); if n > cap && soft > 0 { let drop = ((n - cap) as f32 / soft as f32).min(1.0); keep.retain(|c| !(c.class == class && c.thin && hash2(c.key as i32, class as i32, sd + 99) < drop)) } }
+    let joined = join_groves(&cx, &mut keep); if std::env::var_os("PAL_VEG").is_some() { println!("veg: {joined} trees at grove borders took their neighbour's kind") }
     let seated: Vec<(Vec3, Quat)> = keep.par_iter().map(|c| { let h = g.h(c.p); match c.seat {
         Seat::Trunk => { let k = 0.42 * c.scale; let lo = (0..6).map(|i| g.h(c.p + polar(i as f32 * TAU / 6.0, k))).fold(h, f32::min); (vec3(c.p.x, (lo - 0.05).max(h - 1.1), c.p.y), c.rot) }
-        Seat::Lie(follow, embed) => { let rot = Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(g.n(c.p), follow).normalize()) * c.rot; let d = cx.dim(c.name); let y = seat(g, c.p, rot, &d, c.scale, if matches!(c.class, Class::Bush | Class::Plant) { 0.65 } else { 0.85 }); (vec3(c.p.x, y - embed * d.hi.y * c.scale, c.p.y), rot) }
+        Seat::Lie(follow, embed) => { let rot = Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(g.n(c.p), follow).normalize()) * c.rot; let d = cx.dim(c.name); let y = seat(g, c.p, rot, &d, c.scale, if matches!(c.class, Class::Bush | Class::Plant) { 0.65 } else { 0.85 }); let mut y = y - embed * d.hi.y * c.scale;
+            // a rock or log over a dip sinks until no underside shows
+            if matches!(c.class, Class::Rock | Class::Wood) { let mid = (d.lo + d.hi) * 0.5; let gap = [(0.0f32, 0.0f32), (0.7, 0.0), (-0.7, 0.0), (0.0, 0.7), (0.0, -0.7)].iter().map(|(a, b)| { let q = rot * (vec3(mid.x + (d.hi.x - mid.x) * a, 0.0, mid.z + (d.hi.z - mid.z) * b) * c.scale); y + q.y - g.h(c.p + vec2(q.x, q.z)) + d.lo.y * c.scale }).fold(f32::MIN, f32::max); y -= (gap - 0.08).max(0.0) }
+            (vec3(c.p.x, y, c.p.y), rot) }
         Seat::At(y) => (vec3(c.p.x, y, c.p.y), c.rot) } }).collect();
     let t3 = std::time::Instant::now();
     if std::env::var_os("PAL_VEG").is_some() { let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1000.0; let land = cx.f.cell.iter().enumerate().filter(|(k, _)| g.h(vec2((k % FN) as f32 * 4.0 + 2.0 - WORLD_HALF, (k / FN) as f32 * 4.0 + 2.0 - WORLD_HALF)) > 0.5).map(|c| *c.1).collect::<Vec<_>>(); let share = |f: &dyn Fn(&Cell) -> bool| land.iter().filter(|c| f(c)).count() as f32 / land.len() as f32 * 100.0;

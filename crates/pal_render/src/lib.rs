@@ -10,6 +10,7 @@ mod cull;
 mod frame;
 mod gpu;
 mod scaler;
+mod post;
 use assets::*;
 use bytemuck::{Pod, Zeroable};
 use cull::*;
@@ -37,7 +38,7 @@ pub struct RenderStats { pub gpu_ms: f32, pub cpu_ms: f32, pub draws: u32, pub t
 pub struct FrameCost { /// `Renderer::frame_id` of the frame
     pub id: u64, pub end: f64, pub interval_ms: f32, pub busy_ms: f32, pub vert: [f32; 12], pub frag: [f32; 12] }
 /// Parts of the frame that [`Renderer::leave_out`] can skip, to measure what they cost. Bit = position.
-pub const PARTS: [&str; 17] = ["grass", "shadows", "static", "cutout", "terrain", "ao", "clouds", "skyvis", "moving", "transparent", "lights", "decals", "ui", "bloom", "water", "squall", "metalfx"];
+pub const PARTS: [&str; 19] = ["grass", "shadows", "static", "cutout", "terrain", "ao", "clouds", "skyvis", "moving", "transparent", "lights", "decals", "ui", "bloom", "water", "squall", "metalfx", "new_final", "new_ao"];
 /// Triangles by average size on screen (or in the shadow map): under 0.25 px, 1, 4, 16, above. `off_edge`: of objects smaller than two shadow texels.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct GeoRow { pub view: u32, pub mesh: u32, pub lod: u32, pub still: bool, pub count: u32, pub tris: u64, pub cutout: u64, pub size: [u64; 5], pub off_edge: u64 }
@@ -66,7 +67,7 @@ struct Clouds { tex: Vec<Tex>, row: u32, time: f32, ready: bool }
 
 const GRASS_LODS: [(u32, f32); 3] = [(7, 16.0), (5, 36.0), (3, 76.0)];
 const GRASS_BLADES: [u32; 3] = [640, 384, 144];
-struct Pipes { r: Vec<Rps>, clouds: Cps, ao: Cps, blur: Cps, taa: Cps, down: Cps, up: Cps, expo: Cps }
+struct Pipes { post: post::Post, r: Vec<Rps>, clouds: Cps, ao: Cps, blur: Cps, taa: Cps, down: Cps, up: Cps, expo: Cps }
 #[repr(usize)] #[derive(Clone, Copy)]
 enum P { Terrain = 24, TerrainShadow, Grass, Decal, Light, PLight, Comp, Water, Storm, Part, Final, Ui, /// one per Kind
     Glass, Holo = 39, HoloK, /// (Dyn, Skin) x (plain, fx)
@@ -93,14 +94,18 @@ fn build_pipes(g: &Gpu) -> Result<Pipes, String> {
     for kd in kinds { p.push(mk(0, "mesh_vs", Some("glass_fs"), k(kd, false, false), &tr, z, Blend::Premul, "glass")) } for kd in [Kind::Dyn, Kind::Skin] { p.push(mk(0, "mesh_vs", Some("holo_fs"), k(kd, false, true), &tr, z, Blend::Premul, "hologram")) }
     for kd in [Kind::Dyn, Kind::Skin] { for fx in [false, true] { let mut c = k(kd, false, fx); c.push((4, true)); p.push(mk(0, "mesh_vs", Some("mesh_fs"), c, &gb, z, Blend::Off, "hero mesh")) } }
     let (r, c) = rayon::join(|| p.par_iter().map(|p| g.render_pso(&libs, p)).collect::<Result<Vec<_>, _>>(), || [(5usize, "clouds_cs"), (2, "ao_cs"), (2, "ao_blur_cs"), (4, "taa_cs"), (4, "bloom_down_cs"), (4, "bloom_up_cs"), (4, "expo_cs")].par_iter().map(|(l, n)| g.compute_pso(&libs[*l], n)).collect::<Result<Vec<_>, _>>());
-    let c = c?; Ok(Pipes { r: r?, clouds: c[0].clone(), ao: c[1].clone(), blur: c[2].clone(), taa: c[3].clone(), down: c[4].clone(), up: c[5].clone(), expo: c[6].clone() })
+    let c = c?; Ok(Pipes { post: post::Post::new(g, &libs[2], &libs[4])?, r: r?, clouds: c[0].clone(), ao: c[1].clone(), blur: c[2].clone(), taa: c[3].clone(), down: c[4].clone(), up: c[5].clone(), expo: c[6].clone() })
 }
 
 /// Splat layers in shader order (LAYER in terrain.metal)
 const GROUND: [Mat; 8] = [Mat::Grass, Mat::Meadow, Mat::Dirt, Mat::Sand, Mat::Rock, Mat::Snow, Mat::Asphalt, Mat::Farmland];
+/// Lists of one frame, kept so that a frame allocates nothing once they have grown to the size of the scene.
+#[derive(Default)]
+struct Scratch { dynr: Vec<DynObj>, insts: Vec<Instance>, nodes: [Vec<NodeU>; 6], tiles: [Vec<GTile>; 3], order: Vec<u32>, parts: Vec<Particle>, decs: Vec<DecU>, near: Vec<(f32, u32)>, pl: Vec<[f32; 8]> }
 pub struct Renderer {
+    scratch: Scratch,
     g: Gpu, layer: Retained<CAMetalLayer>, win_size: (u32, u32), pipes: Pipes, meshes: Meshes, mats: Buf, alb: Tex, nrm: Tex, /// 2K array for what players see close up
-    hi: Option<(Tex, Tex)>, slot: Vec<u8>, noise: Tex, wnm: Tex, vol: Tex, atlas: Tex, ui_tex: [Tex; 5], grass_ib: Buf, grass_first: [u32; 3], patch_ib: Buf,
+    hi: Option<(Tex, Tex)>, slot: Vec<u8>, noise: Tex, wnm: Tex, vol: Tex, atlas: Tex, ui_tex: [Tex; 7], grass_ib: Buf, grass_first: [u32; 3], patch_ib: Buf,
     shadow: Tex, top: Tex, clouds: Clouds, dss: [Dss; 4], world: Option<World>, win: Option<Targets>, off: Option<Targets>, ring: Ring, sync: Arc<Sync>, timers: Timers, tick: usize, casc: Vec<Cascade>, lists: Vec<List>, settings: RenderSettings, scale: f32, stats: RenderStats, metalfx: bool, early: bool, took: Option<bool>, pub init_ms: f32,
     /// last GPU-side error, if any (validation, OOM); rendering continues
     pub last_error: Option<String>, expo: Buf, scaler: Scaler, last_end: f64, #[doc(hidden)] pub dbg: [f32; 2],
@@ -123,7 +128,7 @@ impl Renderer {
         // shader compilation and noise synthesis dominate; do both off to the side of the uploads
         let (pipes, rest) = rayon::join(|| build_pipes(&g), || -> Result<_, String> { Ok(()) }); let pipes = pipes?; rest?;
         let (noise, wnm, vol) = assets::noise(&g)?; let meshes = Meshes::new(&g, init.reg)?; let (alb, nrm) = material_textures(&g, init.materials)?;
-        let white = image(&g, &Image { w: 1, h: 1, px: vec![[255; 4]] }, false, 1, "white")?; let ui_tex = [white.clone(), font(&g, init.font)?, image(&g, init.icons, false, 1, "icons")?, image(&g, init.items, false, 4, "items")?, white];
+        let white = image(&g, &Image { w: 1, h: 1, px: vec![[255; 4]] }, false, 1, "white")?; let ui_tex = [white.clone(), font(&g, init.font)?, image(&g, init.icons, false, 1, "icons")?, image(&g, init.items, false, 4, "items")?, white.clone(), white.clone(), white];
         let layer = CAMetalLayer::new(); layer.setDevice(Some(&g.dev)); layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm); layer.setFramebufferOnly(true); layer.setMaximumDrawableCount(3); layer.setDisplaySyncEnabled(true); layer.setOpaque(true);
         let cs = objc2_core_graphics::CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB })); layer.setColorspace(cs.as_deref());
         let mut ib: Vec<u32> = vec![]; let mut grass_first = [0; 3]; for (l, (v, _)) in GRASS_LODS.iter().enumerate() { grass_first[l] = ib.len() as u32; for b in 0..GRASS_BLADES[l] { let o = b * v; let rows = (v - 1) / 2; for r in 0..rows - 1 { let a = o + r * 2; ib.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]) } let a = o + (rows - 1) * 2; ib.extend([a, a + 1, o + v - 1]) } }
@@ -132,12 +137,25 @@ impl Renderer {
         let ctex = (0..3).map(|_| g.tex(TexDesc::new(CLOUD_DIM, CLOUD_DIM, MTLPixelFormat::RGBA16Float).rw(), "cloud dome")).collect::<Result<_, _>>()?; use MTLCompareFunction as Cf;
         let dss = [g.depth_state(Cf::Greater, true)?, g.depth_state(Cf::GreaterEqual, false)?, g.depth_state(Cf::Always, false)?, g.depth_state(Cf::LessEqual, true)?];
         let metalfx = std::env::var_os("PAL_NO_METALFX").is_none();
-        Ok(Renderer { shown: None, next: None, early: false, layer, win_size: (0, 0), pipes, mats: g.buf_with(&mat_table(&[]), "materials")?, hi: None, slot: vec![], expo: g.buf_with(&[[1.0f32, 0.0, 1.0, 0.0]], "eye adaptation")?, alb, nrm, noise, wnm, vol, atlas: image(&g, init.fx_atlas, true, 5, "fx atlas")?, ui_tex, grass_ib: g.buf_with(&ib, "grass indices")?, grass_first, patch_ib: g.buf_with(&pb, "patch indices")?, shadow, top, clouds: Clouds { tex: ctex, row: 0, time: 0.0, ready: false }, dss, world: None, win: None, off: None, ring: Ring::new(&g, 8 << 20)?, sync: Arc::new(Sync::default()), timers: Timers::new(&g), tick: 0, casc: vec![Cascade::default(); 5], lists: (0..6).map(|_| List::default()).collect(), settings: RenderSettings::default(), scale: 0.67, stats: RenderStats::default(), metalfx, took: None, init_ms: t0.elapsed().as_secs_f32() * 1000.0, last_error: None, scaler: Scaler::default(), last_end: 0.0, mask: false, heroes: Default::default(), lod_hero: Default::default(), studio: 0, dbg: [1.0, 1.0], sent: 0, slot_seq: [None; FRAMES], covered: 0.0, prev_end: 0.0, costs: None, off_parts: 0, meshes, g })
+        Ok(Renderer { scratch: Scratch::default(), shown: None, next: None, early: false, layer, win_size: (0, 0), pipes, mats: g.buf_with(&mat_table(&[]), "materials")?, hi: None, slot: vec![], expo: g.buf_with(&[[1.0f32, 0.0, 1.0, 0.0]], "eye adaptation")?, alb, nrm, noise, wnm, vol, atlas: image(&g, init.fx_atlas, true, 5, "fx atlas")?, ui_tex, grass_ib: g.buf_with(&ib, "grass indices")?, grass_first, patch_ib: g.buf_with(&pb, "patch indices")?, shadow, top, clouds: Clouds { tex: ctex, row: 0, time: 0.0, ready: false }, dss, world: None, win: None, off: None, ring: Ring::new(&g, 8 << 20)?, sync: Arc::new(Sync::default()), timers: Timers::new(&g), tick: 0, casc: vec![Cascade::default(); 5], lists: (0..6).map(|_| List::default()).collect(), settings: RenderSettings::default(), scale: 0.67, stats: RenderStats::default(), metalfx, took: None, init_ms: t0.elapsed().as_secs_f32() * 1000.0, last_error: None, scaler: Scaler::default(), last_end: 0.0, mask: false, heroes: Default::default(), lod_hero: Default::default(), studio: 0, dbg: [1.0, 1.0], sent: 0, slot_seq: [None; FRAMES], covered: 0.0, prev_end: 0.0, costs: None, off_parts: match std::env::var("PAL_PASSES").as_deref() { Ok("old") => 0b11 << 17, Ok("old_final") => 1 << 17, Ok("old_ao") => 1 << 18, _ => 0 }, meshes, g })
     }
     /// Raw CAMetalLayer pointer to attach to the NSView.
     pub fn layer(&self) -> *mut std::ffi::c_void { Retained::as_ptr(&self.layer) as *mut _ }
     pub fn resize(&mut self, w: u32, h: u32) { let s = (w.max(16), h.max(16)); if s != self.win_size { self.win_size = s; self.next = None; self.layer.setDrawableSize(CGSize { width: s.0 as f64, height: s.1 as f64 }); self.sync.drain(); self.win = None } }
     pub fn set_world(&mut self, w: Arc<WorldData>) { self.sync.drain(); self.world = None; match World::new(&self.g, &self.meshes, w) { Ok(w) => { self.ui_tex[UiTex::Map as usize] = w.map.clone(); self.world = Some(w) } Err(e) => { eprintln!("pal_render: set_world: {e}"); self.last_error = Some(e) } } self.casc.iter_mut().for_each(|c| c.valid = false); self.reset_history() }
+    /// A picture of the loading screen into `UiTex::PictureA` or `PictureB`; `None` gives the memory back.
+    pub fn set_ui_picture(&mut self, tex: UiTex, picture: Option<&Image>) -> Result<(), String> {
+        if !matches!(tex, UiTex::PictureA | UiTex::PictureB) {
+            return Err(format!("{tex:?} is not a picture"));
+        }
+        let new = match picture {
+            Some(picture) => image(&self.g, picture, false, 1, "loading picture")?,
+            None => self.ui_tex[UiTex::None as usize].clone(),
+        };
+        self.sync.drain();
+        self.ui_tex[tex as usize] = new;
+        Ok(())
+    }
     /// Hide destroyed objects / restore; index into WorldData.objects.
     pub fn set_object_visible(&mut self, i: u32, v: bool) { if let Some(w) = &mut self.world { if let Some(&s) = w.slot.get(i as usize) { if let Some(x) = w.vis.visible.get_mut(s as usize) { *x = v } } } }
     /// Make every world object visible again (new match).
@@ -263,19 +281,19 @@ impl Renderer {
         // cascades: near two every frame, the rest amortised
         let n = t.frame; let lod = |i: usize| match i { 0 | 1 => true, 2 => n % 2 == 0, 3 => n % 4 == 1, _ => n % 8 == 3 }; let mut live = [false; 5]; for i in 0..5 { if self.settings.shadows == 0 { self.casc[i].valid = false; continue } if cut || !self.casc[i].valid || lod(i) { self.casc[i] = cascade(i, &cam); live[i] = true } }
         // dynamic objects
-        let tab = &self.meshes.tab.table; let mut dynr: Vec<DynObj> = Vec::with_capacity(s.instances.len() + s.skinned.len()); let mut insts: Vec<Instance> = Vec::with_capacity(dynr.capacity());
-        for (m, i) in &s.instances { add_inst(tab, &mut insts, &mut dynr, *m, i, None) } for k in &s.skinned { if (k.bone_base + k.bone_count) as usize <= s.bones.len() { add_inst(tab, &mut insts, &mut dynr, k.mesh, &k.inst, Some(k.bone_base)) } }
+        let tab = &self.meshes.tab.table; let mut sc = std::mem::take(&mut self.scratch); let Scratch { dynr, insts, nodes, tiles, order, parts, decs, near, pl } = &mut sc; dynr.clear(); insts.clear(); for n in nodes.iter_mut() { n.clear() } for t in tiles.iter_mut() { t.clear() } order.clear(); parts.clear(); decs.clear(); near.clear(); pl.clear();
+        for (m, i) in &s.instances { add_inst(tab, insts, dynr, *m, i, None) } for k in &s.skinned { if (k.bone_base + k.bone_count) as usize <= s.bones.len() { add_inst(tab, insts, dynr, k.mesh, &k.inst, Some(k.bone_base)) } }
         // visibility for all views in parallel
-        let off = View { planes: vec![], lens: None, main: false, lod_add: 0, worn_add: 0, min_r: 0.0, skinned: false, on: false }; let mut views = vec![View::camera(&cam, t.w as f32 / t.h as f32)]; if s.open > 0.0 { views[0].lens = Some((cam.pos, cam.pos + cam.fwd() * s.clear - cam.rot * Vec3::X * 0.34, s.open)) } for i in 0..5 { views.push(if live[i] { self.casc[i].view.clone().unwrap_or(off.clone()) } else { off.clone() }) }
-        let zoom = (cam.fov_y * 0.5).tan() / 0.514; let world = self.world.as_ref(); let (tabs, wv) = (&self.meshes.tab, world.map(|w| &w.vis)); self.lists.par_iter_mut().zip(&views).for_each(|(l, v)| l.build(v, cam.pos, zoom.min(1.15), tabs, wv, &dynr));
-        let mut nodes: Vec<Vec<NodeU>> = vec![vec![]; 6]; if let Some(w) = world { for (i, v) in views.iter().enumerate() { if v.on && i != 5 { w.terrain_nodes(cam.pos, &|a, b| v.aabb(a, b), &mut nodes[i]) } } }
-        let mut tiles: [Vec<GTile>; 3] = Default::default(); if let (Some(w), true) = (world, self.settings.grass > 0.01 && has(0)) { grass_tiles(w, cam.pos, &views[0], &mut tiles) }
+        let mut views = [View::OFF; 6]; views[0] = View::camera(&cam, t.w as f32 / t.h as f32); if s.open > 0.0 { views[0].lens = Some((cam.pos, cam.pos + cam.fwd() * s.clear - cam.rot * Vec3::X * 0.34, s.open)) } for i in 0..5 { if live[i] { views[i + 1] = self.casc[i].view.unwrap_or(View::OFF) } }
+        let zoom = (cam.fov_y * 0.5).tan() / 0.514; let world = self.world.as_ref(); let (tabs, wv) = (&self.meshes.tab, world.map(|w| &w.vis)); self.lists.par_iter_mut().zip(&views).for_each(|(l, v)| l.build(v, cam.pos, zoom.min(1.15), tabs, wv, dynr));
+        if let Some(w) = world { for (i, v) in views.iter().enumerate() { if v.on && i != 5 { w.terrain_nodes(cam.pos, &|a, b| v.aabb(a, b), &mut nodes[i]) } } }
+        if let (Some(w), true) = (world, self.settings.grass > 0.01 && has(0)) { grass_tiles(w, cam.pos, &views[0], tiles) }
         // ring data
         let sz = std::mem::size_of::<Instance>(); let need = 65536 + insts.len() * sz + (s.bones.len() * 2) * 64 + self.lists.iter().map(|l| l.entries.len() * 4 + 512).sum::<usize>() + nodes.iter().map(|n| n.len() * 16 + 512).sum::<usize>() + tiles.iter().map(|n| n.len() * 16 + 512).sum::<usize>() + s.particles.len() * 64 + s.decals.len() * 80 + s.ui.verts.len() * std::mem::size_of::<UiVertex>() + 4096;
-        self.ring.begin(&g, slot, need)?; let u = self.uniforms(s, t, rw, rh, cut); let ring = &mut self.ring; let fu = ring.push(&[u]).off; let di = ring.push(&insts).off; let bones = ring.push(&s.bones).off; let pb = ring.push(if s.prev_bones.len() == s.bones.len() && !cut { &s.prev_bones } else { &s.bones }).off;
-        let lo: Vec<usize> = self.lists.iter().map(|l| ring.push(&l.entries).off).collect(); let no: Vec<usize> = nodes.iter().map(|n| ring.push(n).off).collect(); let to: Vec<usize> = tiles.iter().map(|n| ring.push(n).off).collect();
-        let mut order: Vec<u32> = (0..s.particles.len() as u32).collect(); let key = |i: u32| (Vec3::from(s.particles[i as usize].pos) - cam.pos).length_squared(); order.sort_unstable_by(|a, b| key(*b).total_cmp(&key(*a))); let parts: Vec<Particle> = order.iter().map(|&i| s.particles[i as usize]).collect(); let po = ring.push(&parts).off;
-        let decs: Vec<DecU> = s.decals.iter().filter(|d| views[0].sphere(d.pos, d.size) && d.pos.distance(cam.pos) < 120.0 * d.size.max(0.5)).map(decal).collect(); let deo = ring.push(&decs).off; let pl: Vec<[f32; 8]> = { let mut l: Vec<&PointLight> = s.lights.iter().filter(|l| views[0].sphere(l.pos, l.radius)).collect(); l.sort_by(|a, b| (a.pos.distance(cam.pos) - a.radius).total_cmp(&(b.pos.distance(cam.pos) - b.radius))); l.iter().take(32).map(|l| [l.pos.x, l.pos.y, l.pos.z, l.radius.max(0.05), l.color.x, l.color.y, l.color.z, 0.0]).collect() }; let plo = ring.push(&pl).off;
+        self.ring.begin(&g, slot, need)?; let u = self.uniforms(s, t, rw, rh, cut); let ring = &mut self.ring; let fu = ring.push(&[u]).off; let di = ring.push(insts).off; let bones = ring.push(&s.bones).off; let pb = ring.push(if s.prev_bones.len() == s.bones.len() && !cut { &s.prev_bones } else { &s.bones }).off;
+        let mut lo = [0usize; 6]; for (o, l) in lo.iter_mut().zip(&self.lists) { *o = ring.push(&l.entries).off } let no: [usize; 6] = std::array::from_fn(|i| ring.push(&nodes[i]).off); let to: [usize; 3] = std::array::from_fn(|i| ring.push(&tiles[i]).off);
+        order.extend(0..s.particles.len() as u32); let key = |i: u32| (Vec3::from(s.particles[i as usize].pos) - cam.pos).length_squared(); order.sort_unstable_by(|a, b| key(*b).total_cmp(&key(*a))); parts.extend(order.iter().map(|&i| s.particles[i as usize])); let po = ring.push(parts).off;
+        decs.extend(s.decals.iter().filter(|d| views[0].sphere(d.pos, d.size) && d.pos.distance(cam.pos) < 120.0 * d.size.max(0.5)).map(decal)); let deo = ring.push(decs).off; near.extend(s.lights.iter().enumerate().filter(|(_, l)| views[0].sphere(l.pos, l.radius)).map(|(i, l)| (l.pos.distance(cam.pos) - l.radius, i as u32))); near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))); pl.extend(near.iter().take(32).map(|n| { let l = &s.lights[n.1 as usize]; [l.pos.x, l.pos.y, l.pos.z, l.radius.max(0.05), l.color.x, l.color.y, l.color.z, 0.0] })); let plo = ring.push(pl).off;
         let uio = ring.push(&s.ui.verts).off; let wato = world.map(|w| ring.push(&w.water).off); let rb = self.ring.buf().clone();
 
         // ---- encode ----
@@ -297,7 +315,7 @@ impl Renderer {
             if !c.ready || (s.time - c.time).abs() > span * 8.0 { go(0, 0, CLOUD_DIM, s.time); go(1, 0, CLOUD_DIM, s.time + span); c.time = s.time + span * 2.0; c.row = 0; c.ready = true } go(2, c.row, CLOUD_ROWS, c.time); c.row += CLOUD_ROWS; if c.row >= CLOUD_DIM { c.row = 0; c.tex.rotate_left(1); c.time += span } e.endEncoding();
         }
         // nearest eight people part the grass
-        let mut near: Vec<(f32, Vec3)> = s.skinned.iter().map(|k| { let p = k.inst.xform.w_axis.truncate(); (p.distance_squared(s.cam.pos), p) }).filter(|k| k.0 < 1600.0).collect(); near.sort_by(|a, b| a.0.total_cmp(&b.0)); let mut push = [[0f32; 4]; 8]; for (o, (_, p)) in push.iter_mut().zip(&near) { *o = [p.x, p.y, p.z, 0.62] }
+        let mut push = [[0f32; 4]; 8]; let mut far = [1600.0f32; 8]; for k in &s.skinned { let p = k.inst.xform.w_axis.truncate(); let d = p.distance_squared(s.cam.pos); let Some(i) = far.iter().position(|f| d < *f) else { continue }; far.copy_within(i..7, i + 1); push.copy_within(i..7, i + 1); far[i] = d; push[i] = [p.x, p.y, p.z, 0.62] }
         let vpt = MTLViewport { originX: 0.0, originY: 0.0, width: rw as f64, height: rh as f64, znear: 0.0, zfar: 1.0 }; let clip = MTLScissorRect { x: 0, y: 0, width: rw as usize, height: rh as usize };
         { // single tile pass: G-buffer, decals, lighting
             let d = MTLRenderPassDescriptor::new(); for (i, x) in [&t.hdr, &t.alb, &t.nrm, &t.misc, &t.mot, &t.zc].into_iter().enumerate() { let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(i) }; a.setTexture(Some(x)); a.setLoadAction(MTLLoadAction::Clear); a.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 }); a.setStoreAction(if (1..4).contains(&i) { MTLStoreAction::DontCare } else { MTLStoreAction::Store }) }
@@ -313,7 +331,7 @@ impl Renderer {
             e.setCullMode(MTLCullMode::None); e.setRenderPipelineState(&self.pipes.r[P::Light as usize]); e.tri(); if !pl.is_empty() && has(10) { e.setCullMode(MTLCullMode::Front); e.setDepthClipMode(MTLDepthClipMode::Clamp); e.setRenderPipelineState(&self.pipes.r[P::PLight as usize]); e.vb(1, &rb, plo); e.fb(1, &rb, plo); e.inst(36, pl.len(), 0); draws += 1 }
             e.endEncoding();
         }
-        if has(5) { let d = MTLComputePassDescriptor::new(); self.timers.compute(slot, 7, &d); let e = cb.computeCommandEncoderWithDescriptor(&d).ok_or("compute")?; e.setLabel(Some(&ns("ao"))); e.b(0, &rb, fu); e.t(0, &t.zc); e.t(1, &t.ao[0]); e.run(&self.pipes.ao, rw / 2, rh / 2); e.t(0, &t.ao[0]); e.t(1, &t.ao[1]); e.run(&self.pipes.blur, rw / 2, rh / 2); e.endEncoding(); }
+        if has(5) { let d = MTLComputePassDescriptor::new(); self.timers.compute(slot, 7, &d); let e = cb.computeCommandEncoderWithDescriptor(&d).ok_or("compute")?; e.setLabel(Some(&ns("ao"))); e.b(0, &rb, fu); if has(18) { self.pipes.post.ao(&e, t, rw, rh) } else { e.t(0, &t.zc); e.t(1, &t.ao[0]); e.run(&self.pipes.ao, rw / 2, rh / 2); e.t(0, &t.ao[0]); e.t(1, &t.ao[1]); e.run(&self.pipes.blur, rw / 2, rh / 2); } e.endEncoding(); }
         { // composite + transparents
             let d = MTLRenderPassDescriptor::new(); for (i, x) in [&t.hdr2, &t.react].into_iter().enumerate() { let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(i) }; a.setTexture(Some(x)); a.setLoadAction(MTLLoadAction::DontCare); a.setStoreAction(MTLStoreAction::Store) } let a = d.depthAttachment(); a.setTexture(Some(&t.depth)); a.setLoadAction(MTLLoadAction::Load); a.setStoreAction(MTLStoreAction::Store); self.timers.render(slot, 8, &d);
             let e = cb.renderCommandEncoderWithDescriptor(&d).ok_or("transparent encoder")?; e.setLabel(Some(&ns("transparent"))); e.setViewport(vpt); e.setScissorRect(clip); e.setFrontFacingWinding(MTLWinding::CounterClockwise); e.fb(0, &rb, fu); e.vb(0, &rb, fu); e.ft(0, &t.hdr); e.ft(1, &t.zc); e.ft(2, &t.ao[1]); e.setDepthStencilState(Some(&self.dss[Z_ALWAYS])); e.setRenderPipelineState(&self.pipes.r[P::Comp as usize]); e.tri();
@@ -337,7 +355,7 @@ impl Renderer {
         let cb2 = g.cmd("final")?; let drawable = match dst { Dst::Layer => { let w = Instant::now(); self.took = Some(self.next.is_some()); let d = self.next.take().or_else(|| self.layer.nextDrawable()); blocked = w.elapsed().as_secs_f32() * 1e3; d } _ => None }; let target = match (&drawable, &t.out) { (Some(d), _) => Some(d.texture()), (None, Some(o)) => Some(o.clone()), _ => None };
         if let Some(target) = target {
             let d = MTLRenderPassDescriptor::new(); let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }; a.setTexture(Some(&target)); a.setLoadAction(MTLLoadAction::DontCare); a.setStoreAction(MTLStoreAction::Store); self.timers.render(slot, 11, &d); let e = cb2.renderCommandEncoderWithDescriptor(&d).ok_or("final encoder")?; e.setLabel(Some(&ns("final+ui")));
-            e.setRenderPipelineState(&self.pipes.r[P::Final as usize]); let f = |x: f32| x.clamp(0.0, 1.0); e.fbytes(0, &[[f(s.hurt), f(s.heal), f(s.scope), f(s.saturation_loss)], [if self.mask || self.studio == 2 { -1.0 } else { s.time % 1000.0 }, u.fog.w, if t.scaler.is_some() { 0.32 } else { 0.5 }, 0.16]]); e.fb(1, &self.expo, 0); e.ft(0, &up); e.ft(1, &t.bloom_up[0]); e.tri();
+            let calm = has(17) && s.hurt <= 0.0 && s.heal <= 0.0 && s.scope <= 0.0 && s.saturation_loss <= 0.0 && u.fog.w <= 0.0 && !self.mask && self.studio != 2; e.setRenderPipelineState(if calm { &self.pipes.post.calm } else { &self.pipes.r[P::Final as usize] }); let f = |x: f32| x.clamp(0.0, 1.0); e.fbytes(0, &[[f(s.hurt), f(s.heal), f(s.scope), f(s.saturation_loss)], [if self.mask || self.studio == 2 { -1.0 } else { s.time % 1000.0 }, u.fog.w, if t.scaler.is_some() { 0.32 } else { 0.5 }, 0.16]]); e.fb(1, &self.expo, 0); e.ft(0, &up); e.ft(1, &t.bloom_up[0]); e.tri();
             if !s.ui.cmds.is_empty() && has(12) { e.setRenderPipelineState(&self.pipes.r[P::Ui as usize]); e.vb(0, &rb, uio); e.vbytes(1, &[1.0 / t.w as f32, 1.0 / t.h as f32, 0.0, 0.0]); let (mut lt, mut ls) = (99, None); let full = MTLScissorRect { x: 0, y: 0, width: t.w as usize, height: t.h as usize };
                 for c in &s.ui.cmds { if c.count < 3 || (c.first + c.count) as usize > s.ui.verts.len() { continue } let r = match c.scissor { None => full, Some([x, y, w, h]) => { let (x0, y0) = ((x.max(0.0) as usize).min(t.w as usize), (y.max(0.0) as usize).min(t.h as usize)); let (x1, y1) = (((x + w).max(0.0) as usize).min(t.w as usize), ((y + h).max(0.0) as usize).min(t.h as usize)); if x1 <= x0 || y1 <= y0 { continue } MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } } };
                     let k = (r.x, r.y, r.width, r.height); if ls != Some(k) { ls = Some(k); e.setScissorRect(r) } if lt != c.tex as usize { lt = c.tex as usize; e.ft(0, &self.ui_tex[lt]) } unsafe { e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, c.first as usize, c.count as usize) } draws += 1 } }
@@ -348,7 +366,7 @@ impl Renderer {
             unsafe { d.addPresentedHandler(block2::RcBlock::as_ptr(&b)) } }
         if let Some(d) = &drawable { let d: &objc2::runtime::ProtocolObject<dyn CAMetalDrawable> = d; cb2.presentDrawable(objc2::runtime::ProtocolObject::from_ref(d)) }
         on_done(&cb2, &self.sync, 1, true); cb2.commit(); self.slot_seq[slot] = Some((self.sent, self.tick as u64)); self.sent += 1;
-        t.prev_vp = u.vp_nj; t.prev_cam = cam.pos; t.prev_time = s.time; t.frame = t.frame.wrapping_add(1); t.fresh = false;
+        self.scratch = sc; t.prev_vp = u.vp_nj; t.prev_cam = cam.pos; t.prev_time = s.time; t.frame = t.frame.wrapping_add(1); t.fresh = false;
         let r = &self.timers.raw; let gap = (r[10][0] - r[8][3]) as f32; let mut p = self.timers.ms; p[9] = if gap > 0.0 && gap < 50.0 { gap } else { 0.0 }; self.stats = RenderStats { gpu_ms: self.sync.gpu_ms(), cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 - blocked, draws, tris, scale: self.scale, passes: p }; Ok(())
     }
 }

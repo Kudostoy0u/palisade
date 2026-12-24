@@ -25,6 +25,7 @@ pub mod log;
 pub mod pace;
 pub mod paths;
 pub mod perf;
+pub mod pictures;
 pub mod play;
 pub mod scene;
 pub mod soundscape;

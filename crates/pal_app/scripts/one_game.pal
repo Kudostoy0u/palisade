@@ -1,0 +1,9 @@
+# A whole evening in one run (scripts/app.sh prove): menu, one whole match flown by the AI, results, straight into the next match, menu. Run with --autoplay.
+expect screen=Menu; wait 2; shot 01_menu
+play transport; expect screen=Playing; until phase=transport 40; wait 6; shot 02_courier
+until mode=ground 120; wait 1; shot 03_landed
+until alive<=22 600; wait 1; shot 04_middle
+until alive<=1 1200; wait 7; expect screen!=Playing; shot 05_results
+ui play; until screen=Playing 20; expect living; expect kills=0; until phase=transport 40; wait 3; shot 06_next_match
+ui menu; wait 1; expect screen=Menu; expect matches=2; shot 07_menu_again
+quit

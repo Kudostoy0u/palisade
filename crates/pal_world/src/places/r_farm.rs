@@ -158,6 +158,8 @@ fn rails(s: &mut Site, a: (f32, f32), b: (f32, f32), gaps: &[f32], stile: f32) {
         s.put(if h < 0.24 && !over { "farm/fence_fallen" } else { "farm/fence_rail" }, q.0, q.1, yaw, Y::Span, 1.0, WHITE) } }
 /// Two wheel ruts, painted only.
 fn ruts(s: &mut Site, pts: &[(f32, f32)]) { for e in [-0.85f32, 0.85] { let n = pts.len(); let q: Vec<(f32, f32)> = (0..n).map(|i| { let v = |k: usize| vec2(pts[k].0, pts[k].1); let d = (v((i + 1).min(n - 1)) - v(i.saturating_sub(1))).normalize_or(Vec2::X); let q = v(i) + d.perp() * e; (q.x, q.y) }).collect(); trod(s, &q, 0.42) } }
+/// A piece fastened to a wall: its height belongs to the building (all of them stand on the yard's level), not to the ground below.
+fn on_wall(s: &mut Site, m: &str, x: f32, z: f32, yaw: f32) { let q = at(s, x, z); s.put(m, q.0, q.1, yaw, Y::Abs(7.9), 1.0, WHITE) }
 fn hues(s: &mut Site, m: &str, x: f32, z: f32, yaw: f32, c: u32) { let q = at(s, x, z); s.put(m, q.0, q.1, yaw, lie(m), 1.0, mesh::rgb(c)) }
 /// Foot path trodden into the ground: painted, never graded.
 fn trod(s: &mut Site, pts: &[(f32, f32)], half: f32) { s.p.paths.push(Road { pts: pts.iter().map(|q| vec2(q.0, q.1)).collect(), half, cover: Cover::Dirt, pins: vec![], bridges: vec![], street: false, name: "trodden path".into() }) }
@@ -173,6 +175,8 @@ fn supper(s: &mut Site) {
     for (r, fade, tint) in [((-231., 500., -215., 502.6), 2.4f32, [0.66f32, 0.62, 0.60]), ((-218., 546.6, -202., 549.), 2.2, [0.68, 0.64, 0.62]), ((-245., 540., -243., 552.), 2.0, [0.70, 0.66, 0.62]), ((-209., 506., -204., 510.), 2.0, [0.68, 0.64, 0.62]), ((-186., 481., -180., 487.), 1.6, [0.74, 0.70, 0.66]), ((-204.6, 474., -199.5, 483.), 1.6, [1.10, 1.06, 0.78]), ((-229., 531., -213., 542.), 2.0, [0.86, 0.82, 0.78])] { s.p.looks.push(Look { lo: vec2(r.0, r.1), hi: vec2(r.2, r.3), fade, tint, grass: 0.25 }) }
     put(s, "farm/puddle", -206.4, 508., 0.5); put(s, "farm/ducks", -206.2, 508.2, 0.9); put(s, "farm/hen_run", -182.6, 484.2, W); put(s, "farm/hens", -191., 486.4, 0.6); put(s, "farm/hens", -199.6, 543.6, 2.1); hues(s, "washing_line", -177.6, 543., 0.35, 0xF4EBD3);
     for (x, z) in [(-211.6, 501.), (-210.7, 501.3), (-206.4, 501.), (-198.4, 548.2)] { put(s, "barrel", x, z, x) }
+    // green along the tool barn's back: where plants stand the dressing puts no skip, and nobody gets caught between one and the wall
+    for i in 0..9 { let q = at(s, -221.2 + i as f32 * 2.8, 560.0 + 0.25 * (i % 2) as f32); s.put(["nature/fern_a", "nature/flowers_b", "nature/bush_b"][i % 3], q.0, q.1, i as f32 * 1.9, Y::Ground, if i % 3 == 2 { 0.5 } else { 0.95 }, WHITE) }
     // the well stands where every path of the yard comes by; a milestone and a finger post where the road leaves
     put(s, "well", -184., 533.5, 0.3); put(s, "finger_post", -183.6, 526., 0.6); put(s, "milestone", -250., 525.4, 0.);
     // milk for the morning: churns by the road, the hand cart that brought them, a second cart at the field gate
@@ -180,9 +184,9 @@ fn supper(s: &mut Site) {
     // water where two paths meet
     put(s, "trough", -192.6, 473., W); put(s, "trough", -254.6, 559.6, 0.2);
     // the back of the great barn is where people come from the wheat: shed, ladder, loft hatch with a hoist, a climber on the corner
-    put(s, "farm/lean_to", -226.2, 468.3, 0.); put(s, "farm/loft_hoist", -221.7, 469.72, 0.); put(s, "farm/wall_ladder", -214.6, 469., 0.); put(s, "farm/grain_sacks", -218.3, 468.8, 0.4); put(s, "barrel", -211.6, 469.1, 0.);
+    put(s, "farm/lean_to", -226.2, 468.3, 0.); on_wall(s, "farm/loft_hoist", -221.7, 469.72, 0.); put(s, "farm/wall_ladder", -214.6, 469., 0.); put(s, "farm/grain_sacks", -218.3, 468.8, 0.4); put(s, "barrel", -211.6, 469.1, 0.);
     // and its long side, which everybody sees from the road
-    put(s, "farm/lean_to", -203.35, 478.4, E); put(s, "farm/loft_hoist", -204.75, 487.6, E); put(s, "farm/wall_ivy", -204.75, 496.7, E); put(s, "farm/wall_ivy", -235.25, 494., W); put(s, "farm/wall_ladder", -235.95, 480., W);
+    put(s, "farm/lean_to", -203.35, 478.4, E); on_wall(s, "farm/loft_hoist", -204.75, 487.6, E); put(s, "farm/wall_ladder", -235.95, 480., W);
     // mending corner behind the low barn
     put(s, "pallet", -243., 556., 0.2); put(s, "crate_stack", -246.6, 545.5, W); hues(s, "wheelbarrow_tipped", -240.5, 560.6, 0.9, MUSTARD); put(s, "hay_round", -228.5, 560.4, 0.5); put(s, "hay_bale", -225.6, 560.8, 0.2);
     // one rider went into the house, one went into the wheat and left the bicycle where it fell
@@ -196,8 +200,8 @@ fn meadow(s: &mut Site) {
     for e in [-1.0f32, 1.0] { let q: Vec<(f32, f32)> = (0..24).map(|i| (-242. + i as f32 * 4.4, 520. + e * (4.2 + 1.5 * math::hash2(i, e as i32, 79)))).collect(); trod(s, &q, 1.1) }
     let mown = |s: &mut Site, r: R, across: bool, n: usize| for i in 0..n { let (a, b) = (i as f32 / n as f32, (i + 1) as f32 / n as f32); let mix = |x: f32, y: f32, t: f32| x + (y - x) * t; let q = if across { (r.0, mix(r.1, r.3, a), r.2, mix(r.1, r.3, b)) } else { (mix(r.0, r.2, a), r.1, mix(r.0, r.2, b), r.3) }; let light = i % 2 == 0; s.p.looks.push(Look { lo: vec2(q.0, q.1), hi: vec2(q.2, q.3), fade: 0.5, tint: if light { [1.12, 1.07, 0.92] } else { [0.90, 0.95, 0.94] }, grass: if light { 0.35 } else { 0.6 } }) };
     mown(s, (-162., 601., -100., 656.), false, 14); mown(s, (-140., 464., -100., 484.), true, 5); mown(s, (-190., 577., -158., 595.), true, 4);
-    // single trees, each where it means something: at the oval's gate, over both troughs, on two field corners, and the one with the swing
-    for (m, x, z, k) in [("nature/maple_a", -180., 465.6, 1.0f32), ("nature/oak_c", -188.6, 476.6, 0.85), ("nature/oak_c", -203.8, 336.4, 0.85), ("nature/oak_a", -59., 488., 0.9), ("nature/maple_a", -195., 645., 1.0), ("nature/oak_a", -112., 586., 1.0)] { let q = at(s, x, z); s.put(m, q.0, q.1, x, Y::Ground, k, WHITE) } put(s, "farm/rope_swing", -113.9, 585.2, 0.4);
+    // single trees, each where it means something: at the oval's gate, over both troughs, on two field corners, and one by the orchard
+    for (m, x, z, k) in [("nature/maple_a", -180., 465.6, 1.0f32), ("nature/oak_c", -188.6, 476.6, 0.85), ("nature/oak_c", -203.8, 336.4, 0.85), ("nature/oak_a", -59., 488., 0.9), ("nature/maple_a", -195., 645., 1.0), ("nature/oak_a", -112., 586., 1.0)] { let q = at(s, x, z); s.put(m, q.0, q.1, x, Y::Ground, k, WHITE) }
     // the purple house: planters along the way to the gate, a bench in the evening sun
     for (x, z) in [(-155., 532.2), (-149., 532.2), (-155., 535.6), (-149., 535.6)] { put(s, "planter", x, z, W) } put(s, "bench", -160.5, 537.4, S);
     for (n, (x, z, r)) in [(-160.0f32, 532.0f32, 3.0f32), (-143.5, 533., 3.), (-133., 474., 5.), (-108., 490., 5.), (-183., 470., 4.), (-119., 545., 4.), (-114., 582., 4.), (-190., 596., 3.), (-276., 548., 6.), (-165., 581., 4.), (-271., 480., 7.)].into_iter().enumerate() {
@@ -276,7 +280,7 @@ fn great_wheat(s: &mut Site) {
     for (x, z) in [(-1.0f32, -1.0f32), (1., -1.), (1., 1.), (-1., 1.)] { let q = [(62., 42.), (62., 23.), (39., 42.)].map(|c| (RINGS.x + x * c.0, RINGS.y + z * c.1)); field(s, &q, Crop::Wheat, TALL, 0., &[]) }
     for (k, a) in [0.35f32, 0.8, 1.25, 1.75, 2.2, 2.75, 3.4, 3.9, 4.5, 5.0, 5.6].into_iter().enumerate() { let q = oval(TRACK + 8.5, a); put(s, "hay_round", q.x, q.y, a + k as f32) }
     // stands in the south of its ring, looking east, wheat on its left hand
-    let c = oval(TRACK, T * 0.25); let y = 7.88; for (m, z, h) in [("patience", 0.0f32, 0.0f32), ("patience_reel", -4.05, 1.32), ("patience_front", -0.95, 0.98), ("patience_rear", 2.75, 0.56)] { let q = at(s, c.x - z, c.y); s.put(&format!("farm/{m}"), q.0, q.1, E, Y::Abs(y + h), 1.0, WHITE) }
+    let c = oval(TRACK, T * 0.25); let y = 7.82; /* low enough that all four wheels touch: the ground rises 7 cm along her */ for (m, z, h) in [("patience", 0.0f32, 0.0f32), ("patience_reel", -4.05, 1.32), ("patience_front", -0.95, 0.98), ("patience_rear", 2.75, 0.56)] { let q = at(s, c.x - z, c.y); s.put(&format!("farm/{m}"), q.0, q.1, E, Y::Abs(y + h), 1.0, WHITE) }
     line(s, "hedge", (-219., 370.), (-91., 370.), &[62., 122.]); rails(s, (-91., 370.), (-91., 458.), &[22., 66.], 47.); rails(s, (-219., 458.), (-91., 458.), &[27., 100.], 72.); line(s, "wall_stone", (-219., 370.), (-219., 458.), &[7., 43., 82., 87.]); pay(s, LootKind::Chest, -155., 414., S); pay(s, LootKind::Floor, -99., 430., 0.);
 }
 /// Blindman's Maze: a bend every 10 to 15 m, seven clearings, five mouths. The stalks are no wall, only a blindfold.

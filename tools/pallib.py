@@ -504,15 +504,16 @@ def gpu_strays(holder):
 
 
 @contextlib.contextmanager
-def gpu_slot(wait=1800, say=True, what=None, last=False):
+def gpu_slot(wait=1800, say=True, what=None, last=False, far=None):
     """One program at a time uses this Mac's GPU: captures, benchmarks, soaks, renderer tests. First come, first served; the promotion's draws test goes to
-    the front, but never interrupts; last=True (benchmarks) lets everybody else go first. Raises TimeoutError. A crashed holder or waiter is noticed by its pid. Scripts with their own mkdir loop on the same path still work, but without a place in the queue."""
+    the front, but never interrupts; last=True (benchmarks) lets everybody else go first. Raises TimeoutError. A crashed holder or waiter is noticed by its pid. Scripts with their own mkdir loop on the same path still work, but without a place in the queue.
+    far: takes the rented Mac if it is free (tools/farmac.py). It is asked first, so that such a job leaves this Mac alone; yields "far" then, "here" otherwise."""
     what = list(what or [os.path.basename(sys.argv[0]), *sys.argv[1:]]); t = time.time(); told = None; qd = GPU_LOCK + ".queue"
     me = {"pid": os.getpid(), "what": shlex.join(what).replace(ROOT + "/", "")[:160], "since": t, "kind": (kind := gpu_kind(what, last)), "team": gpu_team(what), "front": kind in ("measure", "promotion")}; ticket = f"{GPU_KINDS[kind]}-{time.time_ns():020d}-{os.getpid()}"; mine = os.path.join(qd, ticket)
     try:
         with open(GPU_LOCK + "/pid") as f: nested = _ancestor(int(f.read()))
     except (OSError, ValueError): nested = False
-    if nested: yield; return
+    if nested: yield "here"; return
     if me["team"] and not me["front"] and (w := next((x for x in gpu_queue()[1] if x.get("team") == me["team"]), None)): raise AlreadyWaiting(f"{me['team']} already has a job waiting: {w['what'][:100]} (process {w['pid']}). One at a time: put several pictures into one script (crates/pal_app/scripts/batch.py), or come back when it has run")
     os.makedirs(qd, exist_ok=True); tmp = os.path.join(qd, "." + ticket)
     with open(tmp, "w") as f: json.dump(me, f)
@@ -521,6 +522,11 @@ def gpu_slot(wait=1800, say=True, what=None, last=False):
         while True:
             if held("gpu"): t0 = time.time(); hold_wait("gpu"); t += time.time() - t0      # the time limit does not run meanwhile
             holder, q = gpu_queue(); ahead = [x for x in q if x["ticket"] < ticket]
+            if far and far():
+                with contextlib.suppress(OSError): os.unlink(mine)
+                got = time.time()
+                try: yield "far"; return
+                finally: log_wait("gpu", me["what"][:60], got - t, time.time() - got, job="rented Mac")
             if not ahead:
                 try: os.mkdir(GPU_LOCK); break
                 except FileExistsError: pass
@@ -540,7 +546,7 @@ def gpu_slot(wait=1800, say=True, what=None, last=False):
             with open(GPU_LOCK + "/pid", "w") as f: f.write(str(os.getpid()))
             with open(GPU_LOCK + "/info", "w") as f: json.dump({**me, "since": time.time()}, f)
             with contextlib.suppress(OSError): os.unlink(mine)
-            yield
+            yield "here"
         finally: shutil.rmtree(GPU_LOCK, ignore_errors=True); log_wait("gpu", me["what"][:60], got - t, time.time() - got, job=gpu_job(what, last))
     finally:
         with contextlib.suppress(OSError): os.unlink(mine)

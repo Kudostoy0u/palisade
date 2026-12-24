@@ -85,5 +85,6 @@ fn go(o: Opts, paths: Paths) -> Result<i32, String> {
 /// Apply destroyed/restored world objects to the renderer.
 pub fn flush(g: &mut Game, r: &mut Renderer) {
     if std::mem::take(&mut g.show_all) { r.show_all_objects() } for (i, v) in g.cmds.drain(..) { r.set_object_visible(i, v) }
+    g.serve_pictures(r);
     if let Some(e) = r.last_error.take() { crate::error!("render", "{e}") }
 }

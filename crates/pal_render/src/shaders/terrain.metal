@@ -52,6 +52,11 @@ fragment GB terrain_fs(TV in [[stage_in]], constant Frame& F [[buffer(0)]], cons
 // ---- grass ----
 struct GTile { float2 o; float n; float segs; };
 struct GO { float4 pos [[position]]; float3 prev; half3 col; half3 n; half ao; half tl; };
+// Point at v (0 root, 1 tip) on a blade of length 1. bend = how far the tip is pushed sideways; it turns by at most about 85 degrees.
+inline float3 grass_arc(float2 bend, float v, float3 up) {
+    float m = max(length(bend), 1e-3); float turn = 2 * m / (1 + 0.68 * m); turn = min(turn, 1.5); float a = turn * v;
+    float2 dir = bend / m * ((1 - cos(a)) / turn); return up * (sin(a) / turn) + float3(dir.x, 0, dir.y);
+}
 vertex GO grass_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame& F [[buffer(0)]], const device GTile* T [[buffer(1)]], const device float* H [[buffer(2)]], constant uint2& cfg [[buffer(3)]], constant float4* push [[buffer(4)]], constant uint4& grl [[buffer(8)]],
     texture2d_array<half> albT [[texture(0)]], texture2d<half> noise [[texture(2)]], texture2d<half> nmap [[texture(4)]], texture2d<half> spA [[texture(5)]], texture2d<half> tintT [[texture(7)]]) {
     GO o; o.pos = float4(0, 0, -1, 1); o.prev = 0; o.col = 0; o.n = 0; o.ao = 0; o.tl = 0; uint vpb = cfg.y; uint b = vid / vpb, k = vid % vpb; GTile t = T[iid];
@@ -62,11 +67,13 @@ vertex GO grass_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fr
     float y = hgt_tri(H, F, xz); if (y < 0.35) return o; float shore = smoothstep(0.35, 1.5, y) * smoothstep(0.05, 0.75, dens) * smoothstep(1.0, 0.45, saturate(d / F.grass.y)); /* thin out and shorten towards every boundary so no edge reads as a cut */ float3 root = float3(xz.x, y, xz.y); half3 tn = normalize(nmap.sample(s_lin, suv, level(0)).xyz * 2 - 1); if (tn.y < 0.78) return o;
     Tone tone = grass_tone(noise, xz); float meadow = sp.y / max(float(sp.x + sp.y), 0.01); meadow = saturate(meadow * 0.80 + 0.40 * float(tone.dry) * (1 - meadow)); float ht = mix(0.17, 0.56, r3 * r3 * 0.5 + smoothstep(0.30, 0.75, cl) * 0.6) * (1 + 0.45 * meadow) * vis * mix(0.30, 1.0, shore); if (d < 8) { /* a blade in front of the lens or of the watched actor ducks */ ht *= leaf_view(F, root + float3(0, ht * 0.7, 0) - F.cam.xyz, 0); if (ht < 0.02) return o; } float wid = mix(0.028, 0.048, r2) / sqrt(max(keep, 0.06));
     float a = r4 * 6.2831853; float3 side = float3(cos(a), 0, sin(a)); float3 toc = normalize(float3(F.cam.x - xz.x, 0.0, F.cam.z - xz.y)); float3 cs = cross(float3(0, 1, 0), toc); side = normalize(mix(side * sign(dot(side, cs) + 1e-4), cs, 0.55)); float3 fw = cross(side, float3(0, 1, 0)) * (r2 > 0.5 ? 1.0 : -1.0);
-    uint rows = (vpb - 1) / 2; uint row = min(k / 2, rows); float v = float(row) / rows; float sd = k == vpb - 1 ? 0 : (k & 1) ? 1.0 : -1.0; float lean = mix(0.12, 0.5, r3) * ht;
-    float3 up = normalize(float3(tn) * 0.4 + float3(0, 1, 0)); float3 p = root + up * (ht * v * (1 - 0.15 * v)) + fw * (lean * v * v) + side * (sd * wid * (1 - v * 0.75) * 0.5);
+    uint rows = (vpb - 1) / 2; uint row = min(k / 2, rows); float v = float(row) / rows; float sd = k == vpb - 1 ? 0 : (k & 1) ? 1.0 : -1.0; float lean = mix(0.12, 0.5, r3);
+    float3 up = normalize(float3(tn) * 0.4 + float3(0, 1, 0)); float3 p = root + side * (sd * wid * (1 - v * 0.75) * 0.5);
     // blades part around people: bent outwards and flattened within half a metre
     { float2 off = 0; float fl0 = 0; for (int q = 0; q < 8; q++) { if (push[q].w <= 0) break; float2 dv = xz - push[q].xz; float l = length(dv); float k0 = smoothstep(push[q].w, push[q].w * 0.35, l) * smoothstep(1.2, 0.4, abs(push[q].y - y)); off += dv / max(l, 0.05) * k0; fl0 = max(fl0, k0); } p.xz += off * ht * 0.8 * v; p.y -= ht * v * 0.72 * fl0; }
-    float2 wd = F.wind.xy; float3 pc = p, pp = p; for (int q = 0; q < 2; q++) { float tm = q ? F.prev_cam.w : F.cam.w; float gu = noise.sample(s_rep, xz * 0.018 - wd * tm * 0.075, level(0)).r; float g = smoothstep(0.30, 0.75, gu); float fl = sin(tm * 6.0 + r4 * 30) * 0.05 + sin(tm * 2.3 + dot(xz, wd) * 0.8) * 0.10; float3 of = float3(wd.x, -0.35, wd.y) * ((g * 1.05 + fl) * ht * v * v * 0.9 * F.wind.z); if (q) pp += of; else pc += of; }
+    // own lean and wind add up to one bend; the blade follows an arc of fixed length, so it curves over instead of stretching and folding at a joint
+    float2 wd = F.wind.xy; float3 pc = p, pp = p; for (int q = 0; q < 2; q++) { float tm = q ? F.prev_cam.w : F.cam.w; float gu = noise.sample(s_rep, xz * 0.018 - wd * tm * 0.075, level(0)).r; float g = smoothstep(0.30, 0.75, gu); float fl = sin(tm * 6.0 + r4 * 30) * 0.05 + sin(tm * 2.3 + dot(xz, wd) * 0.8) * 0.10;
+        float3 of = grass_arc(fw.xz * lean + wd * ((g * 1.05 + fl) * 0.9 * F.wind.z), v, up) * (ht * 0.88); if (q) pp += of; else pc += of; }
     o.pos = F.vp * float4(pc, 1); o.prev = (F.prev_vp * float4(pp, 1)).xyw;
     float wg = noise.sample(s_rep, xz * 0.018 - wd * F.cam.w * 0.075, level(0)).r; half3 c = (albT.sample(s_lin, r, grl.x, level(float(grl.z))).rgb * half(1 - meadow) + albT.sample(s_lin, r, grl.y, level(float(grl.z))).rgb * half(meadow)) * tint.rgb * 1.9922h * tone.c;
     half far = half(smoothstep(14.0, 48.0, d)); half3 tip = c * half3(1.16, 1.14, 1.02) * half(0.88 + 0.26 * r2) * half(1 + 0.22 * smoothstep(0.42, 0.72, wg)); o.col = mix(c * mix(0.74h, 0.97h, far), mix(tip, c * 1.05h, far), half(v));

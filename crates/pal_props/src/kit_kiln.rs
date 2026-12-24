@@ -28,7 +28,7 @@ fn base(p: &Pal, lod: u8, ops: &[Op], reveal: Paint, gap: f32) -> G {
     if lod == 0 { band(&mut g, -1.0, x0, x1, 3.68, 3.78, T, 0.024, 0.01, ops, 0.0, p.ext.k(0.9)); wall::interior_trim(&mut g, St::Brick, p, x0, x1, ops, 1.0, T, true) }
     g
 }
-fn finish(g: G, ops: &[Op]) -> MeshData { if g.lod > 1 { return g.m } let sills: Vec<Rect> = ops.iter().filter(|o| o.k == K::Win).map(|o| o.r).collect(); let mut m = g.bake(0.6, &wall::room_occluders()); weather(&mut m, &sills, 0.1, H, 0.24); m }
+fn finish(g: G, ops: &[Op]) -> MeshData { if g.lod > 1 { return g.m } let sills: Vec<Rect> = ops.iter().filter(|o| o.k == K::Win).map(|o| o.r).collect(); let mut m = g.bake(0.6, &wall::room_occluders()); wall::even_seams(&mut m, T); wall::even_front(&mut m); weather(&mut m, &sills, 0.1, H, 0.24); m }
 /// Bricks on end over an opening, a few of them gone.
 fn soldiers(g: &mut G, r: Rect, reach: f32, h: f32, depth: f32, lost: f32, q: Paint) {
     let (a, b) = (r.x0 - reach, r.x1 + reach); if g.lod > 0 { tb(g, -1.0, rect(a, b, r.y1, r.y1 + h), T, depth, 0.0, 0, q.k(0.94)); return }
@@ -45,12 +45,25 @@ pub(super) fn bare(g: &mut G, side: f32, r: Rect, c: Vec2, h: Vec2, seed: u32, q
         g.quad([z(o[i], 0.001), z(o[j], 0.001), z(b, 0.012), z(a, 0.012)], (out * 0.35).extend(side).normalize(), coat); g.quad([z(a, 0.012), z(b, 0.012), z(b, 0.002), z(a, 0.002)], (-out).extend(0.0), q.k(0.4)) }
 }
 
+/// Limewash worn off along the joints: whole bricks, course by course from `j0` upward, on the grid of the wall behind (courses 0.125 m, bricks 5/18 m, every other course half a brick on),
+/// with a thin rubbed border. A span that starts or ends at the opening stays flush with it.
+fn worn(g: &mut G, j0: i32, spans: &[(f32, f32)], open: Rect, q: Paint, rub: Paint) {
+    let at_open = |x: f32| (x - open.x0).abs() < 1e-4 || (x - open.x1).abs() < 1e-4;
+    for (i, &(a, b)) in spans.iter().enumerate() {
+        let j = j0 + i as i32; let o = if j % 2 == 0 { 0.5 } else { 0.0 }; let snap = |x: f32| if at_open(x) { x } else { (((x + 2.5) * 3.6 - o).round() + o) / 3.6 - 2.5 };
+        let (a, b) = (snap(a).max(-2.45), snap(b).min(2.45)); if b - a < 0.1 { continue } let (y0, y1) = (j as f32 * 0.125, j as f32 * 0.125 + 0.125);
+        for (e, d, c) in [(0.016, 0.0025, rub), (0.0, 0.005, q.k(0.95 + r01(j, 7, 88) * 0.1))] { if g.lod > 0 && e > 0.0 { continue }
+            let (x0, x1, z) = (if at_open(a) { a } else { a - e }, if at_open(b) { b } else { b + e }, -T - d); g.quad([vec3(x0, y0 - e, z), vec3(x1, y0 - e, z), vec3(x1, y1 + e, z), vec3(x0, y1 + e, z)], Vec3::NEG_Z, c);
+            let n = g.m.verts.len().saturating_sub(4); for v in &mut g.m.verts[n..] { v.uv = [-(v.pos[0] + 2.5) * 0.6, -v.pos[1] * 0.5] } }
+    }
+}
+
 fn shell(part: &str, lod: u8, f: u8) -> MeshData {
     let p = pal_finish(St::Brick, f); let ops = ops(part); let mut g = base(&p, lod, &ops, RAW.k(0.9), 0.06);
     for o in &ops { let r = o.r; let win = o.k == K::Win; let w = 0.115;
         // toothed jambs: the frame was built in and took the edge of the brickwork along
         if lod == 0 { let n = ((r.y1 - r.y0) / 0.125) as i32; for (s, x) in [(1.0f32, r.x0), (-1.0, r.x1)] { for i in 0..n { let k = r01(i, s as i32 + 4, 71); if k < 0.3 { continue } let y = r.y0 + i as f32 * 0.125; let d = if i % 2 == 0 { 0.03 } else { 0.012 } + k * 0.035; let (a, b) = if s > 0.0 { (x, x + d) } else { (x - d, x) };
-            g.board(vec3(a, y + 0.006, -T + 0.012 + k * 0.03), vec3(b, y + 0.119, T - 0.1 + k * 0.08), 0.0, if s > 0.0 { NX } else { PX }, 0, RAW.k(0.78 + k * 0.3)) } } }
+            g.board(vec3(a, y + 0.006, -T + 0.012 + k * 0.03), vec3(b, y + 0.119, T - 0.1 + k * 0.08), 0.0, if s > 0.0 { NX } else { PX } | if y > 1.7 { PY } else { NY }, /* the side nobody can see from standing height */ 0, RAW.k(0.78 + k * 0.3)) } } }
         soldiers(&mut g, r, 0.12, 0.25, 0.022, if o.k == K::Wide { 0.1 } else { 0.06 }, RAW);
         // the sill broke when the frame came out: the right part hangs a little
         if win { let cut = if lod < 2 { r.x0 + 0.62 } else { r.x1 + 0.14 }; tb(&mut g, -1.0, rect(r.x0 - 0.14, cut, r.y0 - 0.12, r.y0), T, 0.1, 0.018, 0, p.trim); if lod < 2 { g.xf(Mat4::from_translation(vec3(0.0, -0.012, 0.0)) * Mat4::from_rotation_z(-0.012), |g| tb(g, -1.0, rect(cut + 0.02, r.x1 + 0.14, r.y0 - 0.12, r.y0), T, 0.092, 0.018, 0, p.trim.k(0.95))) } }
@@ -58,9 +71,13 @@ fn shell(part: &str, lod: u8, f: u8) -> MeshData {
     }
     if lod < 2 { let r = ops[0].r; let c = (r.x1 + 2.5) * 0.5; let w = (2.5 - r.x1) * 0.3; let k = part.len() as u32; let ri = rect(r.x0 - 0.115, r.x1 + 0.115, r.y0, r.y1 + 0.115); // plaster off inside, limewash off outside, starting at the corners of the opening
         bare(&mut g, 1.0, ri, vec2(r.x0 - 0.2, 2.1), vec2(w.min(0.3), 0.34), 81 + k, RAW.k(0.96), p.wall_in); bare(&mut g, 1.0, ri, vec2(c + 0.1, 1.5), vec2(w * 0.7, 0.2), 92 + k, RAW.k(0.9), p.wall_in);
-        if f == 1 { // one closed patch per place, another set for each opening, so that three in a row do not repeat
-            let spots: [(f32, f32, f32, f32); 2] = match part { "shell_door" => [(r.x0 - 0.2, 0.56, 0.32, 0.4), (r.x1 + 0.8, 2.3, 0.34, 0.15)], "shell_wide" => [(r.x1 + 0.2, 1.05, 0.26, 0.5), (r.x0 - 0.42, 3.05, 0.3, 0.16)], _ => [(r.x1 + 0.2, r.y1 - 0.14, 0.3, 0.36), (r.x0 - 0.62, 0.56, 0.4, 0.2)] };
-            for (i, (x, y, w, h)) in spots.into_iter().enumerate() { bare(&mut g, -1.0, r, vec2(x, y), vec2(w, h), 83 + k + i as u32 * 11, RAW.k(1.0 - i as f32 * 0.05), p.ext) } } }
+        if f == 1 { // low down where rain splashes, under the sill, and beside the opening where the frame was torn out
+            let mut rub = p.ext; rub.col = [(rub.col[0] as f32 * 0.93) as u8, (rub.col[1] as f32 * 0.80) as u8, (rub.col[2] as f32 * 0.73) as u8]; let (l, h) = (r.x0, r.x1); let top = (r.y1 / 0.125) as i32; let sill = ((r.y0 - 0.12) / 0.125) as i32;
+            let marks: Vec<(i32, Vec<(f32, f32)>)> = match part {
+                "shell_door" => vec![(2, vec![(h, h + 1.3), (h, h + 0.95), (h, h + 0.7), (h, h + 0.3), (h, h + 0.3)]), (2, vec![(l - 0.62, l), (l - 0.3, l)]), (top - 3, vec![(l - 0.3, l), (l - 0.5, l), (l - 0.3, l)])],
+                "shell_wide" => vec![(2, vec![(l - 0.8, l), (l - 0.8, l), (l - 0.55, l), (l - 0.55, l), (l - 0.3, l), (l - 0.3, l), (l - 0.14, l)]), (2, vec![(h, h + 0.6), (h, h + 0.3)])],
+                _ => vec![(sill - 4, vec![(h - 0.6, h - 0.05), (h - 0.75, h - 0.05), (h - 0.6, h + 0.2), (h - 0.9, h + 0.3), (h - 1.1, h + 0.3)]), (2, vec![(l - 1.3, l + 0.1), (l - 1.0, l - 0.3), (l - 0.7, l - 0.4)]), (top - 4, vec![(h, h + 0.3), (h, h + 0.3), (h, h + 0.55), (h, h + 0.3)])] };
+            for (j, s) in marks { worn(&mut g, j, &s, r, RAW, rub) } } }
     finish(g, &ops)
 }
 

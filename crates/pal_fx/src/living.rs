@@ -1,7 +1,7 @@
 //! What furniture is full of: the second layer when something in a house breaks. The parts themselves are meshes (`Fx::shatter`), the dust is
 //! `object_destroyed`; this adds the one thing that tells you what it was: loose pages, stuffing, glass, water, stalks.
 use crate::{sim::*, *};
-use pal_core::living::{BreakKind, LivingEvent};
+use pal_core::living::{BreakKind, LivingEvent, LooseKind};
 use std::f32::consts::TAU;
 
 impl Fx {
@@ -16,9 +16,38 @@ impl Fx {
             LivingEvent::TreeFall { pos, dir, height, .. } => if ok(pos) && ok(dir) && height.is_finite() { self.tree_fall(pos, dir, height) },
             LivingEvent::TreeDown { from, to, crown, speed, surface, leaf, .. } => if ok(from) && ok(to) && crown.is_finite() && speed.is_finite() { self.tree_down(from, to, crown, speed, surface, leaf) },
             LivingEvent::TreeBreak { from, to, crown, leaf, .. } => if ok(from) && ok(to) && crown.is_finite() { self.tree_break(from, to, crown, leaf) },
+            LivingEvent::BirdHit { pos, dir, .. } => if ok(pos) && ok(dir) { self.feathers(pos, dir) },
+            LivingEvent::LampOut { pos, .. } => if ok(pos) { self.lamp_out(pos) },
+            LivingEvent::Crumbled { pos, .. } => if ok(pos) { self.crumble(pos) },
+            LivingEvent::Knocked { what, pos, speed, .. } => if ok(pos) && speed > 4.0 && what != LooseKind::BeachBall { self.scuff(pos - Vec3::Y * 0.1, 5.0) },
+            LivingEvent::Bounced { pos, speed, .. } => if ok(pos) && speed > 3.0 { self.scuff(pos - Vec3::Y * 0.1, 3.0) },
             _ => {}
         }
     }
+    /// A bird is gone in a puff of down; long feathers rock to the ground after it. White, a few slate and ink like the wings. Never blood.
+    fn feathers(&mut self, p: Vec3, dir: Vec3) {
+        if self.dist(p) > 140.0 { return } let push = dir.clamp_length_max(1.0);
+        for _ in 0..self.n(5.0, p) { let v = self.sph() * 0.9 + push * 1.2; let s = Spawn { lit: 1.0, ..self.puff(p, v, (0.14, 0.62), 0.55, (hex(0xF6F1E6, 1.0), hex(0xF6F1E6, 1.0)), 0.55) }; self.pool.add(&s) }
+        for i in 0..self.n(34.0, p) {
+            let long = i % 3 == 0; let v = self.sph() * self.r(0.8, if long { 3.2 } else { 2.2 }) + push * self.r(0.5, 3.4) + Vec3::Y * self.r(0.2, 1.4); let z = if long { self.r(0.07, 0.12) } else { self.r(0.03, 0.06) };
+            let c = hex(*self.rng.pick(&[0xF6F1E6u32, 0xF6F1E6, 0xF6F1E6, 0xE9E2D4, 0x7D8EA5, 0x2F3850]), 1.0) * self.r(0.92, 1.05); let life = if long { self.r(2.2, 4.0) } else { self.r(1.2, 2.4) };
+            let s = Spawn { pos: p + self.sph() * 0.09, vel: v, size: (z, z), life, col: (c, c), sprite: if long { spr::LEAF_B } else { spr::SNOW_CLUMP }, rot: self.r(0.0, TAU), spin: self.r(-3.5, 3.5), lit: 1.0, soft: 0.0, fade: (0.0, 0.8), drag: 3.4, accel: -1.5, swirl: 1.7, wind: 0.5, hit: Hit::Bounce(0.0), ..Default::default() }; self.pool.add(&s)
+        }
+    }
+    /// A sand castle falls apart: lumps roll out, dry sand hangs in the air for a moment.
+    /// A bulb goes: one white flash, a handful of sparks that fall, splinters of glass and a wisp of smoke.
+    fn lamp_out(&mut self, p: Vec3) {
+        if self.dist(p) > 80.0 { return } self.lights.add(p, 5.0, hex(0xFFF0C8, 6.0), 0.09);
+        for _ in 0..self.n(12.0, p) { let v = self.sph() * 2.6 + Vec3::Y * 0.8; let (z, l) = (self.r(0.02, 0.045), self.r(0.35, 0.9)); self.chip(spr::EMBER, p, v, z, l, hex(0xFFC46A, 5.0)) }
+        for _ in 0..self.n(9.0, p) { let v = self.sph() * 1.6; let (z, l) = (self.r(0.02, 0.05), self.r(0.5, 1.0)); self.chip(spr::STONE_CHIP, p, v, z, l, hex(0xDDEBEA, 1.0)) }
+        for _ in 0..self.n(3.0, p) { let v = Vec3::Y * 0.4 + self.sph() * 0.15; self.dust(p, v, (0.08, 0.4), 1.1, hex(0xC9C6C0, 1.0), 0.3) }
+    }
+    fn crumble(&mut self, p: Vec3) {
+        if self.dist(p) > 60.0 { return } let c = hex(0xE2C48E, 1.0);
+        for _ in 0..self.n(22.0, p) { let (o, v) = self.from_box(vec3(0.35, 0.2, 0.35), 1.8, 2.1); let (z, l) = (self.r(0.02, 0.07), self.r(0.5, 1.0)); let k = self.r(0.85, 1.05); self.chip(spr::STONE_CHIP, p + o, v, z, l, c * k) }
+        for _ in 0..self.n(6.0, p) { let v = self.sph() * 0.7 + Vec3::Y * 0.5; self.dust(p, v, (0.2, 0.8), 0.9, c, 0.35) }
+    }
+    fn scuff(&mut self, p: Vec3, n: f32) { if self.dist(p) > 30.0 { return } for _ in 0..self.n(n, p) { let v = self.sph() * 0.5 + Vec3::Y * 0.4; self.dust(p, v, (0.06, 0.28), 0.5, hex(0xD9C6A2, 1.0), 0.28) } }
     fn contents(&mut self, what: BreakKind, p: Vec3, h: Vec3) {
         let d = self.dist(p); if d > 70.0 { return }
         match what {

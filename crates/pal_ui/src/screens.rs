@@ -1,13 +1,7 @@
-//! Title, settings, loading, pause, inventory and results.
-use crate::{draw::*, icons::Icon, *};
+//! Title, settings, pause, inventory and results.
+use crate::{display::{self, Style}, draw::*, icons::Icon, *};
 
 fn ease(t: f32) -> f32 { let t = t.clamp(0., 1.); 1.0 - (1.0 - t).powi(3) }
-const TIPS: [&str; 10] = [
-    "A ramp with a wall in front of it buys you height and cover in the same second.", "Shield comes from charge cells. Small cells only take you to 50, so save the heavy ones for last.",
-    "Hold still for a heartbeat: the first shot from a rested rifle lands exactly on the dot.", "Edit a wall into a window, take the shot, then reset it before they answer.",
-    "The Squall never hurries at first. It does later. Move while the timer still has a minute on it.", "Metal takes a while to set but outlasts everything. Wood is ready almost at once.",
-    "Structures fall when nothing holds them up. Shoot the bottom, not the player.", "Salvage lockers hum. If you can hear one, it is within a couple of rooms.",
-    "Hit the marked weak point while harvesting to bring materials in faster.", "Shotguns punish a doorway. Open it with something long-ranged instead."];
 
 /// Marching-squares isolines of a smooth field, in 0..1 x 0..0.65: the survey-chart texture behind menus.
 pub(crate) fn contours() -> Vec<Vec<Vec2>> {
@@ -18,15 +12,39 @@ pub(crate) fn contours() -> Vec<Vec<Vec2>> {
 }
 
 impl Ui {
-    fn chart(&self, cx: &mut Cx, a: f32, x1: f32) { let k = cx.w.max(cx.hh / 0.65); for s in &self.contours { let (p, q) = (s[0] * k, s[1] * k); if p.x > x1 && q.x > x1 || p.y > cx.hh && q.y > cx.hh { continue } let f = |p: Vec2| (1.0 - p.x / x1).clamp(0., 1.).powf(0.7); cx.p.line2(p, q, 1.3, fade(hex(0x9CC4E8), a * f(p)), fade(hex(0x9CC4E8), a * f(q))) } }
+    pub(crate) fn chart(&self, cx: &mut Cx, a: f32, x1: f32) { let k = cx.w.max(cx.hh / 0.65); for s in &self.contours { let (p, q) = (s[0] * k, s[1] * k); if p.x > x1 && q.x > x1 || p.y > cx.hh && q.y > cx.hh { continue } let f = |p: Vec2| (1.0 - p.x / x1).clamp(0., 1.).powf(0.7); cx.p.line2(p, q, 1.3, fade(hex(0x9CC4E8), a * f(p)), fade(hex(0x9CC4E8), a * f(q))) } }
     fn scrim(cx: &mut Cx, a: f32) { cx.p.quad4([vec2(0., 0.), vec2(cx.w, 0.), vec2(cx.w, cx.hh), vec2(0., cx.hh)], [fade(pal::INK, a); 4]) }
-    fn wordmark(cx: &mut Cx, x: f32, y: f32, s: f32, a: f32) -> f32 { let c = vec2(x + s * 0.36, y - s * 0.355); cx.p.icon(Icon::Logo, c + vec2(0., s * 0.03), s * 0.92, fade(pal::INK, 0.5 * a)); cx.p.icon(Icon::Logo, c, s * 0.90, fade(pal::CORAL, a)); let t = T::disp(s).track(0.015).halo(fade(pal::INK, 0.62), s * 0.012, s * 0.055).a(a); s * 0.84 + cx.p.text(t, x + s * 0.84, y, "PALISADE") }
+    pub(crate) fn wordmark(cx: &mut Cx, x: f32, y: f32, s: f32, a: f32) -> f32 { let c = vec2(x + s * 0.36, y - s * 0.355); /* the sign has the same thickness as the letters */ cx.p.icon(Icon::Logo, c + vec2(s * 0.03, s * 0.075), s * 0.95, fade(pal::DEEP, 0.55 * a)); for i in (1..=5).rev() { let k = i as f32 / 5.0; cx.p.icon(Icon::Logo, c + vec2(0.62, 1.0) * s * 0.052 * k, s * 0.90, fade(mix(hex(0x8E2A1A), hex(0x3A1220), k), a)) } cx.p.icon(Icon::Logo, c, s * 0.90, fade(pal::CORAL, a)); let st = Style { deep: 0.075, line: 0.045, shadow: 0.70, ..Style::cream(s * 0.70) }.wear(0.35).a(a); s * 0.90 + display::line(&mut cx.p, st, x + s * 0.90, y, "PALISADE", |_| display::Pose::REST) }
+
+    /// The body of the one thing to press: a coral plank with a lit upper edge, a darker foot and a thick lower side it sinks into when pressed. Returns where its face is.
+    pub(crate) fn plank(&self, cx: &mut Cx, id: u32, q: R, hv: f32) -> R {
+        let press = if self.still { 0.0 } else { self.pressed(id) }; let deep = (q.h * 0.075).clamp(3.0, 6.0); let cut = q.h * 0.26; let p = &mut cx.p; p.shadow_cut(q.mv(0.0, deep), 18.0, 0.34, cut, Cut::Tr);
+        p.shape(q.mv(0.0, deep), Bx { cut, top: hex(0xA8331F), bot: hex(0x7E2218), ..Bx::S }); let q = q.mv(0.0, deep * 0.8 * press);
+        p.shape(q, Bx { cut, top: mix(hex(0xFF8A62), hex(0xFFA27C), hv), bot: mix(hex(0xF4553A), hex(0xFF6B4C), hv), ..Bx::S }); p.set_clip(Some((q, 0.0, cut, Cut::Tr)));
+        p.rect(r(q.x, q.y, q.w, 1.6), 0.0, fade(hex(0xFFD9C4), 0.90)); p.vgrad(r(q.x, q.b() - q.h * 0.24, q.w, q.h * 0.24), fade(hex(0xB2341F), 0.0), fade(hex(0xB2341F), 0.42));
+        // a glint of sun crosses it now and then
+        if !self.still { let k = (cx.h.time / 5.5).fract() * 5.5 / 0.9; if (0.0..1.0).contains(&k) { let w = q.h * 0.9; let x = q.x - w + (q.w + 2.0 * w) * k; p.shape(r(x - w * 0.5, q.y, w * 0.5, q.h), Bx { skew: 0.28, horiz: true, top: fade(pal::WHITE, 0.0), bot: fade(pal::WHITE, 0.26), ..Bx::S }); p.shape(r(x, q.y, w * 0.18, q.h), Bx { skew: 0.28, horiz: true, top: fade(pal::WHITE, 0.26), bot: fade(pal::WHITE, 0.0), ..Bx::S }) } }
+        p.set_clip(None); q
+    }
+    /// The one large thing on a screen: its word is cut like the words of the big moments.
+    pub(crate) fn play(&mut self, cx: &mut Cx, id: u32, q: R, icon: Icon, word: &str) -> bool {
+        let (hv, ck) = self.hit(cx, id, q); let mv = if self.still { 0.0 } else { 1.0 }; let q = self.plank(cx, id, q.mv(6.0 * hv * mv, 0.0), hv); let p = &mut cx.p;
+        p.set_clip(Some((q, 0.0, q.h * 0.26, Cut::Tr))); p.icon(Icon::Logo, vec2(q.r() - q.h * 0.50, q.cy() + q.h * 0.20), q.h * 1.02, fade(hex(0x8C2414), 0.17)); p.set_clip(None);
+        let cap = q.h * 0.36; let x = q.x + q.h * 0.36; p.icon_w(icon, vec2(x + cap * 0.5, q.cy()), cap * 1.15, pal::CHALK); let st = Style { line: 0.085, shadow: 0.55, top: hex(0xFFFDF6), bot: hex(0xFFE9CF), side: hex(0x5A1A16), ..Style::cream(cap) }; display::line(p, st, x + cap * 1.75, q.cy() + cap * 0.5, word, |_| display::Pose::REST); ck
+    }
+    /// Everything else on the big screens: a line of type on the picture. Under the pointer or the keys a dark plank comes in behind it from the left.
+    pub(crate) fn row(&mut self, cx: &mut Cx, id: u32, q: R, icon: Icon, label: &str) -> bool {
+        let (hv, ck) = self.hit(cx, id, q); let mv = if self.still { 0.0 } else { 1.0 }; let q = q.mv(6.0 * hv * mv, 1.5 * self.pressed(id) * mv); let p = &mut cx.p; let cut = q.h * 0.26;
+        if hv > 0.01 { let sv = p.alpha; p.alpha = sv * hv; let w = q.w * if self.still { 1.0 } else { 0.55 + 0.45 * hv }; let b = R { w, ..q }; p.shadow_cut(b, 12.0, 0.24, cut, Cut::Tr); p.shape(b, Bx { cut, top: hex(0x33486F), bot: hex(0x24345A), ..Bx::S }); p.rect(r(b.x, b.y, w - cut, 1.2), 0.0, fade(pal::WHITE, 0.22)); p.rect(r(b.x, b.b(), w, 3.0), 0.0, pal::CORAL); p.alpha = sv }
+        let ts = q.h * 0.46; let x = q.x + 28.0; p.icon_w(icon, vec2(x + 11.0, q.cy()), 23.0, mix(hex(0xD9DEE6), pal::CHALK, hv)); p.textc(T::label(ts).world().col(mix(hex(0xEDEAE0), pal::WHITE, hv)), x + 42.0, q.cy(), label); ck
+    }
 
     /// Standard button. `kind`: 0 quiet, 1 primary.
     pub(crate) fn button(&mut self, cx: &mut Cx, id: u32, q: R, icon: Option<Icon>, label: &str, primary: bool) -> bool {
         let (hv, ck) = self.hit(cx, id, q); let mv = if self.still { 0.0 } else { 1.0 }; let q = q.mv(5.0 * hv * mv, 1.5 * self.pressed(id) * mv); let cut = q.h * 0.24;
         // one flat field; the row under the pointer or the keys brightens and stands on the coral foot, as the slot in hand does
-        let c = if primary { mix(pal::CORAL, hex(0xFF8468), hv) } else { fade(mix(hex(0x233253), hex(0x33476F), hv), 0.92) }; cx.p.shadow_cut(q, 12.0, 0.20, cut, Cut::Tr); cx.p.shape(q, Bx { cut, top: c, bot: c, ..Bx::S }); if hv > 0.01 { cx.p.rect(r(q.x, q.b(), q.w * hv, 2.5), 0.0, if primary { pal::CHALK } else { pal::CORAL }) }
+        if primary { let q = self.plank(cx, id, q, hv); let ts = (q.h * 0.42).min(33.0); let mut x = q.x + q.h * 0.40; if let Some(i) = icon { cx.p.icon_w(i, vec2(x + ts * 0.42, q.cy()), ts * 0.80, pal::CHALK); x += ts * 1.35 } cx.p.textc(T::label(ts).col(pal::CHALK).world(), x, q.cy(), label); return ck }
+        let c = { fade(mix(hex(0x233253), hex(0x33476F), hv), 0.92) }; cx.p.shadow_cut(q, 12.0, 0.20, cut, Cut::Tr); cx.p.shape(q, Bx { cut, top: c, bot: c, ..Bx::S }); if hv > 0.01 { cx.p.rect(r(q.x, q.b(), q.w * hv, 2.5), 0.0, pal::CORAL) }
         let ts = (q.h * 0.42).min(33.0); let mut x = q.x + q.h * 0.40; if let Some(i) = icon { cx.p.icon(i, vec2(x + ts * 0.42, q.cy()), ts * 0.80, pal::CHALK); x += ts * 1.35 } cx.p.textc(T::label(ts).col(pal::CHALK), x, q.cy(), label); ck
     }
     fn square(&mut self, cx: &mut Cx, id: u32, q: R, i: Icon) -> bool { let (hv, ck) = self.hit(cx, id, q); let c = mix(fade(hex(0x2A3B60), 0.75), pal::CORAL, hv); cx.p.shape(q, Bx { cut: q.h * 0.2, top: c, bot: c, ..Bx::S }); cx.p.icon(i, q.c(), q.h * 0.42, pal::TEXT); ck }
@@ -35,12 +53,13 @@ impl Ui {
         self.primary = 1;
         let t = self.screen_t; let e = |d: f32| ease((t - d) * 2.6); let sw = cx.w * 0.56; cx.p.hgrad(r(0., 0., sw, cx.hh), fade(pal::INK, 0.80), fade(pal::INK, 0.0)); cx.p.vgrad(r(0., cx.hh - 150.0, cx.w, 150.0), fade(pal::INK, 0.0), fade(pal::INK, 0.42)); self.chart(cx, 0.12, cx.w * 0.46);
         let x = 72.0; let ly = cx.hh * 0.285; let sv = cx.p.alpha; cx.p.alpha = e(0.0); let sz = 108.0f32.min(cx.w * 0.085); Self::wordmark(cx, x - 6.0 - 24.0 * (1.0 - e(0.0)), ly, sz, 1.0); cx.p.alpha = e(0.12); cx.p.text(T::label(22.0).col(pal::CHALK).world(), x + 2.0, ly + 40.0, "Build high. Outlast the Squall."); cx.p.alpha = sv;
-        let y0 = cx.hh * 0.46; let bw = 316.0; let mut y = y0; let o = |d: f32| -46.0 * (1.0 - e(d)); cx.p.alpha = e(0.16); if self.button(cx, 1, r(x + o(0.16), y, bw, 76.0), Some(Icon::Play), "Play solo", true) { cx.act.push(UiAction::Play) } y += 90.0; cx.p.alpha = e(0.22); if self.button(cx, 2, r(x + o(0.22), y, bw, 54.0), Some(Icon::Gear), "Settings", false) { cx.act.push(UiAction::OpenSettings) } y += 64.0; cx.p.alpha = e(0.28); if self.button(cx, 3, r(x + o(0.28), y, bw, 54.0), Some(Icon::Exit), "Quit", false) { cx.act.push(UiAction::Quit) }
+        let y0 = cx.hh * 0.46; let bw = 316.0; let mut y = y0; let o = |d: f32| -46.0 * (1.0 - e(d)); cx.p.alpha = e(0.16); if self.play(cx, 1, r(x + o(0.16), y, bw + 34.0, 86.0), Icon::Play, "PLAY SOLO") { cx.act.push(UiAction::Play) } y += 108.0; cx.p.alpha = e(0.22); if self.row(cx, 2, r(x + o(0.22), y, bw, 54.0), Icon::Gear, "Settings") { cx.act.push(UiAction::OpenSettings) } y += 58.0; cx.p.alpha = e(0.28); if self.row(cx, 3, r(x + o(0.28), y, bw, 54.0), Icon::Exit, "Quit") { cx.act.push(UiAction::Quit) }
         cx.p.alpha = e(0.35);
         // outfit picker under the live character
-        let (w, hh) = (384.0, 74.0); let q = r((cx.w * 0.68 - w * 0.5).min(cx.w - w - 32.0), cx.hh - 40.0 - hh, w, hh); cx.p.panel(q, 16.0, Cut::Tr, 1.0); let n = self.outfit_names.len().max(8); let mut step = 0i8; if self.square(cx, 10, r(q.x + 13.0, q.y + 13.0, 48.0, 48.0), Icon::ChevL) { step = -1 } if self.square(cx, 11, r(q.r() - 61.0, q.y + 13.0, 48.0, 48.0), Icon::ChevR) { step = 1 }
-        if step != 0 { self.outfit = (self.outfit as i32 + step as i32).rem_euclid(n as i32) as usize; cx.act.push(UiAction::NextOutfit(step)) } let name = self.outfit_names.get(self.outfit).filter(|s| s.chars().count() > 1).cloned().unwrap_or_else(|| format!("Outfit {}", self.outfit + 1)); let mut nt = T::label(25.0).mid(); let mw = q.w - 150.0; let nw = cx.p.tw(nt, &name); if nw > mw { nt.size *= mw / nw } cx.p.textc(nt, q.cx(), q.y + 30.0, &name);
-        for i in 0..n { let dx = (i as f32 - (n as f32 - 1.0) * 0.5) * 16.0; let on = i == self.outfit; cx.p.rect(r(q.cx() + dx - if on { 6.0 } else { 3.0 }, q.y + 52.0, if on { 12.0 } else { 6.0 }, 5.0), 2.0, if on { pal::CORAL } else { fade(pal::WHITE, 0.30) }) } cx.p.alpha = sv;
+        let (w, hh) = (384.0, 74.0); let q = r((cx.w * 0.68 - w * 0.5).min(cx.w - w - 32.0), cx.hh - 40.0 - hh, w, hh); cx.p.shape(q.grow(20.0), Bx { rad: 56.0, soft: 110.0, top: fade(pal::DEEP, 0.44), bot: fade(pal::DEEP, 0.50), ..Bx::S }); let n = self.outfit_names.len().max(8); let mut step = 0i8; if self.square(cx, 10, r(q.x + 13.0, q.y + 13.0, 48.0, 48.0), Icon::ChevL) { step = -1 } if self.square(cx, 11, r(q.r() - 61.0, q.y + 13.0, 48.0, 48.0), Icon::ChevR) { step = 1 }
+        if step != 0 { self.outfit_t = 0.0; self.outfit_d = step; self.outfit = (self.outfit as i32 + step as i32).rem_euclid(n as i32) as usize; cx.act.push(UiAction::NextOutfit(step)) } let name = self.outfit_names.get(self.outfit).filter(|s| s.chars().count() > 1).cloned().unwrap_or_else(|| format!("Outfit {}", self.outfit + 1)); let up = name.to_uppercase(); let t = self.outfit_t; self.outfit_t += cx.dt; let k = if self.still { 1.0 } else { ease(t / 0.16) }; let (mw, dir) = (q.w - 150.0, self.outfit_d as f32);
+        if display::can(&up) { let mut st = Style::cream(21.0).a(k); let nw = display::width(&cx.p, st, &up); if nw > mw { st.cap *= mw / nw } let nw = nw.min(mw); display::line(&mut cx.p, st, q.cx() - nw * 0.5 + 16.0 * dir * (1.0 - k), q.y + 31.0, &up, |_| display::Pose::REST); } else { let mut nt = T::label(25.0).mid().world(); let nw = cx.p.tw(nt, &name); if nw > mw { nt.size *= mw / nw } cx.p.textc(nt, q.cx(), q.y + 28.0, &name); }
+        for i in 0..n { let dx = (i as f32 - (n as f32 - 1.0) * 0.5) * 16.0; let on = i == self.outfit; let h = if on { 15.0 } else { 9.0 }; cx.p.stakes(q.cx() + dx - 2.5 + 0.8, q.y + 68.8, 1, 5.0, 0.0, h, fade(pal::DEEP, 0.55)); cx.p.stakes(q.cx() + dx - 2.5, q.y + 68.0, 1, 5.0, 0.0, h, if on { pal::CORAL } else { fade(pal::TEXT, 0.55) }); } cx.p.alpha = sv;
     }
 
     pub(crate) fn slider(&mut self, cx: &mut Cx, id: u32, q: R, label: &str, v: &mut f32, lo: f32, hi: f32, step: f32, val: String) -> bool {
@@ -62,16 +81,10 @@ impl Ui {
         let by = q.b() - 30.0 - 50.0; if self.button(cx, 120, r(q.r() - pad - 190.0, by, 190.0, 50.0), Some(Icon::Check), "Done", true) { cx.act.push(UiAction::Back) } if self.button(cx, 121, r(q.x + pad, by, 236.0, 50.0), Some(Icon::Reload), "Reset all", false) { s = Settings::default(); ch = true } if ch { cx.act.push(UiAction::SetSettings(s)) } cx.p.alpha = sv;
     }
 
-    pub(crate) fn loading(&mut self, cx: &mut Cx) {
-        cx.p.vgrad(r(-2., -2., cx.w + 4., cx.hh + 4.), hex(0x1A3358), hex(0x0A1424)); self.chart(cx, 0.30, cx.w * 1.5); cx.p.vgrad(r(0., cx.hh * 0.55, cx.w, cx.hh * 0.45), fade(pal::INK, 0.0), fade(pal::INK, 0.85)); let x = 72.0; Self::wordmark(cx, x - 4.0, cx.hh * 0.42, 124.0f32.min(cx.w * 0.096), 1.0); let (label, t) = (&cx.h.loading.0, cx.h.loading.1.clamp(0., 1.)); let y = cx.hh - 164.0; let w = cx.w - 2.0 * x;
-        cx.p.text(T::label(21.0), x, y - 14.0, label); cx.p.text(T::disp(34.0).right().col(pal::AMBER), x + w, y - 12.0, &format!("{}%", (t * 100.0) as i32)); let b = r(x, y, w, 12.0); cx.p.shape(b, Bx { rad: 3.0, top: fade(pal::WHITE, 0.10), bot: fade(pal::WHITE, 0.16), skew: 0.3, ..Bx::S }); if t > 0.002 { cx.p.shape(r(b.x, b.y, b.w * t, b.h), Bx { rad: 3.0, skew: 0.3, horiz: true, top: pal::CORAL_D, bot: hex(0xFF9A72), ..Bx::S }); let sx = b.x + (b.w * t) * (cx.h.time * 0.45).fract(); let sw = 70.0f32.min(b.w * t); cx.p.set_scissor(Some(r(b.x, b.y - 1.0, b.w * t, b.h + 2.0))); cx.p.hgrad(r(sx - sw, b.y + 1.0, sw, b.h - 2.0), fade(pal::WHITE, 0.0), fade(pal::WHITE, 0.40)); cx.p.hgrad(r(sx, b.y + 1.0, sw * 0.4, b.h - 2.0), fade(pal::WHITE, 0.40), fade(pal::WHITE, 0.0)); cx.p.set_scissor(None) }
-        let per = 6.0; let i = ((self.screen_t / per) as usize + (cx.h.settings.sens * 10.0) as usize) % TIPS.len(); let f = (self.screen_t % per) / per; let a = (f * 12.0).min((1.0 - f) * 12.0).min(1.0); let lw = cx.p.text(T::label(16.0).col(pal::CORAL), x, y + 52.0, "Field note") + 16.0; cx.p.wrap(T::ui(16.0).col(hex(0xDCE4EC)).a(a), x + lw, y + 52.0, (w - lw).min(820.0), 23.0, TIPS[i]);
-    }
-
     pub(crate) fn paused(&mut self, cx: &mut Cx) {
         self.primary = 20;
-        let e = ease(self.screen_t * 6.0); let sv = cx.p.alpha; Self::scrim(cx, 0.60 * e); cx.p.hgrad(r(0., 0., cx.w * 0.5, cx.hh), fade(pal::INK, 0.55 * e), fade(pal::INK, 0.0)); cx.p.alpha = e; let x = 72.0 - 30.0 * (1.0 - e); let y = cx.hh * 0.5 - 150.0; cx.p.text(T::disp(72.0).world(), x - 3.0, y, "Paused"); cx.p.text(T::ui(14.0).col(hex(0xE3E8EE)).world(), x, y + 26.0, &format!("{} left on the Shoals, {} eliminated by you", cx.h.alive, cx.h.kills));
-        if self.button(cx, 20, r(x, y + 58.0, 316.0, 66.0), Some(Icon::Play), "Resume", true) { cx.act.push(UiAction::Resume) } if self.button(cx, 21, r(x, y + 138.0, 316.0, 54.0), Some(Icon::Gear), "Settings", false) { cx.act.push(UiAction::OpenSettings) } if self.button(cx, 22, r(x, y + 202.0, 316.0, 54.0), Some(Icon::Exit), "Leave match", false) { cx.act.push(UiAction::QuitToMenu) }
+        let e = ease(self.screen_t * 6.0); let sv = cx.p.alpha; Self::scrim(cx, 0.60 * e); cx.p.hgrad(r(0., 0., cx.w * 0.5, cx.hh), fade(pal::INK, 0.55 * e), fade(pal::INK, 0.0)); cx.p.alpha = e; let x = 72.0 - 30.0 * (1.0 - e); let y = cx.hh * 0.5 - 150.0; display::line(&mut cx.p, Style::cream(50.0), x, y, "PAUSED", |_| display::Pose::REST); cx.p.text(T::ui(14.0).col(hex(0xE3E8EE)).world(), x, y + 26.0, &format!("{} left on the Shoals, {} eliminated by you", cx.h.alive, cx.h.kills));
+        if self.play(cx, 20, r(x, y + 54.0, 350.0, 78.0), Icon::Play, "RESUME") { cx.act.push(UiAction::Resume) } if self.row(cx, 21, r(x, y + 150.0, 316.0, 54.0), Icon::Gear, "Settings") { cx.act.push(UiAction::OpenSettings) } if self.row(cx, 22, r(x, y + 208.0, 316.0, 54.0), Icon::Exit, "Leave match") { cx.act.push(UiAction::QuitToMenu) }
         let k = self.keys.clone(); let rows: [(&str, &str); 10] = [(&k.fire, "Fire"), (&k.aim, "Aim"), (&k.reload, "Reload"), (&k.use_, "Use, open, pick up"), (&k.jump, "Jump, open glider"), (&k.build, "Build mode"), (&k.edit, "Edit a piece"), (&k.map, "Map"), (&k.inventory, "Backpack"), (&k.drop, "Drop item")]; let w = 330.0; let hh = 62.0 + rows.len() as f32 * 34.0; let q = r(cx.w - 72.0 - w, (cx.hh - hh) * 0.5, w, hh); cx.p.panel(q, 18.0, Cut::Tr, 1.1); cx.p.text(T::label(19.0).col(pal::AMBER), q.x + 24.0, q.y + 36.0, "Controls"); for (i, (key, l)) in rows.iter().enumerate() { let y = q.y + 66.0 + i as f32 * 34.0; let kw = key_w(&cx.p, 22.0, key); cx.p.key(vec2(q.x + 24.0 + kw * 0.5, y), 22.0, key, 0.0); cx.p.textc(T::ui(14.0), q.x + 98.0, y, l); } cx.p.alpha = sv;
     }
 

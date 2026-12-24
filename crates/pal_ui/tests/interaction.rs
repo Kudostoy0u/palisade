@@ -58,7 +58,7 @@ fn pin(a: &[UiAction]) -> Option<Vec2> { a.iter().find_map(|a| if let UiAction::
 
 #[test] fn finds_survive_garbage_and_show_only_what_is_there() {
     let mut t = H::new(Screen::Playing); for _ in 0..60 { t.step(); } let bare = t.dl.verts.len(); let at = |t: &H, d: f32| t.h.cam.pos + t.h.cam.fwd() * d + vec3(0.0, 0.4 * d, 0.0);
-    t.h.sandbox.chart = Some(at(&t, 80.0)); t.h.sandbox.glide = true; t.h.sandbox.hook = Some(true); for _ in 0..30 { t.step(); } assert!(t.dl.verts.len() > bare + 200);
-    for bad in [f32::NAN, f32::INFINITY, 1e30, 0.0] { t.h.sandbox.chart = Some(vec3(bad, 0.0, bad)); for s in [Screen::Playing, Screen::Map] { t.h.screen = s; for _ in 0..4 { t.step(); } assert!(t.dl.verts.iter().all(|v| v.pos.iter().all(|x| x.is_finite())), "{bad} {s:?}"); } t.h.screen = Screen::Playing; }
+    t.h.sandbox.lockers[0] = Some(at(&t, 12.0)); t.h.sandbox.lockers[5] = Some(at(&t, 30.0)); t.h.sandbox.chart = Some(at(&t, 80.0)); t.h.sandbox.glide = true; t.h.sandbox.hook = Some(true); t.h.sandbox.warm = true; for _ in 0..30 { t.step(); } assert!(t.dl.verts.len() > bare + 200);
+    for bad in [f32::NAN, f32::INFINITY, 1e30, 0.0] { t.h.sandbox.lockers = [Some(Vec3::splat(bad)); 12]; t.h.sandbox.chart = Some(vec3(bad, 0.0, bad)); for s in [Screen::Playing, Screen::Map] { t.h.screen = s; for _ in 0..4 { t.step(); } assert!(t.dl.verts.iter().all(|v| v.pos.iter().all(|x| x.is_finite())), "{bad} {s:?}"); } t.h.screen = Screen::Playing; }
     t.h.sandbox = Default::default(); for _ in 0..90 { t.step(); } assert!(t.dl.verts.len() < bare + 200, "everything goes again");
 }

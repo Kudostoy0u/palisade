@@ -62,7 +62,9 @@ pub enum UiTex { None, /// R8 signed distance field glyph atlas (0.5 = edge)
     Font, /// RGBA8 vector icons
     Icons, /// RGBA8 item renders, 8 columns, cell = ItemKind index
     Items, /// RGBA8 world map
-    Map }
+    Map, /// RGBA8 pictures of the loading screen, see pal_ui loading.rs; white until the app sets them
+    PictureA, /// the second one, for cross-fades
+    PictureB }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct UiVertex {

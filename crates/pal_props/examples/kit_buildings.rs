@@ -143,6 +143,10 @@ fn check(reg: &MeshRegistry) {
       for (p, end) in [("roof_slope", 0.0f32), ("eave_end_l", -sh::CLAY), ("eave_end_r", sh::CLAY), ("eave_end_l.c", -1.0), ("eave_end_r.c", 1.0)] { let a = reg.asset(reg.id(&format!("kit/shophouse/{p}"))); let b = TriBvh::new(&a.lods[0]); let (mut off, mut at, mut steep, mut tip) = (0.0f32, Vec3::ZERO, 0.0f32, 0.0f32); for i in 0..52 { for j in 0..54 { let (x, z) = (-2.547 + i as f32 * 0.1, -2.897 + j as f32 * 0.1); let c = ray(&a.shapes, x, z); let Some(t) = b.hit(vec3(x, 20.0, z), -Vec3::Y, 40.0) else { fail(true, format!("{p}: hole in the roof at {x:.2} {z:.2}")); continue }; let y = 20.0 - t; if (c - y).abs() > off { off = (c - y).abs(); at = vec3(x, y, z) }
           let d = |dx: f32, dz: f32| (sh::roof_top(end, x + dx, z + dz) - sh::roof_top(end, x - dx, z - dz)) / 0.02; steep = steep.max(vec2(d(0.01, 0.0), d(0.0, 0.01)).length().atan().to_degrees()); tip = tip.max(sh::roof_top(end, x, z) - sh::roof_top(0.0, x, z)) } }
           println!("shophouse/{p}: collider at most {off:.3} m off the tiles (at {at:.2}), steepest {steep:.1} deg, lifted {tip:.2} m"); fail(off > 0.09 || steep > 40.0, format!("{p}: {off:.3} m off, {steep:.1} deg")) } }
+    // The budget of a panel is 900 triangles at full detail (within 32 m). These parts may have more, up to the ceiling given here; anything else over 900 is a mistake.
+    let mut heavy: std::collections::BTreeMap<String, usize> = Default::default();
+    for a in reg.meshes.iter().filter(|a| a.name.starts_with("kit/")) { let n = a.name.split('.').next().unwrap_or(&a.name).to_string(); let t = a.lods[0].tris(); if t > 900 { let q = heavy.entry(n).or_default(); *q = t.max(*q) } }
+    for (n, t) in &heavy { let part = n.rsplit('/').next().unwrap_or(n); match HEAVY.iter().find(|h| h.0 == part) { Some((_, max, why)) => { println!("over 900: {n} {t} (up to {max}): {why}"); fail(t > max, format!("{n}: {t} triangles, ceiling {max}")) } None => fail(true, format!("{n}: {t} triangles at full detail, over 900 and without a reason in HEAVY")) } }
     println!("check: {bad} problems");
 }
 /// The previewer drops triangles that cross its near plane, so split big ones for interior shots.
@@ -168,6 +172,29 @@ fn values() -> u32 {
     let (w, b, m) = (l(Mat::BuildWood, [250, 244, 236]), l(Mat::BuildBrick, [250, 246, 240]), l(Mat::BuildMetal, [250; 3])); println!("albedo L*: player wood {w:.0}, brick {b:.0}, metal {m:.0}"); println!("{:<14}{:>7}{:>7}{:>7}{:>7}{:>7}{:>7}", "", "floor", "wall", "low", "trim", "ceil", "beam");
     for (st, sn) in kit::style::STYLES { for f in 0..4 { let p = kit::style::pal_finish(st, f); let v = [p.floor, p.wall_in, p.low_in, p.trim_in, p.ceil, p.beam].map(|q| l(q.mat, q.col)); print!("{:<14}", format!("{sn}.{f}")); for x in v { print!("{x:>7.0}") } let miss = w - v[0] < 14.0 || v[1] - w < 14.0; bad += miss as u32; println!("{}", if miss { "  MISS" } else { "" }) } } bad
 }
+/// Parts that may go over the 900 triangles of a panel: name, ceiling, reason. Only full detail counts, which is drawn within 32 m.
+const HEAVY: [(&str, usize, &str); 20] = [
+    ("wall_window", 1000, "sashes, sill and casing stand on both sides of the wall"),
+    ("wall_window2", 1050, "two complete windows in one panel"),
+    ("wall_bay", 1450, "three-sided bay with its own roof, floor and windows, one per house front"),
+    ("shell_window", 1050, "opening is toothed brick by brick, no separate frame stands in it"),
+    ("shell_door", 1050, "opening is toothed brick by brick, no separate frame stands in it"),
+    ("shell_wide", 1050, "opening is toothed brick by brick, no separate frame stands in it"),
+    ("door_glazed", 1200, "arch of glazed blocks around the door, one per building"),
+    ("water_door", 1700, "gate, two plank leaves, steps into the water and hoist in one part, one per house"),
+    ("shutter_front", 950, "four louvred leaves belong to the wall, other styles place them as objects of their own"),
+    ("upper_a", 1250, "tall window, two pairs of louvred leaves and a rail belong to the wall"),
+    ("upper_b", 1100, "two windows with four half open louvred leaves belong to the wall"),
+    ("upper_c", 1250, "ribbon window with louvred leaves and panelled apron belongs to the wall"),
+    ("roof_slope", 1150, "rolls of the tiles are the outline of the roof against the sky"),
+    ("eave_end_l", 1850, "like roof_slope, with the swept corner that needs a curve in two directions"),
+    ("eave_end_r", 1850, "like roof_slope, with the swept corner that needs a curve in two directions"),
+    ("skirt_roof", 950, "rolls of the tiles are the outline of the roof"),
+    ("drydeck", 1450, "separate planks that players look at from above while walking on them"),
+    ("drydeck_long", 1450, "separate planks that players look at from above while walking on them"),
+    ("hip_l", 1300, "layers of reed on two slopes in one part, two per house"),
+    ("hip_r", 1300, "layers of reed on two slopes in one part, two per house"),
+];
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect(); let has = |s: &str| args.iter().any(|a| a == s); let t = std::time::Instant::now(); let mut reg = MeshRegistry::new(); kit::register(&mut reg); println!("kit::register {} meshes in {:.0} ms", reg.meshes.len(), t.elapsed().as_secs_f32() * 1000.0);
     let bytes: usize = reg.meshes.iter().flat_map(|m| &m.lods).map(|l| l.verts.len() * 32 + l.idx.len() * 4).sum(); println!("geometry {:.1} MB", bytes as f32 / 1e6);
@@ -176,6 +203,13 @@ fn main() {
     if has("shop") { let mut m = MeshData::new(); let mut put = |n: &str, p: Vec3, y: f32| { m.append(&reg.asset(reg.id(n)).lods[0].clone().transform(Mat4::from_rotation_translation(Quat::from_rotation_y(y), p))); };
         kit_common::shop_row(&mut put);
         let _ = std::fs::create_dir_all("shots/pal_props"); for (n, e, t) in [("front", vec3(-17.0, 2.4, -17.0), vec3(1.0, 5.4, 0.0)), ("walk", vec3(-14.0, 2.1, -1.4), vec3(6.0, 2.2, -1.0)), ("eave", vec3(-1.0, 6.4, -13.0), vec3(3.5, 7.2, 0.0)), ("roof", vec3(-19.0, 17.0, -9.0), vec3(0.0, 8.6, 4.0)), ("corner", vec3(21.0, 5.5, -12.0), vec3(9.0, 6.0, 2.0)), ("ridge", vec3(10.0, 12.6, -5.0), vec3(1.0, 10.2, 5.0))] { let _ = render(&[m.clone()], &Shot { eye: e, target: t, fov_deg: 45.0, ..Default::default() }).save_png(format!("shots/pal_props/kit_shop_{n}.png")); } }
+    if has("far") { // neighbouring versions side by side at the distance where one takes over: left the nearer version, right the farther one
+        let sz = (900, 560); let ways: [(&str, Vec3); 3] = [("shop", vec3(1.0, 6.0, 0.0)), ("sides", vec3(14.0, 5.0, 0.0)), ("wells", vec3(8.0, 0.6, 0.0))];
+        for (what, mid) in ways { let at = |lod: usize| { let mut m = MeshData::new(); let mut put = |n: &str, p: Vec3, y: f32| { let l = &reg.asset(reg.id(n)).lods; m.append(&l[lod.min(l.len() - 1)].clone().transform(Mat4::from_rotation_translation(Quat::from_rotation_y(y), p))); };
+                match what { "shop" => kit_common::shop_row(&mut put), "wells" => for (i, s) in ["brick", "suburb", "cabin"].into_iter().enumerate() { put(&format!("kit/{s}/floor_stairwell"), vec3(i as f32 * 8.0, 0.8, 0.0), 0.0) },
+                    _ => for (i, n) in ["side_wall", "side_shut", "side_barrel", "side_scar_l", "side_scar_r", "side_band"].into_iter().enumerate() { put(&format!("kit/shophouse/{n}"), vec3(i as f32 * 5.0, 0.0, 0.0), 0.0); put("kit/shophouse/side_wall", vec3(i as f32 * 5.0, 4.0, 0.0), 0.0) } } m };
+            let mut o = Image::new(1800, 1120); for (row, (near, d, fov)) in [(0usize, 33.0f32, 32.0f32), (1, 96.0, 11.5)].into_iter().enumerate() { let shot = Shot { eye: mid + vec3(-0.25, if what == "wells" { 0.42 } else { 0.2 }, -0.92).normalize() * d, target: mid, fov_deg: fov, size: sz, ..Default::default() }; for k in 0..2 { o.blit(&render(&[at(near + k)], &shot), k as u32 * 900, row as u32 * 560) } }
+            let f = format!("shots/pal_props/kit_far_{what}.png"); if let Err(e) = o.save_png(&f) { eprintln!("{f}: {e}") } println!("  {f}") } }
     if has("sides") { let mut m = MeshData::new(); let mut put = |n: &str, p: Vec3, y: f32| { m.append(&reg.asset(reg.id(n)).lods[0].clone().transform(Mat4::from_rotation_translation(Quat::from_rotation_y(y), p))); };
         // end walls 10 m deep, two storeys, with the party wall on top
         for (i, (f, w)) in [("", ["side_barrel", "side_wall", "side_pipe", "side_shut"]), (".c", ["side_scar_l", "side_scar_r", "side_shut", "side_wall"]), (".b", ["side_band", "side_band", "side_shut", "side_shut"]), (".d", ["side_wall", "side_wall", "side_scar_l", "side_scar_r"])].into_iter().enumerate() { let o = i as f32 * 14.0;
@@ -186,7 +220,7 @@ fn main() {
         for (n, e, t) in [("water_front", vec3(-9.0, 2.0, -13.0), vec3(0.3, 2.6, 0.0)), ("water_close", vec3(3.2, 2.0, -5.2), vec3(-0.2, 1.3, 0.0))] { let _ = render(&[m.clone()], &Shot { eye: e, target: t, fov_deg: 50.0, ..Default::default() }).save_png(format!("shots/pal_props/kit_shop_{n}.png")); } }
     if has("kiln") { let mut m = MeshData::new(); let mut put = |n: &str, p: Vec3, y: f32| { m.append(&reg.asset(reg.id(n)).lods[0].clone().transform(Mat4::from_rotation_translation(Quat::from_rotation_y(y), p))); };
         for (i, f) in ["", ".b"].into_iter().enumerate() { let y = i as f32 * 4.0; for (k, n) in ["kilnhouse/shell_window", "kilnhouse/shell_door", "kilnhouse/shell_wide", "brick/wall", "kilnhouse/door_glazed", "brick/wall_window"].into_iter().enumerate() { let x = k as f32 * 5.0 - 12.5; put(&format!("kit/{n}{f}"), vec3(x, y, 0.0), 0.0); put("kit/brick/floor", vec3(x, y, 2.5), 0.0) } }
-        for (n, e, t) in [("front", vec3(-1.0, 3.6, -19.0), vec3(0.0, 4.0, 0.0)), ("near", vec3(-9.6, 1.9, -4.4), vec3(-10.6, 2.0, 0.0)), ("glazed", vec3(9.6, 5.9, -5.0), vec3(7.4, 5.4, 0.0)), ("inside", vec3(-9.0, 1.8, 4.9), vec3(-10.6, 1.9, 0.0))] { let _ = render(&[m.clone()], &Shot { eye: e, target: t, fov_deg: 55.0, ..Default::default() }).save_png(format!("shots/pal_props/kit_kiln_{n}.png")); } }
+        for (n, e, t) in [("front", vec3(-1.0, 3.6, -19.0), vec3(0.0, 4.0, 0.0)), ("near", vec3(-9.6, 1.9, -4.4), vec3(-10.6, 2.0, 0.0)), ("glazed", vec3(9.6, 5.9, -5.0), vec3(7.4, 5.4, 0.0)), ("inside", vec3(-9.0, 1.8, 4.9), vec3(-10.6, 1.9, 0.0)), ("lime", vec3(-4.5, 5.9, -8.0), vec3(-5.6, 5.9, 0.0))] { if has("tex") { let _ = trace(&m, &textures(&m), &Shot { eye: e, target: t, fov_deg: 55.0, size: (1200, 800), ..Default::default() }).save_png(format!("shots/pal_props/kit_kiln_{n}_tex.png")); continue } let _ = render(&[m.clone()], &Shot { eye: e, target: t, fov_deg: 55.0, ..Default::default() }).save_png(format!("shots/pal_props/kit_kiln_{n}.png")); } }
     if has("thatch") { let mut m = MeshData::new(); let mut put = |n: &str, p: Vec3, y: f32| { m.append(&reg.asset(reg.id(n)).lods[0].clone().transform(Mat4::from_rotation_translation(Quat::from_rotation_y(y), p))); }; let pi = std::f32::consts::PI;
         // hut A: 15 x 10, hipped left, open gable right; hut B: 10 x 10 with two gables
         for (o, n, hip) in [(-9.0f32, 3i32, true), (9.0, 2, false)] { for i in 0..n { let x = o + (i as f32 - (n - 1) as f32 * 0.5) * 5.0; put(if i == 1 { "kit/cabin/wall_door.e" } else { "kit/cabin/wall_window.e" }, vec3(x, 0.0, -5.0), 0.0); put("kit/cabin/wall_window.e", vec3(x, 0.0, 5.0), pi); for z in [-2.5f32, 2.5] { put("kit/cabin/floor", vec3(x, 0.0, z), 0.0) }

@@ -198,11 +198,17 @@ impl G {
     }
 }
 /// Weather on exterior cladding: splash above the base, a damp shade under the eave and streaks below each sill.
+/// At the ends of a panel dirt follows the same line on every panel (`edge_mix`), so two neighbours meet without a seam.
 pub fn weather(m: &mut MeshData, sills: &[Rect], y0: f32, y1: f32, base: f32) {
-    for v in &mut m.verts { let role = v.flags >> 2; if role != 1 && role != 2 || v.pos[2] > 0.0 { continue } let (x, y) = (v.pos[0], v.pos[1]);
-        let n = noise2p(vec2(x * 1.3, y * 0.7), 0, 41) * 0.5 + noise2p(vec2(x * 4.1, 3.0), 0, 43) * 0.5; let lo = 1.0 - smoothstep(0.0, 0.62 + n * 0.18, y - y0); let hi = smoothstep(y1 - 0.55, y1 - 0.1, y) * 0.09;
+    let tone = |x: f32, y: f32, edge: bool| -> [f32; 3] {
+        let n = if edge { 0.5 } else { noise2p(vec2(x * 1.3, y * 0.7), 0, 41) * 0.5 + noise2p(vec2(x * 4.1, 3.0), 0, 43) * 0.5 }; let lo = 1.0 - smoothstep(0.0, 0.62 + n * 0.18, y - y0); let hi = smoothstep(y1 - 0.55, y1 - 0.1, y) * 0.09;
         let drip = sills.iter().map(|r| { let d = r.y0 - y; if !(0.0..0.7).contains(&d) { return 0.0 } let e = smoothstep(r.x0 - 0.22, r.x0 + 0.02, x) * (1.0 - smoothstep(r.x1 - 0.02, r.x1 + 0.22, x)); let c = (1.0 - ((x - r.x0).abs().min((x - r.x1).abs()) / 0.3).min(1.0)) * 0.9; /* water leaves a sill at its ends */ e * (1.0 - d / 0.7) * (0.6 + n * 0.4 + c) }).fold(0.0f32, f32::max);
-        let dirt = (lo * base + drip * 0.17).min(0.4); let k = [1.0 - dirt * 0.85 - hi, 1.0 - dirt - hi, 1.0 - dirt * 1.3 - hi * 0.85]; for c in 0..3 { v.col[c] = (v.col[c] as f32 * k[c]).clamp(0.0, 255.0) as u8 } }
+        let dirt = (lo * base + drip * 0.17).min(0.4); [1.0 - dirt * 0.85 - hi, 1.0 - dirt - hi, 1.0 - dirt * 1.3 - hi * 0.85] };
+    for v in &mut m.verts { let role = v.flags >> 2; if role != 1 && role != 2 || v.pos[2] > 0.0 { continue } let (x, y) = (v.pos[0], v.pos[1]); let edge = x.abs() > 2.49;
+        let k = if edge && y0 < 0.5 { let (a, b, f) = edge_mix(y); let up = |r: f32| if r == 0.4 { 0.6 } else { r }; /* splash dirt ends at 0.7: taken at 0.4 it would run up the whole joint */ let (p, q) = (tone(x, up(a), true), tone(x, up(b), true)); [0, 1, 2].map(|c| lerp(p[c], q[c], f)) } else { tone(x, y, edge) }; for c in 0..3 { v.col[c] = (v.col[c] as f32 * k[c]).clamp(0.0, 255.0) as u8 } }
 }
+/// The rows of points every flat 4 m panel has at its ends (`sheet` puts them there). A panel with an opening has more; what is baked at those has to lie on the straight line between these four.
+/// Returns the row below `y`, the row above and the share of the upper one.
+pub fn edge_mix(y: f32) -> (f32, f32, f32) { const ROWS: [f32; 4] = [0.0, 0.4, 3.35, 4.0]; let i = ROWS[1..3].iter().filter(|r| y >= **r).count(); (ROWS[i], ROWS[i + 1], ((y - ROWS[i]) / (ROWS[i + 1] - ROWS[i])).clamp(0.0, 1.0)) }
 /// Horizontal occluder rectangle for bakes.
 pub fn occluder(x0: f32, x1: f32, z0: f32, z1: f32, y: f32) -> MeshData { let mut g = G::new(0); g.quad([vec3(x0, y, z0), vec3(x1, y, z0), vec3(x1, y, z1), vec3(x0, y, z1)], Vec3::Y, fixed(Mat::Flat, 255, 255, 255)); g.m }

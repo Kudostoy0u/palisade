@@ -31,7 +31,7 @@ impl Extra {
         // the fuel stop sees the vehicles of the last tick, and what it does to them counts in this one
         if let (Some(s), Some(v)) = (&mut self.sandbox, &self.vehicle) { s.sb.vehicles(&v.v.snapshots) }
         if let Some(s) = &mut self.sandbox { s.after(sim, ai.as_deref_mut()); upright(sim) } if let (Some(s), Some(v)) = (&self.sandbox, &mut self.vehicle) { for o in &s.sb.fuel.out { v.v.outside(sim, o.vehicle, o.fuel, o.damage, o.push, o.by); } }
-        if let Some(v) = &mut self.vehicle { v.after(sim, ai.as_deref_mut()) } if let Some(l) = &mut self.living { l.after(sim, ai) }
+        if let Some(v) = &mut self.vehicle { v.after(sim, ai.as_deref_mut()) } if let Some(l) = &mut self.living { if let Some(v) = &self.vehicle { l.live.loose.vehicles(&v.v.snapshots) } l.after(sim, ai) }
     }
     /// World objects that a feature draws itself: hide the fixed copies when the match begins.
     pub fn begin(&self, cmds: &mut Vec<(u32, bool)>) { if let Some(s) = &self.sandbox { cmds.extend(s.hidden.iter().map(|o| (*o, false))) } }
@@ -52,4 +52,4 @@ impl Extra {
     pub fn hud(&self, sim: &Sim, id: ActorId, h: &mut HudState) { h.sandbox = Default::default(); h.vehicle = self.vehicle.as_ref().and_then(|v| v.v.hud(id)); if let Some(s) = &self.sandbox { s.hud(sim, id, h) } }
 }
 /// Script commands of the features (`cheats::run` hands over what it does not know).
-pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> { match a.s(0) { "food" | "pump" | "brine" | "line" => sandbox::cheat(m, a), "door" => living::cheat(m, a), "search" => living::search(m, a), "swim" => swim::cheat(m, a), "car" => vehicle::cheat(m, a), "piece" => build::cheat(m, a), o => Err(format!("unknown command '{o}'")) } }
+pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> { match a.s(0) { "food" | "pump" | "brine" | "line" => sandbox::cheat(m, a), "door" => living::cheat(m, a), "search" => living::search(m, a), "birds" => living::birds(m, a), "swim" => swim::cheat(m, a), "car" => vehicle::cheat(m, a), "piece" => build::cheat(m, a), o => Err(format!("unknown command '{o}'")) } }

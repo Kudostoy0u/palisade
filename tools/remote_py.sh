@@ -13,9 +13,9 @@ while [ $# -gt 0 ]; do case "$1" in -h|--help) sed -n 2,9p "$0"; exit 0 ;; --wit
 TOOLS="$(cd "$(dirname "$0")" && pwd -P)"; D="$(cd "$(dirname "$1")" && pwd -P)"; N=$(basename "$1"); shift; case "$D" in "$HOME"|/|/private/tmp|*/scratchpad) echo "remote_py: put the script into a folder of its own, everything in $D would be sent" >&2; exit 2 ;; esac
 ! grep -nE '(/private/tmp|/Users|/tmp/claude)' "$D/$N" >&2 || echo "remote_py: the lines above name folders of this Mac; they do not exist on the box" >&2
 CM="$S/cm.$$"; O=(-i "$S/key" -o UserKnownHostsFile="$S/known_hosts" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o ServerAliveInterval=30 -o LogLevel=ERROR -o ControlMaster=auto -o ControlPath="$CM" -o ControlPersist=30)
-RS="ssh -i $S/key -o UserKnownHostsFile=$S/known_hosts -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ControlPath=$CM"; H=$(cat "$S/host" 2>/dev/null || true); trap 'ssh -o ControlPath="$CM" -O exit box >/dev/null 2>&1 || true' EXIT
+RS="ssh -i $S/key -o UserKnownHostsFile=$S/known_hosts -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ControlPath=$CM"; H=$(cat "$S/host.py" 2>/dev/null || cat "$S/host" 2>/dev/null || true); trap 'ssh -o ControlPath="$CM" -O exit box >/dev/null 2>&1 || true' EXIT
 [ -n "$H" ] && ssh "${O[@]}" ubuntu@"$H" test -e /work/.ready 2>/dev/null || { echo "remote box is not running; ask the Director (do not run it here instead)" >&2; exit 3; }
-( . "$TOOLS/_py.sh"; py tools/hold.py wait box python )
+( PAL_BOX=1; . "$TOOLS/_py.sh"; py tools/hold.py wait box python )
 R=/work/py/$(printf %s "$D" | shasum | cut -c1-12); T0=$SECONDS; J=$$.$RANDOM; ssh "${O[@]}" ubuntu@"$H" "mkdir -p $R"
 X=(); for x in png jpg jpeg webp gif tif bmp exr mp4 mov wav npy npz pkl bin tgz gz zip tar dmg pdf blend; do X+=(--exclude "*.$x"); done
 rsync -az --max-size=5m --exclude target --exclude shots --exclude __pycache__ --exclude .git --exclude OWNER "${X[@]}" -e "$RS" "$D/" ubuntu@"$H":"$R/"; rsync -az -e "$RS" "$TOOLS/box_py/" ubuntu@"$H":/work/py/lib/

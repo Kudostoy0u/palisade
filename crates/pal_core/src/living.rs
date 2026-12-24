@@ -41,7 +41,23 @@ pub enum LivingEvent {
     GullsUp { flock: u32, pos: Vec3, count: u8, actor: Option<ActorId> },
     /// it has reached a stop and rests there; 0 = as the world placed it
     MoverRest { object: u32, what: MoverKind, pos: Vec3, stop: u8 },
+    /// A bird was hit: it bursts into feathers and is gone for this match. `dir` = the way the shot went, zero for a blast
+    BirdHit { flock: u32, bird: u8, pos: Vec3, dir: Vec3, actor: Option<ActorId> },
+    /// Something small was kicked, shot, driven into or blown away and begins to roll. `speed` in m/s
+    Knocked { object: u32, what: LooseKind, pos: Vec3, speed: f32, actor: Option<ActorId> },
+    /// it strikes the ground or a wall on its way. `speed` = into the surface
+    Bounced { object: u32, what: LooseKind, pos: Vec3, speed: f32 },
+    /// it does not hold any longer and stays as a heap
+    Crumbled { object: u32, what: LooseKind, pos: Vec3, actor: Option<ActorId> },
+    /// Crows or sparrows go up. Gulls keep `GullsUp`
+    BirdsUp { flock: u32, kind: BirdKind, pos: Vec3, count: u8, actor: Option<ActorId> },
+    /// a lamp was shot out; `pos` is the middle of its glass
+    LampOut { object: u32, pos: Vec3, actor: Option<ActorId> },
 }
+/// Birds that sit and fly up. Append only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum BirdKind { Gull, Crow, Sparrow }
 /// What a piece of furniture is full of. Append only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -67,3 +83,9 @@ pub enum MoverKind { /// old diesel, belts, a reel; horn
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum StoreKind { Fridge, Till, ToolBag, CoolBox }
+/// Small things that roll, tip over or crumble. Append only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum LooseKind { /// large, light, full of air
+    BeachBall, Football, Cone, Bucket, /// made of sand
+    Castle, Bottle, Tin }

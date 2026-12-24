@@ -14,19 +14,21 @@ enum Job { #[default] None, /// walking to this piece of food
     Fish(u16, u16, f32), /// digging up this cache until this time
     Dig(u16, f32), /// grappler in this slot: pull towards this point, until this time
     Hook(u8, Vec3, f32), /// at this fire, until this time
-    Warm(u16, f32) }
+    Warm(u16, f32), /// Launch Pad in this slot: set it down, step on it and glide to this point; until this time
+    Pad(u8, Vec2, f32) }
 #[derive(Clone, Copy, Debug, Default)]
 struct Mind { job: Job, /// has started to eat it
-    began: bool, /// no new job before this time
+    began: bool, /// thrown up by its pad
+    flown: bool, /// no new job before this time
     rest: f32, /// closest it has been to its goal, and when
     best: f32, best_at: f32, yaw: f32 }
 /// Time without damage before a bot thinks about food.
 const CALM: f32 = 5.0;
 pub struct Assist { /// send bots to food; false when the brain gets the list from `Forage::uses` itself
     pub food: bool, m: Vec<Mind>, /// totals for tuning
-    pub eaten: u32, pub given_up: u32, pub fled: u32, pub tanks_shot: u32, pub soaked: u32, pub rode: u32, pub fished: u32, pub dug: u32, pub hooked: u32, pub warmed: u32, rng: Rng }
+    pub eaten: u32, pub given_up: u32, pub fled: u32, pub tanks_shot: u32, pub soaked: u32, pub rode: u32, pub fished: u32, pub dug: u32, pub hooked: u32, pub warmed: u32, pub padded: u32, rng: Rng }
 impl Assist {
-    pub fn new(sim: &Sim) -> Assist { Assist { food: true, m: vec![Mind::default(); sim.actors.len()], eaten: 0, given_up: 0, fled: 0, tanks_shot: 0, soaked: 0, rode: 0, fished: 0, dug: 0, hooked: 0, warmed: 0, rng: Rng::new(0xB07 + sim.actors.len() as u64) } }
+    pub fn new(sim: &Sim) -> Assist { Assist { food: true, m: vec![Mind::default(); sim.actors.len()], eaten: 0, given_up: 0, fled: 0, tanks_shot: 0, soaked: 0, rode: 0, fished: 0, dug: 0, hooked: 0, warmed: 0, padded: 0, rng: Rng::new(0xB07 + sim.actors.len() as u64) } }
     pub fn working(&self, id: ActorId) -> bool { self.m.get(id as usize).is_some_and(|m| m.job != Job::None) }
     fn safe(sim: &Sim, i: usize, r: f32) -> bool {
         let a = &sim.actors[i]; if sim.time - a.last_damage_time < CALM || a.in_storm || a.mv.mode != MoveMode::Ground { return false }
@@ -75,6 +77,19 @@ impl Assist {
                     if self.m[i].began { self.hooked += 1; self.m[i].job = Job::None; self.m[i].rest = sim.time + 1.2; continue } if !gun || sim.time > until { self.m[i].job = Job::None; self.m[i].rest = sim.time + 8.0; continue }
                     let (y, q) = aim_angles_in(&a.mv, a.ads, p, &sim.phys); let m = &mut self.m[i]; m.yaw = damp_angle(m.yaw, y, 10.0, DT); let mut inp = InputFrame { yaw: m.yaw, pitch: damp(a.mv.pitch, q, 10.0, DT), ..Default::default() };
                     if a.selected != k { inp.select_slot = Some(k) } else if wrap_angle(y - m.yaw).abs() < 0.03 && (a.mv.pitch - q).abs() < 0.03 && a.action.kind == ActionKind::None { inp.fire = sim.tick % 8 < 2; inp.fire_pressed = sim.tick % 8 == 0 } inputs[i] = inp; continue }
+                Job::Pad(k, goal, until) => { let m = &mut self.m[i]; let to = goal - xz(a.mv.pos); let far = to.length(); let y = dir_to_yaw_pitch(vec3(to.x, 0.0, to.y)).0;
+                    if m.flown && (a.mv.grounded || a.mv.swimming) && a.mv.mode == MoveMode::Ground { self.padded += 1; m.job = Job::None; m.rest = sim.time + 10.0; continue }
+                    if sim.time > until { m.job = Job::None; m.rest = sim.time + 10.0; continue }
+                    // in the air: the brain would steer for the place where it once landed
+                    if a.mv.mode != MoveMode::Ground || !a.mv.grounded && sb.bodies.get(i).is_some_and(|b| b.loft > 0.0) { m.flown = true; m.yaw = damp_angle(m.yaw, y, 4.0, DT); let up = (a.mv.pos.y - sim.phys.ground(a.mv.pos.x, a.mv.pos.z).max(0.0)).max(1.0);
+                        inputs[i] = InputFrame { yaw: m.yaw, pitch: damp(a.mv.pitch, -0.3, 4.0, DT), mv: vec2(0.0, if far < 4.0 { -0.35 } else { saturate(far / (up * 2.3) * 1.35 - 0.15) }), ..Default::default() }; continue }
+                    if a.mv.mode == MoveMode::Ground && a.mv.swimming { m.job = Job::None; m.rest = sim.time + 5.0; continue }
+                    // one that stands here already does as well, whoever set it down
+                    if let Some(p) = sb.springs.list.iter().filter(|d| !d.dead && d.kind == launch::Spring::Pad && d.pos.distance_squared(a.mv.pos) < 4.5 * 4.5).map(|d| d.pos).next() { let w = xz(p - a.mv.pos); let d = w.length().max(1e-3); let w = w / d;
+                        m.yaw = damp_angle(m.yaw, dir_to_yaw_pitch(vec3(w.x, 0.0, w.y)).0, 9.0, DT); inputs[i] = InputFrame { yaw: m.yaw, pitch: damp(a.mv.pitch, -0.2, 8.0, DT), mv: vec2(w.dot(xz(yaw_right(m.yaw))), w.dot(xz(yaw_dir(m.yaw)))), sprint: d > 1.5, ..Default::default() }; continue }
+                    if !a.slots.get(k as usize - 1).copied().flatten().is_some_and(|q| Some(q.item) == sb.gear.pad && q.count > 0) { m.job = Job::None; m.rest = sim.time + 5.0; continue }
+                    m.yaw = damp_angle(m.yaw, y, 10.0, DT); let mut inp = InputFrame { yaw: m.yaw, pitch: damp(a.mv.pitch, PAD_LOOK, 10.0, DT), ..Default::default() };
+                    if a.selected != k { inp.select_slot = Some(k) } else if a.mv.grounded && wrap_angle(y - m.yaw).abs() < 0.12 && (a.mv.pitch - PAD_LOOK).abs() < 0.08 && a.action.kind == ActionKind::None { inp.fire = sim.tick % 12 < 2; inp.fire_pressed = sim.tick % 12 == 0 } inputs[i] = inp; continue }
                 Job::Warm(k, until) => { let look = (sim.tick + i as u64 * 7) % 30 == 0; let Some(f) = sb.fires.list.get(k as usize) else { self.m[i].job = Job::None; continue }; let near = f.near(a.mv.pos); let ready = f.left <= 0.0 && f.rest <= 0.0 && a.res[0] >= fire::COST;
                     if sim.time > until || a.health >= 99.0 || f.left <= 0.0 && !ready || look && !Self::safe(sim, i, 45.0) { if self.m[i].began { self.warmed += 1 } self.m[i].job = Job::None; self.m[i].rest = sim.time + 5.0; continue }
                     // light it, then sit in its warmth and look about; like the bath, at most 6.5 s in one go
@@ -89,6 +104,10 @@ impl Assist {
                 // out of the Squall, out of a losing fight, or a long way to go: the grappler
                 if look && sb.gear.grappler.is_some() && sim.time > self.m[i].rest && !a.mv.swimming && a.build_piece.is_none() && matches!(a.action.kind, ActionKind::None) { if let Some(k) = a.slots.iter().position(|q| q.is_some_and(|q| Some(q.item) == sb.gear.grappler && q.mag > 0)) {
                     let far = xz(a.mv.pos).distance(sim.storm.next_center) - sim.storm.next_radius; let hurt = sim.time - a.last_damage_time < 1.5 && a.health + a.shield < 60.0; if hurt || a.in_storm || sim.storm.active && far > 60.0 && idle(a.id) { if let Some(p) = perch(sim, a, hurt && !a.in_storm) { self.m[i] = Mind { job: Job::Hook(k as u8 + 1, p, sim.time + 2.5), yaw: a.mv.yaw, ..Default::default() }; continue } } } }
+                // the same three reasons, and a Launch Pad in the bag
+                if look && sb.gear.pad.is_some() && sim.time > self.m[i].rest && a.mv.grounded && !a.mv.swimming && a.build_piece.is_none() && matches!(a.action.kind, ActionKind::None) { if let Some(k) = a.slots.iter().position(|q| q.is_some_and(|q| Some(q.item) == sb.gear.pad && q.count > 0)) {
+                    let far = xz(a.mv.pos).distance(sim.storm.next_center) - sim.storm.next_radius; let hurt = sim.time - a.last_damage_time < 1.5 && a.health + a.shield < 60.0;
+                    if hurt || a.in_storm || sim.storm.active && far > 60.0 && idle(a.id) { if let Some(g) = glide_to(sb, sim, a, hurt && !a.in_storm) { self.m[i] = Mind { job: Job::Pad(k as u8 + 1, g, sim.time + 14.0), yaw: a.mv.yaw, ..Default::default() }; continue } self.m[i].rest = sim.time + 2.0 } } }
                 // a line that leads towards the next safe circle saves the walk
                 if look && sim.time > self.m[i].rest && sim.storm.active && a.mv.grounded && a.action.kind == ActionKind::None && a.interact.is_none() && idle(a.id) && xz(a.mv.pos).distance(sim.storm.next_center) > sim.storm.next_radius * 0.7 { if let Some((k, e)) = lift(sb, sim, a.mv.pos) { if Self::safe(sim, i, 50.0) { self.m[i] = Mind { job: Job::Line(k, e, sim.time + 6.5), yaw: a.mv.yaw, ..Default::default() }; continue } } }
                 // a stake with a rag, and nobody about
@@ -104,7 +123,7 @@ impl Assist {
                 let r = if a.health < 60.0 { 22.0 } else { 14.0 };
                 let Some((k, p)) = sb.food.nearest(a.mv.pos, r, a.health <= 92.0, a.shield <= 90.0) else { continue };
                 if (p.y - a.mv.pos.y).abs() > 2.5 || !Self::safe(sim, i, 60.0) || !walkable(sim, a.mv.pos, p) { self.m[i].rest = sim.time + 4.0; continue }
-                self.m[i] = Mind { job: Job::Eat(k), began: false, rest: 0.0, best: f32::MAX, best_at: sim.time, yaw: a.mv.yaw };
+                self.m[i] = Mind { job: Job::Eat(k), began: false, flown: false, rest: 0.0, best: f32::MAX, best_at: sim.time, yaw: a.mv.yaw };
             }
             let Job::Eat(k) = self.m[i].job else { continue };
             let danger = look && !Self::safe(sim, i, 45.0);
@@ -178,6 +197,13 @@ fn brine(sb: &Sandbox, sim: &Sim, p: Vec3) -> Option<Vec3> {
 fn perch(sim: &Sim, a: &Actor, away: bool) -> Option<Vec3> {
     let to = sim.storm.next_center - xz(a.mv.pos); let base = if away { a.mv.yaw + 2.6 } else { dir_to_yaw_pitch(vec3(to.x, 0.0, to.y)).0 }; let mut best = (14.0, None);
     for y in [0.0, 0.25, -0.25, 0.55, -0.55] { for p in [0.06, 0.16, 0.28, 0.42] { let Some((q, _)) = Sandbox::bite(sim, a, base + y, p) else { continue }; let d = xz(q - a.mv.pos); let gain = d.dot(Vec2::from(xz(yaw_dir(base)))) + (q.y - a.mv.pos.y).clamp(0.0, 8.0) * 0.6; if gain > best.0 { best = (gain, Some(q)) } } } best.1
+}
+/// Where a bot looks to set its pad down in front of its feet.
+const PAD_LOOK: f32 = -0.5;
+/// Dry ground a glide away, towards the next circle or `away` from the fight, if a pad can stand in that direction.
+fn glide_to(sb: &Sandbox, sim: &Sim, a: &Actor, away: bool) -> Option<Vec2> {
+    let to = sim.storm.next_center - xz(a.mv.pos); let base = if away { a.mv.yaw + 2.6 } else { dir_to_yaw_pitch(vec3(to.x, 0.0, to.y)).0 }; let far = if away { 55.0 } else { to.length().min(60.0) };
+    [0.0, 0.4, -0.4, 0.8, -0.8].into_iter().find_map(|t| { let y = base + t; if !sb.pad_spot(sim, a, y, PAD_LOOK).2 { return None } let g = xz(a.mv.pos) + xz(yaw_dir(y)) * far; (!sim.water_level(g.x, g.y).is_some_and(|l| l - sim.phys.ground(g.x, g.y) > 0.6)).then_some(g) })
 }
 /// The end of a line close by whose other end lies at least 40 m nearer to the middle of the next circle.
 fn lift(sb: &Sandbox, sim: &Sim, p: Vec3) -> Option<(u32, u8)> {

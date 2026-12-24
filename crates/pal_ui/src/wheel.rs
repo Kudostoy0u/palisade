@@ -66,8 +66,13 @@ impl Ui {
             let left = v.fuse.unwrap_or(0.0); let share = (left / self.wh.fuse_max.max(0.1)).clamp(0.0, 1.0); let beat = if still { 0.5 } else { left.fract().powi(3) }; let o = vec2(c.x, c.y + 104.0); p.alpha = sv * k * f;
             p.disc(o, 34.0, 0.0, 24.0, fade(pal::DEEP, 0.52)); clock(p, o, 38.0, share, self.wh.fuse_max, |t| mix(mix(hex(0xF0402A), hex(0xFF9A5E), t), pal::CHALK, 0.45 * beat));
             p.textc(T::disp(38.0 * (1.0 + 0.10 * beat)).mid().world(), o.x, o.y, &format!("{}", left.ceil() as i32)); let st = Style::coral(22.0); let kw = key_w(p, 27.0, &out); let w = display::width(p, Style { line: 0.075, ..st }, "GET OUT!"); let x = o.x - (kw + 12.0 + w) * 0.5; let y = o.y + 70.0; p.key(vec2(x + kw * 0.5, y), 27.0, &out, 0.0); shout(p, st, vec2(x + kw + 12.0 + w * 0.5, y), "GET OUT!", self.wh.lit, still);
-        } else if v.flipped { p.alpha = sv * k; let t = T::label(17.0).world(); let kw = key_w(p, 22.0, &jump); let all = p.tw(t, "Hold") + 16.0 + kw + p.tw(t, "to right it"); let y = c.y + 96.0; let mut x = c.x - all * 0.5; x += p.textc(t, x, y, "Hold") + 8.0; p.key(vec2(x + kw * 0.5, y), 22.0, &jump, 0.0); p.textc(t, x + kw + 8.0, y, "to right it"); }
-        else if v.flooded { p.alpha = sv * k; p.textc(T::label(17.0).mid().world().col(hex(0xFFC9BA)), c.x, c.y + 96.0, "The engine has drowned"); }
+        } else if v.flipped { p.alpha = sv * k; notice(p, vec2(c.x, c.y + 104.0), Some(&jump), "Hold to right it", pal::TEXT) }
+        else if v.flooded { p.alpha = sv * k; notice(p, vec2(c.x, c.y + 104.0), None, "The engine has drowned", hex(0xFFC9BA)) }
         cx.p.alpha = sv;
     }
+}
+/// One line on the panel of the door prompt, centred on `m`: below it may be a dark underside, grass or snow.
+fn notice(p: &mut Painter, m: Vec2, key: Option<&str>, text: &str, col: Col) {
+    let t = T::label(21.0).col(col); let kw = key.map_or(0.0, |k| key_w(p, 28.0, k) + 13.0); let w = 15.0 + kw + p.tw(t, text) + 20.0; let q = r(m.x - w * 0.5, m.y - 22.0, w, 44.0);
+    p.panel(q, 14.0, Cut::Tr, 1.12); if let Some(k) = key { p.key(vec2(q.x + 15.0 + (kw - 13.0) * 0.5, q.cy()), 28.0, k, 0.0); } p.textc(t, q.x + 15.0 + kw, q.cy(), text);
 }

@@ -3,19 +3,20 @@ use crate::assets::*;
 use pal_core::{glam::*, *};
 
 /// Convex region; planes point inwards. `lod_add` coarsens shadow LODs; `min_r` drops casters too small to matter.
-#[derive(Clone)]
-pub struct View { pub planes: Vec<Vec4>, /// lens, watched body, radius there: static things touching this cone get the pipeline that can fade them
+#[derive(Clone, Copy)]
+pub struct View { pub planes: [Vec4; 5], /// lens, watched body, radius there: static things touching this cone get the pipeline that can fade them
     pub lens: Option<(Vec3, Vec3, f32)>, pub main: bool, pub lod_add: u32, /// the same for battered build pieces: their folded corners cost 2,000 triangles and are not in the outline
     pub worn_add: u32, pub min_r: f32, pub skinned: bool, pub on: bool }
 impl View {
+    pub const OFF: View = View { planes: [Vec4::ZERO; 5], lens: None, main: false, lod_add: 0, worn_add: 0, min_r: 0.0, skinned: false, on: false };
     pub fn aabb(&self, lo: Vec3, hi: Vec3) -> bool { self.planes.iter().all(|p| { let n = p.xyz(); let v = Vec3::select(n.cmpge(Vec3::ZERO), hi, lo); n.dot(v) + p.w >= 0.0 }) }
     #[inline] pub fn sphere(&self, c: Vec3, r: f32) -> bool { for p in &self.planes { if p.x * c.x + p.y * c.y + p.z * c.z + p.w < -r { return false } } true }
     /// Side planes of a perspective camera plus the near plane (projection is infinite).
     pub fn camera(cam: &scene::Camera, aspect: f32) -> View {
         let (r, u, f) = (cam.rot * Vec3::X, cam.rot * Vec3::Y, cam.fwd()); let ty = (cam.fov_y * 0.5).tan() * 1.01; let tx = ty * aspect; let pl = |n: Vec3| { let n = n.normalize(); n.extend(-n.dot(cam.pos)) };
-        View { planes: vec![pl(f * tx + r), pl(f * tx - r), pl(f * ty + u), pl(f * ty - u), pl(f)], lens: None, main: true, lod_add: 0, worn_add: 0, min_r: 0.0, skinned: true, on: true } }
+        View { planes: [pl(f * tx + r), pl(f * tx - r), pl(f * ty + u), pl(f * ty - u), pl(f)], lens: None, main: true, lod_add: 0, worn_add: 0, min_r: 0.0, skinned: true, on: true } }
     /// Orthographic light box: four sides and the far plane; open towards the light.
-    pub fn light(x: Vec3, y: Vec3, dir: Vec3, c: Vec3, r: f32, depth: f32, lod_add: u32, min_r: f32, skinned: bool) -> View { let pl = |n: Vec3, d: f32| n.extend(d - n.dot(c)); View { planes: vec![pl(x, r), pl(-x, r), pl(y, r), pl(-y, r), pl(dir, depth)], lens: None, main: false, lod_add, worn_add: lod_add.max((min_r > 0.0) as u32), min_r, skinned, on: true } }
+    pub fn light(x: Vec3, y: Vec3, dir: Vec3, c: Vec3, r: f32, depth: f32, lod_add: u32, min_r: f32, skinned: bool) -> View { let pl = |n: Vec3, d: f32| n.extend(d - n.dot(c)); View { planes: [pl(x, r), pl(-x, r), pl(y, r), pl(-y, r), pl(dir, depth)], lens: None, main: false, lod_add, worn_add: lod_add.max((min_r > 0.0) as u32), min_r, skinned, on: true } }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)] #[repr(u8)]
 pub enum Kind { Static, Dyn, Skin }

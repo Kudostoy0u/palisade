@@ -32,7 +32,7 @@ pub const LOBBY: &str = "The Slipway";
 pub fn indoor_objects(w: &WorldData, reg: &MeshRegistry) -> Vec<u32> {
     let part = |o: &WorldObject| reg.asset(o.mesh).name.strip_prefix("kit/").and_then(|n| n.split_once('/')).map(|(_, p)| p.split('.').next().unwrap_or(p)); let cell = |p: Vec3| ((p.x / 5.0).floor() as i32, (p.z / 5.0).floor() as i32);
     let mut at: std::collections::HashMap<(i32, i32), Vec<(f32, bool)>> = Default::default(); // height, can be stood on
-    for o in &w.objects { if let Some(p) = part(o) { let floor = matches!(p, "floor" | "floor_stairwell" | "foundation"); if floor || p.starts_with("roof_flat") || p.starts_with("roof_slope") { at.entry(cell(o.pos)).or_default().push((o.pos.y, floor)) } } }
+    for o in &w.objects { if let Some(p) = part(o) { let floor = matches!(p, "floor" | "floor_stairwell" | "foundation"); if floor || p.starts_with("roof_flat") || p.starts_with("roof_slope") || p.starts_with("gable_end") { at.entry(cell(o.pos)).or_default().push((o.pos.y, floor)) } } }
     w.objects.iter().enumerate().filter(|(_, o)| part(o).is_none_or(|p| p.starts_with("lining_")) && { let p = o.pos; // a lining sits on the cell edge: ask the cell it faces
         let p = if part(o).is_some() { p + o.rot * vec3(0.0, 0.0, 1.0) } else { p }; at.get(&cell(p)).is_some_and(|v| v.iter().any(|(y, floor)| *floor && (-0.3..3.95).contains(&(p.y - y)) && v.iter().any(|(t, _)| (3.4..4.6).contains(&(t - y))))) }).map(|(i, _)| i as u32).collect() }
 /// Everything `generate` knows: the island plus the plan it came from and, per building, rooms, doors with hinges, and furniture indices into `world.objects`.
@@ -63,7 +63,7 @@ pub fn generate_layout(seed: u64, reg: &MeshRegistry, on: &[&str]) -> Generated 
     place::finds(seed, &plan, &g, &mut occ, &mut out); lap("finds");
     veg::scatter(seed, &g, &plan, &mut occ, &mut out); lap("vegetation");
     place::settle_loot(&g, &mut infos, &mut out); lap("loot settled");
-    let slabs = place::edges(&plan, &g, &mut out); terrain::under_flags(&mut g, &slabs); lap("edges");
+    let slabs = place::edges(&plan, &g, &mut out); terrain::under_flags(&mut g, &slabs); place::road_wear(&plan, &g, &mut out); place::power_lines(&g, &mut out); lap("edges");
     { let walls: Vec<(Vec2, Vec2)> = plan.blds.iter().filter(|b| b.usage != building::Use::Ruin && !b.piles).map(|b| b.rect()).collect();
         let trees: Vec<(Vec2, f32)> = out.objs.iter().filter_map(|o| { let n = &reg.asset(o.mesh).name; (veg::class(n) == Some(veg::Class::Tree) && n.starts_with("nature/")).then(|| (vec2(o.pos.x, o.pos.z), o.scale * if n.ends_with("_old") { 3.6 } else if n.contains("palm") || n.ends_with("_young") { 1.3 } else { 2.3 })) }).collect(); terrain::worn(&mut g, &walls, &trees) } lap("wear");
     let map = map::paint(&g, &plan, &out.objs, reg); lap("map");

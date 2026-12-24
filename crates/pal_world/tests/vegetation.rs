@@ -8,7 +8,7 @@ use veg::{class, Class};
 struct World { w: WorldData, plan: plan::Plan, g: terrain::Ground, reg: MeshRegistry }
 fn build() -> World {
     let mut reg = MeshRegistry::new(); proxy::fill(&mut reg); let (w, tm, plan) = generate_timed(1, &reg); println!("{:?}", tm.0);
-    let g = terrain::build(1, &plan); World { w, plan, g, reg }
+    let g = terrain::build(7, &plan); World { w, plan, g, reg }
 }
 fn world() -> &'static World { static W: OnceLock<World> = OnceLock::new(); W.get_or_init(build) }
 impl World {

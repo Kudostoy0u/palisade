@@ -28,6 +28,8 @@ pub struct Game { /// settings pages, sound marks and captions
     using: Option<Using>, /// controller vibration, drained by the host
     pub rumbles: Vec<Rumble>, vision: Vision, /// the window is the one being used
     pub focused: bool,
+    /// pictures of the loading screen, see pictures.rs
+    pictures: crate::pictures::Pictures,
 }
 enum Next { Match, Menu, View(ActorId) }
 /// Beyond this a flying camera would be a blur: dip instead.
@@ -52,8 +54,13 @@ impl Game {
         let (lobby, sound) = (Lobby::new(&assets), Soundscape::new(&assets)); let seed_n = opts.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
         let loud = !opts.mute && !opts.no_window; let tape = opts.sound.is_some() && opts.no_window;
         let ending = crate::ending::Endings::new(&paths.support, !(opts.autoplay || opts.script.is_some() || opts.bench.is_some() || opts.shot.is_some()), &assets.world.pois);
-        Game { vision: Vision::Normal, focused: true, options: Default::default(), ending, cfg, paths, assets, ui, fx, audio: if tape { Some(Audio::offline()) } else { loud.then(Audio::new) }, screen: Screen::Menu, back: Screen::Menu, m: None, stage: Stage::new(0), feel: Default::default(), track: HudTrack::default(), lobby, sound, scene: FrameScene::default(), hud: HudState::default(), cmds: vec![], show_all: false, starting: None, quit: false,
+        let pictures = crate::pictures::Pictures::new(&paths, opts.no_window || opts.script.is_some());
+        Game { pictures, vision: Vision::Normal, focused: true, options: Default::default(), ending, cfg, paths, assets, ui, fx, audio: if tape { Some(Audio::offline()) } else { loud.then(Audio::new) }, screen: Screen::Menu, back: Screen::Menu, m: None, stage: Stage::new(0), feel: Default::default(), track: HudTrack::default(), lobby, sound, scene: FrameScene::default(), hud: HudState::default(), cmds: vec![], show_all: false, starting: None, quit: false,
             toggle_fullscreen: false, want_shot: false, scripted: false, time: 0.0, events: vec![], last_cam: Camera::default(), seed_n, timing: Timing::default(), matches_played: 0, pace: Default::default(), show_perf: false, over_t: 0.0, veil: Veil::default(), fly: Fly::default(), next: None, ready: None, no_hud: false, dismissed: false, error: None, cut: true, pinned: false, cam_override: None, using: None, rumbles: vec![], opts }
+    }
+    /// Once a frame, before drawing: the loading screen gets its pictures.
+    pub fn serve_pictures(&mut self, r: &mut crate::gfx::Renderer) {
+        self.pictures.serve(&mut self.ui, r, self.screen == Screen::Loading);
     }
     pub fn wants_cursor_lock(&self) -> bool { self.screen == Screen::Playing && self.m.is_some() }
     pub fn automated(&self) -> bool { self.opts.autoplay || self.opts.script.is_some() || self.opts.bench.is_some() || self.opts.shot.is_some() }
@@ -106,6 +113,7 @@ impl Game {
                 if nav.alt { if let Some((id, slot)) = self.ui.option_focus() { let a = if id >= 1000 { OptAction::Clear(id, slot) } else { OptAction::Reset(id) }; self.ui_action(UiAction::Opt(a), input) } }
                 if menu && !self.options.close(&mut self.cfg.prefs, input) { self.leave_settings(input) } } Screen::Defeat => if menu { self.dismissed = true; self.go(Screen::Playing, input) }, _ => {}
         }
+        if self.screen == Screen::Loading && nav.accept { self.ui.next_tip() }
         if matches!(self.screen, Screen::Settings | Screen::Map) && nav.scroll != 0.0 { self.ui.scroll(nav.scroll * dt * 14.0) }
         if !matches!(self.screen, Screen::Playing | Screen::Loading) && input.capturing().is_none() { use pal_ui::Nav; for (on, n) in [(nav.nav.x < 0, Nav::Left), (nav.nav.x > 0, Nav::Right), (nav.nav.y < 0, Nav::Up), (nav.nav.y > 0, Nav::Down), (nav.accept, Nav::Accept)] { if on { self.ui.nav(n) } } }
     }
@@ -188,6 +196,7 @@ impl Game {
     }
     pub fn ui_action(&mut self, a: UiAction, input: &mut Input) {
         match a {
+            UiAction::Home(_) => {} // nothing sends it before the home screen of slice 1a lands
             UiAction::Play => self.request(Next::Match, input), UiAction::OpenSettings => { self.back = self.screen; self.go(Screen::Settings, input) }
             UiAction::Back => match self.screen { Screen::Settings => self.leave_settings(input), Screen::Defeat => { self.dismissed = true; self.go(Screen::Playing, input) } Screen::Map | Screen::Inventory | Screen::Paused => self.go(Screen::Playing, input), _ => {} },
             UiAction::Resume => { if self.screen == Screen::Defeat { self.dismissed = true } if self.m.is_some() { self.go(Screen::Playing, input) } }

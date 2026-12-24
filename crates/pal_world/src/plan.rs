@@ -56,10 +56,15 @@ impl Crop {
     pub fn mesh(self) -> &'static str { match self { Crop::Wheat => "wheat", Crop::Barley => "barley", Crop::Maize => "maize", Crop::Sunflower => "sunflower", Crop::Lavender => "lavender", Crop::Poppy => "poppy", Crop::Reed => "reed", Crop::Stubble => "stubble" } }
     /// height of the mesh `nature/crop_<name>_a` as modelled; `CropField.height` scales it
     pub fn full(self) -> f32 { match self { Crop::Wheat => 1.2, Crop::Barley => 1.0, Crop::Maize => 2.2, Crop::Sunflower => 1.9, Crop::Lavender => 0.6, Crop::Poppy => 0.6, Crop::Reed => 2.0, Crop::Stubble => 0.2 } } }
+/// The edges of a crop field worked out once: start, direction, and which side is inside.
+pub struct Edges(Vec<(Vec2, Vec2)>, pub(crate) f32);
+impl Edges { /// `CropField::depth(p) > m`, given up at the first edge that says no
+    pub fn deeper(&self, p: Vec2, m: f32) -> bool { !self.0.is_empty() && self.0.iter().all(|(a, d)| d.perp_dot(p - *a) * self.1 > m) } }
 impl CropField {
     pub fn bounds(&self) -> (Vec2, Vec2) { self.poly.iter().fold((Vec2::MAX, Vec2::MIN), |a, p| (a.0.min(*p), a.1.max(*p))) }
     /// signed distance to the outline, positive inside
     pub fn depth(&self, p: Vec2) -> f32 { let n = self.poly.len(); if n < 3 { return -1e9 } let area: f32 = (0..n).map(|i| self.poly[i].perp_dot(self.poly[(i + 1) % n])).sum(); let s = if area < 0.0 { -1.0 } else { 1.0 }; (0..n).map(|i| { let (a, b) = (self.poly[i], self.poly[(i + 1) % n]); (b - a).normalize_or(Vec2::X).perp_dot(p - a) * s }).fold(f32::MAX, f32::min) }
+    pub fn edges(&self) -> Edges { let n = self.poly.len(); if n < 3 { return Edges(vec![], 1.0) } let area: f32 = (0..n).map(|i| self.poly[i].perp_dot(self.poly[(i + 1) % n])).sum(); Edges((0..n).map(|i| { let (a, b) = (self.poly[i], self.poly[(i + 1) % n]); (a, (b - a).normalize_or(Vec2::X)) }).collect(), if area < 0.0 { -1.0 } else { 1.0 }) }
     /// height of the crop standing at p, 0 outside and in the lanes
     pub fn at(&self, p: Vec2) -> f32 { if self.depth(p) <= 0.0 || self.gaps.iter().any(|g| { let d = g.1 - g.0; let t = ((p - g.0).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0); (g.0 + d * t).distance(p) < g.2 }) { 0.0 } else { self.height } } }
 /// `tint` multiplies the ground's own colour (1 = unchanged), `grass` its density (0 = none), `fade` metres to blend out beyond the rectangle.
@@ -75,28 +80,49 @@ pub struct Plan {
     /// authored props that could not be placed: mesh, where, why
     pub lost: Vec<(String, Vec2, &'static str)>,
     pub paths: Vec<Road>, /// raised timber decks (min, max) at building floor height; no ground dressing under them
-    pub decks: Vec<(Vec2, Vec2)>, /// inclined timber ways: (top, bottom, top height, bottom height)
+    pub decks: Vec<(Vec2, Vec2)>, /// no street lamps and power poles inside these discs (centre, radius): keeps a view down a road open
+    pub no_poles: Vec<(Vec2, f32)>, /// inclined timber ways: (top, bottom, top height, bottom height)
     pub ramps: Vec<(Vec2, Vec2, f32, f32)>,
     /// ground owned by a region: no random site, find, tree or bush inside unless it says so
     pub claims: Vec<Claim>, /// standing crops: painted on the ground and the map, filled with plants, block sight below their height
     pub crops: Vec<CropField>, /// look of the ground and its grass inside an area
-    pub looks: Vec<Look>, /// places where snow begins lower than elsewhere
+    pub looks: Vec<Look>, /// banks and trenches along lines
+    pub forms: Vec<Form>, /// places where snow begins lower than elsewhere
     pub snowlines: Vec<Snowline>,
 }
 /// Snow begins at height `line` inside the rectangle instead of 78 m, blending back to normal over `fade` metres. Ground, map, trees, rocks and bushes all follow.
 #[derive(Clone, Copy, Debug)]
 pub struct Snowline { pub lo: Vec2, pub hi: Vec2, pub fade: f32, pub line: f32 }
+/// A bank (`h` > 0) or a trench (`h` < 0) along a line, on top of whatever ground is there: flat for `half` metres each side, then a slope `run` metres long, tapering out over the last `taper` metres at both ends.
+/// Roads, building pads and lakes win: the form stops short of them, so a road cuts a gap through a bank. A trench that reaches below y = 0 fills with sea water.
+#[derive(Clone, Debug)]
+pub struct Form { pub pts: Vec<Vec2>, pub half: f32, pub h: f32, pub run: f32, pub taper: f32, /// bare earth on the flat part, 0..1
+    pub bare: f32, /// cross-section instead of `half`, `h` and `run`: (metres to the right of the way, metres of height), from left to right; empty for a plain bank
+    pub prof: Vec<(f32, f32)> }
+impl Form {
+    /// Height the cross-section adds `x` metres to the right of the line: eased between its points, 0 outside them.
+    pub fn section(&self, x: f32) -> f32 { let v = &self.prof; if v.len() < 2 || x < v[0].0 || x > v[v.len() - 1].0 { return 0.0 } v.windows(2).find(|w| x <= w[1].0).map_or(0.0, |w| pal_core::math::lerp(w[0].1, w[1].1, pal_core::math::smoothstep(w[0].0, w[1].0.max(w[0].0 + 1e-3), x))) }
+}
 
 impl Plan {
     /// Take ground for a region, in world metres. Random sites, finds, trees and bushes stay out; `wild` lets the plants back in.
     pub fn claim(&mut self, key: &'static str, lo: Vec2, hi: Vec2, wild: bool) { self.claims.push(Claim { key, lo: lo.min(hi), hi: lo.max(hi), wild }) }
+    pub fn claimed(&self, p: Vec2) -> bool { self.claims.iter().any(|c| p.cmpge(c.lo).all() && p.cmple(c.hi).all()) }
     /// Snow from height `line` up inside a rectangle in world metres. See [`Snowline`].
     pub fn snowline(&mut self, lo: Vec2, hi: Vec2, fade: f32, line: f32) { self.snowlines.push(Snowline { lo: lo.min(hi), hi: lo.max(hi), fade, line }) }
-    pub fn claimed(&self, p: Vec2) -> bool { self.claims.iter().any(|c| p.cmpge(c.lo).all() && p.cmple(c.hi).all()) }
+    /// Bank or trench through points in world metres; ends taper over 4 m or more. See [`Form`].
+    pub fn form(&mut self, pts: &[(f32, f32)], half: f32, h: f32, run: f32, bare: f32) { self.forms.push(Form { pts: pts.iter().map(|q| vec2(q.0, q.1)).collect(), half, h, run: run.max(0.3), taper: (h.abs() * 2.0).max(4.0), bare, prof: vec![] }) }
+    /// Any cross-section along a line in world metres, added to the natural ground: `prof` lists (metres to the right of the way, height) from left to right, eased in between; two points 0.1 m apart make a step (one metre wide on the ground grid).
+    /// Give 0 at both outer points. The change fades in over the first and out over the last `taper` metres of the line, so let the line run that much further than what stands on it.
+    pub fn form_profile(&mut self, pts: &[(f32, f32)], prof: &[(f32, f32)], taper: f32, bare: f32) { let half = prof.iter().fold(0.5f32, |m, q| m.max(q.0.abs())); let h = prof.iter().fold(0.0f32, |m, q| if q.1.abs() > m.abs() { q.1 } else { m });
+        self.forms.push(Form { pts: pts.iter().map(|q| vec2(q.0, q.1)).collect(), half, h, run: 0.3, taper: taper.max(0.5), bare, prof: prof.to_vec() }) }
     /// No random plant may grow here.
     pub fn tame(&self, p: Vec2) -> bool { self.claims.iter().any(|c| !c.wild && p.cmpge(c.lo).all() && p.cmple(c.hi).all()) }
     /// Ploughed or planted ground, or a region's tidy ground: nothing wild within `m` metres.
     pub fn no_wild(&self, p: Vec2, m: f32) -> bool { self.paves.iter().any(|f| f.cover == Cover::Field && p.cmpge(f.lo - m).all() && p.cmple(f.hi + m).all()) || self.crops.iter().any(|c| c.depth(p) > -m) || self.tame(p) }
+    /// As `no_wild`, with the edges of the crop fields from `crop_edges`: same answer, for many points and many fields.
+    pub fn no_wild_in(&self, edges: &[Edges], p: Vec2, m: f32) -> bool { self.tame(p) || self.paves.iter().any(|f| f.cover == Cover::Field && p.cmpge(f.lo - m).all() && p.cmple(f.hi + m).all()) || edges.iter().any(|e| e.deeper(p, -m)) }
+    pub fn crop_edges(&self) -> Vec<Edges> { self.crops.iter().map(|c| c.edges()).collect() }
     pub fn crop_at(&self, p: Vec2) -> Option<(Crop, f32)> { self.crops.iter().map(|c| (c.kind, c.at(p))).find(|c| c.1 > 0.0) }
 }
 
@@ -114,6 +140,10 @@ impl<'a> Site<'a> {
     pub fn pad(&mut self, x: f32, z: f32, hx: f32, hz: f32, blend: f32) { let y = self.y; self.pad_y(x, z, hx, hz, blend, y) }
     pub fn pad_y(&mut self, x: f32, z: f32, hx: f32, hz: f32, blend: f32, y: f32) { let c = self.w(x, z); self.p.pads.push(Pad { c, half: vec2(hx, hz), y: y - 0.1, blend }) }
     pub fn street(&mut self, pts: &[(f32, f32)], half: f32, cover: Cover) { let v = pts.iter().map(|p| self.w(p.0, p.1)).collect(); let name = self.name.clone(); self.p.roads.push(Road { pts: v, half, cover, pins: vec![], bridges: vec![], street: true, name }) }
+    /// Bank (`h` > 0) or trench (`h` < 0) through local points. See [`Form`].
+    pub fn form(&mut self, pts: &[(f32, f32)], half: f32, h: f32, run: f32, bare: f32) { let q: Vec<(f32, f32)> = pts.iter().map(|q| { let w = self.w(q.0, q.1); (w.x, w.y) }).collect(); self.p.form(&q, half, h, run, bare) }
+    /// Any cross-section along local points. See [`Plan::form_profile`].
+    pub fn form_profile(&mut self, pts: &[(f32, f32)], prof: &[(f32, f32)], taper: f32, bare: f32) { let q: Vec<(f32, f32)> = pts.iter().map(|q| { let w = self.w(q.0, q.1); (w.x, w.y) }).collect(); self.p.form_profile(&q, prof, taper, bare) }
     pub fn pave(&mut self, x0: f32, z0: f32, x1: f32, z1: f32, cover: Cover) { let (lo, hi) = (self.w(x0.min(x1), z0.min(z1)), self.w(x0.max(x1), z0.max(z1))); self.p.paves.push(Pave { lo, hi, cover }) }
     /// Building centred near (x, z) (snapped so walls sit on world grid lines); `face`: 0 N, 1 W, 2 S, 3 E is where the front looks.
     pub fn bld(&mut self, x: f32, z: f32, face: u8, b: Bld) -> usize { let (fw, fd) = if face % 2 == 0 { (b.w, b.d) } else { (b.d, b.w) }; let c = self.w(x, z);

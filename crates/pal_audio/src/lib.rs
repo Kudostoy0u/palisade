@@ -169,7 +169,7 @@ impl Audio {
     }
     /// The right sound for whatever the UI returned this frame: call it for every `UiAction` instead of sending UiClick / UiHover events.
     pub fn ui_action(&mut self, a: &UiAction) {
-        use UiAction::*; match a { Hover => self.ui_sound(UiSound::Hover), Click => self.ui_sound(UiSound::Press), Play => self.ui_sound(UiSound::Confirm), Back | Resume | QuitToMenu | Quit => self.ui_sound(UiSound::Back), OpenSettings | FinishesSeen => {}
+        use UiAction::*; match a { Hover => self.ui_sound(UiSound::Hover), Click => self.ui_sound(UiSound::Press), Play => self.ui_sound(UiSound::Confirm), Back | Resume | QuitToMenu | Quit => self.ui_sound(UiSound::Back), OpenSettings | FinishesSeen | Home(_) => {}
             Opt(_) | SwapCommission(_) | ToggleFinish(_) => if self.clock - self.slider_t > 0.09 { self.slider_t = self.clock; self.ui_sound(UiSound::Toggle) }
             SetMarker(_) => self.ui_sound(UiSound::Marker), SwapSlots(..) | DropSlot(_) => self.ui_sound(UiSound::Slot), NextOutfit(_) => self.ui_sound(UiSound::Toggle), SetSettings(_) => if self.clock - self.slider_t > 0.09 { self.slider_t = self.clock; self.ui_sound(UiSound::Toggle) } }
     }
@@ -340,7 +340,11 @@ impl Audio {
             Living(LivingEvent::MoverStart { object, what, pos, .. }) => if pos.is_finite() { self.mover_start(object, what.into(), pos) },
             Living(LivingEvent::MoverHold { object, what, pos }) => if pos.is_finite() { self.mover_hold(object, what.into(), pos) },
             Living(LivingEvent::MoverRest { object, what, pos, .. }) => if pos.is_finite() { self.mover_rest(object, what.into(), pos) },
+            Living(LivingEvent::BirdsUp { pos, count, kind, .. }) => { if !pos.is_finite() || count == 0 { return } let g = (count as f32 / 6.0).clamp(0.4, 1.1).sqrt(); let (wing, call) = if kind == BirdKind::Sparrow { (Sfx::SmallWings, Sfx::SparrowChirp) } else { (Sfx::GullWings, Sfx::CrowCaw) };
+                self.play(wing, Play { pos: Some(pos), gain: g * 0.8, occ, ..Play::default() }); for k in 0..2u32 { let p = pos + vec3(self.rng.range(-3.0, 3.0), 2.0, self.rng.range(-3.0, 3.0)); self.play(call, Play { pos: Some(p), delay: 3_000 + k * 21_000, gain: g, occ, ..Play::default() }) } }
             Living(LivingEvent::GullsUp { pos, count, .. }) => { if !pos.is_finite() || count == 0 { return } let g = (count as f32 / 7.0).clamp(0.35, 1.3).sqrt(); self.play(Sfx::GullWings, Play { pos: Some(pos), gain: g, occ, ..Play::default() }); for k in 0..count.div_ceil(3).min(3) as u32 { let p = pos + vec3(self.rng.range(-3.0, 3.0), 2.0, self.rng.range(-3.0, 3.0)); self.play(Sfx::GullCry, Play { pos: Some(p), delay: 5_000 + k * 14_000, gain: g, occ, ..Play::default() }) } }
+            Living(LivingEvent::BirdHit { pos, .. }) => if pos.is_finite() { self.play(Sfx::FeatherPuff, Play { pos: Some(pos), occ, ..Play::default() }) },
+            Living(e) if loose(&e).is_some() => if let Some((id, pos, gain)) = loose(&e) { if pos.is_finite() { self.play(id, Play { pos: Some(pos), gain, occ, ..Play::default() }) } },
             Living(e) => if let Some((id, pos, actor, gain, rate)) = door(&e) { let m = actor == Some(local); self.play(id, Play { pos: Some(pos), gain: gain * if m { 0.75 } else { 1.0 }, rate, occ, threat: if m { -1.0 } else { 0.0 }, ..Play::default() }) },
             Spin { actor, pos, up, .. } => self.spin(actor, pos, up, local), Shockwave { pos, radius } => self.shockwave(pos, radius),
             Vehicle(v) => self.vehicle_event(v, local, occ), Sandbox(s) => self.sandbox_event(s, local, occ), Water(w) => self.water_event(&w, local, occ),
@@ -486,6 +490,11 @@ fn blow(v: f32) -> f32 { if v.is_finite() { (0.25 + v / 40.0).clamp(0.25, 1.15) 
 /// searching, and opening
 fn store(k: StoreKind) -> [Sfx; 2] { use StoreKind::*; #[allow(unreachable_patterns)] match k { Fridge => [Sfx::SearchFridge, Sfx::OpenFridge], Till => [Sfx::SearchTill, Sfx::OpenTill], CoolBox => [Sfx::SearchCoolBox, Sfx::OpenCoolBox], ToolBag => [Sfx::SearchToolBag, Sfx::OpenToolBag], _ => [Sfx::SearchToolBag, Sfx::OpenToolBag] } }
 fn debris(k: BreakKind) -> Sfx { use BreakKind::*; #[allow(unreachable_patterns)] match k { Timber => Sfx::BrokeTimber, Crockery => Sfx::BrokeCrockery, Books => Sfx::BrokeBooks, Goods => Sfx::BrokeGoods, Cushion => Sfx::BrokeCushion, Screen => Sfx::BrokeScreen, Plumbing => Sfx::BrokePlumbing, Appliance => Sfx::BrokeAppliance, Lamp => Sfx::BrokeLamp, Tin => Sfx::BrokeTin, Straw => Sfx::BrokeStraw, _ => Sfx::BrokeTimber } }
+/// Small things that roll, tip and crumble: which sound, where, how loud. None = another kind of event.
+fn loose(e: &LivingEvent) -> Option<(Sfx, Vec3, f32)> {
+    let of = |k: LooseKind| match k { LooseKind::BeachBall => Sfx::BallAir, LooseKind::Football => Sfx::BallHard, LooseKind::Cone => Sfx::ConeKnock, LooseKind::Bucket => Sfx::PailKnock, LooseKind::Bottle => Sfx::BottleRing, LooseKind::Tin => Sfx::TinClank, LooseKind::Castle => Sfx::SandFall }; let g = |v: f32| if v.is_finite() { (0.25 + v / 11.0).clamp(0.0, 1.1) } else { 0.0 };
+    match *e { LivingEvent::Knocked { what, pos, speed, .. } => Some((of(what), pos, g(speed))), LivingEvent::Bounced { what, pos, speed, .. } => Some((of(what), pos, g(speed) * 0.7)), LivingEvent::Crumbled { pos, .. } => Some((Sfx::SandFall, pos, 1.0)), LivingEvent::LampOut { pos, .. } => Some((Sfx::BrokeLamp, pos, 0.9)), _ => None }
+}
 /// sound, place, who did it, level and pitch of a door event
 fn door(e: &LivingEvent) -> Option<(Sfx, Vec3, Option<ActorId>, f32, f32)> {
     use LivingEvent::*; let g = |loud: f32| if loud.is_finite() { loud.clamp(0.0, 1.2).powf(0.8) } else { 0.0 }; let of = |s: Surface, w: Sfx, m: Sfx| if s == Surface::Metal { m } else { w };
@@ -518,7 +527,9 @@ pub fn audible(e: &GameEvent, listener: Vec3, local: ActorId, occlusion: f32) ->
         HarvestHit { actor, pos, res, .. } => (layer(match res { Resource::Wood => Sfx::HarvestWood, Resource::Brick => Sfx::HarvestStone, Resource::Metal => Sfx::HarvestMetal }, pos, 0.95, occ), actor), EditConfirm { actor, pos } => (layer(Sfx::EditConfirm, pos, 1.0, occ), actor),
         Living(LivingEvent::TreeCrack { pos, .. }) => (layer(Sfx::TreeCrack, pos, 0.9, occ), !local), Living(LivingEvent::TreeDown { from, to, speed, .. }) => (layer(Sfx::TreeLand, from.lerp(to, 0.6), blow(speed), occ * 0.7), !local),
         Living(LivingEvent::SearchStart { what, actor, pos, .. }) => (layer(store(what)[0], pos, 0.8, occ), actor), Living(LivingEvent::SearchDone { what, actor, pos, .. }) => (layer(store(what)[1], pos, 0.8, occ), actor),
+        Living(LivingEvent::BirdsUp { pos, count, kind, .. }) => (layer(if kind == BirdKind::Sparrow { Sfx::SparrowChirp } else { Sfx::CrowCaw }, pos, (count as f32 / 6.0).clamp(0.4, 1.1).sqrt(), occ), !local),
         Living(LivingEvent::GullsUp { pos, count, .. }) => (layer(Sfx::GullWings, pos, (count as f32 / 7.0).clamp(0.35, 1.3).sqrt(), occ), !local),
+        Living(LivingEvent::BirdHit { pos, .. }) => (layer(Sfx::FeatherPuff, pos, 1.0, occ), !local), Living(e) if loose(&e).is_some() => match loose(&e) { Some((id, pos, gain)) => (layer(id, pos, gain, occ), !local), None => return 0.0 },
         Living(e) => match door(&e) { Some((id, pos, who, gain, _)) => (layer(id, pos, gain, occ) - 2.0, /* a door is many small sounds, never all at once */ who.unwrap_or(!local)), None => return 0.0 },
         ReloadStart { actor, item, pos } => (layer(guns::kit(item).and_then(|k| k.mag).map_or(Sfx::SwapSoft, |m| m.0[0]), pos, 1.0, occ), actor), PumpAction { actor, pos } => (layer(Sfx::PumpRack, pos, 1.0, occ), actor),
         Swap { actor, pos, .. } => (layer(Sfx::SwapSoft, pos, 1.0, occ), actor), ConsumeStart { actor, item, pos } => (layer(match item { ItemKind::Medkit => Sfx::LoopMedkit, ItemKind::ShieldSmall | ItemKind::ShieldBig => Sfx::LoopCharge, _ => Sfx::LoopWrap }, pos, 1.0, occ), actor),

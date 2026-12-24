@@ -51,7 +51,7 @@ const GROUPS: [(&str, &str, Register); 9] = [
 pub fn content_key() -> u64 { GROUPS.iter().filter(|g| !matches!(g.0, "sandbox" | "vehicle")).map(|g| g.1).chain([env!("PAL_KEY_WORLD")]).flat_map(|s| s.bytes()).fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) }
 
 /// Finished content inside the app bundle (tools/bundle.sh puts it there). Read only; what is missing is generated into the player's cache.
-fn shipped() -> Option<PathBuf> { std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("Resources/content"))).filter(|d| d.is_dir()) }
+pub(crate) fn shipped() -> Option<PathBuf> { std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("Resources/content"))).filter(|d| d.is_dir()) }
 /// The names of all generated files this program asks for, for tools/bundle.sh.
 pub fn content_files(seed: u64) -> Vec<String> {
     let mut v: Vec<String> = GROUPS.iter().map(|(n, k, _)| format!("mesh_{n}_{k}.bin")).collect();
