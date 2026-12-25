@@ -32,6 +32,8 @@ pub struct Social { server: Server, /// where the line leads, once that is known
     ids: Vec<u64>, sent: Vec<(u64, f32)>, /// the match this player has been let into, kept to go back to the same place
     seat: Option<(u64, Join)>, paste: Option<mpsc::Receiver<String>>, /// the clipboard, when an invitation is to be taken from it
     found: Option<mpsc::Receiver<String>>, /// writers in the chat whose lines are not shown
+    // The party acknowledgement and the first chat packet can arrive in either order.
+    first_line: Option<(Code, String, f32)>,
     muted: BTreeSet<u32>, /// answers instead of a server: `--friends-demo`
     demo: Option<Rehearsal>, /// what the others see beside the name; 0 = not known
     pub level: u16, /// what this player has chosen to play; a party that he opens begins with it
@@ -74,7 +76,7 @@ impl Social {
         let Some(f) = &self.file else { return }; if let Err(e) = crate::paths::write_atomic(f, text(&self.name, &self.friends, self.invited()).as_bytes()) { crate::warn!("online", "cannot save the list of friends: {e}"); return }
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o600)); } // whoever holds a number is that friend
     }
-    fn hang_up(&mut self) { self.line = None; self.news = None }
+    fn hang_up(&mut self) { self.line = None; self.news = None; self.first_line = None }
     /// Opens the line if there is none. For the server on the internet this is what starts it: only after a wish that needs it.
     fn call(&mut self) {
         if self.line.is_some() { return }
@@ -179,6 +181,12 @@ impl Social {
     /// False: the line did not go out, and the player has been told.
     fn speak(&mut self, line: &str) -> bool {
         let Some(code) = self.party().map(|p| p.code) else { return false };
+        if self.first_line.is_none() && self.line.as_ref().is_some_and(|(c, _)| !c.chat.is_open(code)) {
+            if let Some(text) = pal_net::chat::clean_line(line) {
+                self.first_line = Some((code, text, 8.0));
+                return true
+            }
+        }
         let said = self.line.as_mut().is_some_and(|(c, _)| c.chat.say(code, line));
         if !said { self.say("Not sent. Wait a moment.", true) }
         said
@@ -187,7 +195,8 @@ impl Social {
     fn chat(&self) -> Vec<ChatLine> {
         let (Some(p), Some((c, _))) = (self.party(), &self.line) else { return vec![] };
         let said = c.chat.lines(p.code).filter(|l| !self.muted.contains(&l.who)).map(|l| ChatLine { id: l.id, from: l.who, name: l.name.clone(), text: l.text.clone(), own: c.chat.is_own(l), sent: true });
-        said.chain(c.chat.on_the_way().map(|text| ChatLine { name: self.name.clone(), text: text.into(), own: true, ..Default::default() })).collect()
+        let pending = self.first_line.iter().filter(|line| line.0 == p.code).map(|line| line.1.as_str());
+        said.chain(c.chat.on_the_way().chain(pending).map(|text| ChatLine { name: self.name.clone(), text: text.into(), own: true, ..Default::default() })).collect()
     }
     /// Esc in the menu. True: it was meant for the panel, or for the line that is being written.
     pub fn back(&mut self) -> bool { if self.demo.is_some() { let was = self.typing(); self.act(SocialAct::Cancel); return was } if !self.open { return self.typing.take().is_some() } if self.typing.take().is_none() { self.open = false } true }
@@ -204,6 +213,17 @@ impl Social {
         if let Some(r) = &self.paste { match r.try_recv() { Ok(t) => { self.paste = None; let chat = matches!(self.typing, Some((SocialField::Chat, _))); let code = matches!(self.typing, Some((SocialField::Code, _))); let t = if chat { t.replace(['\n', '\r', '\t'], " ") } else if code { pal_net::lobby::card(&t).map_or(t.trim().replace('-', ""), |c| c.1.to_string()) } else { t.trim().into() }; if let (false, Some((_, s))) = (chat, &mut self.typing) { s.clear() } self.typed(&t) } Err(mpsc::TryRecvError::Empty) => {} Err(_) => self.paste = None } }
         let Some((c, link)) = &mut self.line else { return None }; (c.outfit, c.level) = (outfit, self.level); self.acc = (self.acc + dt * 60.0).min(6.0); while self.acc >= 1.0 { self.acc -= 1.0; c.tick(link); }
         let (friends, refused, quiet, shut, known) = (c.friends.clone(), c.refused.take(), c.silence(), c.shut, c.word.is_some());
+        if let Some((code, text, left)) = self.first_line.take() {
+            if matches!(c.word.as_ref().map(|w| &w.tell), Some(Tell::Party(p)) if p.code == code) {
+                if c.chat.is_open(code) {
+                    if !c.chat.say(code, &text) { self.say("Message not sent. Try again.", true) }
+                } else if left > dt {
+                    self.first_line = Some((code, text, left - dt));
+                } else {
+                    self.say("Chat unavailable. Try again.", true);
+                }
+            }
+        }
         if friends != self.friends { let new = friends.iter().find(|f| !self.friends.iter().any(|o| o.0 == f.0)).map(|f| f.1.clone()); self.friends = friends; if let Some(n) = new { self.say(format!("You and {n} are friends now."), false) } self.save() }
         if let Some(n) = refused { self.say(n.text(), true); self.sent.clear() } if known { self.wait = 0.0 } else { self.wait += dt }
         if let Some(r) = shut { self.say(r.text(), true) } if shut.is_some() || self.wait > HOPELESS || known && quiet > DEAD { crate::warn!("online", "the lobby is given up after {quiet:.0} s without a word"); self.hang_up(); self.down = true; return None }
@@ -333,6 +353,17 @@ mod t { use super::*;
         s.act(SocialAct::Open(true));
         if let Some((caller, _)) = &mut s.line { caller.word = Some(word) }
         s
+    }
+    #[test]
+    fn a_phrase_waits_for_the_chat_stream_but_never_follows_a_player_out() {
+        let mut s = squad(1, [false; 3]);
+        s.act(SocialAct::Phrase(0));
+        assert_eq!(s.chat().len(), 1);
+        assert!(!s.chat()[0].sent);
+        s.tick(0.01, 0, true);
+        assert!(s.first_line.is_some());
+        s.hang_up();
+        assert!(s.first_line.is_none());
     }
     fn offline() -> HomeView { HomeView::offline(MatchMode::default(), [Fill::Bot; PLACES - 1], 50, 0, 4) }
 

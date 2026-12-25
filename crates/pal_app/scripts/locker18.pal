@@ -1,0 +1,8 @@
+expect screen=Menu
+outfit 9; wait 1.5; shot sunbreak
+page locker; wait 1; shot wardrobe
+page play; outfit 10; wait 1.5; shot breaker
+outfit 11; wait 1.5; shot undertow
+outfit 12; wait 1.5; shot halocline
+outfit 6; wait 1.5; shot fetch
+quit
