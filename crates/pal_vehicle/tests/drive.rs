@@ -81,3 +81,10 @@ fn near(what: &str, got: f32, want: f32) { println!("{what:<34} {got:8.2}   tune
         println!("{k:?}: every half second {log:?}, stands after {stood:.1?} (s, m)"); assert!(stood.is_some(), "{k:?} never stands"); assert!(v.cars[0].body.vel.length() < 0.1, "{k:?} creeps away");
     }
 }
+/// The brake lamps do not flicker as she comes to a stop: lit until the pedal is let go or she really drives backwards; the handbrake lights them too.
+#[test] fn brake_lamps_stay_lit() {
+    let lit = |v: &Vehicles| v.snapshots[0].brake;
+    for k in CARS { let mut s = arena(&[vec3(4.0, 0.0, 0.0), vec3(80.0, 0.0, 0.0)]); let at = spot(&s, k, 0.0, 0.0, 0.0); let mut v = Vehicles::new(&mut s, &[at]); assert!(v.board(&mut s, 0, 0, Some(0)));
+        hold(&mut v, &mut s, 180, 0.0, 1.0, false); assert!(!lit(&v), "{k:?} under power"); hold(&mut v, &mut s, 2, 0.0, -1.0, false); assert!(lit(&v)); let mut off = None; for _ in 0..600 { hold(&mut v, &mut s, 1, 0.0, -1.0, false); if !lit(&v) { off = Some(v.cars[0].speed()); break } }
+        assert!(off.is_some_and(|o| (-1.6..-0.9).contains(&o)), "{k:?}: off at {off:?} m/s"); hold(&mut v, &mut s, 60, 0.0, -1.0, false); assert!(!lit(&v), "{k:?} in reverse"); hold(&mut v, &mut s, 1, 0.0, 1.0, false); assert!(lit(&v), "{k:?} braked by the gas"); hold(&mut v, &mut s, 2, 0.0, 0.0, false); assert!(!lit(&v), "{k:?} let go"); hold(&mut v, &mut s, 2, 0.0, 0.0, true); assert!(lit(&v), "{k:?} handbrake") }
+}

@@ -78,8 +78,8 @@ impl Swings {
     pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } for o in self.back.drain(..) { f(o, true) } }
     pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alpha: f32, alive: impl Fn(u32) -> bool, mut f: impl FnMut(Drawn)) {
         for s in self.all.iter().filter(|s| s.moved) { let (Some(o), Some(k)) = (w.objects.get(s.object as usize), self.kinds.get(s.kind)) else { continue }; if o.pos.distance_squared(eye) > range * range || !alive(s.object) { continue }
-            f(Drawn { object: s.object, mesh: k.frame, pos: o.pos, rot: o.rot });
-            for ((p, h), m) in k.parts.iter().zip(&s.parts).zip(&k.mesh) { let a = h.was + (h.a - h.was) * alpha; f(Drawn { object: s.object, mesh: *m, pos: o.pos + o.rot * (p.pivot * o.scale), rot: o.rot * Quat::from_rotation_x(a - p.posed) }) } }
+            f(Drawn::new(s.object, k.frame, o.pos, o.rot));
+            for ((p, h), m) in k.parts.iter().zip(&s.parts).zip(&k.mesh) { let a = h.was + (h.a - h.was) * alpha; f(Drawn::new(s.object, *m, o.pos + o.rot * (p.pivot * o.scale), o.rot * Quat::from_rotation_x(a - p.posed))) } }
     }
     pub fn hash(&self, u: &mut impl FnMut(u64)) { for s in self.all.iter().filter(|s| s.moved) { u(s.object as u64); for h in &s.parts { u(h.a.to_bits() as u64); u(h.v.to_bits() as u64) } } }
 }

@@ -1,0 +1,15 @@
+outfit 6; wait 1.2; shot fetch17
+outfit 8; wait 1.3; shot lobby17
+play ground; freeze on; storm off; god on; spot open
+give ThermalAR Epic 1; give PumpShotgun Rare 2; give HeavySniper Legendary 3; give HeavyPistol Epic 4; give BattleRifle Legendary 5; ammo 200
+press Slot1; wait 1.2; bot 1 10 0 2; wait 0.5; face bot 1; wait 0.3; hold Ads 1.2; wait 0.9; shot thermal
+wait 0.7; press Slot2; wait 1.1; hold Fire 2; wait 2.3; expect mag=4; shot pump
+press Slot3; wait 1.1; expect mag=1; press Fire; wait 0.25; expect mag=0; shot heavy
+wait 6; press Slot4; wait 1.2; orbit 140 0 2.4 1.2; wait 0.3; shot black17
+press Slot5; wait 1.2; press Crouch; wait 0.7; expect crouch=1; orbit 170 0 3 0.95; wait 0.2; shot crouch17
+press Crouch; wait 0.6; orbit 90 0 4.3 1.1; hold Forward 2; wait 1.1; shot running17
+orbit off; wait 1; spot open
+give SpikeTrap Rare 1; press Slot1; wait 1.1; look 0 -38; wait 0.3; shot preview17
+press Fire; wait 1; shot trap17
+near rift 5; wait 0.5; shot rift17
+quit

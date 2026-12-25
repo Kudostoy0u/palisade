@@ -5,7 +5,7 @@ use pal_core::*;
 use pal_sim::*;
 
 /// Meshes whose glow is electric or behind glass, by a part of the name. Fires, embers and screens stay as they are.
-const LIT: [&str; 4] = ["lamp", "arcade", "vending", "stop_shelter"];
+const LIT: [&str; 5] = ["lamp", "arcade", "vending", "stop_shelter", "_radio"];
 /// Bigger things keep their light: a lighthouse is not put out with a pistol.
 const LARGEST: f32 = 12.0;
 /// How far beside the glass a bullet still counts, and the size of one glowing spot, metres.
@@ -51,7 +51,7 @@ impl Lamps {
     /// The Courier leaves: every lamp shines, in the order of the objects as at the start.
     pub(crate) fn restore(&mut self) { for (o, _) in self.out.drain(..) { self.lit.push(o); self.back.push(o) } self.lit.sort_unstable(); }
     pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } for o in self.back.drain(..) { f(o, true) } }
-    fn at(w: &WorldData, l: &(u32, MeshId)) -> Option<Drawn> { let o = w.objects.get(l.0 as usize)?; Some(Drawn { object: l.0, mesh: l.1, pos: o.pos, rot: o.rot }) }
+    fn at(w: &WorldData, l: &(u32, MeshId)) -> Option<Drawn> { let o = w.objects.get(l.0 as usize)?; Some(Drawn::new(l.0, l.1, o.pos, o.rot)) }
     pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alive: impl Fn(u32) -> bool, mut f: impl FnMut(Drawn)) { for l in &self.out { if let Some(d) = Self::at(w, l) { if alive(l.0) && d.pos.distance_squared(eye) < range * range { f(d) } } } }
     pub fn look(&self, w: &WorldData, object: u32) -> Option<Drawn> { self.out.iter().find(|l| l.0 == object).and_then(|l| Self::at(w, l)) }
     pub fn hash(&self, u: &mut impl FnMut(u64)) { for l in &self.out { u(l.0 as u64) } }

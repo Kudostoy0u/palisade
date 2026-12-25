@@ -1,0 +1,11 @@
+expect screen=Menu
+outfit 7; wait 1; shot leadline
+page locker; wait 1.2; shot locker
+page shop; wait 1.2; shot store
+page play; outfit 8; wait 1.5; shot dulse
+outfit 6; wait 1.2; shot fetch
+play ground; freeze on; storm off; god on
+tp -866 601; wait 0.25; car plane; wait 0.55; shot rig
+hold Use 0.2; wait 0.6; car trace; hold Jump 3; wait 2.8; expect mode=Vehicle; shot lift
+hold Forward 3; hold Sprint 3; wait 1.4; shot rush
+quit

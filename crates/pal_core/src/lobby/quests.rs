@@ -35,7 +35,10 @@ pub struct StoryView {
     pub name: &'static str,
     pub line: &'static str,
     pub chapters: Vec<QuestRow>,
-    /// The glider canvas at the end: its name, large areas and trim (sRGB), and whether the player has it.
+    /// What waits at the end, a glider canvas or a piece: its key, "Glider canvas" or "Pickaxe", its name,
+    /// large areas and trim (sRGB), and whether the player has it.
+    pub key: &'static str,
+    pub kind: &'static str,
     pub canvas: &'static str,
     pub colours: [[u8; 3]; 2],
     pub have: bool,
@@ -59,7 +62,36 @@ pub struct QuestsView {
     /// Seconds until the next three and the next seven come.
     pub day_left: u32,
     pub week_left: u32,
+    /// The three of today are the first ones of a new player: no clock runs for them.
+    pub first: bool,
     pub stories: Vec<StoryView>,
+}
+
+/// A quest that was finished just now, for the line in the match.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct QuestDone {
+    pub title: String,
+    /// They wait on the Quests page.
+    pub chits: u32,
+    /// Seconds on show.
+    pub age: f32,
+}
+
+/// What one match did for a quest, for the page after it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct QuestMove {
+    pub title: String,
+    pub from: u32,
+    pub to: u32,
+    pub goal: u32,
+    /// Chits that wait in the lobby if it is done.
+    pub reward: u32,
+}
+
+impl QuestMove {
+    pub fn is_done(&self) -> bool {
+        self.to >= self.goal
+    }
 }
 
 /// Which list a quest stands in.

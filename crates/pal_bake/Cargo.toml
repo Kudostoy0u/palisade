@@ -22,3 +22,7 @@ cloth = ["character", "dep:pal_cloth"]
 
 [[example]]
 name = "bake"
+
+[[example]]
+name = "bake_outfits"
+required-features = ["character"]

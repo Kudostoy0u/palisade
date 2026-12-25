@@ -5,16 +5,20 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Drawn by index (`Sandbox::draw`).
 /// What `Sandbox::draw` may name in this build. The last ones belong to items that pal_gear has not made yet; they count once `kinds::HELD` is set.
-pub const NAMES: &[&str] = if crate::kinds::HELD { &ALL } else { ALL.split_at(ALL.len() - 2).0 };
-const ALL: [&str; 57] = ["sandbox/apple", "sandbox/saltberry", "sandbox/tincap", "sandbox/cabbage", "sandbox/saltberry_bare", "clutter/gas_pump", "sandbox/pump_wreck", "sandbox/fuel_drum", "sandbox/drum_wreck",
+pub const NAMES: &[&str] = if !crate::kinds::HELD { ALL.split_at(HOOK).0 } else if !crate::table::PLACED { ALL.split_at(NEEDLE).0 } else { &ALL };
+pub const TRAP: usize = 74;
+pub const SPIKE: usize = 75;
+const ALL: [&str; 76] = ["sandbox/apple", "sandbox/saltberry", "sandbox/tincap", "sandbox/cabbage", "sandbox/saltberry_bare", "clutter/gas_pump", "sandbox/pump_wreck", "sandbox/fuel_drum", "sandbox/drum_wreck",
     "sandbox/pan_a", "sandbox/pan_b", "sandbox/pan_c", "sandbox/brine_deck", "sandbox/salt_heap", "sandbox/cell", "sandbox/cell_broken",
     "sandbox/line_post", "sandbox/line_post_broken", "sandbox/line_cable", "sandbox/line_trolley",
     "gear/tide_rod", "gear/fish_sprat", "gear/fish_dab", "gear/fish_bream", "gear/fish_brass", "gear/fish_wireling", "gear/fish_char", "gear/fish_perch",
     "sandbox/rod_rack", "sandbox/lure", "sandbox/fish_line", "sandbox/foam", "sandbox/bead", "sandbox/cast_ring", "sandbox/cast_ring_no",
-    "gear/pistol", "gear/smg", "gear/tac", "gear/ar", "gear/shield_small",
+    "gear/pistol", "gear/smg", "gear/pump", "gear/ar", "gear/shield_small",
     "sandbox/cache_soil", "sandbox/cache_soil_1", "sandbox/cache_soil_2", "sandbox/cache_open", "sandbox/stake", "sandbox/stake_rag",
     // the broken roof of a fuel stop comes from pal_props, origins as `clutter/gas_canopy`
-    "clutter/gas_canopy_roof", "clutter/gas_canopy_frame", "sandbox/grapple_cord", "sandbox/trampoline", "sandbox/trampoline_down", "sandbox/blowhole", "sandbox/fire", "sandbox/fire_burning", "sandbox/fire_burnt", "gear/grapple_hook", "gear/launch_pad"];
+    "clutter/gas_canopy_roof", "clutter/gas_canopy_frame", "sandbox/grapple_cord", "sandbox/trampoline", "sandbox/tarp_0", "sandbox/blowhole", "sandbox/fire", "sandbox/fire_burning", "sandbox/fire_burnt", "gear/grapple_hook", "gear/launch_pad", "sandbox/barrel_burning", "sandbox/barrel_cold",
+    "sandbox/tarp_1", "sandbox/tarp_2", "sandbox/tarp_3", "sandbox/tarp_4", "sandbox/tarp_5", "sandbox/tarp_6", "sandbox/tarp_7", "sandbox/tarp_8", "sandbox/tarp_9", "sandbox/tarp_10", "sandbox/tarp_11", "sandbox/tarp_12",
+    "sandbox/with_skis", "sandbox/with_shoes", "high/squall_needle", "gear/spike_trap", "sandbox/spike"];
 /// Made in pal_gear, like the seven fish that follow it in the order of `fish::SPECIES`.
 pub const ROD: usize = 20;
 pub const RACK_MESH: usize = 28;
@@ -24,12 +28,21 @@ pub const STRING: usize = 30;
 /// The hook comes from pal_gear (origin at the eye, points along -Z); half a metre of line is ours.
 pub const HOOK: usize = 55;
 pub const CORD: usize = 48;
-/// from pal_gear, origin bottom centre; ours: at rest and pushed down
+/// from pal_gear, origin bottom centre; ours:
 pub const PAD: usize = 56;
+/// the frame; its cloth in thirteen shapes
+/// from pal_props, hangs down from its origin; the last one, it counts once `table::PLACED` is set
+pub const NEEDLE: usize = 73;
 pub const TRAMPOLINE: usize = 49;
+pub(crate) const fn cloth_mesh(k: usize) -> usize { if k == 0 { 50 } else { 58 + k } }
 pub const BLOWHOLE: usize = 51;
+/// what stands beside a trampoline, in the snow and elsewhere
+pub const WITH_SKIS: usize = 71;
+pub const WITH_SHOES: usize = 72;
 /// ready, burning, burnt down
 pub const CAMP: usize = 52;
+/// a burning barrel with its two seats, then the same gone cold
+pub const BARREL: usize = 57;
 pub const FOAM: usize = 31;
 pub const BEAD: usize = 32;
 pub const RING: usize = 33;
@@ -60,10 +73,10 @@ pub const TROLLEY: usize = 19;
 pub fn food_mesh(f: Food) -> usize { f as usize }
 
 pub fn register(reg: &mut MeshRegistry) {
-    crate::catch::register(reg); crate::cairn::register(reg); crate::bounce::register(reg); crate::fire::register(reg);
-    for (n, m, far) in [(NAMES[0], apple(), 60.0), (NAMES[1], saltberry(true), 85.0), (NAMES[2], tincap(), 60.0), (NAMES[3], cabbage(), 80.0), (NAMES[4], saltberry(false), 85.0)] {
-        let m = m.bake_ao(48, if n.ends_with("cabbage") { 0.1 } else { 0.35 }, true); let (a, b) = (m.simplified(0.45, 0.03), m.simplified(0.16, 0.08)); reg.add_lods(n, vec![(m, far * 0.16), (a, far * 0.4), (b, far)], vec![]);
-    }
+    reg.add(NAMES[SPIKE], cylinder(0.085, 0.003, 1.2, 8, 0.0).paint(Mat::MetalBare, [215, 235, 245]), vec![]);
+    crate::catch::register(reg); crate::cairn::register(reg); crate::bounce::register(reg); crate::company::register(reg); crate::fire::register(reg); crate::barrel::register(reg);
+    // the wild food is modelled and painted in pal_gear; it stands on y = 0 with its origin in the middle, like everything here
+    for n in &NAMES[..5] { if let Some(steps) = pal_gear::forage::steps(n) { reg.add_lods(*n, steps, vec![]); } }
     for (n, m) in [(NAMES[PUMP_WRECK], pump_wreck()), (NAMES[DRUM], drum()), (NAMES[DRUM_WRECK], drum_wreck())] {
         let m = m.bake_ao(64, 0.6, true); let (a, b) = (m.simplified(0.45, 0.02), m.simplified(0.15, 0.06)); reg.add_lods(n, vec![(m, 16.0), (a, 45.0), (b, 260.0)], vec![]);
     }
@@ -77,18 +90,6 @@ pub fn register(reg: &mut MeshRegistry) {
         // light does not get darker in a corner
         if m.verts.len() == old.len() { for (v, o) in m.verts.iter_mut().zip(old) { if o.1 > 0 { v.col = o.0 } } } let (a, b) = (m.simplified(0.4, 0.02), m.simplified(0.12, 0.08)); let d = if big { (30.0, 90.0, 900.0) } else { (14.0, 45.0, 220.0) }; reg.add_lods(NAMES[k], vec![(m, d.0), (a, d.1), (b, d.2)], vec![]); }
 }
-/// Bent leaf blade with a raised midrib, `nu` x `nv` quads, pointed or `round`: root at the origin, runs along +Z, rises by `lift`, then droops by `droop`. `w` = half width.
-fn leaf((nu, nv, round): (usize, usize, bool), len: f32, w: f32, lift: f32, droop: f32, cup: f32, c: [u8; 3], tip: [u8; 3]) -> MeshData {
-    let mut m = MeshData::new();
-    for j in 0..=nv { let t = j as f32 / nv as f32; let hw = if round { w * (t.powf(0.6) * (1.0 - t.powi(5)).sqrt()).max(0.16) } else { w * (t * PI * 0.93 + 0.12).sin().max(0.05) * (1.0 - 0.15 * t) };
-        for i in 0..=nu { let u = i as f32 / nu as f32 * 2.0 - 1.0; let wave = (t * 17.0 + u * 2.0).sin() * if round { 0.13 } else { 0.035 } * w * u.abs().max(t * t * 0.8); let y = lift * t - droop * t * t + cup * u * u * hw + wave - 0.06 * w * (1.0 - u.abs()).powi(4); let mut v = Vertex::new(vec3(u * hw, y, len * t), Vec3::Y, vec2(u * hw, len * t));
-            let vein = (1.0 - u.abs()).powi(8) * 0.35 + ((t * 9.0 - u.abs() * 2.2).rem_euclid(1.0) < 0.14) as u8 as f32 * 0.12; let k = mix_rgb(mix_rgb(c, tip, t * t), [232, 236, 190], vein); v.col = [k[0], k[1], k[2], 255]; m.verts.push(v) } }
-    let id = |i: usize, j: usize| (j * (nu + 1) + i) as u32;
-    for j in 0..nv { for i in 0..nu { let (a, b, d, e) = (id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)); m.idx.extend([a, d, b, b, d, e]) } }
-    // an underside, so it is solid from below without a cutout material
-    let n = m.verts.len() as u32; let back: Vec<Vertex> = m.verts.iter().map(|v| { let mut v = *v; v.pos[1] -= 0.0025; let k = mul_rgb([v.col[0], v.col[1], v.col[2]], 0.82); v.col = [k[0], k[1], k[2], 255]; v }).collect(); m.verts.extend(back);
-    let f = m.idx.clone(); for t in f.chunks(3) { m.idx.extend([t[0] + n, t[2] + n, t[1] + n]) } m.smooth_normals(70.0)
-}
 /// Set the material, keep the colours the vertices have.
 pub(crate) fn mat(m: MeshData, k: Mat) -> MeshData { let c: Vec<[u8; 4]> = m.verts.iter().map(|v| v.col).collect(); let mut m = m.paint(k, [255; 3]); for (v, c) in m.verts.iter_mut().zip(c) { v.col = c } m }
 /// Recolour by position and normal.
@@ -97,49 +98,6 @@ pub(crate) fn tone(mut m: MeshData, f: impl Fn(Vec3, Vec3) -> [u8; 3]) -> MeshDa
 pub(crate) fn grain(mut m: MeshData) -> MeshData { let (a, b) = m.bounds(); let s = b - a; let x = s.x > s.y && s.x > s.z; let z = !x && s.z > s.y; let n = (m.verts.len() / 6).max(1); for (i, v) in m.verts.iter_mut().enumerate() { let ax = i / n / 2; if x && ax != 0 || z && ax == 0 { v.uv = [v.uv[1], v.uv[0]] } } m }
 pub(crate) fn rad(p: Vec3) -> f32 { (p.x * p.x + p.z * p.z).sqrt() }
 
-fn apple() -> MeshData {
-    let r = 0.066; // a big orchard apple, leaning on its side
-    let p: Vec<Vec2> = (0..=18).map(|i| { let a = i as f32 / 18.0; let th = (a - 0.5) * PI; let x = if i == 0 || i == 18 { 0.0 } else { th.cos().max(0.0).powf(0.8) * (0.94 + 0.10 * a) };
-        // hollows at the stem and at the flower end
-        let y = th.sin() * 0.88 - 0.30 * (-x * x * 9.0).exp() * (a > 0.5) as u8 as f32 + 0.12 * (-x * x * 12.0).exp() * (a < 0.5) as u8 as f32; vec2(x * r, y * r) }).collect();
-    let mut body = lathe(&p, 26); for v in &mut body.verts { let a = v.pos[2].atan2(v.pos[0]); let k = 1.0 + 0.028 * (a * 5.0).cos() * (0.5 - v.pos[1] / r).clamp(0.0, 1.0); v.pos[0] *= k; v.pos[2] *= k }
-    let body = tone(body.paint(Mat::Plastic, [255; 3]), |p, _| { let a = p.z.atan2(p.x); let sun = smoothstep(-1.25, 0.1, (a - 0.6).cos() + 0.4 * noise3(p * 40.0, 3)); let streak = 0.5 + 0.5 * noise2(vec2((a * 4.0).sin() * 4.0, p.y * 18.0), 8); let c = mix_rgb([246, 204, 66], mix_rgb([222, 34, 26], [246, 96, 44], streak), sun);
-        mix_rgb(c, [132, 122, 52], smoothstep(0.3, 0.6, p.y / r) * (1.0 - smoothstep(0.1, 0.5, rad(p) / r))) });
-    let stem = tube(&[vec3(0.0, r * 0.45, 0.0), vec3(0.004, r * 0.9, 0.002), vec3(0.016, r * 1.3, 0.006)], &[0.0042, 0.0034, 0.0052], 7).paint(Mat::Bark, [122, 86, 52]);
-    let lf = mat(leaf((4, 5, false), 0.075, 0.021, 0.018, 0.03, 0.5, [92, 138, 48], [128, 162, 62]), Mat::Fabric).ry(0.9).at(vec3(0.008, r * 1.02, 0.004));
-    body.with(stem).with(lf).rz(0.5).rx(0.2).at(vec3(0.0, r * 0.93, 0.0))
-}
-/// Low cushion of thick grey-green leaves on red runners; the berries are coral beads with a pale bloom.
-fn saltberry(full: bool) -> MeshData {
-    let mut m = MeshData::new(); let mut g = Rng::new(77);
-    for k in 0..13 { let a = k as f32 * 2.4 + g.range(-0.2, 0.2); let inner = k % 3 == 0; let len = if inner { g.range(0.1, 0.17) } else { g.range(0.22, 0.34) }; let d = vec3(a.cos(), 0.0, a.sin()); let top = if inner { g.range(0.2, 0.27) } else { g.range(0.09, 0.17) }; let end = d * len + Vec3::Y * top; let mid = d * len * 0.45 + Vec3::Y * top * 0.9;
-        m.append(&tube(&[Vec3::ZERO, mid, end], &[0.008, 0.006, 0.004], 4).paint(Mat::Bark, [150, 74, 58]));
-        for q in 0..6 { let t = 0.3 + q as f32 * 0.14; let p = mid * (2.0 * t * (1.0 - t)) + end * t * t; let side = if q % 2 == 0 { 1.0 } else { -1.0 }; let l = g.range(0.085, 0.12); let sh = g.range(0.84, 1.12);
-            m.append(&mat(leaf((2, 3, false), l, l * 0.4, 0.035, 0.012, 0.7, mul_rgb([122, 158, 112], sh), mul_rgb([170, 196, 138], sh)), Mat::Fabric).rx(-0.4).ry(FRAC_PI_2 - a + side * 0.95).at(p)); }
-        // the same numbers are drawn with and without berries: a picked bush keeps its shape
-        for q in 0..3 { let o = vec3(g.range(-1.0, 1.0), g.range(-0.6, 0.8), g.range(-1.0, 1.0)) * 0.034; let r = g.range(0.022, 0.028); let ripe = g.f(); if !full || k % 2 == 1 { continue }
-            let b = tone(sphere(r, 8).paint(Mat::Plastic, [255; 3]), |_, n| mix_rgb(mix_rgb([244, 122, 84], [218, 60, 52], ripe), [252, 218, 194], (n.y - 0.3).max(0.0) * 0.6)); m.append(&b.at(end + Vec3::Y * 0.03 + o + d * 0.012 * (q % 3) as f32)); } }
-    for v in &mut m.verts { v.wind = (v.pos[1] * 260.0).clamp(0.0, 70.0) as u8 } m
-}
-/// A family of three: pale stalk with a skirt, wide cap that shines like dull tin with a rust rim.
-fn tincap() -> MeshData {
-    let one = |h: f32, r: f32, seed: u32| { let st = lathe(&[vec2(0.0, -0.02), vec2(r * 0.34, -0.02), vec2(r * 0.3, h * 0.1), vec2(r * 0.19, h * 0.45), vec2(r * 0.2, h * 0.85), vec2(0.0, h * 0.86)], 14); let st = tone(st.paint(Mat::Plaster, [255; 3]), |p, _| mix_rgb([196, 176, 142], [244, 234, 212], smoothstep(0.0, h * 0.5, p.y)));
-        let skirt = lathe(&[vec2(r * 0.2, h * 0.62), vec2(r * 0.42, h * 0.56), vec2(r * 0.4, h * 0.585), vec2(r * 0.2, h * 0.67)], 14).paint(Mat::Plaster, [238, 226, 200]);
-        let cap = lathe(&[vec2(r * 0.18, h * 0.8), vec2(r * 0.7, h * 0.79), vec2(r * 0.98, h * 0.76), vec2(r, h * 0.79), vec2(r * 0.93, h * 0.9), vec2(r * 0.72, h * 1.03), vec2(r * 0.42, h * 1.12), vec2(r * 0.16, h * 1.17), vec2(0.0, h * 1.18)], 26);
-        let cap = tone(cap.paint(Mat::MetalPainted, [255; 3]), |p, n| { let d = rad(p) / r; let a = p.z.atan2(p.x); if n.y < -0.3 { return if (a * 14.0).sin() > 0.2 { [216, 190, 158] } else { [168, 134, 106] } }
-            let c = mix_rgb(mix_rgb([172, 190, 198], [122, 146, 164], d), [186, 98, 58], smoothstep(0.8, 1.0, d + 0.1 * noise2(vec2(a.cos(), a.sin()) * 3.0, seed))); if noise3(p * 34.0, seed) > 0.42 && n.y > 0.4 { [236, 232, 218] } else { c } });
-        st.with(skirt).with(cap.rx(0.12)) };
-    one(0.15, 0.085, 3).rz(0.05).with(one(0.1, 0.06, 5).rz(-0.22).ry(0.7).at(vec3(0.085, 0.0, 0.05))).with(one(0.065, 0.038, 9).rx(-0.25).at(vec3(-0.07, 0.0, 0.055)))
-}
-fn cabbage() -> MeshData {
-    let mut m = MeshData::new(); let mut g = Rng::new(31);
-    let heart = tone(sphere(0.13, 22).scaled(vec3(1.0, 0.92, 1.0)).displace(0.006, 26.0, 3).paint(Mat::Fabric, [255; 3]), |p, _| { let a = p.z.atan2(p.x); let vein = ((a * 7.0 + noise3(p * 14.0, 2) * 1.4).sin().abs() < 0.13) as u8 as f32; mix_rgb(mix_rgb([172, 202, 116], [222, 234, 170], smoothstep(0.0, 0.1, p.y)), [238, 242, 206], vein * 0.2) }).at(Vec3::Y * 0.14); m.append(&heart);
-    // inner leaves hug the heart, outer ones lie open
-    for (n, len, w, tilt, r, y, c) in [(4, 0.17, 0.13, 1.0f32, 0.1, 0.035, [178u8, 208, 122]), (5, 0.235, 0.165, 0.66, 0.085, 0.02, [146, 188, 108]), (6, 0.28, 0.18, 0.26, 0.06, 0.012, [112, 164, 104])] {
-        for k in 0..n { let a = k as f32 / n as f32 * TAU + g.range(-0.15, 0.15) + len * 9.0; let s = g.range(0.9, 1.1); let sh = g.range(0.9, 1.08);
-            let l = mat(leaf((6, 6, true), len * s, w * s, 0.0, -0.10 + 0.16 * (1.0 - tilt), 0.42, mul_rgb(c, sh), mul_rgb(mix_rgb(c, [178, 200, 150], 0.45), sh)), Mat::Fabric); m.append(&l.rx(-tilt).at(vec3(0.0, y, r)).ry(a)); } }
-    m
-}
 
 // ---------------- fuel ----------------
 const CORAL: [u8; 3] = [0xEE, 0x63, 0x45]; const CREAM: [u8; 3] = [0xE9, 0xDD, 0xC3]; const INK: [u8; 3] = [0x26, 0x34, 0x5A]; const AMBER: [u8; 3] = [0xD9, 0x99, 0x3A]; const SOOT: [u8; 3] = [44, 41, 42];

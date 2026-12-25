@@ -1,5 +1,10 @@
 //! QA harness: synthetic worlds, an InputFrame pilot over `Sim`, invariant checks and a pass/fail collector.
 //! Tests may write public Sim fields to set a scene up; everything measured afterwards is driven only by InputFrames.
+//!
+//! **Start with** [`Rig`] (a small world with a match in it), [`Checks`] (collects every failure before it stops), [`Clips`] (what the camera saw
+//! that it should not).
+//!
+//! **Not here:** tests of one crate alone: those stay in that crate.
 use pal_core::*;
 pub use pal_core;
 /// Everything that needs the simulation. `--no-default-features` leaves only the controller and camera suites, so they run while the sim is mid-edit.

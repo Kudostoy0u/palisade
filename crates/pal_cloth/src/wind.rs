@@ -24,3 +24,11 @@ pub(crate) fn eddy(p: Vec3A, along: Vec3A, speed: f32, t: f32) -> Vec3A {
     let s = p.dot(along) * 7.5 - t * (1.6 + speed * 1.15); let (a, b, c) = (s + p.y * 2.3, s * 1.73 + p.x * 4.1 + 1.9, s * 0.51 - p.z * 3.7 + 4.2);
     let (sa, sb, sc) = (a.sin(), b.sin(), c.sin()); vec3a(0.5 * sb + 0.6 * sc, 0.35 * sa - 0.3 * sb, 0.6 * sa + 0.45 * sc)
 }
+
+/// How a small flag or a tail of hair in a breeze goes up and down and to and fro, each about -1..1. Three beats that never meet again make a gust, not
+/// a pendulum; there is always one of them moving.
+pub fn flutter(time: f32) -> (f32, f32) {
+    let rise = 0.50 * (time * 4.7).sin() + 0.32 * (time * 7.9 + 1.3).sin() + 0.18 * (time * 2.3 + 4.0).sin();
+    let sway = 0.50 * (time * 4.1 + 0.7).sin() + 0.30 * (time * 6.7 + 2.9).sin() + 0.20 * (time * 1.9).sin();
+    (rise, sway)
+}

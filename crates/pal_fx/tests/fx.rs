@@ -3,6 +3,8 @@ use pal_core::{scene::*, *};
 use pal_fx::{sim::*, Biome, Emitter, Fx};
 const DT: f32 = 1.0 / 60.0;
 fn ground(x: f32, _: f32) -> f32 { (x * 0.1).sin() }
+/// A piece of a drawn line (pickaxe trace, white trail, air off the wings).
+fn thread(p: &Particle) -> bool { p.sprite == pal_fx::spr::GLOW && (p.lit - 0.6).abs() < 1e-4 && (p.additive - 0.15).abs() < 1e-4 }
 fn scene() -> FrameScene { FrameScene { cam: Camera { pos: vec3(0.0, 3.0, 12.0), ..Default::default() }, ..Default::default() } }
 fn step(fx: &mut Fx, s: &mut FrameScene, dt: f32, t: f32) {
     s.particles.clear(); s.lights.clear(); s.decals.clear(); fx.update(dt, t, &ground, s);
@@ -70,6 +72,41 @@ fn loudness(e: GameEvent) -> f32 { let mut fx = Fx::without_atlas(); fx.set_biom
     assert_eq!(lit(true), 0); assert!(lit(false) > 0);
 }
 
+/// A blowhole at rest: wet ground within its size, more steam the nearer the jet, nothing from afar. The lamp over the table shines only while `k` is up.
+#[test] fn a_blowhole_rests_and_a_lamp_glows() {
+    use pal_core::sandbox::{Ambience, AmbienceKind}; let run = |kind: AmbienceKind, k: f32, at: Vec3| { let mut fx = Fx::without_atlas(); let mut s = scene(); for i in 0..90 { fx.sandbox(&[Ambience { key: 0x7500_0001, kind, pos: at, dir: Vec3::Y * if kind == AmbienceKind::TableLamp { -1.0 } else { 1.0 }, size: 2.8, k }]); step(&mut fx, &mut s, DT, i as f32 * DT) } s };
+    let base = vec3(0.0, 0.0, -5.0); let (idle, late, off) = (run(AmbienceKind::Blowhole, 0.1, base), run(AmbienceKind::Blowhole, 0.97, base), run(AmbienceKind::Blowhole, 0.5, vec3(0.0, 0.0, -400.0))); println!("blowhole: {} marks, pieces {} early, {} just before the jet; from afar {}", idle.decals.len(), idle.particles.len(), late.particles.len(), off.decals.len());
+    assert!((9..=15).contains(&idle.decals.len()) && idle.decals.iter().all(|d| (d.pos - base).length() < 3.3 && d.size < 3.5) && late.particles.len() > idle.particles.len() + 15 && off.decals.is_empty());
+    let (on, out) = (run(AmbienceKind::TableLamp, 1.0, vec3(0.0, 2.5, -5.0)), run(AmbienceKind::TableLamp, 0.0, vec3(0.0, 2.5, -5.0))); assert!(on.lights.len() == out.lights.len() + 1);
+}
+/// Steam of a cup stays small and near: a few wisps within 0.5 m, none seen from 30 m, none from a broken place.
+#[test] fn steam_of_a_cup_is_a_wisp() {
+    let run = |at: Vec3| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let mut most = 0; step(&mut fx, &mut s, DT, 0.0); for i in 0..180 { if i % 12 == 0 { fx.steam(at) } step(&mut fx, &mut s, DT, i as f32 * DT); most = most.max(s.particles.iter().filter(|p| p.sprite == pal_fx::spr::WISP).count()); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::WISP) { assert!((Vec3::from(p.pos) - at).length() < 0.6 && p.size < 0.12, "{p:?}") } } most }; let c = scene().cam; let f = c.fwd(); let (near, far, bad) = (run(c.pos + f * 3.0), run(c.pos + f * 30.0), run(Vec3::NAN)); println!("steam: {near} near, {far} at 30 m"); assert!((3..12).contains(&near) && far == 0 && bad == 0, "{near} {far} {bad}");
+}
+/// The trail of a throw begins ahead of the thrower: nothing pale lies within 0.7 m of the shoulder it leaves from, yet it is there further on.
+#[test] fn a_throw_leaves_the_face_free() {
+    let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let c = s.cam; let from = vec3(-2.0, 1.5, -4.0); let mut p = from; let v = vec3(24.0, 4.0, 0.0); fx.event(&GameEvent::GrenadeThrown { actor: 1, pos: from, vel: v }, &c, 0); let (mut near, mut on) = (0, 0);
+    for i in 0..15 { p += v * DT; fx.event(&GameEvent::ProjectileTrail { pos: p, vel: v }, &c, 0); step(&mut fx, &mut s, DT, i as f32 * DT); for q in s.particles.iter().filter(|q| q.additive < 0.5) { let at = Vec3::from(q.pos); let half = Vec3::from(q.stretch) * 0.5; let u = (from - at).dot(half) / half.length_squared().max(1e-6); let d = (at + half * u.clamp(-1.0, 1.0) - from).length(); if d < 0.7 { near += 1 } else { on += 1 } } }
+    println!("throw: {near} pale pieces at the face, {on} further on"); assert!(near == 0 && on > 20, "{near} {on}");
+}
+
+/// Lamps light the road in front of the four nearest cars and no others; the brake light is red and only there while braking; a little smoke shows below 35 % health.
+#[test] fn lamps_brake_and_thin_smoke() {
+    let run = |n: u32, f: &dyn Fn(&mut VehicleSnapshot)| { let mut fx = Fx::without_atlas(); let mut s = scene(); for i in 0..60 { for k in 0..n { let mut c = VehicleSnapshot { id: k + 1, engine: false, ..car(VehicleKind::Truck, vec3(k as f32 * 5.0 - 10.0, 0.0, -8.0), Vec3::ZERO, Surface::Dirt, 0.0, 0.0) }; f(&mut c); fx.vehicle(&c) } step(&mut fx, &mut s, DT, i as f32 * DT) } s };
+    let dark = run(1, &|_| {}); let one = run(1, &|c| c.lights = true); let many = run(9, &|c| c.lights = true); let brake = run(1, &|c| c.brake = true); let hurt = run(1, &|c| c.health = 0.33); let fine = run(1, &|c| c.health = 0.4); println!("lights: dark {}, one car {}, nine cars {}; brake {}; pieces: {} at 40 %, {} at 33 %", dark.lights.len(), one.lights.len(), many.lights.len(), brake.lights.len(), fine.particles.len(), hurt.particles.len());
+    assert!(one.lights.len() == dark.lights.len() + 2 && many.lights.len() <= dark.lights.len() + 8 && brake.lights.iter().any(|l| l.color.x > l.color.y * 5.0) && !dark.lights.iter().any(|l| l.color.x > l.color.y * 5.0) && hurt.particles.len() >= fine.particles.len() + 4);
+}
+/// The whole boat at full speed in a hard turn, its long wake included, stays a small part of what may be drawn.
+#[test] fn the_boat_throws_water_and_stays_cheap() {
+    let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 3.0, 9.0); let mut most = 0; let mut b = 0; for i in 0..480 { let t = i as f32 * DT; let v = vec3(12.0, 0.0, if t > 5.0 { 5.0 } else { 0.0 }); let p = vec3(v.x * t - 60.0, 0.0, -4.0); fx.vehicle(&VehicleSnapshot { plane: 0.9, ..car(VehicleKind::Skiff, p, v, Surface::Water, 0.0, 1.0) }); s.cam.pos = p + vec3(0.0, 3.0, 9.0); step(&mut fx, &mut s, DT, t); most = most.max(s.particles.len()); if i == 290 { b = s.particles.len() } } println!("boat: {b} pieces straight, at most {most}"); assert!(b > 200 && most < 2600, "{b} {most}");
+}
+/// More vehicles than the list holds, the damaged one nearest and always reported last: it smokes all the same.
+#[test] fn the_nearest_vehicle_always_smokes() {
+    for others in [40u32, 90] { let run = |hurt: bool| { let mut fx = Fx::without_atlas(); let mut s = scene(); let mut most = 0; for i in 0..90 {
+            for k in 0..others { fx.vehicle(&VehicleSnapshot { id: k as VehicleId + 10, engine: false, ..car(VehicleKind::Truck, vec3(200.0 + 12.0 * k as f32, 0.0, 0.0), Vec3::ZERO, Surface::Dirt, 0.0, 0.0) }) }
+            fx.vehicle(&VehicleSnapshot { id: 9, stage: if hurt { 3 } else { 0 }, fuse: Some(3.0), engine: false, ..car(VehicleKind::Truck, vec3(0.0, 0.0, -4.0), Vec3::ZERO, Surface::Dirt, 0.0, 0.0) }); step(&mut fx, &mut s, DT, i as f32 * DT); most = most.max(s.particles.iter().filter(|p| p.pos[0].abs() < 4.0 && p.pos[2] < 0.0).count()) } most };
+        let (hurt, whole) = (run(true), run(false)); println!("{others} vehicles and one on fire: {hurt} pieces at it, {whole} when it is whole"); assert!(hurt > whole + 15, "{hurt} {whole}") }
+}
 fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f32) -> VehicleSnapshot {
     let rot = Quat::from_rotation_y((-vel.x).atan2(-vel.z)); let w = |x: f32, z: f32| { let c = pos + rot * vec3(x, 0.0, z); WheelSnapshot { contact: vec3(c.x, 0.0, c.z), nrm: Vec3::Y, grounded: true, surface: Some(sf), skid, load: 1.0 } };
     VehicleSnapshot { id: 1, kind, pos: pos + Vec3::Y * 0.8, rot, vel, occupied: true, driver: Some(1), engine: true, rpm: 0.7, load, gear: 2, wheels: [w(-0.8, -1.3), w(0.8, -1.3), w(-0.8, 1.3), w(0.8, 1.3)], airborne: false, brake: false, horn: false, lights: false, wade: 0.0, plane: 0.0, health: 1.0, fuel: 1.0, stage: 0, fuse: None, exhaust: pos + rot * vec3(0.5, 0.4, 2.0), bonnet: pos + rot * vec3(0.0, 1.1, -1.4) }
@@ -159,6 +196,22 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
     // the leaves on the ground, not those that drift by anyway; a stretch over 0.1 mm is what the renderer takes as a direction, below it the leaf would face the camera
     let down: Vec<&Particle> = s.particles.iter().filter(|p| leaf(p) && p.pos[1] - ground(p.pos[0], p.pos[2]) < 0.15).collect(); let flat = down.iter().filter(|p| Vec3::from(p.stretch).length() > 1e-4 && p.stretch[1].abs() < 1e-3).count(); assert!(down.len() > 60 && flat == down.len(), "{flat} of {} lie", down.len());
 }
+/// Out of a sprint the barrel needs a moment to come up: sparks and smoke wait for it, 0.05 s at most, and never fly into the grass.
+#[test] fn smoke_waits_for_the_barrel() {
+    let cam = Camera { pos: vec3(0.0, 1.6, 6.0), ..scene().cam }; for (name, up) in [("comes up", true), ("stays down", false)] { for item in [ItemKind::AssaultRifle, ItemKind::PumpShotgun, ItemKind::BattleRifle] {
+        let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam = cam; fx.event(&GameEvent::Shot { actor: 1, item, muzzle: vec3(0.0, 1.3, 0.0), dir: Vec3::X }, &cam, 0); let loose = |p: &&Particle| (p.lit > 0.0 || p.sprite == pal_fx::spr::SPARK) && p.sprite != pal_fx::spr::CASING && Vec3::from(p.pos).length() < 4.0; let mut first = None;
+        for i in 0..8 { let a = if up { [0.55f32, 0.3, 0.1][i.min(2)] } else { 0.55 }; let dir = vec3(a.cos(), -a.sin(), 0.0); fx.gun(1, vec3(0.0, 1.3, 0.0) + dir * 0.5 - Vec3::X * 0.5, dir, None); step(&mut fx, &mut s, DT, i as f32 * DT); let n = s.particles.iter().filter(loose).count(); if n > 0 && first.is_none() { first = Some(i); if up { for p in s.particles.iter().filter(loose) { assert!(p.pos[1] > 1.0, "{item:?}: too low {p:?}") } } } }
+        println!("{item:?}, barrel {name}: sparks and smoke from picture {first:?}"); assert!(first.is_some_and(|f| if up { f == 2 } else { f <= 4 }), "{item:?} {name} {first:?}");
+    } }
+}
+/// The streak too: it begins at the raised muzzle, ends where the round ended, and a barrel that is up already makes it wait for nothing.
+#[test] fn a_streak_never_starts_at_the_hip() {
+    let cam = Camera { pos: vec3(0.0, 1.6, 6.0), ..scene().cam }; for (raised, want) in [(false, 2usize), (true, 0)] {
+        let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam = cam; fx.event(&GameEvent::Tracer { actor: 1, item: ItemKind::AssaultRifle, from: vec3(0.0, 1.3, 0.0), to: vec3(30.0, 1.3, 0.0) }, &cam, 0); let mut first = None;
+        for i in 0..8 { let a = if raised { 0.0 } else { [0.55f32, 0.3, 0.05][i.min(2)] }; let dir = vec3(a.cos(), -a.sin(), 0.0); fx.gun(1, vec3(0.0, 1.3, 0.0) + dir * 0.5, dir, None); step(&mut fx, &mut s, DT, i as f32 * DT); if first.is_none() && !s.particles.is_empty() { first = Some(i); assert!(s.particles.iter().all(|p| p.pos[1] > 1.2)) } }
+        println!("streak, barrel raised {raised}: from picture {first:?}"); assert!(first == Some(want), "{first:?}");
+    }
+}
 /// The fire of a shot stays on the drawn muzzle in every picture, also while the gun is still coming up; without the call it stays where the event put it.
 #[test] fn fire_stays_on_the_drawn_muzzle() {
     let cam = Camera { pos: vec3(0.0, 1.6, 6.0), ..scene().cam }; let shot = |item| GameEvent::Shot { actor: 1, item, muzzle: vec3(0.0, 1.0, 0.0), dir: Vec3::X };
@@ -200,13 +253,99 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
 
 #[test] fn a_short_tracer_is_seen_and_an_edit_has_the_shape_of_the_part() {
     let cam = scene().cam; let mut fx = Fx::without_atlas(); let mut s = scene(); step(&mut fx, &mut s, DT, 0.0); let mut seen = 0;
-    fx.event(&GameEvent::Tracer { actor: 1, item: ItemKind::AssaultRifle, from: vec3(-2.0, 1.0, 0.0), to: vec3(2.0, 1.0, 0.0) }, &cam, 0); for i in 0..12 { step(&mut fx, &mut s, DT, i as f32 * DT); if s.particles.iter().any(|p| p.sprite == pal_fx::spr::STREAK && p.additive > 0.9) { seen += 1 } } println!("tracer over 4 m: {seen} frames"); assert!(seen >= 3, "{seen}");
+    fx.event(&GameEvent::Tracer { actor: 1, item: ItemKind::AssaultRifle, from: vec3(-2.0, 1.0, 0.0), to: vec3(2.0, 1.0, 0.0) }, &cam, 0); for i in 0..12 { step(&mut fx, &mut s, DT, i as f32 * DT); if s.particles.iter().any(|p| p.sprite == pal_fx::spr::VEIL && p.additive > 0.9) { seen += 1 } } println!("tracer over 4 m: {seen} frames"); assert!(seen >= 3, "{seen}");
     let high = |k: PieceKind| { let mut fx = Fx::without_atlas(); let mut s = scene(); let pos = vec3(0.0, 0.0, 0.0); fx.event(&GameEvent::PiecePlaced { actor: 1, piece: 3, kind: k, res: Resource::Wood, pos }, &cam, 0); for i in 0..200 { step(&mut fx, &mut s, DT, i as f32 * DT) } fx.event(&GameEvent::EditConfirm { actor: 1, pos }, &cam, 0); for i in 0..9 { step(&mut fx, &mut s, DT, 4.0 + i as f32 * DT) } s.particles.iter().filter(|p| p.sprite == pal_fx::spr::SPARKLE).map(|p| p.pos[1]).fold(0.0, f32::max) };
     let (w, f) = (high(PieceKind::Wall), high(PieceKind::Floor)); assert!(f < 0.6 && w > f, "wall {w} floor {f}");
 }
 
+#[test] fn a_streak_is_at_the_target_in_the_first_picture() {
+    for len in [30.0f32, 100.0, 200.0] {
+        let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.8, 3.0); s.cam.rot = Quat::IDENTITY; step(&mut fx, &mut s, DT, 0.0); let cam = s.cam; let mut tip = vec![];
+        fx.event(&GameEvent::Tracer { actor: 1, item: ItemKind::AssaultRifle, from: vec3(0.3, 1.4, 0.0), to: vec3(0.3, 1.4, -len) }, &cam, 0);
+        for i in 0..14 { step(&mut fx, &mut s, DT, (i + 1) as f32 * DT); if i == 0 { for at in [2.0f32, 5.0, 12.0, 28.0, len * 0.6, len * 0.98] { if at < len { let a = s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL && p.additive > 0.9 && (-p.pos[2] - at).abs() <= p.stretch[2].abs() * 0.5 + p.size).map(|p| p.color[3]).fold(0.0, f32::max); assert!(a > 0.3, "{at} m of {len}: {a}") } } }
+            tip.push(s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL && p.additive > 0.9).map(|p| -p.pos[2] + p.stretch[2].abs() * 0.5).fold(0.0, f32::max) / len) }
+        let there = tip.iter().position(|t| *t > 0.97); let shown = tip.iter().filter(|t| **t > 0.0).count(); println!("streak over {len} m: at the target in picture {there:?}, seen in {shown}"); assert!(there == Some(0) && (4..=8).contains(&shown), "{tip:?}");
+    }
+}
+#[test] fn automatic_fire_shows_every_third_round() {
+    let mut fx = Fx::without_atlas(); let mut s = scene(); let cam = s.cam; let mut now = 0.0; let mut seen = vec![];
+    for _ in 0..2 { for _ in 0..7 { fx.event(&GameEvent::Tracer { actor: 1, item: ItemKind::AssaultRifle, from: vec3(-2.0, 1.0, 0.0), to: vec3(2.0, 1.0, 0.0) }, &cam, 0); let mut n = false; for _ in 0..7 { now += DT; step(&mut fx, &mut s, DT, now); n |= s.particles.iter().any(|p| p.sprite == pal_fx::spr::VEIL && p.additive > 0.9) } seen.push(n) } for _ in 0..30 { now += DT; step(&mut fx, &mut s, DT, now) } }
+    let want = [true, false, false, true, false, false, true]; assert_eq!(seen, [want, want].concat());
+}
+/// The sniper's round draws the way it really flew: no piece reaches back to the gun, and the vapour is gone after 0.6 s.
+#[test] fn a_sniper_round_leaves_its_path_behind() {
+    let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(-30.0, 4.0, -40.0); s.cam.rot = Quat::from_rotation_y(-1.5708); let cam = s.cam; step(&mut fx, &mut s, DT, 0.0); let (mut p, mut v) = (vec3(0.0, 1.5, 0.0), vec3(0.0, 0.0, -400.0)); let gun = p; let mut now = 0.0;
+    for _ in 0..12 { v.y -= 9.8 * DT; let q = p + v * DT; fx.event(&GameEvent::Tracer { actor: 1, item: ItemKind::Sniper, from: p, to: q }, &cam, 0); fx.gun(1, gun, Vec3::NEG_Z, None); p = q; now += DT; step(&mut fx, &mut s, DT, now); assert!(s.particles.iter().all(|p| p.stretch[2].abs() < 8.0), "a piece reaches back to the gun") }
+    let vapour = |s: &FrameScene| s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL).count(); let n = vapour(&s); for _ in 0..38 { now += DT; step(&mut fx, &mut s, DT, now) } println!("vapour: {n} pieces, {} after 0.63 s", vapour(&s)); assert!(n >= 8 && vapour(&s) == 0);
+}
+/// 3C's numbers: nothing below 15 m/s, both tips at 24, and in a turn the outer one earlier.
+#[test] fn glider_tips_trail_at_speed_and_outside_in_turns() {
+    // pieces at the left and at the right tip; w > 0 turns right
+    let run = |v: f32, w: f32| { let mut fx = Fx::without_atlas(); let mut s = scene(); let mut p = vec3(0.0, 60.0, 0.0); let mut n = [0; 2]; for i in 0..60 { let a = i as f32 * DT * w; let dir = vec3(a.sin(), 0.0, -a.cos()); let right = vec3(a.cos(), 0.0, a.sin()); p += (dir * v - Vec3::Y * 0.5) * DT; fx.emitter(9, pal_fx::Emitter::Glider { vel: dir * v - Vec3::Y * 0.5, yaw: -a }, p); s.cam.pos = p + vec3(0.0, 2.0, 14.0); s.cam.rot = Quat::IDENTITY; step(&mut fx, &mut s, DT, i as f32 * DT);
+        // only the newest piece tells the tip it belongs to
+        for q in s.particles.iter().filter(|q| thread(q)) { let o = Vec3::from(q.pos) - p; if o.dot(dir) > -1.2 { n[(o.dot(right) > 0.0) as usize] += 1 } } } n };
+    let (slow, fast, turn) = (run(14.0, 0.0), run(24.0, 0.0), run(14.0, 1.0)); println!("wing trail pieces left/right: 14 m/s {slow:?}, 24 m/s {fast:?}, right turn at 14 m/s {turn:?}"); assert!(slow == [0, 0] && fast[0] > 20 && fast[1] > 20 && turn[0] > 20 && turn[1] == 0);
+}
+
+/// The puff of an opening glider: at once under the stock one, under a framed one only when the frame stands. Nobody who is seen first in mid-air gets one.
+#[test] fn the_puff_waits_until_a_framed_glider_stands() {
+    let first = |framed: bool, opened: bool| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(pal_fx::Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let mut p = vec3(0.0, 80.0, 0.0); let vel = vec3(0.0, -8.0, -10.0); s.cam.pos = p + vec3(0.0, 2.0, 7.0); s.cam.rot = Quat::IDENTITY; step(&mut fx, &mut s, DT, 0.0); let cam = s.cam;
+        if opened { fx.event(&GameEvent::GliderOpen { actor: 1, pos: p }, &cam, 0) } let mut at = None;
+        for i in 0..60 { p += vel * DT; if framed { fx.glider_tips(9, [p + vec3(-2.0, 2.0, 0.0), p + vec3(2.0, 2.0, 0.0)]) } fx.emitter(9, pal_fx::Emitter::Glider { vel, yaw: 0.0 }, p); s.cam.pos = p + vec3(0.0, 2.0, 7.0); step(&mut fx, &mut s, DT, (i + 1) as f32 * DT);
+            if framed { for q in s.particles.iter().filter(|q| q.sprite == pal_fx::spr::WISP) { let o = Vec3::from(q.pos) - p; assert!(o.length() > 12.0 || o.y > 0.6, "a wisp at his body: {o}") } }
+            if at.is_none() && s.particles.iter().filter(|q| q.sprite == pal_fx::spr::WISP && Vec3::from(q.pos).distance(p) < 5.0).count() > 4 { at = Some(i) } } at };
+    let (stock, framed, none) = (first(false, true), first(true, true), first(true, false)); println!("puff of the glider: stock in picture {stock:?}, framed {framed:?}, never opened {none:?}"); assert!(stock.is_some_and(|i| i < 3) && none.is_none() && framed.is_none_or(|i| (22..30).contains(&i)));
+}
+/// Own trail from the game camera (7.5 m behind, a little above): nothing on the crosshair, nothing against the lens. And fifty people in the air stay cheap.
+#[test] fn air_trails_keep_the_view_clear_and_stay_cheap() {
+    use pal_fx::{Flyer, Trail}; for trail in Trail::ALL { for glide in [false, true] {
+        let mut fx = Fx::without_atlas(); let mut s = scene(); let vel = if glide { vec3(0.0, -7.0, -16.0) } else { vec3(0.0, -22.0, -26.0) }; let mut p = vec3(0.0, 300.0, 0.0); let (mut most, mut centre, mut lens) = (0, 0, 0);
+        for i in 0..180 { p += vel * DT; s.cam.pos = p + vec3(0.4, 2.6, 7.2); s.cam.rot = math::look_rot(0.0, -0.18); fx.flyer(&Flyer { actor: 0, pos: p, vel, yaw: 0.0, glide, trail, tips: None }); step(&mut fx, &mut s, DT, i as f32 * DT);
+            let f = s.cam.fwd(); let own = s.particles.iter().filter(|q| [pal_fx::spr::FABRIC, pal_fx::spr::LEAF_B].contains(&q.sprite) || (trail == Trail::BrassSparks && q.sprite == pal_fx::spr::GLOW && q.additive < 0.01) || (trail == Trail::WhiteStreaks && thread(q) && q.lit > 0.5)); let mut n = 0;
+            for q in own { n += 1; let o = Vec3::from(q.pos) - s.cam.pos; let z = o.dot(f); if o.length() < 1.5 && q.color[3] > 0.1 { lens += 1 } if z > 0.0 && (o - f * z).length() < z * 0.045 && q.color[3] > 0.1 { centre += 1 } } most = most.max(n) }
+        println!("{trail:?} glide {glide}: at most {most} pieces, {centre} on the crosshair, {lens} at the lens in 180 pictures"); assert!(most > 8 && most < 160 && centre < 6 && lens == 0);
+        let mut fx = Fx::without_atlas(); let mut s = scene(); let cam = s.cam; let mut all = 0;
+        for i in 0..120 { for a in 0..50u32 { fx.flyer(&Flyer { actor: a, pos: cam.pos + cam.fwd() * (8.0 + a as f32 * 4.0) + Vec3::X * (a as f32 % 7.0 - 3.0) * 3.0, vel, yaw: 0.0, glide, trail, tips: None }) } step(&mut fx, &mut s, DT, i as f32 * DT); all = all.max(s.particles.len()) }
+        println!("  fifty in the air: at most {all} particles"); assert!(all < 2500);
+    } }
+}
+
+/// On a birch the X stays between the edges of the trunk, also when the point lies near one of them; on something wide it keeps its size.
+#[test] fn the_weak_point_mark_stays_on_a_thin_trunk() {
+    for (left, right) in [(0.1f32, 0.1f32), (0.03, 0.17), (0.17, 0.03), (0.5, 0.5)] {
+        let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.4, 3.0); s.cam.rot = Quat::IDENTITY; let p = vec3(0.0, 1.2, 0.0);
+        for i in 0..60 { fx.emitter(7, Emitter::WeakPointOn { left, right }, p); step(&mut fx, &mut s, DT, i as f32 * DT) }
+        let m = s.particles.iter().find(|q| q.sprite == pal_fx::spr::CHALK).expect("a mark"); let (a, b) = (m.pos[0] - m.size * 0.5, m.pos[0] + m.size * 0.5); println!("trunk {left} + {right}: mark from {a:.2} to {b:.2}, {:.2} m high", m.size + m.stretch[1]);
+        assert!(a >= -left - 0.02 && b <= right + 0.02, "{a} {b}"); assert!(left + right < 0.5 || m.size > 0.38);
+    }
+}
+
+/// Down is to be seen from 50 m but hides nobody, the ring counts what a mate has done, and all of it goes when it is no longer sent.
+#[test] fn somebody_down_is_marked_and_the_ring_counts() {
+    use pal_fx::spr; let mut fx = Fx::without_atlas(); let mut s = scene(); let p = vec3(0.0, 0.0, 0.0); s.cam.pos = vec3(0.0, 2.0, 6.0); s.cam.rot = Quat::IDENTITY; fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); fx.went_down(p);
+    let ring = |s: &FrameScene| s.particles.iter().filter(|q| q.sprite == spr::GLOW && q.additive < 0.01 && q.color[3] > 0.6).count(); let mut n = vec![]; let mut now = 0.0;
+    for done in [None, Some(0.0), Some(0.5), Some(1.0)] { for _ in 0..60 { now += DT; fx.emitter(5, Emitter::Downed { left: 0.5, done }, p); step(&mut fx, &mut s, DT, now) } n.push(ring(&s)) }
+    println!("ring parts shown: {n:?}, particles {}", s.particles.len()); assert_eq!(n, [0, 0, 15, 30]); assert!(s.particles.len() < 160);
+    fx.helped_up(p); let mut other = Fx::without_atlas(); let mut o = scene(); o.cam = s.cam; other.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut air = 0; for i in 0..180 { now += DT; step(&mut other, &mut o, DT, now); step(&mut fx, &mut s, DT, now); if i >= 120 { air = air.max(o.particles.len()) } } println!("left after it: {}, the empty air has up to {air}", s.particles.len()); assert!(s.particles.len() <= air + 2, "all gone");
+}
+
+/// A fire burns while it is sent, costs little from afar, lights what is round it, and leaves nothing behind.
+#[test] fn a_campfire_burns_stays_cheap_and_ends() {
+    use pal_core::sandbox::{Ambience, AmbienceKind}; for (dist, most, light) in [(5.0f32, 130, true), (60.0, 90, true), (300.0, 40, false)] {
+        let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.7, dist); s.cam.rot = Quat::IDENTITY; let calm = Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 }); fx.set_biome(calm); let mut now = 0.0; let mut n = 0; let mut lit = false; let a = Ambience { key: 3, kind: AmbienceKind::Campfire, pos: Vec3::ZERO, dir: Vec3::Y, size: 0.45, k: 1.0 };
+        let mut own = |on: bool, frames: usize| { let by = |s: &FrameScene| s.particles.iter().filter(|p| dist < 40.0 || Vec3::from(p.pos).length() < 32.0).count(); let mut fx0 = Fx::without_atlas(); fx0.set_biome(calm); let mut s0 = scene(); s0.cam = s.cam; let mut last = 0; for _ in 0..frames { now += DT; if on { fx.sandbox(&[a]) } step(&mut fx, &mut s, DT, now); step(&mut fx0, &mut s0, DT, now); lit |= s.lights.len() > s0.lights.len(); last = by(&s).saturating_sub(by(&s0)); n = n.max(last) } last };
+        own(true, 900); let left = own(false, 800); println!("campfire from {dist} m: at most {n} pieces, light {lit}, {left} left 13 s after it"); assert!(n > 4 && n <= most && lit == light && left <= 3, "{n} {lit} {left}");
+    }
+}
+/// The rainbow stands in the spray for whoever has the sun behind him, and never in front of the sun.
+#[test] fn the_rainbow_needs_the_sun_behind() {
+    use pal_core::sandbox::SandboxEvent; let sun = vec3(0.542, 0.0, 0.417).normalize(); let count = |side: f32| { let mut fx = Fx::without_atlas(); let mut s = scene(); let eye = sun * side * 24.0 + Vec3::Y * 1.7; s.cam.pos = eye; s.cam.rot = Quat::from_rotation_arc(Vec3::NEG_Z, -sun * side); let mut most = 0; step(&mut fx, &mut s, DT, 0.0);
+        fx.event(&GameEvent::Sandbox(SandboxEvent::Blowhole { pos: Vec3::ZERO, jet: true, secs: 1.1 }), &s.cam, 0); for i in 0..240 { step(&mut fx, &mut s, DT, i as f32 * DT); most = most.max(s.particles.iter().filter(|p| p.sprite == pal_fx::spr::GLOW && (p.additive - 0.45).abs() < 1e-3).count()) } most };
+    let (behind, before) = (count(1.0), count(-1.0)); println!("rainbow: {behind} pieces with the sun behind, {before} against it"); assert!(behind > 30 && before == 0, "{behind} {before}");
+}
+
 #[test] fn only_a_fast_tool_draws_a_trace() {
-    let run = |speed: f32, walk: f32| { let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); fx.update(DT, 0.0, &ground, &mut s); let mut n = 0; for i in 0..20 { let a = i as f32 * DT * speed / 0.9; let feet = vec3(i as f32 * DT * walk, 0.0, 0.0); fx.tool_head(0, feet, feet + vec3(0.9 * a.sin(), 1.2 + 0.9 * a.cos(), -0.4)); step(&mut fx, &mut s, DT, i as f32 * DT); n += s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL).count() } for i in 0..12 { step(&mut fx, &mut s, DT, 1.0 + i as f32 * DT) } assert!(!s.particles.iter().any(|p| p.sprite == pal_fx::spr::VEIL), "it must be gone"); n };
+    let run = |speed: f32, walk: f32| { let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); fx.update(DT, 0.0, &ground, &mut s); let mut n = 0; for i in 0..20 { let a = i as f32 * DT * speed / 0.9; let feet = vec3(i as f32 * DT * walk, 0.0, 0.0); fx.tool_head(0, feet, feet + vec3(0.9 * a.sin(), 1.2 + 0.9 * a.cos(), -0.4)); step(&mut fx, &mut s, DT, i as f32 * DT); n += s.particles.iter().filter(|p| thread(p)).count() } for i in 0..12 { step(&mut fx, &mut s, DT, 1.0 + i as f32 * DT) } assert!(!s.particles.iter().any(|p| thread(p)), "it must be gone"); n };
     let (fast, slow, walking) = (run(14.0, 0.0), run(3.0, 0.0), run(0.0, 7.0)); assert!(fast > 60 && slow == 0 && walking == 0, "{fast} {slow} {walking}");
 }
 
@@ -215,21 +354,21 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
     // seen from the side: x = forward, y = height above the feet
     let way = [(0.25, 0.95), (0.0, 1.1), (-0.3, 1.5), (-0.42, 1.9), (-0.38, 2.1), (-0.1, 2.25), (0.25, 2.2), (0.6, 2.0), (0.9, 1.65), (0.95, 1.6), (0.95, 1.6), (0.95, 1.6)]; let mut n = [0; 2];
     let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); step(&mut fx, &mut s, DT, 0.0);
-    for (i, (x, y)) in way.into_iter().enumerate() { fx.tool_head(0, Vec3::ZERO, vec3(x, y, 0.0)); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL) { n[(i > 6) as usize] += 1; assert!(p.pos[0] > 0.2, "picture {i}: trace at {:?}", p.pos) } }
+    for (i, (x, y)) in way.into_iter().enumerate() { fx.tool_head(0, Vec3::ZERO, vec3(x, y, 0.0)); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| thread(p)) { n[(i > 6) as usize] += 1; assert!(p.pos[0] > 0.2, "picture {i}: trace at {:?}", p.pos) } }
     println!("trace pieces: {} before the blow, {} in it", n[0], n[1]); assert!(n[0] == 0 && n[1] >= 4, "{n:?}");
 }
 
 /// The same blow as the game really draws it at 60 Hz: three pictures from the back to the bark. The piece that jumps from behind the shoulder to the front must not be drawn.
 #[test] fn a_blow_in_three_pictures_draws_nothing_past_the_head() {
     let way = [(0.2, 0.9), (-0.3, 0.8), (-0.75, 1.3), (-0.8, 1.9), (0.1, 2.05), (0.75, 1.95), (0.95, 1.5), (0.95, 1.45)]; let mut n = 0; let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 4.0); step(&mut fx, &mut s, DT, 0.0);
-    for (i, (x, y)) in way.into_iter().enumerate() { fx.tool_head(0, Vec3::ZERO, vec3(x, y, 0.35)); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL) { n += 1; assert!(p.pos[0] > 0.05, "picture {i}: trace at {:?}", p.pos) } }
+    for (i, (x, y)) in way.into_iter().enumerate() { fx.tool_head(0, Vec3::ZERO, vec3(x, y, 0.35)); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| thread(p)) { n += 1; assert!(p.pos[0] > 0.05, "picture {i}: trace at {:?}", p.pos) } }
     println!("trace pieces in a fast blow: {n}"); assert!(n > 0);
 }
 
 /// A sweep round his side, as the game swings: he looks along +X, the tool comes from behind on his right. The trace begins in front of him.
 #[test] fn a_sideways_blow_is_traced_in_front_only() {
     let mut fx = Fx::without_atlas(); let mut s = scene(); s.cam.pos = vec3(0.0, 1.6, 5.0); step(&mut fx, &mut s, DT, 0.0); let mut n = 0; let look = pal_fx::Swimmer { actor: 0, pos: Vec3::ZERO, vel: Vec3::ZERO, yaw: -std::f32::consts::FRAC_PI_2, swim: Default::default(), hands: None };
-    for i in 0..9 { let a = (150.0 - 25.0 * i.min(6) as f32).to_radians(); fx.swimmer(&look); fx.tool_head(0, Vec3::ZERO, vec3(1.15 * a.cos(), 1.7 - 0.05 * i as f32, 0.85 * a.sin())); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::VEIL) { n += 1; assert!(p.pos[0] > 0.6, "picture {i}: trace beside or behind him at {:?}", p.pos) } }
+    for i in 0..9 { let a = (150.0 - 25.0 * i.min(6) as f32).to_radians(); fx.swimmer(&look); fx.tool_head(0, Vec3::ZERO, vec3(1.15 * a.cos(), 1.7 - 0.05 * i as f32, 0.85 * a.sin())); step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| thread(p)) { n += 1; assert!(p.pos[0] > 0.6, "picture {i}: trace beside or behind him at {:?}", p.pos) } }
     println!("trace pieces of a sideways blow: {n}"); assert!(n > 0);
 }
 
@@ -280,4 +419,99 @@ fn car(kind: VehicleKind, pos: Vec3, vel: Vec3, sf: Surface, skid: f32, load: f3
     let run = |bang: bool| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let c = s.cam; let (p, far) = (vec3(0.0, 0.1, 4.0), vec3(0.0, 0.1, 90.0)); let mut seen = [0usize; 3]; fx.event(&GameEvent::GrenadeThrown { actor: 1, pos: p, vel: Vec3::ZERO }, &c, 0);
         for i in 0..260 { if i == 60 && bang { fx.event(&GameEvent::Explosion { pos: p, radius: 0.1 }, &c, 0) } if i == 200 { fx.event(&GameEvent::ProjectileTrail { pos: far, vel: Vec3::X }, &c, 0) } step(&mut fx, &mut s, DT, i as f32 * DT); let coral = s.particles.iter().filter(|q| q.additive > 0.9 && (Vec3::from(q.pos) - p - Vec3::Y * 0.3).length() < 0.01).count(); seen[if i < 60 { 0 } else if i < 147 { 1 } else { 2 }] += coral } seen };
     let (a, b) = (run(false), run(true)); assert!(a[0] > 80 && a[1] > 150 && a[2] < 4, "burns until its time is up: {a:?}"); assert!(b[0] > 80 && b[1] == 0 && b[2] == 0, "gone with the bang: {b:?}")
+}
+
+/// Downhill the ground pushes the camera close behind him: the player still sees himself through his own dust. How much of his middle shines through, 1 = no dust at all; the worst picture of a second.
+#[test] fn his_own_dust_does_not_hide_him_downhill() {
+    use pal_fx::Slide;
+    let run = |slope: f32, back: f32, high: f32| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let down = vec3(0.0, -slope.sin(), -slope.cos()); let nrm = vec3(0.0, slope.cos(), -slope.sin()); let mut worst = 1.0f32;
+        for i in 0..70 { let p = vec3(0.0, 60.0, 0.0) + down * (10.0 * i as f32 * DT); let heel = p + down * 0.9; fx.slide(&Slide { actor: 0, heel: Some(heel), hand: Some(p - down * 0.4 + Vec3::X * 0.5), vel: down * 10.0, nrm, surface: Surface::Dirt });
+            s.cam.pos = p + vec3(0.0, high + back * slope.tan(), back); s.cam.rot = Quat::from_rotation_x(-((high + back * slope.tan() - 0.45) / back).atan()); s.particles.clear(); s.lights.clear(); s.decals.clear(); fx.update(DT, i as f32 * DT, &|_, z| 60.0 + z * slope.tan(), &mut s); if i < 20 { continue }
+            let middle = p + Vec3::Y * 0.45; let ray = middle - s.cam.pos; let len = ray.length(); let ray = ray / len; let mut clear = 1.0f32;
+            for q in &s.particles { let o = Vec3::from_array(q.pos) - s.cam.pos; let t = o.dot(ray); if t < 0.15 || t > len { continue } let off = (o - ray * t).length() / (q.size * 0.5); if off < 1.0 && q.additive < 0.5 { clear *= 1.0 - (q.color[3] * (1.0 - off * off)).clamp(0.0, 1.0) } } worst = worst.min(clear) }
+        worst };
+    let (level, steep, close) = (run(0.0, 3.9, 1.5), run(0.5, 2.6, 0.5), run(0.6, 2.0, 0.4)); println!("he shines through his own slide dust: level ground {level:.2}, steep {steep:.2}, steep with the lens at 2 m {close:.2}"); assert!(level > 0.6 && steep > 0.6 && close > 0.6, "{level} {steep} {close}");
+}
+
+/// The groove of a slide is darker than any ground it lies on, never a pale line, and no two dabs in a row are the same.
+#[test] fn a_slide_leaves_a_dark_uneven_groove() {
+    use pal_fx::Slide;
+    for (surface, most) in [(Surface::Dirt, 0.2), (Surface::Grass, 0.2), (Surface::Sand, 0.36), (Surface::Snow, 0.62)] {
+        let mut fx = Fx::without_atlas(); let mut s = scene(); let vel = vec3(0.0, 0.0, -9.0); let mut p = Vec3::ZERO;
+        for i in 0..50 { p += vel * DT; s.cam.pos = p + vec3(4.2, 1.9, 0.0); s.cam.rot = math::look_rot(std::f32::consts::FRAC_PI_2, -0.3); fx.slide(&Slide { actor: 0, heel: Some(p), hand: None, vel, nrm: Vec3::Y, surface }); step(&mut fx, &mut s, DT, i as f32 * DT) }
+        let bright = s.decals.iter().map(|d| d.color.truncate().max_element()).fold(0.0, f32::max); let same = s.decals.windows(2).filter(|w| (w[0].size - w[1].size).abs() < 0.005 && (w[0].color.w - w[1].color.w).abs() < 0.005).count();
+        println!("groove on {surface:?}: {} dabs, brightest {bright:.2}, {same} pairs alike", s.decals.len()); assert!(s.decals.len() > 10 && bright <= most && same < 4, "{surface:?}: {bright} {same}");
+    }
+}
+
+/// A slide throws dust where he is fast and the ground is loose, less from the hand, nothing at a walk, nothing in front of the crosshair, and it ends with him. A squad that slides at once stays cheap.
+#[test] fn a_slide_throws_the_ground_it_is_on() {
+    use pal_fx::Slide; let calm = Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 });
+    let run = |surface: Surface, speed: f32, hand: bool, people: u32, rest: usize| { let mut fx = Fx::without_atlas(); fx.set_biome(calm); let mut s = scene(); let own = |s: &FrameScene| s.particles.iter().filter(|q| q.sprite == pal_fx::spr::DUST || (pal_fx::spr::BRICK_CHIP_A..=pal_fx::spr::GRASS_BIT).contains(&q.sprite) || q.sprite == pal_fx::spr::SNOW_CLUMP).count(); let vel = vec3(0.0, 0.0, -speed); let mut p = Vec3::ZERO; let (mut most, mut centre, mut now) = (0, 0, 0.0);
+        for i in 0..60 + rest { now += DT; p += vel * DT; s.cam.pos = p + vec3(0.5, 1.9, 4.2); s.cam.rot = math::look_rot(0.0, -0.1);
+            if i < 60 { for a in 0..people { let q = p + Vec3::X * (a as f32 * 2.0); fx.slide(&Slide { actor: a, heel: Some(q + vec3(0.12, 0.0, -0.9)), hand: hand.then_some(q + vec3(-0.5, 0.0, 0.4)), vel, nrm: Vec3::Y, surface }) } }
+            step(&mut fx, &mut s, DT, now); let n = own(&s); if i < 60 { most = most.max(n) } else if i + 1 == 60 + rest { return (most, centre, n, s.decals.len()) }
+            let f = s.cam.fwd(); centre += s.particles.iter().filter(|q| { let o = Vec3::from(q.pos) - s.cam.pos; let z = o.dot(f); z > 0.0 && z < 9.0 && q.color[3] > 0.1 && (o - f * z).length() < z * 0.045 }).count() }
+        (most, centre, own(&s), s.decals.len()) };
+    let sand = run(Surface::Sand, 9.0, false, 1, 90); let both = run(Surface::Sand, 9.0, true, 1, 0); let grass = run(Surface::Grass, 9.0, true, 1, 0); let snow = run(Surface::Snow, 9.0, true, 1, 0); let road = run(Surface::Concrete, 9.0, true, 1, 0); let walk = run(Surface::Sand, 2.6, true, 1, 0); let squad = run(Surface::Sand, 9.0, true, 12, 0);
+    println!("slide, most pieces / on the crosshair / after it / marks: sand heel {sand:?}, with hand {both:?}, grass {grass:?}, snow {snow:?}, road {road:?}, at 2.6 m/s {walk:?}, twelve people {squad:?}");
+    assert!(sand.0 > 12 && both.0 > sand.0 && road.0 > 2 && road.0 < sand.0 && walk.0 <= 2 && walk.3 == 0 && sand.2 == 0, "amounts"); assert!(both.1 < 6 && grass.1 < 6 && snow.1 < 6, "view"); assert!(both.0 < 90 && squad.0 < 800, "cost"); assert!(both.3 > 10 && road.3 == 0, "groove");
+}
+
+/// Dust off somebody's clothes: a few pieces, gone after 0.6 s, none far away and none from bad numbers.
+#[test] fn patted_dust_is_small_and_short() {
+    let run = |at: Vec3, steps: usize| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam.pos = vec3(0.0, 1.7, 5.0); s.cam.rot = Quat::IDENTITY; step(&mut fx, &mut s, DT, 0.0); fx.pat_dust(at, Vec3::X, false); for i in 0..steps { step(&mut fx, &mut s, DT, i as f32 * DT) } s.particles.iter().filter(|p| p.sprite == pal_fx::spr::DUST).count() };
+    let p = vec3(0.0, 1.2, 0.0); assert_eq!((run(p, 6), run(p, 38), run(vec3(0.0, 1.2, -60.0), 6), run(Vec3::NAN, 6)), (4, 0, 0, 0));
+}
+
+/// The boat's water: nothing inside the hull, nothing higher than the rubbing strake, many small pieces instead of few big ones, and no water at all on a beach.
+#[test] fn boat_water_stays_outside_and_low() {
+    let run = |sp: f32, plane: f32, side: f32, land: f32| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let (mut inside, mut high, mut all, mut big, mut white) = (0usize, 0.0f32, 0usize, 0usize, 0usize);
+        for i in 0..150 { let t = i as f32 * DT; let v = vec3(side, 0.0, -sp); let pos = vec3(side * t, 0.40 + land, -sp * t); let mut c = car(VehicleKind::Skiff, pos, v, Surface::Water, 0.0, 1.0); c.rot = Quat::from_rotation_x(0.07 * plane); c.pos = pos; c.plane = plane; for (k, z) in [-1.75f32, -1.75, 2.3, 2.6].iter().enumerate() { c.wheels[k].contact = vec3(pos.x, land, pos.z + z); c.wheels[k].grounded = land == 0.0 }
+            fx.vehicle(&c); s.cam.pos = pos + vec3(3.0, 2.5, 8.0); s.cam.rot = Quat::from_rotation_y(0.35); s.particles.clear(); s.lights.clear(); s.decals.clear(); fx.update(DT, t, &|_, _| if land > 0.0 { land } else { -2.0 }, &mut s); if i < 60 { continue }
+            let near: Vec<_> = s.particles.iter().filter(|p| { let q = Vec3::from_array(p.pos) - pos; q.z.abs() < 4.6 && q.x.abs() < 3.5 && q.y.abs() < 3.0 }).collect(); all = all.max(near.len());
+            for p in near { let q = c.rot.inverse() * (Vec3::from_array(p.pos) - pos) + vec3(0.0, 0.66, 0.0); let half = 0.60 * (1.0 - ((-q.z - 1.0) / 1.5).clamp(0.0, 1.0)); let foam = p.color[0].min(p.color[2]) > 0.75; if q.y > 0.35 && q.y < 1.2 && q.z > -2.3 && q.z < 2.4 && q.x.abs() < half && foam { inside += 1; if inside % 12 == 1 { println!("  inside the hull: at {q:.2}, sprite {}, size {:.2}, alpha {:.2}, speed over the ground {side}, {sp}", p.sprite, p.size, p.color[3]) } } if foam { white += 1; high = high.max(p.pos[1] - land); if p.size > 0.6 { big += 1 } } } }
+        (inside, high, all, big, white) };
+    let (cruise, fast, turn, sand) = (run(6.0, 0.1, 0.0, 0.0), run(14.0, 1.0, 0.0, 0.0), run(12.0, 0.8, 4.5, 0.0), run(6.0, 0.0, 0.0, 0.6)); println!("boat water (inside, height, pieces, big ones, white): cruising {cruise:?}, fast {fast:?}, hard turn {turn:?}, on sand {sand:?}");
+    for (n, r) in [("cruise", cruise), ("fast", fast), ("turn", turn)] { assert!(r.0 == 0 && r.1 < 0.62 && r.2 > 120 && r.2 < 1200, "{n} {r:?}") } assert_eq!(sand.4, 0, "white pieces on land");
+}
+
+/// Behind a fast boat the foam lies on the water for seconds, on both sides and in the middle; it does not end after a boat's length.
+#[test] fn the_wake_reaches_far_back() {
+    let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); let mut got = [0usize; 4];
+    for i in 0..240 { let t = i as f32 * DT; let pos = vec3(0.0, 0.40, -13.0 * t); let mut c = car(VehicleKind::Skiff, pos, vec3(0.0, 0.0, -13.0), Surface::Water, 0.0, 1.0); c.pos = pos; c.plane = 1.0; for (k, z) in [-1.75f32, -1.75, 2.3, 2.6].iter().enumerate() { c.wheels[k].contact = vec3(0.0, 0.0, pos.z + z) }
+        fx.vehicle(&c); s.cam.pos = pos + vec3(0.0, 22.0, 44.0); s.cam.rot = Quat::from_rotation_x(-0.5); s.particles.clear(); s.lights.clear(); s.decals.clear(); fx.update(DT, t, &|_, _| -2.0, &mut s); if i < 239 { continue }
+        for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::GLOW && p.pos[1].abs() < 0.1 && p.color[3] > 0.05) { let back = p.pos[2] - pos.z; let x = p.pos[0]; if (12.0..20.0).contains(&back) { got[if x < -0.9 { 0 } else if x > 0.9 { 1 } else { 2 }] += 1 } else if (30.0..36.0).contains(&back) { got[3] += 1 } } }
+    println!("wake 12 to 20 m back (left arm, right arm, middle), 30 to 36 m back: {got:?}"); assert!(got[0] > 8 && got[1] > 8 && got[2] > 15 && got[3] > 8, "{got:?}");
+}
+
+/// The dust of a pickaxe blow stays at the surface and spreads along it; it does not fly into the face of whoever strikes.
+#[test] fn harvest_dust_stays_at_the_surface() {
+    let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam.pos = vec3(3.0, 1.2, 1.0); s.cam.rot = Quat::from_rotation_y(1.25); let cam = s.cam; let mut far = 0.0f32; let mut wide = 0.0f32; let mut n = 0;
+    for i in 0..30 { if i % 30 == 0 { fx.event(&GameEvent::HarvestHit { actor: 0, pos: vec3(0.0, 1.2, 0.0), nrm: Vec3::Z, surface: Surface::Wood, res: Resource::Wood, amount: 5, crit: true }, &cam, 0) } step(&mut fx, &mut s, DT, i as f32 * DT); for p in s.particles.iter().filter(|p| p.sprite == pal_fx::spr::DUST) { n += 1; far = far.max(p.pos[2]); wide = wide.max(p.pos[0].abs()) } }
+    println!("dust of a blow: {n} pieces over half a second, at most {far:.2} m off the bark, {wide:.2} m along it"); assert!(n > 20 && far < 0.30 && wide > 0.12);
+}
+
+/// The light of a fallen player who leaves comes out of the whole body at once, not from one end, and is gone within a second.
+#[test] fn a_body_goes_as_a_whole() {
+    let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam.pos = vec3(0.0, 2.0, 5.0); s.cam.rot = Quat::from_rotation_x(-0.35); step(&mut fx, &mut s, DT, 0.0);
+    let body: Vec<Vec3> = (0..9).map(|i| vec3(-0.9 + 0.2 * i as f32, 0.12, 0.0)).collect(); fx.body_gone(&body); fx.body_gone(&[]); fx.body_gone(&[Vec3::NAN]); let light = |s: &FrameScene| s.particles.iter().filter(|p| p.sprite == pal_fx::spr::GLOW_CORE).map(|p| p.pos[0]).collect::<Vec<_>>();
+    for i in 1..6 { step(&mut fx, &mut s, DT, i as f32 * DT) } let x = light(&s); let (l, r) = (x.iter().filter(|x| **x < 0.0).count(), x.iter().filter(|x| **x > 0.0).count()); for i in 6..66 { step(&mut fx, &mut s, DT, i as f32 * DT) }
+    println!("light of a body that goes, after 5 pictures: {l} at one end, {r} at the other, {} after a second", light(&s).len()); assert!(l >= 3 && r >= 3 && light(&s).is_empty());
+}
+
+/// A scope glints as large as a warning needs from every distance, breathes, comes up in a quarter of a second and is gone at once.
+#[test] fn a_scope_glints_from_afar() {
+    let go = |dist: f32| { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam.pos = vec3(0.0, 1.7, 0.0); s.cam.rot = Quat::IDENTITY; let at = vec3(0.0, 1.7, -dist); let px = 1000.0 / (2.0 * (s.cam.fov_y * 0.5).tan() * dist);
+        let star = |s: &FrameScene| s.particles.iter().filter(|p| (Vec3::from(p.pos) - at).length() < 0.2 && p.additive > 0.9).fold((0usize, 0.0f32, 0.0f32), |m, p| (m.0 + 1, m.1.max(Vec3::from(p.stretch).length() * px), m.2.max(p.color[0] * p.color[3])));
+        let mut seen = vec![]; for i in 0..100 { fx.glint(4, at, 1.0); step(&mut fx, &mut s, DT, i as f32 * DT); seen.push(star(&s)) } for i in 100..105 { fx.glint(4, at, 0.0); step(&mut fx, &mut s, DT, i as f32 * DT) } let after = star(&s); let late = &seen[20..]; let hi = late.iter().map(|x| x.2).fold(0.0, f32::max); let lo = late.iter().map(|x| x.2).fold(1e9, f32::min);
+        fx.glint(5, Vec3::NAN, 1.0); fx.glint(5, at, f32::NAN); (seen[2].2 / hi, late[0].0, late[0].1, lo / hi, after.0) };
+    for d in [60.0f32, 200.0, 300.0] { let (early, n, px, low, after) = go(d); println!("glint at {d} m: {n} pieces, upright needle {px:.1} px of 1000 lines, lowest {low:.2}, {early:.2} after three pictures, {after} after lowering"); assert!(n == 4 && (8.0..26.0).contains(&px) && (0.5..0.75).contains(&low) && early < 0.4 && after == 0) }
+}
+
+/// The tower's fire reads from afar, stays cheap everywhere and leaves whoever stands beside it free of smoke.
+#[test] fn a_beacon_is_seen_from_afar_and_stays_cheap() {
+    for (dist, low, high) in [(6.0f32, 40, 200), (300.0, 25, 90), (900.0, 10, 90)] { let mut fx = Fx::without_atlas(); fx.set_biome(Some(Biome { forest: 0.0, meadow: 0.0, snow: 0.0, autumn: 0.0 })); let mut s = scene(); s.cam.pos = vec3(0.0, 52.0, dist); s.cam.rot = Quat::IDENTITY; let mut n = 0; let mut face = 0;
+        for i in 0..1200 { fx.emitter(9, Emitter::Beacon, Vec3::Y * 50.0); step(&mut fx, &mut s, DT, i as f32 * DT); n = n.max(s.particles.len()); face = face.max(s.particles.iter().filter(|p| /* grey: the tongues are red */ p.color[2] > p.color[0] * 0.5 && (49.0..53.2).contains(&p.pos[1]) && p.pos[0].hypot(p.pos[2]) < 5.0 && p.color[3] > 0.02 && p.size > 0.3).count()) }
+        println!("beacon from {dist} m: at most {n} pieces, {face} of smoke at head height"); assert!((low..=high).contains(&n) && face == 0) }
 }

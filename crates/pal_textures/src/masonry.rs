@@ -80,6 +80,7 @@ pub fn plaster() -> Baked {
     let mut cv = Canvas::new(grey(0.83), 0.85);
     // broad trowel sweeps, felt more than seen: tint and what hangs on the wall carry the room. No bristles: they read as scratches
     cv.each(|_, _, u, v, p| { let n = tn(u, v, 2, 3, 301); let (wx, wy) = (tn(u, v, 2, 2, 304) * 0.9, tn(u, v, 2, 2, 306) * 0.9); let a = fb(u * 3.0 + wx, v * 8.0 + wy * 2.0, 3, 8, 2, 303); let b = fb(u * 7.0 + wy, v * 3.0 + wx * 2.0, 7, 3, 2, 305); let sweep = lerp(a, b, smoothstep(-0.15, 0.15, tn(u, v, 3, 2, 307)));
-        p.c = warm(grey(0.835 + n * 0.026 + sweep * 0.013), n * 0.022); p.h = n * 3.0 + sweep * 0.7 + tn(u, v, 48, 2, 302) * 0.32; p.r = 0.85 + sweep * 0.06; });
+        let grit = tn(u, v, 90, 2, 302); /* sand in the top coat, only where the float has not closed it */ let open = smoothstep(-0.10, 0.45, sweep + n * 0.6);
+        p.c = warm(grey(0.835 + n * 0.030 + sweep * 0.026 - open * 0.018 + grit * open * 0.020), n * 0.022); p.h = n * 3.0 + sweep * 1.2 + grit * lerp(0.25, 0.65, open); p.r = 0.80 + sweep * 0.08 + open * 0.08; });
     finish(cv, Fin { edge: 0.03, cav: 0.05, light: 0.05, scale: 3.0, er: 4, ..Default::default() })
 }

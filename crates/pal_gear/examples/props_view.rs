@@ -7,7 +7,7 @@ fn cam(m: &[MeshData], eye: Vec3, target: Vec3, fov: f32, size: (u32, u32), grou
 fn grid(ims: &[Image], cols: u32, name: &str) { let (w, h) = (ims[0].w, ims[0].h); let mut o = Image::new(w * cols, h * (ims.len() as u32).div_ceil(cols)); for (i, im) in ims.iter().enumerate() { o.blit(im, i as u32 % cols * w, i as u32 / cols * h) } let _ = o.save_png(format!("shots/pal_gear/view_{name}.png")); }
 fn main() {
     let s = (900, 620); for a in std::env::args().skip(1) { match a.as_str() {
-        "courier" => { let mut m = vec![get("courier")]; for (i, h) in pal_gear::COURIER_HUBS.iter().enumerate() { m.push(get("courier_rotor").ry(0.5 + i as f32 * 1.3).at(*h)) }
+        "courier" => { let mut m = vec![get("courier")]; for (i, h) in pal_gear::COURIER_HUBS.iter().enumerate() { m.push(get("courier_rotor").ry(0.5 + i as f32 * 1.3).transform(pal_gear::props::rotor_mount(*h))) }
             m.push(sphere(0.12, 10).at(pal_gear::COURIER_RAMP).paint(Mat::Flat, [255, 0, 255])); let z = Vec3::ZERO;
             grid(&[cam(&m, vec3(-22.0, 9.0, -30.0), z, 36.0, s, false), cam(&m, vec3(20.0, 12.0, 30.0), z, 36.0, s, false), cam(&m, vec3(-14.0, -26.0, -20.0), z, 38.0, s, false), cam(&m, vec3(0.0, 0.0, -42.0), z, 34.0, s, false)], 2, "courier");
             grid(&[cam(&m, vec3(-7.0, 2.0, -17.0), vec3(0.0, 0.4, -7.5), 42.0, s, false), cam(&m, vec3(3.6, 0.6, 19.0), vec3(0.0, -0.3, 6.0), 40.0, s, false), cam(&m, vec3(0.6, 0.2, 8.6), vec3(-0.2, -0.4, -3.0), 62.0, s, false), cam(&m, vec3(14.0, 1.0, -7.0), vec3(3.0, 0.4, 0.5), 45.0, s, false)], 2, "courier_close"); }

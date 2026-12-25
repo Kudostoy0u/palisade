@@ -23,7 +23,7 @@ pub fn build(d: &Dam, g: &Ground, out: &mut Out) {
         let x = middle(i);
         let ground = g.h(vec2(x - 2.4, d.z + 1.2)).min(g.h(vec2(x + 2.4, d.z + 1.2)));
         let mut y = d.crest - 4.0;
-        while y + 4.0 > ground { out.yaw("kit/brick/wall", vec3(x, y, d.z + 0.15), S, WHITE); y -= 4.0 }
+        while y + 4.0 > ground { out.yaw("kit/brick/wall_plain", vec3(x, y, d.z + 0.15), S, WHITE); y -= 4.0 }
     }
     let stands_by_the_lake = |i: i32| (0..pieces).contains(&i) && i % GAP.0 != GAP.1;
     let stands_by_the_drop = |i: i32| (0..pieces).contains(&i);

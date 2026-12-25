@@ -5,8 +5,12 @@
 use super::{face, form, hair, hero, rig, sculpt, set_b, shell, wear, LOD_TRIS};
 use pal_core::mesh::MeshData;
 
+#[path = "ward_clinker.rs"]
+pub mod clinker;
 #[path = "ward_davit.rs"]
 pub mod davit;
+#[path = "ward_fetch.rs"]
+pub mod fetch;
 #[path = "ward_hem.rs"]
 pub mod hem;
 #[path = "ward_swim.rs"]
@@ -17,17 +21,51 @@ pub mod swim_face;
 pub mod swim_gear;
 #[path = "ward_swim_hair.rs"]
 pub mod swim_hair;
+#[path = "ward_reef.rs"]
+mod reef;
 
 /// Slots with a mesh. Any stored index below it can be drawn.
-pub const OUTFITS: usize = 8;
+pub const OUTFITS: usize = 13;
 /// Outfits that are finished, in the order of `OUTFIT_NAMES`.
-const FINISHED: usize = 5;
-/// Outfits that exist: `FINISHED`, then those that still wait for their baked textures.
-const BUILT: usize = 7;
+const FINISHED: usize = OUTFITS;
+/// Outfits that exist: `FINISHED`, then those that still wait for their baked textures. The tests walk through all of them.
+#[cfg(test)]
+const BUILT: usize = OUTFITS;
 /// Outfits that can be chosen: 0..OUTFITS_READY. Higher slots draw Datum; pickers must stop here.
-/// A preview build (`PAL_PREVIEW=1` while compiling) offers the ones without baked textures as well.
-pub const OUTFITS_READY: usize = if option_env!("PAL_PREVIEW").is_some() { BUILT } else { FINISHED };
-pub const OUTFIT_NAMES: [&str; OUTFITS] = ["Datum", "Tidewright", "Kilnhand", "Weatherglass", "Davit", "Leadline", "Dulse", "Haywarden"];
+pub const OUTFITS_READY: usize = FINISHED;
+pub const OUTFIT_NAMES: [&str; OUTFITS] = ["Datum", "Tidewright", "Kilnhand", "Weatherglass", "Davit", "Clinker", "Fetch", "Leadline", "Dulse", "Sunbreak", "Breaker", "Undertow", "Halocline"];
+/// Outfits that Head of look has not released, by name, wherever they stand in the row: no player, bot, shop or shipped file has them.
+/// To release one, take its name out of here and raise `FINISHED`; if only one of the two is done, nothing compiles.
+pub const WAITING: &[&str] = &[];
+
+const fn waits(name: &str) -> bool {
+    let mut at = 0;
+    while at < WAITING.len() {
+        if same(WAITING[at], name) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut at = 0;
+    while at < a.len() && at < b.len() && a[at] == b[at] {
+        at += 1;
+    }
+    at == a.len() && at == b.len()
+}
+
+const _: () = {
+    let mut slot = 0;
+    while slot < OUTFITS {
+        assert!(waits(OUTFIT_NAMES[slot]) == (slot >= FINISHED), "FINISHED and WAITING do not name the same outfits");
+        slot += 1;
+    }
+    assert!(FINISHED + WAITING.len() == OUTFITS, "WAITING has a name that no outfit has");
+};
 
 /// The outfit as modelled, before shading and far versions.
 pub fn build(i: usize) -> rig::Kit {
@@ -36,8 +74,11 @@ pub fn build(i: usize) -> rig::Kit {
         2 => set_b::kilnhand(),
         3 => set_b::weatherglass(),
         4 => davit::davit(),
-        5 => swim::leadline_body(),
-        6 => swim::dulse_body(),
+        5 => clinker::clinker(),
+        6 => fetch::fetch(),
+        7 => swim::leadline_body(),
+        8 => swim::dulse_body(),
+        9..=12 => reef::outfit(i),
         _ => hero::Datum::new().kit(false, true),
     }
 }
@@ -46,7 +87,9 @@ pub fn build(i: usize) -> rig::Kit {
 pub fn levels(i: usize) -> Vec<MeshData> {
     match i {
         4 => davit::levels(&LOD_TRIS),
-        5 | 6 => hem::levels(build(i), &LOD_TRIS),
+        5 => clinker::levels(&LOD_TRIS),
+        6 => fetch::lods(),
+        7 | 8 => hem::levels(build(i), &LOD_TRIS),
         _ => build(i).finish(&LOD_TRIS),
     }
 }

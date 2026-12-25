@@ -14,8 +14,8 @@ pub fn look(p: &PaintPart) -> Look<'static> {
     let at = |x: f32, y: f32, f: f32| vec3(x, y, -f); // a small chamfered part may carry the colour of its chamfers: every steel here is the same blued steel
     let col = if p.mat == Mat::GunMetal { 0x42464B } else { p.col }; let Some(l) = of(&PaintPart { mat: p.mat, col, mesh: Default::default() }, -0.05, 0.05) else { return other(p) };
     match col {
-        // deep blue on frame, barrel and cylinder, handled at the hammer, the latch, the cylinder and the guard
-        0x42464B => soot(blued(-0.030, 0.070).with(|_, o| { o.col = o.col.lerp(hex(0x5C6470), 0.22); o.metal = o.metal.max(0.88) }), 0.236, 0.256, 0.45)
+        // blued frame, barrel and cylinder with a little less metal and a broad shine, or they go black with a white streak in the engine; handled at the hammer, the latch, the cylinder and the guard
+        0x42464B => soot(blued(-0.030, 0.070).with(|_, o| { o.col = o.col.lerp(hex(0x484D54), 0.80); o.metal = 0.77; o.rough += 0.16 }), 0.236, 0.256, 0.45)
             .hands(vec![(at(0.0, 0.0620, 0.0220), 0.012), (at(0.0, -0.0200, 0.0690), 0.014), (at(-0.0190, CY, 0.0800), 0.016)], 0.7)
             .with(move |s, o| { let (x, y, f) = (s.p.x, s.p.y, -s.p.z); let round = vec2(x, y - CY); let r = round.length();
                 // cylinder: notches for the stop behind the flutes, the thin line the stop has dragged round it, powder on the front face
@@ -23,6 +23,8 @@ pub fn look(p: &PaintPart) -> Look<'static> {
                     let a = (y - CY).atan2(-x) / std::f32::consts::FRAC_PI_3; let e = (a - a.round()) * std::f32::consts::FRAC_PI_3 * CR; let q = vec2(e.abs() - 0.0015, (f - 0.0660).abs() - 0.0021) + 0.0005; let d = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - 0.0005;
                     let k = cov(d, s.px * 0.8); let n = fb(s.p * 170.0, 3, 25); let line = (-((f - 0.0660) / 0.0007).powi(2)).exp() * (1.0 - k) * (0.6 + 0.4 * n); o.col = o.col.lerp(hex(0x70757A), 0.22 * line); o.h -= 0.00055 * k; o.ao *= 1.0 - 0.45 * k; o.col = tint(o.col, -0.35 * k) }
                 let near = smoothstep(C1 - 0.0040, C1, f) * smoothstep(0.1070, 0.0985, f); if near > 0.0 { let t = near * if x.abs() > 0.0079 && r > CR { 0.12 } else { 0.40 } * (0.5 + fb(s.p * 60.0, 3, 26)); o.col = o.col.lerp(hex(0x1B1B1C), saturate(t)); o.rough = lerp(o.rough, 0.75, saturate(t)) }
+                // the front edge of the cylinder is bare where the holster rubs it
+                if r > 0.0165 { let k = 1.0 - smoothstep(0.0005, 0.0010, vec2(r - CR, f - C1).length()); let t = 0.85 * k * smoothstep(0.30, 0.50, fb(s.p * 60.0, 3, 27)); o.col = o.col.lerp(hex(0x8C8F92), t); o.rough = lerp(o.rough, 0.40, t); o.metal = lerp(o.metal, 0.80, t) }
                 // top of the rib and of the frame: fine grooves along the gun against glare
                 if s.gn.y > 0.9 && y > 0.0680 && y < 0.0705 && x.abs() < 0.0029 && f < 0.2440 { let w = (x / 0.00097 - 0.5).rem_euclid(1.0); let k = 1.0 - (2.0 * w - 1.0).abs(); o.h -= 0.00022 * k; o.rough = lerp(o.rough, 0.62, 0.7); o.ao *= 1.0 - 0.25 * k }
                 // fine seam between the frame and the crane, left side
@@ -33,7 +35,7 @@ pub fn look(p: &PaintPart) -> Look<'static> {
                 if vec2(x, y - 0.0543).length() < 0.0057 && f > 0.2300 { let k = smoothstep(0.2508, 0.2480, f); o.col = o.col.lerp(hex(0x08090A), k); o.rough = lerp(o.rough, 1.0, k); o.metal *= 1.0 - k; o.ao *= 1.0 - 0.97 * k; if k > 0.0 { return } }
                 // bare spots only where fingers and the holster rub: spur, tip of the front sight, latch, rim of the muzzle
                 if s.edge < 0.05 { return }
-                let spur = if y > 0.0600 && f < 0.0290 { 0.75 } else { 0.0 }; let sight = if f > 0.2150 && y > 0.0715 { 0.70 } else { 0.0 }; let latch = if x < -0.0115 && (0.039..0.053).contains(&f) && (0.0440..0.0475).contains(&y) { 0.55 } else { 0.0 }; let mouth = if f > 0.2495 { 0.55 } else { 0.0 };
+                let spur = if y > 0.0600 && f < 0.0290 { 0.95 } else { 0.0 }; let sight = if f > 0.2150 && y > 0.0715 { 0.70 } else { 0.0 }; let latch = if x < -0.0115 && (0.039..0.053).contains(&f) && (0.0440..0.0475).contains(&y) { 0.55 } else { 0.0 }; let mouth = if f > 0.2495 { 0.85 } else { 0.0 };
                 let k = f32::max(spur, sight).max(latch).max(mouth); if k <= 0.0 { return }
                 let n = fb(s.p * 150.0, 4, 23); let big = fb(s.p * 38.0, 2, 24); bare(o, k * s.edge * (0.45 + 0.95 * big) + (n - 0.5) * 0.30, 0.50, 0x70757A, 0.42, 1.0, n) })
             .text("R 2083", vec2(0.1012, 0.0330), 0.0024, 1.0, 0x6E7276),

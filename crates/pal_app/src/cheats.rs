@@ -5,27 +5,33 @@ use pal_move::MoveState;
 use pal_sim::{gun, Stack};
 
 pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
-    let assets = &g.assets; let m = g.m.as_mut().ok_or("needs a running match")?;
+    let assets = &g.assets; let m = g.m.as_mut().ok_or("needs a running match")?; if m.net.is_some() && a.s(0) != "face" { return Err("not in a match on a server".into()) }
     match a.s(0) {
         "face" => match a.s(1) {
             "bot" => { let i = a.num(2)? as usize; let t = m.sim.actors.get(i).ok_or("no such bot")?.mv.pos + Vec3::Y * 1.25; aim_at(m, t) }
             "centre" => { let p = m.me().mv.pos; m.yaw = math::dir_to_yaw_pitch(vec3(-p.x, 0.0, -p.z)).0; m.pitch = a.opt(2, 0.0)?.to_radians() }
             _ => { m.yaw = a.num(1)?.to_radians(); m.pitch = a.opt(2, 0.0)?.to_radians() }
         },
-        "camera" => match a.s(1) { "indoor" => m.cam_indoor = a.on(2), "walls" => m.cam_walls = a.on(2), o => return Err(format!("no camera switch {o}: indoor or walls")) }, "god" => m.god = a.on(1), "freeze" => m.frozen_ai = a.on(1),
+        "camera" => match a.s(1) { "indoor" => m.cam_indoor = a.on(2), "gun" => m.sim.gun_aside = a.on(2), "slim" => m.cam_slim = a.on(2), "walls" => m.cam_walls = a.on(2), "house" => m.cam_house = a.on(2), o => return Err(format!("no camera switch {o}: indoor, gun, slim, house or walls")) }, "god" => m.god = a.on(1), "freeze" => m.frozen_ai = a.on(1),
         "auto" => return Err("choose --autoplay at start instead".into()),
         "hp" => { let me = &mut m.sim.actors[0]; me.health = a.num(1)?; me.shield = a.opt(2, 0.0)? }
         "res" => m.sim.actors[0].res = [a.num(1)? as u32; 3], "ammo" => m.sim.actors[0].ammo = [a.num(1)? as u32; 5],
         "give" => {
-            let k = ItemKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(a.s(1))).ok_or("unknown item")?;
+            let k = if a.s(1).eq_ignore_ascii_case("ThermalAR") || a.s(1).eq_ignore_ascii_case("ThermalAssaultRifle") { ItemKind::Revolver }
+                else { ItemKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(a.s(1))).ok_or("unknown item")? };
             let r = [Rarity::Common, Rarity::Uncommon, Rarity::Rare, Rarity::Epic, Rarity::Legendary].into_iter().find(|r| format!("{r:?}").eq_ignore_ascii_case(a.s(2))).unwrap_or(Rarity::Common);
             let me = &mut m.sim.actors[0]; let i = match a.opt(3, 0.0)? as usize { 0 => me.slots.iter().position(|s| s.is_none()).unwrap_or(0), n => (n - 1).min(4) };
             me.slots[i] = Some(Stack::new(k, r, if k.is_gun() { 1 } else { 3 })); let _ = gun(k, r);
         }
-        "tp" => m.teleport(vec2(a.num(1)?, a.num(2)?)),
+        "emote" => { let e = Emote::parse(a.s(1)).filter(|e| e.ready()).ok_or("no such gesture, or not finished")?; m.sim.perform(a.opt(2, 0.0)? as ActorId, e) }
+        "tp" => {
+            m.teleport(vec2(a.num(1)?, a.num(2)?)); let high = a.opt(3, 0.0)?;
+            if high > 0.0 { let p = m.me().mv.pos + Vec3::Y * high; let yaw = m.yaw; m.sim.actors[0].mv = MoveState::spawn(p, yaw, MoveMode::Skydive); m.settle() }
+        }
         "poi" => { let p = find_poi(&m.sim.world, &a.0[1..].join(" ")).ok_or("no such place")?; m.teleport(p) }
         "spot" => spot(m, assets, a.s(1), a.opt(2, 0.0)? as usize)?,
         "near" => { let d = a.opt(2, 4.0)?; let me = m.me().mv.pos; let reg = &assets.reg;
+            if let Some(p) = m.extra.sandbox.as_ref().and_then(|l| l.find(a.s(1), me)) { let mut p = p; let n = a.opt(3, 1.0)?.max(1.0) as usize; let p = p.nth(n - 1).ok_or("not so many on this island")?; stand_before(m, p, d); aim_at(m, p + Vec3::Y * 0.5); return Ok(()) }
             let (i, o) = assets.world.objects.iter().enumerate().filter(|(i, o)| m.sim.objects[*i].alive && reg.asset(o.mesh).name.starts_with(a.s(1))).min_by(|x, y| x.1.pos.distance_squared(me).total_cmp(&y.1.pos.distance_squared(me))).ok_or("no such object")?;
             let as_ = reg.asset(o.mesh); let _ = i; let c = o.pos + Vec3::Y * (as_.max.y * o.scale * 0.5).min(1.3); stand_before(m, o.pos, d); aim_at(m, c) }
         "bonded" => { let c = *m.sim.chests.iter().find(|c| c.bonded && !c.opened).ok_or("no bonded locker in this match")?; let f = c.pos + math::yaw_dir(c.yaw) * a.opt(1, 2.2)?; put(m, 0, f); aim_at(m, c.pos + Vec3::Y * 0.3) }
@@ -34,6 +40,17 @@ pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
         "bot" => { let i = a.num(1)? as usize; if i == 0 || i >= m.sim.actors.len() { return Err("no such bot".into()) }
             let p = m.me().mv.pos + math::yaw_dir(m.yaw + a.opt(3, 0.0)?.to_radians()) * a.num(2)?; let yaw = math::dir_to_yaw_pitch(m.me().mv.pos - p).0; let y = floor_at(&m.sim.phys, p); put(m, i, vec3(p.x, y, p.z));
             let b = &mut m.sim.actors[i]; b.mv.yaw = yaw; b.mv.pitch = 0.0; b.health = 100.0; b.shield = 50.0; if !a.s(4).is_empty() { b.outfit = a.num(4)? as u8 % pal_character::OUTFITS_READY as u8 } b.slots[0] = Some(Stack::new(ItemKind::AssaultRifle, Rarity::Rare, 1)); b.selected = 1; m.settle() }
+        // Bot N looks at the player through the scope of a sniper rifle until `aim N off`, frozen or not. After `bot N ...`, which gives it another gun.
+        "aim" => {
+            let id = a.num(1)? as ActorId;
+            let bot = m.sim.actors.get_mut(id as usize).filter(|b| b.id != ME && b.alive).ok_or("no such bot, or it is out")?;
+            m.aiming.retain(|other| *other != id);
+            if a.on(2) {
+                bot.slots[0] = Some(Stack::new(ItemKind::Sniper, Rarity::Rare, 1));
+                bot.selected = 1;
+                m.aiming.push(id);
+            }
+        }
         "storm" => { let me = m.me().mv.pos; let c = vec2(me.x, me.z); let f = math::yaw_dir(m.yaw); let s = &mut m.sim.storm; s.active = true; s.shrinking = false; s.timer = 60.0;
             match a.s(1) {
                 "off" => { s.active = false; s.dps = 0.0 }
@@ -46,11 +63,17 @@ pub fn run(g: &mut Game, a: &Args) -> Result<(), String> {
         "out" => { let n = m.sim.actors.len(); if n < 2 { return Err("nobody to be beaten by".into()) } let place = (a.num(1)? as usize).clamp(2, n); let by = (a.opt(2, 1.0)? as usize).clamp(1, n - 1);
             for i in (1..n).rev().filter(|i| *i != by) { if m.sim.alive() <= place { break } let p = m.sim.actors[i].mv.pos; m.sim.harm(i as ActorId, None, 1000.0, p, None, true); }
             let p = m.me().mv.pos; let gun = m.sim.actors[by].slots.iter().flatten().map(|s| s.item).find(|k| k.is_gun()); m.sim.harm(ME, Some(by as ActorId), 1000.0, p, gun.or(Some(ItemKind::AssaultRifle)), true); }
+        // The team wins here and now: all opponents are eliminated by the player, or by mate BY. Mates stay where they are.
+        "beat" => {
+            let by = a.opt(1, 0.0)? as ActorId;
+            let foes: Vec<ActorId> = m.sim.actors.iter().filter(|b| b.alive && b.id != ME && !m.sim.mates(ME, b.id)).map(|b| b.id).collect();
+            for id in foes { let p = m.sim.actors[id as usize].mv.pos; m.sim.harm(id, Some(by), 1000.0, p, Some(ItemKind::AssaultRifle), true); }
+        }
         "supply" => { let p = m.me().mv.pos + math::yaw_dir(m.yaw) * a.num(1)?; let g = m.sim.phys.ground(p.x, p.z); let id = m.sim.spawn_supply(vec2(p.x, p.z)); if let Some(s) = m.sim.supplies.iter_mut().find(|s| s.id == id) { s.pos.y = g + 11.0 } m.settle(); aim_at(m, vec3(p.x, g + 11.5, p.z)) }
         "forts" => forts(m),
         "wearboard" => wear_board(m)?,
         "wearfield" => { let r = match a.s(3) { "wood" => Resource::Wood, "metal" => Resource::Metal, _ => Resource::Brick }; let (n, hp) = (a.opt(1, 200.0)?, a.opt(2, 0.2)?); wear_field(m, n.clamp(1.0, 600.0) as usize, hp.clamp(0.05, 1.0), r)? }
-        "lineup" => { let me = m.me().mv.pos; let r = math::yaw_right(m.yaw); let guns = [ItemKind::AssaultRifle, ItemKind::PumpShotgun, ItemKind::Smg, ItemKind::Sniper, ItemKind::Pistol, ItemKind::Launcher, ItemKind::TacShotgun, ItemKind::Medkit];
+        "lineup" => { let me = m.me().mv.pos; let r = math::yaw_right(m.yaw); let guns = [ItemKind::BattleRifle, ItemKind::HeavyShotgun, ItemKind::CompactSmg, ItemKind::Sniper, ItemKind::HeavyPistol, ItemKind::Launcher, ItemKind::CombatShotgun, ItemKind::Medkit];
             let n = pal_character::OUTFITS_READY.min(m.sim.actors.len()).min(guns.len()); for i in 0..n { let p = me + r * (i as f32 - (n as f32 - 1.0) * 0.5) * 1.25; let y = floor_at(&m.sim.phys, p); put(m, i, vec3(p.x, y, p.z)); let yaw = m.yaw + std::f32::consts::PI; let b = &mut m.sim.actors[i]; b.outfit = i as u8; b.mv.yaw = yaw; b.mv.pitch = 0.0; b.slots[0] = Some(Stack::new(guns[i], Rarity::Epic, 1)); b.selected = 1 }
             m.yaw += std::f32::consts::PI; m.settle() }
         _ => return crate::connect::cheat(m, a),

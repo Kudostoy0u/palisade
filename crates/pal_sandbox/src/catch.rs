@@ -9,10 +9,10 @@ const PLANK: [u8; 3] = [0xC2, 0xA0, 0x78]; const RUBBER: [u8; 3] = [0x2A, 0x2C, 
 pub fn register(reg: &mut MeshRegistry) {
     let m = rack().bake_ao(48, 0.6, true); let (a, b) = (m.simplified(0.45, 0.02), m.simplified(0.15, 0.06)); reg.add_lods(NAMES[RACK_MESH], vec![(m, 16.0), (a, 50.0), (b, 260.0)], vec![]);
     let l = lure(); let far = l.simplified(0.3, 0.05); reg.add_lods(NAMES[LURE], vec![(l, 12.0), (far, 90.0)], vec![]);
-    let s = |r: f32| tube(&[Vec3::ZERO, vec3(0.0, 0.0, 1.0)], &[r], 3).paint(Mat::Plastic, [236, 238, 232]); let c = |r: f32| tube(&[Vec3::ZERO, vec3(0.0, 0.0, 0.5)], &[r], 5).paint(Mat::Fabric, [214, 108, 52]); reg.add_lods(NAMES[CORD], vec![(c(0.011), 12.0), (c(0.016), 40.0), (c(0.03), 160.0)], vec![]); reg.add_lods(NAMES[STRING], vec![(s(0.0035), 7.0), (s(0.008), 25.0), (s(0.016), 90.0)], vec![]);
+    reg.add_lods(NAMES[CORD], vec![(cord(8, true), 14.0), (cord(4, true), 200.0)], vec![]); reg.add_lods(NAMES[STRING], vec![(cord(5, false), 9.0), (cord(4, false), 90.0)], vec![]);
     reg.add_lods(NAMES[FOAM], vec![(foam(9, 0.022), 40.0), (foam(5, 0.035), 220.0)], vec![]);
     reg.add_lods(NAMES[BEAD], vec![(sphere(0.035, 8).paint(Mat::Plastic, CREAM).emissive(170), 200.0)], vec![]);
-    for (k, c) in [(RING, AMBER), (RING_NO, [150, 152, 160])] { reg.add_lods(NAMES[k], vec![(ring(c), 200.0)], vec![]); }
+    for (k, c) in [(RING, AMBER), (RING_NO, CORAL)] { reg.add_lods(NAMES[k], vec![(ring(c), 200.0)], vec![]); }
 }
 /// Rack for two rods: posts and rails of driftwood boards, clipped sign with a fish mark, a tackle crate at the foot. Front to -Z.
 fn rack() -> MeshData {
@@ -42,8 +42,20 @@ fn foam(n: usize, w: f32) -> MeshData {
     up(mat(m, Mat::Plastic))
 }
 fn ring(c: [u8; 3]) -> MeshData {
-    let mut m = MeshData::new(); for q in 0..4 { let a0 = q as f32 * FRAC_PI_2 + 0.18; let o = m.verts.len() as u32; for i in 0..=8 { let a = a0 + (FRAC_PI_2 - 0.36) * i as f32 / 8.0; for r in [0.3f32, 0.36] { m.verts.push(Vertex::new(vec3(a.cos(), 0.0, a.sin()) * r, Vec3::Y, vec2(a, r))) } } for i in 0..8u32 { let a = o + i * 2; m.idx.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]) } }
-    up(m).paint(Mat::Plastic, c).emissive(190)
+    // the dark edge lies a little lower than the ring itself
+    let mut m = arcs(0.3, 0.36, 0.18).paint(Mat::Plastic, c).emissive(190); m.append(&arcs(0.276, 0.384, 0.12).paint(Mat::Plastic, [30, 22, 30]).at(Vec3::Y * -0.012)); m
+}
+/// Four arcs from radius `from` to `to`, each `gap` short of its quarter at both ends.
+fn arcs(from: f32, to: f32, gap: f32) -> MeshData {
+    let mut m = MeshData::new(); for q in 0..4 { let a0 = q as f32 * FRAC_PI_2 + gap; let o = m.verts.len() as u32; for i in 0..=8 { let a = a0 + (FRAC_PI_2 - gap * 2.0) * i as f32 / 8.0; for r in [from, to] { m.verts.push(Vertex::new(vec3(a.cos(), 0.0, a.sin()) * r, Vec3::Y, vec2(a, r))) } } for i in 0..8u32 { let a = o + i * 2; m.idx.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]) } }
+    up(m)
+}
+/// Half a metre of grappler cord, `crate::grapple::THICK` across: light, inside a dark shell turned inside out, so that a dark edge runs along both sides from wherever one looks.
+fn cord(n: u32, marks: bool) -> MeshData {
+    let r = crate::grapple::THICK * 0.5; let way = [Vec3::ZERO, vec3(0.0, 0.0, 0.5)]; let mut m = tube(&way, &[r * 0.68], n).paint(Mat::Fabric, [246, 226, 178]).emissive(40);
+    // coral marks, so that one sees it run out and come in
+    if marks { m.append(&tube(&[vec3(0.0, 0.0, 0.36), vec3(0.0, 0.0, 0.48)], &[r * 0.8], n).paint(Mat::Fabric, CORAL).emissive(40)); }
+    let mut shell = tube(&way, &[r], n).paint(Mat::Fabric, [44, 26, 24]); for t in shell.idx.chunks_exact_mut(3) { t.swap(1, 2) } m.append(&shell); m
 }
 /// Flat things face the sky.
 fn up(mut m: MeshData) -> MeshData { for t in m.idx.chunks_mut(3) { let p = |k: usize| Vec3::from(m.verts[t[k] as usize].pos); if (p(1) - p(0)).cross(p(2) - p(0)).y < 0.0 { t.swap(1, 2) } } m }

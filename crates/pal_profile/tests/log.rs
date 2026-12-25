@@ -58,7 +58,7 @@ fn count(l: &Ledger, k: LineKind) -> u32 { l.lines.iter().find(|x| x.kind == k).
     assert!(seen.len() >= 4 && hud.earned.is_none(), "{seen:?}");
 }
 #[test] fn hud_view_shows_menu_and_result() {
-    let mut p = new(4); let mut v = LogView::default(); p.fill_log(None, &mut v); assert!(v.lines.is_empty() && v.unlock.is_empty() && v.commissions.len() == 3); assert_eq!((v.have, v.gained, v.need, v.rank.as_str(), v.next_rank.as_str()), (0, 0, 120, "Rank 1", "Harbour teal"));
+    let mut p = new(4); let mut v = LogView::default(); p.fill_log(None, &mut v); assert!(v.lines.is_empty() && v.unlock.is_empty() && v.commissions.len() == 3); assert_eq!((v.have, v.gained, v.need, v.rank.as_str(), v.next_rank.as_str()), (0, 0, 120, "Level 1", "Harbour teal"));
     start(&mut p); stay(&mut p, 0.0, 0.0, 3.0, 0); let l = p.finish(&end(40)).unwrap(); p.fill_log(Some(&l), &mut v); assert_eq!(v.lines.iter().map(|x| x.marks).sum::<u32>(), v.gained); assert_eq!((v.have, v.need), (0, 120)); assert_eq!(v.unlock, "Glider canvas: Harbour teal");
     let s = l.rank_steps(); assert_eq!((s[0].from, s[0].to, s[0].need), (0, 120, 120)); assert_eq!(s.iter().map(|x| x.to - x.from).sum::<u32>(), l.earned); assert_eq!(s.last().unwrap().to, l.after.into); assert_eq!(s[0].unlock, v.unlock); assert_eq!((v.steps.len(), v.notes.len(), v.recent.len(), v.finishes.len()), (s.len(), 3, 1, UNLOCKS.len())); assert!(!v.stats.is_empty() && v.can_swap && v.stake.is_none());
     assert_eq!(v.recent[0], (40, 50, l.earned, "Port Ballast. Left early".to_string())); let on = |p: &Profile| { let mut v = LogView { notice: "kept".into(), ..Default::default() }; p.fill_log(None, &mut v); assert_eq!(v.notice, "kept"); (v.finishes[0].have, v.finishes[0].fresh, v.finishes[0].worn, v.finishes[1].have) };
@@ -133,5 +133,5 @@ fn start_mode(p: &mut Profile, players: u32, team: TeamSize) { p.begin_mode(Matc
 }
 #[test] fn a_match_alone_is_what_it_was() {
     let run = |mode: Option<MatchMode>| { let mut p = new(8); let info = MatchInfo { local: ME, players: 50, ..Default::default() }; match mode { Some(m) => p.begin_mode(info, m), None => p.begin(info) } p.event(&E::TransportStart); p.event(&E::TransportJump { actor: ME, pos: Vec3::ZERO }); stay(&mut p, 0.0, 0.0, 70.0, 1); p.event(&elim(ME, Some(4))); format!("{:?}", p.finish(&end(6)).unwrap()) };
-    assert_eq!(run(None), run(Some(MatchMode::default()))); assert_eq!(run(None), run(Some(MatchMode { build: false, ..Default::default() }))); assert!(run(None).contains("Placement"));
+    assert_eq!(run(None), run(Some(MatchMode::default()))); assert_eq!(run(None), run(Some(MatchMode { build: false, ..Default::default() })).replace("no_build: true", "no_build: false")); assert!(run(None).contains("Placement"));
 }

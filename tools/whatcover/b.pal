@@ -1,0 +1,7 @@
+outfit 3; play ground; god on; freeze on; storm off; hud off; wait 1
+tp -146 -305; face 90 0; give Launcher Legendary 1; ammo 300; press Slot1; wait 1; bot 1 8 0 0; bot 2 7 13 1; bot 3 7 -13 6; bot 4 9 5 4; face bot 1; wait 0.5; hold Ads 2.5; wait 0.3; film squad 2.3; wait 0.26; press Fire; wait 2.5
+outfit 4; spot open; give ShockwaveGrenade Epic 2; press Slot2; wait 1.2; look 0 -80; orbit 130 -6 6 1; film shock 2.5; wait 0.2; hold Fire 0.36; wait 2.5; orbit off
+outfit 6; tp 62 -33; face 270 0; give Minigun Legendary 3; press Slot3; wait 1; bot 7 11 0 2; bot 8 9 14 1; bot 9 9 -14 0; face bot 7; wait 0.6; hold Fire 4.5; wait 0.24; freeze off; film mini 3.5; wait 1.15; face bot 8; wait 0.95; face bot 9; wait 1.8; freeze on
+outfit 1; tp -146 -305; face 90 0; give HeavyShotgun Epic 4; press Slot4; wait 1; bot 10 3 0 3; face bot 10; hold Ads 3; wait 0.45; film duel 2.3; wait 0.1; press Fire; wait 1.27; press Fire; wait 1.3
+outfit 0; spot open; car buggy here; wait 1; hold Use 0.2; wait 1; hold Forward 5; hold Sprint 5; wait 0.4; film boost 2.6; wait 3
+quit

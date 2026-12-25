@@ -9,7 +9,7 @@ pub const CACHES: u32 = SANDBOX_PROP + (5 << 16);
 pub const DIGS: u8 = 3;
 /// The chart shows a cache this far from the last one: a walk, not a march.
 const NEXT: (f32, f32) = (110.0, 520.0);
-const GUNS: [(ItemKind, f32); 5] = [(AssaultRifle, 30.0), (PumpShotgun, 20.0), (Smg, 20.0), (TacShotgun, 14.0), (Sniper, 16.0)];
+const GUNS: [(ItemKind, f32); 5] = [(AssaultRifle, 30.0), (PumpShotgun, 20.0), (Smg, 20.0), (BurstRifle, 14.0), (Sniper, 16.0)];
 const RARE: [(Rarity, f32); 4] = [(Rarity::Uncommon, 18.0), (Rarity::Rare, 46.0), (Rarity::Epic, 28.0), (Rarity::Legendary, 8.0)];
 
 pub struct Cache { pub pos: Vec3, pub yaw: f32, tilt: Quat, pub digs: u8, /// 1 right after a blow, then falling
@@ -63,7 +63,10 @@ impl Caches {
 pub fn mound_shapes() -> [Shape; 1] { [Shape::boxy(vec3(0.0, 0.05, 0.0), vec3(1.05, 0.34, 1.05))] }
 /// Better than a locker: a good gun with ammunition, something to heal, material. It pops up and lands around the hole, on the side of the digger.
 fn loot(sim: &mut Sim, rng: &mut Rng, pos: Vec3, by: ActorId) {
-    let k = GUNS[rng.weighted(&GUNS.map(|g| g.1))].0; let r = RARE[rng.weighted(&RARE.map(|g| g.1))].0; let r = if k == Sniper { r.max(Rarity::Rare) } else { r }; let a = gun(k, r).map_or(0, |g| g.ammo);
+    let k = GUNS[rng.weighted(&GUNS.map(|g| g.1))].0; let r = RARE[rng.weighted(&RARE.map(|g| g.1))].0; let r = if k == Sniper { r.max(Rarity::Rare) } else { r }; let k = if r < Rarity::Epic { k } else { match k {
+        AssaultRifle => BattleRifle, PumpShotgun => HeavyShotgun, Smg => CompactSmg, BurstRifle => BullpupRifle, _ => k,
+    } };
+    let a = gun(k, r).map_or(0, |g| g.ammo);
     let heal = match rng.below(4) { 0 => Stack::new(Medkit, Rarity::Uncommon, 1), 1 => Stack::new(ShieldBig, Rarity::Rare, 1), _ => Stack::new(ShieldSmall, Rarity::Uncommon, 3) };
     let set = [Stack::new(k, r, 1), Stack::new(ammo_item(a), Rarity::Common, [120, 80, 16, 20, 3][a.min(4)]), heal, Stack::new([Wood, Brick, Metal][rng.below(3)], Rarity::Common, 60)];
     let to = sim.actors.get(by as usize).map_or(Vec2::X, |a| xz(a.mv.pos - pos)).normalize_or(Vec2::X);

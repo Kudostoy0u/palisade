@@ -24,12 +24,26 @@ const SETT: S = s(Mat::StoneBlock, 0xA9A39C);
 const FLAG: S = s(Mat::Concrete, 0xCDBFA6);
 
 pub const PROPS: &[Prop] = &[
-    px("stakes", stakes, 24.0, 6.0, true, true), px("shaft", shaft, 7.0, 6.0, false, true), px("bell", bell_hung, 2.4, 1.2, false, true), px("tank", tank, 5.0, 3.0, true, true), px("gangway", gangway, 6.0, 3.0, false, true), px("strongroom", strongroom, 5.0, 2.6, true, false), px("lever", lever, 1.0, 1.0, true, false), px("tram", tram, 6.0, 2.4, true, false),
-    px("street", street, 6.0, 5.0, false, true), px("street_up", street_up, 6.0, 5.0, false, true), px("pavement", pavement, 4.0, 5.0, false, true), px("pavement_up", pavement_up, 4.0, 5.0, false, true),
+    px("stakes", |k| block(k, vec3(0., -0.8, 0.), vec3(5.5, 1.6, 5.5), ASH), 4., 3., true, true),
+    px("shaft", |k| stake_wall(k, 5., 4., false, false), 4., 3., false, true),
+    px("stake_window", |k| stake_wall(k, 5., 4., false, true), 4., 3., false, true),
+    px("stake_end", |k| stake_wall(k, 4.2, 4., false, false), 4., 3., false, true),
+    px("stake_door", |k| stake_wall(k, 4.2, 4., true, false), 4., 3., false, true),
+    px("stake_passage", |k| stake_wall(k, 5., 3.2, false, false), 4., 3., false, true),
+    px("stake_floor", |k| block(k, vec3(0., -0.12, 0.), vec3(4.2, 0.24, 4.2), ST_D), 3., 3., false, true),
+    px("stake_cap", stake_cap, 6., 3., false, true),
+    px("stake_flight", stake_flight, 3., 2., false, true),
+    px("stake_landing", stake_landing, 4., 3., false, true),
+    px("stake_deck", |k| stake_deck(k, 5.), 4., 3., false, true),
+    px("stake_span", |k| stake_deck(k, 2.5), 4., 3., false, true),
+    px("stake_beam", |k| stake_beam(k, 7.7), 4., 3., false, true),
+    px("stake_long_beam", |k| stake_beam(k, 10.2), 6., 3., false, true),
+    px("bell", bell_hung, 2.4, 1.2, false, true), px("tank", tank, 5.0, 3.0, true, true), px("gangway", gangway, 6.0, 3.0, false, true), px("strongroom", strongroom, 5.0, 2.6, true, false), px("strongroom_door", strongroom_door, 2.6, 1.4, false, false), px("lever", lever, 1.0, 1.0, true, false), px("tram", tram, 6.0, 2.4, true, false),
+    px("street", street, 6.0, 5.0, false, true), px("street_up", street_up, 6.0, 5.0, false, true), px("street_foot0", street_foot0, 6.0, 5.0, false, true), px("street_foot1", street_foot1, 6.0, 5.0, false, true), px("street_crest0", street_crest0, 6.0, 5.0, false, true), px("street_crest1", street_crest1, 6.0, 5.0, false, true), px("pavement", pavement, 4.0, 5.0, false, true), px("pavement_up", pavement_up, 4.0, 5.0, false, true),
     px("front_a", front_a, 7.0, 2.6, false, true), px("front_b", front_b, 7.0, 2.6, false, true), px("front_c", front_c, 7.0, 2.6, false, true), px("back", back, 7.0, 3.2, false, true), px("quoin", quoin, 5.0, 3.0, false, true),
     px("hall_window", hall_window, 6.0, 2.4, true, true), px("arcade", arcade, 4.0, 1.6, true, true), px("pavilion", pavilion, 6.5, 2.4, false, true),
-    px("terrace", terrace, 6.0, 2.4, true, true), px("steps", steps, 6.0, 3.0, true, true), px("clock", clock, 2.4, 2.0, false, true), px("hoarding", hoarding, 3.6, 2.6, true, true), px("tram_poles", tram_poles, 6.0, 3.0, true, false), px("tree_box", tree_box, 2.6, 1.4, true, false), px("tree_grown", tree_grown, 2.9, 1.4, true, false), px("tree_grate", tree_grate, 2.6, 1.4, true, false), px("kiosk", kiosk, 2.4, 1.2, true, false),
-    px("flags", flags, 4.0, 5.0, false, true), px("press", press, 6.0, 5.0, true, false), px("vault", vault, 10.0, 3.0, false, true), px("fire_stair", fire_stair, 3.2, 2.5, false, true),
+    px("terrace", terrace, 6.0, 2.4, true, true), px("steps", steps, 6.0, 3.0, true, true), px("clock", clock, 2.4, 2.0, false, true), px("hoarding", hoarding, 3.6, 2.6, true, true), px("work_lamp", work_lamp, 0.9, 0.0, true, false), px("tram_pole_n", tram_pole_n, 6.0, 3.0, true, false), px("tram_pole_s", tram_pole_s, 6.0, 3.0, true, false), px("tram_wire", tram_wire, 6.0, 3.0, false, false), px("tree_box", tree_box, 2.6, 1.4, true, false), px("tree_grown", tree_grown, 2.9, 1.4, true, false), px("tree_grate", tree_grate, 2.6, 1.4, true, false), px("kiosk", kiosk, 2.4, 1.2, true, false),
+    px("flags", flags, 4.0, 5.0, false, true), px("press", press, 6.0, 5.0, true, false), px("vault", vault, 10.0, 3.0, false, true), px("bank_fill", bank_fill, 2.6, 2.0, false, false), px("bridge_wing", bridge_wing, 6.0, 2.4, true, true), px("bridge_wing_up", bridge_wing_up, 6.0, 2.4, true, true), px("bank_stair", bank_stair, 10.0, 6.0, true, true), px("bank_bed", bank_bed, 3.0, 2.4, true, true), px("bank_beans", bank_beans, 3.0, 2.4, true, true), px("bridge_wing_down", bridge_wing_down, 6.0, 2.4, true, true), px("bridge_guide", bridge_guide, 30.5, 30.0, false, true), px("bridge_guide_long", bridge_guide_long, 40.5, 40.0, false, true), px("guard_stone", guard_stone, 0.6, 0.6, true, false), px("night_crate", night_crate, 0.8, 0.8, true, false), px("sun_umbrella", sun_umbrella, 1.6, 1.4, true, false), px("tower_step", tower_step, 16.0, 5.0, false, true), px("tower_dome", tower_dome, 11.0, 4.0, false, true), px("parapet", parapet, 3.0, 1.4, false, true), px("span", span, 7.0, 3.0, false, true), px("fire_stair", fire_stair, 3.2, 2.5, false, true),
 ];
 
 fn h2(a: i32, b: i32) -> f32 { hash2(a, b, 47) }
@@ -151,6 +165,84 @@ fn arcade(k: &mut K) {
     // lamp on a short chain
     if k.lod < 2 { k.rod(vec3(0.0, 2.95, 0.0), vec3(0.0, 3.4, 0.0), 0.015, 5, IRON); k.put(stump(Vec2::ZERO, vec2(0.12, 0.12), 2.6, vec2(0.19, 0.19), 2.9), LAMP); k.put(stump(Vec2::ZERO, vec2(0.23, 0.23), 2.9, vec2(0.05, 0.05), 3.02), VERD_D) }
 }
+fn bridge_wing(k: &mut K) { wing(k, 0.0, 0.0) }
+fn bridge_wing_up(k: &mut K) { wing(k, 0.95, 0.0) }
+fn bridge_wing_down(k: &mut K) { wing(k, -1.0, -1.25) }
+/// End of a road bridge, seen by whoever drives up to it: -Z looks away from the deck, y 0 is the deck. Two low walls run from the rails 8.5 m out to the verge, so a car that comes
+/// too far out slides in instead of meeting the square end of the rail; a striped post stands at each outer end. `rise`: how much higher the ground is there than the deck; `bend`: how far
+/// the road has turned to the right (+x) by then. The walls are curved, so that they meet the rails at 3 degrees: no blow for whoever leans on them.
+fn wing(k: &mut K, rise: f32, bend: f32) {
+    let n = 4usize; let h = |u: f32| 1.05 + (rise - 0.3) * u; let y = rise.min(0.0) - 1.2; for e in [-1.0f32, 1.0] { let at = |u: f32| vec2(e * (2.6 + 1.85 * u * u) + bend * u * u, -8.5 * u); let across = |u: f32| { let d = vec2((e * 3.7 + bend * 2.0) * u, -8.5).normalize(); vec2(-d.y, d.x) * 0.15 };
+        for i in 0..n { let (u, v) = (i as f32 / n as f32, (i + 1) as f32 / n as f32); let (p, q, m, o) = (at(u), at(v), across(u), across(v)); let c = |v: Vec2, y: f32| vec3(v.x, y, v.y);
+            k.put(hexa([c(p - m, y), c(p + m, y), c(q + o, y), c(q - o, y)], [c(p - m, h(u)), c(p + m, h(u)), c(q + o, h(v)), c(q - o, h(v))]), ST); let (w, o) = (m * 1.3, o * 1.3); k.put(hexa([c(p - w, h(u) - 0.01), c(p + w, h(u) - 0.01), c(q + o, h(v) - 0.01), c(q - o, h(v) - 0.01)], [c(p - w, h(u) + 0.09), c(p + w, h(u) + 0.09), c(q + o, h(v) + 0.09), c(q - o, h(v) + 0.09)]), if i % 2 == 0 { CREAM.mat(Mat::Concrete) } else { CORAL.mat(Mat::Concrete) });
+            let (g, d) = ((p + q) * 0.5, q - p); let top = (h(u) + h(v)) * 0.5 + 0.09; k.sbr(vec3(g.x, (y + top) * 0.5, g.y), vec3(0.32, top - y, d.length()), Quat::from_rotation_y(d.x.atan2(d.y))) }
+        let (x, z) = (e * 4.6 + bend, -8.85); k.rod(vec3(x, y, z), vec3(x, rise + 1.45, z), 0.075, 10, CREAM.mat(Mat::MetalPainted)); if k.lod < 2 { for q in [0.3f32, 0.7, 1.1] { k.rod(vec3(x, rise + q, z), vec3(x, rise + q + 0.2, z), 0.08, 10, CORAL.mat(Mat::MetalPainted)) } k.ball(vec3(x, rise + 1.45, z), 0.09, 10, CORAL.mat(Mat::MetalPainted)) } k.sc(vec3(x, y, z), 0.08, rise + 1.45 - y) }
+}
+/// Stair of 34 steps down a river bank: y 0 = the yard above, -Z leads down 10.4 m over 13.6 m to a landing stage, from there four more steps to the right into the water. Rail on the left
+/// only, so the terraces on the right are reached from every step. The ramp runs through the middle of the treads.
+fn bank_stair(k: &mut K) {
+    let (n, h, l) = (34usize, 10.4f32, 13.6f32); let (rise, run) = (h / n as f32, l / n as f32); let line = |u: f32| vec3(0.0, -h * u, -l * u); k.jit = 0.05;
+    k.b(vec3(0.0, -0.9, 1.7), vec3(2.2, 1.8, 3.4), 0.03, ST); k.sb(vec3(0.0, -0.9, 1.7), vec3(2.2, 1.8, 3.4));
+    let m = [1usize, 2, 4][k.lod.min(2) as usize]; for i in (0..n).step_by(m) { let w = m.min(n - i) as f32; let y = -rise * (i as f32 + 0.5 * w); k.b(vec3(0.0, y - 0.45, -run * (i as f32 + 0.5 * w)), vec3(1.8, 0.9, run * w + 0.03), 0.015, ST_D) }
+    for e in [-1.0f32, 1.0] { let c = |x: f32, y: f32, u: f32| line(u) + vec3(e + x, y, 0.0); k.put(hexa([c(-0.1, -1.7, 0.0), c(0.1, -1.7, 0.0), c(0.1, -1.7, 1.0), c(-0.1, -1.7, 1.0)], [c(-0.1, 0.1, 0.0), c(0.1, 0.1, 0.0), c(0.1, 0.1, 1.0), c(-0.1, 0.1, 1.0)]), ST) }
+    k.sramp(line(0.0), line(1.0), 2.2, 0.9);
+    let at = |u: f32, y: f32| line(u) + vec3(-1.0, y, 0.0); k.rod(at(0.0, 1.0), at(1.0, 1.0), 0.04, 8, IRON); if k.lod < 2 { k.rod(at(0.0, 0.55), at(1.0, 0.55), 0.022, 6, IRON); for i in 0..=8 { let u = i as f32 / 8.0; k.rod(at(u, 0.0), at(u, 1.0), 0.03, 6, IRON) } }
+    k.sbr(at(0.5, 0.52), vec3(0.08, 0.86, h.hypot(l)), Quat::from_rotation_arc(Vec3::Z, vec3(0.0, h, l).normalize()));
+    // landing stage
+    let z = -l - 1.6; if k.lod == 0 { for i in 0..11 { k.b(vec3(0.0, -h - 0.04, -l - 0.15 - 0.29 * i as f32), vec3(5.0, 0.08, 0.27), 0.012, if i % 4 == 1 { TIMBER_D } else { TIMBER_G }) } } else { k.b(vec3(0.0, -h - 0.04, z), vec3(5.0, 0.08, 3.2), 0.0, TIMBER_G) }
+    for x in [-2.0f32, 2.0] { k.b(vec3(x, -h - 0.2, z), vec3(0.2, 0.24, 3.2), 0.0, TIMBER_D) } k.sb(vec3(0.0, -h - 0.12, z), vec3(5.0, 0.24, 3.2));
+    for (x, dz, up) in [(-2.4f32, -1.5f32, 2.3f32), (2.4, -1.5, 0.7), (-2.4, 1.4, 0.0), (2.4, 1.4, 0.0)] { k.rod(vec3(x, -h - 2.6, z + dz), vec3(x, -h + up, z + dz), 0.09, 10, TIMBER_D); if up > 0.0 { k.sc(vec3(x, -h, z + dz), 0.1, up) } }
+    let p = vec3(-2.4, -h + 2.3, z - 1.5); k.b(p + Vec3::Y * 0.16, vec3(0.2, 0.28, 0.2), 0.02, LAMP); k.b(p + Vec3::Y * 0.33, vec3(0.3, 0.06, 0.3), 0.02, IRON); if k.lod < 2 { k.rod(vec3(2.4, -h + 0.45, z - 1.5), vec3(2.4, -h + 0.6, z - 1.5), 0.12, 10, CORAL) }
+    for i in 0..4 { k.b(vec3(2.68 + 0.36 * i as f32, -h - 0.28 * (i as f32 + 0.5) - 0.4, z + 0.6), vec3(0.37, 0.8, 1.6), 0.015, ST_D) } k.sramp(vec3(2.5, -h, z + 0.6), vec3(3.94, -h - 1.12, z + 0.6), 1.6, 0.5);
+}
+fn bank_bed(k: &mut K) { bed(k, false) }
+fn bank_beans(k: &mut K) { bed(k, true) }
+/// Kitchen garden on a bank, 5 m wide and 2.2 m deep: y 0 is the soil, z 0 the back edge, in front a dry-stone wall that shows as much as the ground leaves free.
+fn bed(k: &mut K, beans: bool) {
+    let soil = s(Mat::Farmland, 0x86603E); let green = s(Mat::Flat, 0x86A85A); let plum = s(Mat::Flat, 0x7E6C98); let flower = s(Mat::Flat, 0xE9B84A); k.jit = 0.1;
+    // rows of field stone in front and on both sides down to where the steepest bank hides them, a paler row of flat stones on top
+    let tone = |n: usize| if n % 4 == 0 { ST_D } else { ST.k([1.0f32, 0.93, 1.05][n % 3]) }; let bev = if k.lod == 0 { 0.05 } else { 0.0 };
+    if k.lod < 2 { for c in 0..5 { let y = 0.1 - 0.54 * (c as f32 + 0.5); let wide = if k.lod == 0 { [1.0f32, 0.8, 1.15, 0.9] } else { [1.3f32, 1.1, 1.45, 1.2] }; let mut x = -2.5f32; let mut i = 0;
+            while x < 2.45 { let w = if i == 0 && c % 2 == 1 { 0.55 } else { wide[(i + c) % 4] }.min(2.5 - x); let w = if 2.5 - x - w < 0.3 { 2.5 - x } else { w }; k.b(vec3(x + w * 0.5, y, -2.0 + 0.035 * ((i * 3 + c) % 3) as f32), vec3(w - 0.025, 0.52, 0.38), bev, tone(i * 2 + c * 3)); x += w; i += 1 }
+            for e in [-1.0f32, 1.0] { let cut = if c % 2 == 0 { 0.75f32 } else { 1.05 }; for (n, (a, z)) in [(0.0f32, cut), (cut, 1.82)].into_iter().enumerate() { k.b(vec3(e * (2.39 + 0.015 * ((n + c) % 2) as f32), y, -a - (z - a) * 0.5), vec3(0.22, 0.52, z - a - 0.025), bev, tone(n + c * 3 + 1)) } } }
+        for i in 0..4 { let w = [1.35f32, 1.15, 1.4, 1.1][i]; let x = [-2.5f32, -1.15, 0.0, 1.4][i]; k.b(vec3(x + w * 0.5, 0.16, -2.0), vec3(w - 0.02, 0.12, 0.46), bev * 0.6, ST.k(1.06)) }
+        // what grows over the edge
+        for (n, x) in [-2.05f32, -0.7, 0.55, 1.9].into_iter().enumerate() { let g = green.k(0.88 + 0.07 * n as f32); k.ball(vec3(x, 0.26, -2.06), 0.24, 7, g); k.ball(vec3(x + 0.12, -0.02 - 0.05 * n as f32, -2.25), 0.2, 7, g.k(0.94)); if k.lod == 0 { k.ball(vec3(x + 0.05, -0.32 - 0.08 * n as f32, -2.27), 0.13, 6, g); for q in 0..3 { k.ball(vec3(x - 0.16 + 0.17 * q as f32, 0.12 - 0.17 * ((q + n) % 3) as f32, -2.4), 0.05, 6, if n % 2 == 0 { CORAL } else { flower }) } } }
+    } else { k.b(vec3(0.0, -1.18, -2.0), vec3(5.0, 2.8, 0.38), 0.0, ST.k(0.97)); for e in [-1.0f32, 1.0] { k.b(vec3(e * 2.4, -1.25, -0.95), vec3(0.2, 2.7, 1.9), 0.0, ST.k(0.93)) } }
+    k.b(vec3(0.0, -0.15, -0.95), vec3(4.7, 0.3, 1.9), 0.0, soil);
+    k.sb(vec3(0.0, -1.3, -1.05), vec3(5.0, 2.6, 2.2)); k.sb(vec3(0.0, 0.0, -2.0), vec3(5.0, 0.44, 0.38)); if k.lod > 1 { return }
+    for (row, z) in [-1.35f32, -0.6].into_iter().enumerate() { if beans && row == 1 { for i in 0..5 { let x = -1.9 + 0.95 * i as f32; let top = vec3(x, 1.65, z); for (dx, dz) in [(-0.28f32, -0.18f32), (0.28, -0.18), (0.0, 0.3)] { let foot = vec3(x + dx, 0.0, z + dz); k.rod(foot, top + vec3(-dx, 0.6, -dz) * 0.15, 0.015, 5, TIMBER); if k.lod == 0 { for j in 1..4 { k.ball(foot.lerp(top, 0.24 * j as f32), 0.17 - 0.02 * j as f32, 6, green.k(0.85 + 0.08 * j as f32)) } } } } continue }
+        for i in 0..7 { let x = -2.0 + 0.66 * i as f32; let r = 0.17 + 0.03 * ((i * 5 + row) % 3) as f32; k.ball(vec3(x, r * 0.55, z + 0.04 * ((i * 7) % 3) as f32), r, 8, if (i / 2 + row) % 3 == 1 { plum } else { green }) } }
+}
+fn bridge_guide(k: &mut K) { guide(k, 60.0) }
+fn bridge_guide_long(k: &mut K) { guide(k, 80.0) }
+/// Guide beams along both sides of a road bridge `l` metres long, long axis Z, in front of its rail posts and end pillars: a car that leans on one slides along and catches on nothing.
+fn guide(k: &mut K, l: f32) {
+    let q = CREAM.mat(Mat::MetalPainted); for e in [-1.0f32, 1.0] { for y in [0.56f32, 0.97] { k.b(vec3(e * 2.475, y, 0.0), vec3(0.03, 0.3, l), 0.0, q) } if k.lod < 2 { for y in [0.47f32, 0.65, 0.88, 1.06] { k.b(vec3(e * 2.455, y, 0.0), vec3(0.03, 0.07, l), 0.0, q.k(1.04)) } let n = (l / 2.5) as i32; for i in 0..n { let z = (i as f32 + 0.5) * 2.5 - l * 0.5; k.b(vec3(e * 2.53, 0.68, z), vec3(0.09, 0.96, 0.1), 0.0, IRON); if i % 2 == 0 { k.b(vec3(e * 2.45, 0.56, z), vec3(0.03, 0.09, 0.16), 0.0, CORAL.mat(Mat::MetalPainted)) } } }
+        k.sb(vec3(e * 2.56, 0.64, 0.0), vec3(0.24, 0.96, l)) }
+}
+/// Whitewashed stone at the edge of a bank, knee to hip high, with a coral cap.
+fn guard_stone(k: &mut K) { k.put(stump(Vec2::ZERO, Vec2::splat(0.19), -0.5, Vec2::splat(0.14), 0.72), ST); k.put(stump(Vec2::ZERO, Vec2::splat(0.142), 0.72, Vec2::splat(0.12), 0.88), CORAL.mat(Mat::Concrete)); if k.lod < 2 { k.put(stump(Vec2::ZERO, Vec2::splat(0.12), 0.88, Vec2::splat(0.05), 0.94), CORAL.mat(Mat::Concrete)) } k.sb(vec3(0.0, 0.2, 0.0), vec3(0.34, 1.4, 0.34)) }
+/// Bedside of the roof sleepers: an upturned crate with an alarm clock and a mug, slippers in front of it (front = -Z).
+fn night_crate(k: &mut K) {
+    for y in [0.07f32, 0.21, 0.35] { for q in [-1.0f32, 1.0] { k.b(vec3(0.0, y, q * 0.21), vec3(0.46, 0.115, 0.02), 0.004, TIMBER); k.b(vec3(q * 0.22, y, 0.0), vec3(0.02, 0.115, 0.4), 0.004, TIMBER) } } k.b(vec3(0.0, 0.43, 0.0), vec3(0.5, 0.03, 0.48), 0.006, TIMBER_D); k.sb(vec3(0.0, 0.22, 0.0), vec3(0.5, 0.45, 0.48));
+    if k.lod == 2 { k.b(vec3(-0.06, 0.53, 0.0), vec3(0.15, 0.15, 0.06), 0.0, CORAL.mat(Mat::MetalPainted)); return }
+    // the clock: round case, two bells, ten past six
+    k.at(t(-0.06, 0.545, 0.03) * rx(-PI * 0.5), |k| { k.c(Vec3::ZERO, 0.082, 0.082, 0.06, 18, 0.008, CORAL.mat(Mat::MetalPainted)); k.c(vec3(0.0, 0.0605, 0.0), 0.068, 0.068, 0.004, 18, 0.0, PAPER) });
+    for (a, l) in [(PI, 0.034f32), (-1.05, 0.05)] { let d = vec3(-a.sin(), a.cos(), 0.0); let c = vec3(-0.06, 0.545, -0.037); k.beam(c, c + d * l, 0.007, 0.004, 0.0, IRON) }
+    for q in [-1.0f32, 1.0] { k.ball(vec3(-0.06 + q * 0.045, 0.637, 0.0), 0.028, 9, BRONZE); k.rod(vec3(-0.06 + q * 0.04, 0.49, 0.0), vec3(-0.06 + q * 0.065, 0.446, 0.0), 0.008, 5, IRON) }
+    k.c(vec3(0.14, 0.445, -0.08), 0.036, 0.04, 0.095, 12, 0.006, TEAL);
+    for (x, z, a) in [(-0.09f32, -0.46f32, 0.12f32), (0.08, -0.5, -0.2)] { k.at(t(x, 0.0, z) * ry(a), |k| { k.rb(vec3(0.0, 0.018, 0.0), vec3(0.1, 0.032, 0.27), 0.012, 2, PAPER); k.rb(vec3(0.0, 0.055, -0.065), vec3(0.112, 0.065, 0.13), 0.028, 3, CORAL.mat(Mat::Fabric)) }) }
+}
+/// Roof umbrella, 2.7 m across, in eight panels of two colours. Only the pole is solid.
+fn sun_umbrella(k: &mut K) {
+    k.c(Vec3::ZERO, 0.29, 0.26, 0.1, 14, 0.015, ST_D); k.c(vec3(0.0, 0.1, 0.0), 0.05, 0.05, 0.25, 8, 0.0, IRON); k.rod(vec3(0.0, 0.1, 0.0), vec3(0.0, 2.52, 0.0), 0.026, 8, TIMBER); k.ball(vec3(0.0, 2.54, 0.0), 0.045, 8, CORAL); k.sc(Vec3::ZERO, 0.06, 2.5);
+    let n = if k.hi() { 4 } else { 1 }; for i in 0..8 { let (a0, da) = (i as f32 * TAU / 8.0, TAU / 8.0); let p = |u: f32, v: f32| { let a = a0 + u * da; let r = 0.03 + v * 1.32 * (1.0 - 0.055 * (u * PI).sin() * v); vec3(a.cos() * r, 2.5 - 0.52 * v * v.sqrt() - 0.04 * (u * PI).sin() * v, a.sin() * r) };
+        let c = if i % 2 == 0 { CORAL.mat(Mat::Fabric) } else { PAPER }; k.put(two_sided(grid(&lin(0.0, 1.0, n), &lin(0.0, 1.0, n + 1), 60.0, &p)), c);
+        if k.lod < 2 { k.rod(vec3(0.0, 1.98, 0.0), p(0.0, 0.62) - Vec3::Y * 0.02, 0.009, 4, TIMBER_D); let (a, b) = (p(0.0, 1.0), p(1.0, 1.0)); let m = p(0.5, 1.0); let d = Vec3::Y * 0.13; k.put(two_sided(hexa_card([a, m, m - d, a - d * 0.8])), c); k.put(two_sided(hexa_card([m, b, b - d * 0.8, m - d])), c) } }
+}
+/// One flat four-sided cloth.
+fn hexa_card(p: [Vec3; 4]) -> MeshData { let mut m = MeshData::new(); let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::X); for q in p { m.verts.push(Vertex::new(q, n, vec2(q.x + q.z, -q.y))) } m.idx.extend([0, 1, 2, 0, 2, 3]); m }
 /// Corner pavilion on the roof street, 10 x 10 m: a copper mansard you can walk through both ways.
 fn pavilion(k: &mut K) {
     k.jit = 0.03; let (g, a, y1, ym) = (1.35f32, 4.55f32, 4.3f32, 3.0f32); let sl = 0.364f32; let at = |y: f32| a - y * sl; 
@@ -195,17 +287,30 @@ fn hoarding(k: &mut K) {
     k.sb(vec3(0.0, 1.5, 0.0), vec3(5.0, 3.4, 0.12));
 }
 /// Ten metres of tram street, 12 m wide, along X; double track, overhead wire. y = 0 is the setts.
-fn street_sect(k: &mut K, slope: f32) {
+/// `end`: the grade breaks at the west (-1) or east (+1) end of this piece and gains `turn` there; surface and rails follow a curve over the last metre instead of a corner.
+fn street_sect(k: &mut K, slope: f32, end: f32, turn: f32) {
     k.jit = 0.008; let sh = Mat4::from_cols(vec4(1.0, slope, 0.0, 0.0), Vec4::Y, Vec4::Z, Vec4::W); k.at(sh, |k| {
-        let slab = |k: &mut K, z0: f32, z1: f32, n: usize, p: S, dy: f32| { let w = 10.0 / n as f32; for i in 0..n { let x = -5.0 + (i as f32 + 0.5) * w; k.b(vec3(x, -0.15 + dy, (z0 + z1) * 0.5), vec3(w, 0.3, z1 - z0), 0.0, p.k(0.985 + 0.03 * h2(i as i32, (z0 * 10.0) as i32))) } }; let n = if k.lod == 0 { 20 } else if k.lod == 1 { 5 } else { 1 };
+        let slab = |k: &mut K, z0: f32, z1: f32, n: usize, p: S, dy: f32| { let w = 10.0 / n as f32; for i in 0..n { let x = -5.0 + (i as f32 + 0.5) * w; k.b(vec3(x, -0.15 + dy, (z0 + z1) * 0.5), vec3(w, 0.3, z1 - z0), 0.0, p) } }; let n = if k.lod == 0 { 20 } else if k.lod == 1 { 5 } else { 1 };
         let rail = s(Mat::MetalPainted, 0x8B9499); let gr = s(Mat::Rubber, 0x4A4946); let mut e = vec![-6.0f32]; for z in [-2.2f32, -0.95, 0.95, 2.2] { e.push(z - 0.1); e.push(z + 0.1) } e.push(6.0);
-        for (i, w) in e.windows(2).enumerate() { if i % 2 == 0 { slab(k, w[0], w[1], n, SETT, 0.0) } else { let z = (w[0] + w[1]) * 0.5; k.b(vec3(0.0, -0.17, z), vec3(10.0, 0.3, 0.2), 0.0, gr); k.b(vec3(0.0, -0.08, z - 0.03 * z.signum() * if z.abs() > 1.5 { -1.0 } else { 1.0 }), vec3(10.0, 0.15, 0.075), 0.0, rail) } }
-        if k.hi() { k.c(vec3(-2.8, -0.02, 4.4), 0.36, 0.36, 0.025, 18, 0.0, s(Mat::MetalPainted, 0x77756F)); for i in 0..5 { k.b(vec3(3.4 + i as f32 * 0.09, -0.004, 5.7), vec3(0.045, 0.02, 0.4), 0.0, BLACK) } }
+        for (i, w) in e.windows(2).enumerate() { if i % 2 == 0 { slab(k, w[0], w[1], n, SETT, 0.0) } else { let z = (w[0] + w[1]) * 0.5; let m = if end != 0.0 { n } else { 1 }; let w = 10.0 / m as f32; for i in 0..m { let x = -5.0 + (i as f32 + 0.5) * w; k.b(vec3(x, -0.17, z), vec3(w, 0.3, 0.2), 0.0, gr); k.b(vec3(x, -0.08, z - 0.03 * z.signum() * if z.abs() > 1.5 { -1.0 } else { 1.0 }), vec3(w, 0.15, 0.075), 0.0, rail) } } }
+        if k.hi() { manhole(k, vec3(-2.8, 0.0, 4.4)); for i in 0..5 { k.b(vec3(3.4 + i as f32 * 0.09, -0.004, 5.7), vec3(0.045, 0.02, 0.4), 0.0, BLACK) } }
         if k.lod < 2 { for z in [-1.58f32, 1.58] { k.b(vec3(0.0, 6.0, z), vec3(10.0, 0.02, 0.02), 0.0, IRON) } } });
+    // one pattern for the whole street, seven repeats in ten metres: no strip and no joint cuts a stone, and a stone is a hand and a half long
+    for v in &mut k.m.verts { if v.mat == Mat::StoneBlock as u8 && v.n().y > 0.7 { v.uv = [v.pos[0] * 0.7, v.pos[2] * 0.7] } }
+    if end != 0.0 && k.lod < 2 { for v in &mut k.m.verts { let d = (5.0 - v.pos[0] * end).max(0.0); if d < 1.0 && v.pos[1] < 3.0 { v.pos[1] += turn * (1.0 - d) * (1.0 - d) * 0.25 } } }
     if slope == 0.0 { k.sb(vec3(0.0, -0.15, 0.0), vec3(10.0, 0.3, 12.0)) } else { k.at(ry(PI * 0.5), |k| k.sramp(vec3(0.0, -5.0 * slope, -5.0), vec3(0.0, 5.0 * slope, 5.0), 12.0, 0.3)) }
 }
-fn street(k: &mut K) { street_sect(k, 0.0) }
-fn street_up(k: &mut K) { street_sect(k, 0.2) }
+fn street(k: &mut K) { street_sect(k, 0.0, 0.0, 0.0) }
+fn street_foot0(k: &mut K) { street_sect(k, 0.0, 1.0, 0.2) }
+fn street_foot1(k: &mut K) { street_sect(k, 0.2, -1.0, 0.2) }
+fn street_crest0(k: &mut K) { street_sect(k, 0.2, 1.0, -0.2) }
+fn street_crest1(k: &mut K) { street_sect(k, 0.0, -1.0, -0.2) }
+/// Cast-iron cover in a stone collar: rings, eight ribs, a hub and two lifting holes, proud of the plate or sunk into it.
+fn manhole(k: &mut K, c: Vec3) {
+    let ir = s(Mat::MetalBare, 0x6E6A66); k.c(c + Vec3::Y * -0.03, 0.5, 0.5, 0.036, 20, 0.0, ST_D.k(0.8)); k.c(c + Vec3::Y * -0.02, 0.4, 0.4, 0.03, 20, 0.0, ir.k(0.62)); k.ring(c + Vec3::Y * 0.012, 0.385, 0.018, 20, ir); k.ring(c + Vec3::Y * 0.012, 0.2, 0.012, 16, ir);
+    for i in 0..8 { let a = i as f32 / 8.0 * TAU; k.br(c + vec3(a.sin() * 0.29, 0.014, a.cos() * 0.29), vec3(0.03, 0.02, 0.15), 0.0, Quat::from_rotation_y(a), ir) } k.c(c + Vec3::Y * 0.005, 0.07, 0.06, 0.02, 8, 0.0, ir); for q in [-1.0f32, 1.0] { k.b(c + vec3(q * 0.13, 0.012, 0.0), vec3(0.05, 0.006, 0.022), 0.0, BLACK) }
+}
+fn street_up(k: &mut K) { street_sect(k, 0.2, 0.0, 0.0) }
 /// Hall floor, 5 x 5 m: pale and rose tiles in a stone frame. Lies 2 cm proud of the floor it covers, no collider.
 fn flags(k: &mut K) {
     let (a, b) = (FLAG.k(0.93), s(Mat::Concrete, 0xBE9C82)); if k.lod > 1 { k.b(vec3(0.0, -0.01, 0.0), vec3(5.0, 0.06, 5.0), 0.0, FLAG.k(0.9)); return } let n = if k.lod == 0 { 4 } else { 2 }; let w = 4.6 / n as f32;
@@ -219,10 +324,26 @@ fn pave_sect(k: &mut K, slope: f32) {
 }
 fn pavement(k: &mut K) { pave_sect(k, 0.0) }
 fn pavement_up(k: &mut K) { pave_sect(k, 0.2) }
-/// Pair of poles with a span wire across the tracks (wire at 6 m), a lamp on each.
-fn tram_poles(k: &mut K) {
-    for q in [-1.0f32, 1.0] { let z = q * 6.4; k.c(vec3(0.0, -0.3, z), 0.2, 0.16, 0.9, 10, 0.03, IRON); k.cone(vec3(0.0, 0.5, z), vec3(0.0, 6.9, z), 0.1, 0.07, 10, IRON); k.bands(vec3(0.0, 1.5, z), vec3(0.0, 2.5, z), 0.105, 10); k.sc(vec3(0.0, 0.0, z), 0.16, 6.8); k.put(hexa([vec3(-0.07, 6.9, z - 0.07), vec3(0.07, 6.9, z - 0.07), vec3(0.07, 6.9, z + 0.07), vec3(-0.07, 6.9, z + 0.07)], [vec3(-0.07, 7.15, z - 0.07), vec3(0.07, 7.3, z - 0.07), vec3(0.07, 7.3, z + 0.07), vec3(-0.07, 7.15, z + 0.07)]), CORAL);
-        k.pipe(&[vec3(0.0, 4.6, z), vec3(0.0, 5.2, z + q * 0.2), vec3(0.0, 5.3, z + q * 0.95)], 0.2, 0.035, 6, IRON); k.put(stump(vec2(0.0, z + q * 0.95), Vec2::splat(0.11), 4.75, Vec2::splat(0.2), 5.1), LAMP); k.put(stump(vec2(0.0, z + q * 0.95), Vec2::splat(0.25), 5.1, Vec2::splat(0.06), 5.28), VERD_D) }
+/// Work lamp on three legs, 1.75 m high, its metal shade tipped towards -Z.
+fn work_lamp(k: &mut K) {
+    for i in 0..3 { let a = 0.52 + 2.094 * i as f32; let f = vec3(a.sin() * 0.42, 0.02, a.cos() * 0.42); k.rod(f, vec3(0.0, 0.95, 0.0), 0.018, 6, IRON); k.b(f, vec3(0.07, 0.04, 0.07), 0.01, CORAL) }
+    k.rod(vec3(0.0, 0.7, 0.0), vec3(0.0, 1.6, 0.0), 0.022, 8, IRON); k.cone(vec3(0.0, 0.93, 0.0), vec3(0.0, 1.0, 0.0), 0.05, 0.05, 8, CORAL); k.rod(vec3(-0.2, 1.6, 0.0), vec3(0.2, 1.6, 0.0), 0.016, 6, IRON);
+    k.at(t(0.0, 1.62, -0.02) * rx(-0.35), |k| { k.cone(vec3(0.0, 0.0, 0.12), vec3(0.0, 0.0, -0.12), 0.09, 0.21, 14, VERD_D); k.cone(vec3(0.0, 0.0, -0.115), vec3(0.0, 0.0, -0.125), 0.185, 0.185, 14, LAMP); k.rod(vec3(0.0, 0.0, 0.12), vec3(0.0, 0.0, 0.2), 0.04, 8, IRON) });
+    k.pipe(&[vec3(0.0, 1.55, 0.18), vec3(0.03, 1.1, 0.16), vec3(0.05, 0.3, 0.2), vec3(0.1, 0.03, 0.5), vec3(0.3, 0.03, 0.75)], 0.12, 0.01, 5, IRON);
+    k.sc(vec3(0.0, 0.0, 0.0), 0.2, 1.75);
+}
+/// Two poles 12.8 m apart carry the span wire over the tracks (wire at 6 m), a lamp on each. Three things, because the lens lets a slender thing go or stay as a whole: origin at the foot
+/// of the pole, `q` = the side its lamp hangs out to. Two meshes and not one turned round: the slanted cap faces the same way on both.
+fn tram_pole_n(k: &mut K) { tram_pole(k, -1.0) }
+/// The tones of parts follow the order in which they are made: the south pole and the wire are made after the ones before them, which are thrown away, and look as they did when all was one mesh.
+fn tram_pole_s(k: &mut K) { tram_pole(k, -1.0); k.m = MeshData::new(); k.shapes.clear(); tram_pole(k, 1.0) }
+fn tram_pole(k: &mut K, q: f32) {
+    let z = 0.0; k.c(vec3(0.0, -0.3, z), 0.2, 0.16, 0.9, 10, 0.03, IRON); k.cone(vec3(0.0, 0.5, z), vec3(0.0, 6.9, z), 0.1, 0.07, 10, IRON); k.bands(vec3(0.0, 1.5, z), vec3(0.0, 2.5, z), 0.105, 10); k.sc(vec3(0.0, 0.0, z), 0.16, 6.8); k.put(hexa([vec3(-0.07, 6.9, z - 0.07), vec3(0.07, 6.9, z - 0.07), vec3(0.07, 6.9, z + 0.07), vec3(-0.07, 6.9, z + 0.07)], [vec3(-0.07, 7.15, z - 0.07), vec3(0.07, 7.3, z - 0.07), vec3(0.07, 7.3, z + 0.07), vec3(-0.07, 7.15, z + 0.07)]), CORAL);
+        k.pipe(&[vec3(0.0, 4.6, z), vec3(0.0, 5.2, z + q * 0.2), vec3(0.0, 5.3, z + q * 0.95)], 0.2, 0.035, 6, IRON); k.put(stump(vec2(0.0, z + q * 0.95), Vec2::splat(0.11), 4.75, Vec2::splat(0.2), 5.1), LAMP); k.put(stump(vec2(0.0, z + q * 0.95), Vec2::splat(0.25), 5.1, Vec2::splat(0.06), 5.28), VERD_D)
+}
+/// The span wire alone, its middle over the middle of the street.
+fn tram_wire(k: &mut K) {
+    tram_pole(k, -1.0); tram_pole(k, 1.0); k.m = MeshData::new(); k.shapes.clear();
     k.rod(vec3(0.0, 6.35, -6.4), vec3(0.0, 6.12, 0.0), 0.02, 5, IRON); k.rod(vec3(0.0, 6.12, 0.0), vec3(0.0, 6.35, 6.4), 0.02, 5, IRON); for z in [-1.58f32, 1.58] { k.b(vec3(0.0, 6.1, z), vec3(0.08, 0.16, 0.08), 0.0, CORAL) }
 }
 /// Tram 4: twelve metres, both doors open, clipped at every corner. Long axis X, so it can pitch with the hill.
@@ -247,48 +368,120 @@ fn tram(k: &mut K) {
     // bow collector reaching the wire
     if k.lod < 2 { for z in [-0.5f32, 0.5] { k.rod(vec3(0.6, 3.5, z), vec3(-0.7, 5.75, z * 0.9), 0.03, 6, IRON) } k.pipe(&[vec3(-0.7, 5.55, -0.8), vec3(-0.72, 5.86, -0.55), vec3(-0.72, 5.86, 0.55), vec3(-0.7, 5.55, 0.8)], 0.15, 0.035, 6, BRONZE); k.b(vec3(0.5, 3.6, 0.0), vec3(0.9, 0.16, 1.2), 0.03, DARK) }
 }
-/// Closed 8 m of a stake, 5 x 5 m: slits on the two X faces, so a quarter turn makes a blank side. Six courses, so they run on into the next one.
-fn shaft(k: &mut K) {
-    k.jit = 0.03; let rose = s(Mat::BrickPainted, 0xB8674F); let o = 2.5f32; k.sb(vec3(0.0, 4.0, 0.0), vec3(5.0, 8.0, 5.0));
-    if k.lod == 0 { for (x, w) in [(-1.9f32, 1.2f32), (0.0, 2.6), (1.9, 1.2)] { for (z, d) in [(-1.9f32, 1.2f32), (0.0, 2.6), (1.9, 1.2)] { if w > 2.0 && d > 2.0 { continue } k.b(vec3(x, 4.0, z), vec3(w, 8.0, d), 0.0, rose) } } } else { k.b(vec3(0.0, 4.0, 0.0), vec3(5.0, 8.0, 5.0), 0.0, rose) }
-    if k.lod < 2 { let n = if k.lod == 0 { 6 } else { 3 }; let p = 8.0 / n as f32; for j in 0..n { let y = (j as f32 + 0.5) * p; for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { let (w, d) = if j % 2 == 0 { (1.0, 0.6) } else { (0.6, 1.0) }; k.b(vec3(sx * (o + 0.06 - w * 0.5), y, sz * (o + 0.06 - d * 0.5)), vec3(w, p - 0.08, d), 0.0, ST) } } }
-    k.b(vec3(0.0, 0.17, 0.0), vec3(5.36, 0.34, 5.36), 0.05, ST); slits(k, 1.9, 7.1);
+/// Tall opening with louvres in a wall at z = -2.5: stone frame that stands out, dark inside, foot at y.
+fn belfry(k: &mut K, y: f32, h: f32) {
+    let z = -2.5f32; k.b(vec3(0.0, y + h * 0.5, z), vec3(1.7, h, 0.16), 0.0, s(Mat::Flat, 0x1C2433)); for q in [-1.0f32, 1.0] { k.b(vec3(q * 1.0, y + h * 0.5, z - 0.12), vec3(0.34, h + 0.2, 0.4), 0.02, ST) } k.b(vec3(0.0, y - 0.14, z - 0.18), vec3(2.6, 0.3, 0.54), 0.02, ST); k.ex(&[vec2(-1.3, 0.0), vec2(1.3, 0.0), vec2(1.3, 0.25), vec2(0.8, 0.7), vec2(-0.8, 0.7), vec2(-1.3, 0.25)], 0.46, 0.0, t4(0.0, y + h, z - 0.12), ST);
+    let n = match k.lod { 0 => 8, 1 => 5, _ => 3 }; for i in 0..n { let u = (i as f32 + 0.5) / n as f32; k.br(vec3(0.0, y + h * u, z - 0.12), vec3(1.66, 0.09, h / n as f32 * 0.7), 0.0, Quat::from_rotation_x(0.9), VERD_D) }
 }
-/// Tall slits with louvres on the two street faces of a stake.
-fn slits(k: &mut K, y0: f32, y1: f32) { let o = 2.5f32; if k.lod == 2 { for q in [-1.0f32, 1.0] { k.b(vec3(q * o, (y0 + y1) * 0.5, 0.0), vec3(0.1, y1 - y0, 1.1), 0.0, IRON) } return } for q in [0.0f32, PI] { k.at(ry(q + PI * 0.5), |k| { let p = [vec2(-0.55, y0), vec2(0.55, y0), vec2(0.55, y1 - 0.4), vec2(0.15, y1), vec2(-0.55, y1)]; k.ex(&p, 0.1, 0.0, t4(0.0, 0.0, -o), IRON); k.b(vec3(0.0, y0 - 0.12, -o - 0.1), vec3(1.5, 0.24, 0.3), 0.03, ST); for q in [-1.0f32, 1.0] { k.b(vec3(q * 0.66, (y0 + y1) * 0.5, -o - 0.04), vec3(0.2, y1 - y0, 0.14), 0.0, ST) } if k.hi() { let m = ((y1 - y0) / 0.9) as i32; for i in 1..m { k.br(vec3(0.0, y0 + i as f32 * 0.9, -o - 0.06), vec3(1.05, 0.09, 0.3), 0.0, Quat::from_rotation_x(0.6), VERD_D) } } }) } }
-/// Is this height of pier n made of `shaft`s? They are placed by the layout: 8 m each, from 8 (0 for the inner piers) to 24, and from 27.2 to the head.
-fn shafted(n: usize, y: f32) -> bool { (n < 3 && y > if n == 0 { 8.0 } else { 0.0 } && y < 24.0) || (n != 2 && y > 27.2) }
-/// The Four Stakes. y = 0 is 24 m under the roof line; the street runs along X through the middle gap, piers in a line along Z.
-/// Heights 40, 56, 32, 48; gaps 7.5, 10, 7.5; one coral rail at the height of every roof, which is a bridge. The south pier has a stair in it (floor y = 4).
-pub const PIERS: [(f32, f32); 4] = [(-20.0, 40.0), (-7.5, 56.0), (7.5, 32.0), (20.0, 48.0)];
-fn stakes(k: &mut K) {
-    k.jit = 0.03; let rose = s(Mat::BrickPainted, 0xB8674F); let (o, t0) = (2.5f32, 0.4f32); let i = o - t0; let (d0, d1) = (24.0f32, 27.2f32);
-    for (n, (z, h)) in PIERS.iter().enumerate() { let base = if n == 0 || n == 3 { 4.0f32 } else { 0.0 }; k.at(t4(0.0, 0.0, *z), |k| {
-        let wall = |k: &mut K, c: Vec3, s: Vec3| { k.sb(c, s); let m = 1.3f32; let near = k.lod == 0; let cut = |c: f32, l: f32| -> Vec<(f32, f32)> { if near && l > 4.9 { vec![(c - (l * 0.5 + m) * 0.5, l * 0.5 - m), (c, m * 2.0), (c + (l * 0.5 + m) * 0.5, l * 0.5 - m)] } else { vec![(c, l)] } }; for (x, w) in cut(c.x, s.x) { for (z, d) in cut(c.z, s.z) { if near && s.x > 4.9 && s.z > 4.9 && w > 2.0 && d > 2.0 { continue } k.b(vec3(x, c.y, z), vec3(w, s.y, d), 0.0, rose) } } }; let hollow = n == 3; let d1 = d1.min(h - 5.15); let foot = base - 1.5;
-        // shaft up to the bridge: hollow in the south pier, with a doorway to the south
-        if hollow { for q in [-1.0f32, 1.0] { wall(k, vec3(q * (o - t0 * 0.5), (foot + d0) * 0.5, 0.0), vec3(t0, d0 - foot, o * 2.0)) } wall(k, vec3(0.0, (foot + d0 - 0.4) * 0.5, -o + t0 * 0.5), vec3(i * 2.0, d0 - 0.4 - foot, t0)); let dz = o - t0 * 0.5; for q in [-1.0f32, 1.0] { wall(k, vec3(q * (0.8 + i) * 0.5, base + 0.95, dz), vec3(i - 0.8, 4.9, t0)) } wall(k, vec3(0.0, (base + 2.8 + d0) * 0.5, dz), vec3(1.6, d0 - base - 2.8, t0)); k.b(vec3(0.0, base - 0.2, 0.0), vec3(i * 2.0, 0.4, i * 2.0), 0.0, ST_D); k.sb(vec3(0.0, base - 0.2, 0.0), vec3(i * 2.0, 0.4, i * 2.0)) }
-        else { let y1 = if n == 0 { 8.0 } else { 0.05 }; wall(k, vec3(0.0, (foot + y1) * 0.5, 0.0), vec3(o * 2.0, y1 - foot, o * 2.0)) }
-        // the way through at bridge height, then the head with its clipped top (45 degrees, turned the way of the mark)
-        let tw = if hollow { t0 } else { 1.1 }; for q in [-1.0f32, 1.0] { wall(k, vec3(q * (o - tw * 0.5), (d0 + d1) * 0.5, 0.0), vec3(tw, d1 - d0, o * 2.0)) } let rise = n % 2 == 0; let (a, b) = if rise { (h - 5.0, *h) } else { (*h, h - 5.0) };
-        let yl = (a.min(b) - 0.06).max(d1); let lo = [vec3(-o, yl, -o), vec3(o, yl, -o), vec3(o, yl, o), vec3(-o, yl, o)]; let hi = [vec3(-o, a, -o), vec3(o, a, -o), vec3(o, b, o), vec3(-o, b, o)]; if a.min(b) > d1 + 0.05 { k.put(hexa(lo, hi), rose); let m = a.min(b); let l = 5.0 * 2.0f32.sqrt(); let sg = if rise { 1.0 } else { -1.0 }; k.sbr(vec3(0.0, m + 2.32, sg * 0.18), vec3(5.0, 0.5, l * 0.98), Quat::from_rotation_x(-sg * PI * 0.25)); k.sb(vec3(0.0, m + 1.0, sg * 1.3), vec3(5.0, 2.0, 2.4)) }
-        // copper on the cut
-        let g = 0.18; let dn = |v: f32| v - 0.05; k.put(hexa([vec3(-o - g, dn(a), -o - g), vec3(o + g, dn(a), -o - g), vec3(o + g, dn(b), o + g), vec3(-o - g, dn(b), o + g)], [vec3(-o - g, a + 0.3, -o - g), vec3(o + g, a + 0.3, -o - g), vec3(o + g, b + 0.3, o + g), vec3(-o - g, b + 0.3, o + g)]), VERD); if k.hi() { for x in [-1.7f32, -0.85, 0.0, 0.85, 1.7] { k.beam(vec3(x, a + 0.34, -o - g), vec3(x, b + 0.34, o + g), 0.07, 0.07, 0.0, VERD_D) } }
-        // plinth, corner stones, courses
-        k.b(vec3(0.0, base + 0.2, 0.0), vec3(5.5, if hollow { 0.02 } else { 3.6 }, 5.5), 0.08, ASH); if hollow { for q in [-1.0f32, 1.0] { k.b(vec3(q * 2.55, base + 0.6, 0.0), vec3(0.4, 2.8, 5.5), 0.06, ASH); k.b(vec3(q * 1.75, base + 0.6, 2.55), vec3(1.6, 2.8, 0.4), 0.06, ASH); k.b(vec3(q * 0.98, base + 1.4, 2.62), vec3(0.36, 2.9, 0.5), 0.05, ST) } k.b(vec3(0.0, base + 0.6, -2.55), vec3(5.5, 2.8, 0.4), 0.06, ASH); k.ex(&[vec2(-1.2, 0.0), vec2(1.2, 0.0), vec2(1.2, 0.3), vec2(0.75, 0.75), vec2(-0.75, 0.75), vec2(-1.2, 0.3)], 0.5, 0.05, t4(0.0, base + 2.8, 2.62), ST); k.at(t(0.0, base + 3.15, 2.88) * ry(PI), |k| k.mark(Vec3::ZERO, 0.45, 0.05, CORAL)) } else { k.sb(vec3(0.0, base + 0.2, 0.0), vec3(5.5, 3.6, 5.5)) }
-        let top = h - 5.4; let mut y = base + 2.3; let mut j = 0; while y < top { let a = j % 2 == 0; if k.lod < 2 && (k.lod == 0 || j % 2 == 0) && !shafted(n, y) { for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { let (w, d) = if a { (1.0, 0.6) } else { (0.6, 1.0) }; k.b(vec3(sx * (o + 0.06 - w * 0.5), y, sz * (o + 0.06 - d * 0.5)), vec3(w, if k.lod == 0 { 1.3 } else { 2.6 }, d), 0.0, ST) } } y += 1.4; j += 1 }
-        for y in [base + 2.05, 12.0, 20.0] { if y < h - 6.0 && !shafted(n, y) { k.b(vec3(0.0, y, 0.0), vec3(5.36, 0.34, 5.36), 0.05, ST) } }
-        if hollow && k.lod < 2 { for (y0, y1) in [(5.5f32, 11.0f32), (13.2, 18.8)] { if y0 > base + 1.0 { slits(k, y0, y1) } } }
-        if hollow { let c = 1.58f32; let cs = [vec2(c, c), vec2(c, -c), vec2(-c, -c), vec2(-c, c)]; for f in 0..10 { let (a, b) = (cs[f % 4], cs[(f + 1) % 4]); let d = (b - a).normalize(); let (y, y2) = (base + f as f32 * 2.0, base + (f + 1) as f32 * 2.0); let (p, q) = (a + d * 0.52, b - d * 0.52); let (p, q) = (vec3(p.x, y, p.y), vec3(q.x, y2, q.y)); k.sramp(p, q, 1.04, 0.2); k.beam(p - Vec3::Y * 0.1, q - Vec3::Y * 0.1, 1.04, 0.16, 0.0, s(Mat::WoodRough, 0xB58657)); if k.hi() { for i in 0..7 { let u = p.lerp(q, (i as f32 + 0.5) / 7.0); k.br(u + Vec3::Y * 0.02, vec3(1.0, 0.08, 0.3), 0.0, Quat::from_rotation_arc(Vec3::Z, vec3(d.x, 0.0, d.y)), s(Mat::WoodRough, 0xC99A66)) } } if f < 9 { let z = vec3(b.x, y2 - 0.1, b.y); k.b(z, vec3(1.04, 0.2, 1.04), 0.0, s(Mat::WoodRough, 0xB58657)); k.sb(z, vec3(1.04, 0.2, 1.04)) } }
+const ROSE_BRICK: S = s(Mat::BrickPainted, 0xB8674F);
+const DECK: S = s(Mat::WoodPlanks, 0xB98D5E);
+
+/// Keep a platform's visible faces and collision at exactly the same heights.
+fn block(k: &mut K, c: Vec3, size: Vec3, paint: S) {
+    k.b(c, size, 0.0, paint);
+    k.sb(c, size);
+}
+
+// One wall of one storey. Origin on the centreline, outward normal -Z.
+// Side walls own the corners. The entrance and stairs fit the clear 4.2 m square.
+fn stake_wall(k: &mut K, width: f32, height: f32, door: bool, louvre: bool) {
+    let side = width == 5.0;
+    if door {
+        for x in [-1.45, 1.45] {
+            block(k, vec3(x, 1.4, 0.), vec3(1.3, 2.8, 0.4), ROSE_BRICK);
+            block(k, vec3(x.signum() * 0.98, 1.4, -0.26), vec3(0.36, 2.8, 0.4), ST);
         }
-    }) }
-    // the rail
-    for q in [-1.0f32, 1.0] { let x = q * 2.86; k.b(vec3(x, d0 + 1.0, 0.0), vec3(0.3, 0.3, 50.0), 0.04, CORAL); k.b(vec3(x, d0 - 0.9, 0.0), vec3(0.3, 0.36, 50.0), 0.04, CORAL); k.sb(vec3(x, d0 + 0.55, 0.0), vec3(0.2, 1.1, 50.0)); if k.lod < 2 { for i in 0..20 { let z = -25.0 + i as f32 * 2.5; let u = if i % 2 == 0 { (d0 - 0.8, d0 + 0.9) } else { (d0 + 0.9, d0 - 0.8) }; k.beam(vec3(x, u.0, z), vec3(x, u.1, z + 2.5), 0.12, 0.16, 0.0, CORAL); if k.hi() { k.b(vec3(x, d0 + 0.05, z), vec3(0.2, 1.8, 0.14), 0.0, CORAL.k(0.9)) } } } else { k.b(vec3(x, d0, 0.0), vec3(0.1, 1.7, 50.0), 0.0, CORAL.k(0.85)) } }
-    // deck in the gaps and over the ends; solid piers carry their own floor
-    for (a, b) in [(-25.0f32, -22.5f32), (-17.5, -10.0), (-5.0, 5.0), (10.0, 17.5), (22.5, 25.0)] { let c = vec3(0.0, d0 - 0.12, (a + b) * 0.5); k.b(c, vec3(5.5, 0.24, b - a), 0.0, s(Mat::WoodPlanks, 0xB98D5E)); k.sb(c, vec3(5.5, 0.24, b - a)) } 
-    // floor of the south pier: open over the last flight, which ends at its north-west corner
-    for (c, z) in [(vec3(-0.52, d0 - 0.1, 20.52), vec3(3.16, 0.2, 3.16)), (vec3(1.58, d0 - 0.1, 21.05), vec3(1.04, 0.2, 2.1)), (vec3(-1.58, d0 - 0.1, 18.42), vec3(1.04, 0.2, 1.04))] { k.b(c, z, 0.0, s(Mat::WoodPlanks, 0xB98D5E)); k.sb(c, z) }
-    // bell beams under and over the rail
-    for (z, l, y) in [(-13.75f32, 7.7f32, 21.0f32), (-13.75, 7.7, 34.6), (0.0, 10.2, 20.6), (13.75, 7.7, 19.4)] { for x in [-0.5f32, 0.5] { k.b(vec3(x, y, z), vec3(0.34, 0.5, l), 0.03, IRON) } k.sb(vec3(0.0, y, z), vec3(1.4, 0.5, l)); if k.lod < 2 { for q in [-1.0f32, 1.0] { k.beam(vec3(0.0, y - 1.6, z + q * l * 0.49), vec3(0.0, y - 0.2, z + q * (l * 0.49 - 1.4)), 0.3, 0.24, 0.0, IRON) } } }
+        block(k, vec3(0., 3.4, 0.), vec3(width, 1.2, 0.4), ROSE_BRICK);
+        block(k, vec3(0., 3.1, -0.26), vec3(2.4, 0.6, 0.4), ST);
+        k.mark(vec3(0., 3.1, -0.47), 0.45, 0.05, CORAL);
+    } else {
+        block(k, vec3(0., height * 0.5, 0.), vec3(width, height, 0.4), ROSE_BRICK);
+    }
+    if side {
+        for x in [-1., 1.] {
+            for j in 0..3 {
+                let (w, d) = if j == 1 { (0.6, 1.) } else { (1., 0.6) };
+                // Wrap the corner outside the stairwell, keeping the inside faces flush.
+                let y = (j as f32 + 0.5) * height / 3.;
+                let h = height / 3. - 0.08;
+                k.b(vec3(x * (2.56 - w * 0.5), y, -0.03), vec3(w, h, 0.46), 0., ST);
+                k.b(vec3(x * 2.33, y, d * 0.5 - 0.03), vec3(0.46, h, d - 0.46), 0., ST);
+            }
+        }
+    }
+    if louvre {
+        k.at(t4(0., 0., 2.3), |k| belfry(k, 0.55, 2.55));
+        k.sb(vec3(0., 0.41, -0.38), vec3(2.6, 0.3, 0.54));
+    }
+}
+
+fn stake_cap(k: &mut K) {
+    block(k, vec3(0., -0.2, 0.), vec3(5.5, 0.4, 5.5), ST);
+    let rim = |o: f32, low, high| [vec3(-o, low, -o), vec3(o, low, -o), vec3(o, high, o), vec3(-o, high, o)];
+    k.put(hexa(rim(2.5, -0.06, -0.06), rim(2.5, 0., 5.)), ROSE_BRICK);
+    k.put(hexa(rim(2.68, -0.05, 4.95), rim(2.68, 0.3, 5.3)), VERD);
+    k.sramp(vec3(0., 0.3, -2.68), vec3(0., 5.3, 2.68), 5.36, 0.4);
+    // Fill beneath the copper so a breached wall exposes a solid gable.
+    for j in 1..20 {
+        let h = j as f32 * 0.25;
+        k.sb(vec3(0., h * 0.5, h - 2.375), vec3(5., h, 0.25));
+    }
+    if k.hi() {
+        for x in [-1.7, -0.85, 0., 0.85, 1.7] {
+            k.beam(vec3(x, 0.34, -2.68), vec3(x, 5.34, 2.68), 0.07, 0.07, 0., VERD_D);
+        }
+    }
+}
+
+fn stake_flight(k: &mut K) {
+    let a = vec3(0., 0., 1.06);
+    let b = vec3(0., 2., -1.06);
+    k.sramp(a, b, 1.04, 0.2);
+    k.beam(a - Vec3::Y * 0.1, b - Vec3::Y * 0.1, 1.04, 0.16, 0., DECK);
+    if k.hi() {
+        for i in 0..7 {
+            let p = a.lerp(b, (i as f32 + 0.5) / 7.);
+            k.b(p + Vec3::Y * 0.02, vec3(1., 0.08, 0.3), 0., s(Mat::WoodRough, 0xC99A66));
+        }
+    }
+    block(k, vec3(0., 1.9, -1.58), vec3(1.04, 0.2, 1.04), DECK);
+}
+
+fn rail(k: &mut K, len: f32) {
+    for x in [-2.86, 2.86] {
+        block(k, vec3(x, -0.9, 0.), vec3(0.3, 0.36, len), CORAL);
+        k.b(vec3(x, 1., 0.), vec3(0.3, 0.3, len), 0.04, CORAL);
+        k.sb(vec3(x, 0.575, 0.), vec3(0.3, 1.15, len));
+        for j in 0..2 {
+            let z = len * (j as f32 - 1.) * 0.5;
+            let (a, b) = if j == 0 { (-0.8, 0.9) } else { (0.9, -0.8) };
+            k.beam(vec3(x, a, z), vec3(x, b, z + len * 0.5), 0.12, 0.16, 0., CORAL);
+            k.b(vec3(x, 0.05, z), vec3(0.2, 1.8, 0.14), 0., CORAL);
+        }
+    }
+}
+
+fn stake_deck(k: &mut K, len: f32) {
+    block(k, vec3(0., -0.12, 0.), vec3(5.5, 0.24, len), DECK);
+    rail(k, len);
+}
+
+fn stake_landing(k: &mut K) {
+    // Last flight supplies the north-west corner. Leave headroom over the
+    // final two flights and carry the walkway out to both deck edges.
+    block(k, vec3(-0.72, -0.1, 0.72), vec3(3.56, 0.2, 3.56), DECK);
+    block(k, vec3(1.78, -0.1, 1.25), vec3(1.44, 0.2, 2.5), DECK);
+    block(k, vec3(0., -0.1, -2.3), vec3(5., 0.2, 0.4), DECK);
+    rail(k, 5.);
+}
+
+fn stake_beam(k: &mut K, len: f32) {
+    for x in [-0.5, 0.5] {
+        block(k, vec3(x, 0., 0.), vec3(0.34, 0.5, len), IRON);
+    }
+    for q in [-1., 1.] {
+        k.beam(vec3(0., -1.6, q * len * 0.49), vec3(0., -0.2, q * (len * 0.49 - 1.4)), 0.3, 0.24, 0., IRON);
+    }
 }
 /// Roof tank on four legs, staves and hoops, WITHOUT a bottom: three of them get a floor slab from the town, the fourth hides something. You can stand under it.
 fn tank(k: &mut K) {
@@ -303,7 +496,7 @@ fn tank(k: &mut K) {
     // the skirt: boards on the two windy sides, one of them loose
     for (yaw, l) in [(PI, 3.7f32), (PI * 0.5, 3.7)] { k.at(ry(yaw), |k| { let n = if k.lod == 0 { 12 } else { 3 }; let d = l / n as f32; for i in 0..n { let up = if n == 12 { 0.06 * ((i * 5 % 4) as f32) } else { 0.08 }; let q = Quat::from_rotation_z(if n == 12 && i == 8 { 0.09 } else { 0.0 }); k.br(vec3(-l * 0.5 + d * (i as f32 + 0.5), 0.86 + up * 0.5, -1.86), vec3(d - 0.015, 1.6 + up, 0.05), 0.0, q, s(Mat::WoodPlanks, 0xC4A57C).k([1.0, 0.92, 1.05][i % 3])) } for y in [0.4f32, 1.35] { k.b(vec3(0.0, y, -1.81), vec3(l, 0.12, 0.05), 0.0, TIMBER_D) } k.sb(vec3(0.0, 0.85, -1.85), vec3(l, 1.7, 0.12)) }) }
     // hat, hatch, the float on its chain and the board it runs along
-    k.cone(vec3(0.0, y1, 0.0), vec3(0.0, y1 + 1.25, 0.0), r + 0.22, 0.16, 16, VERD); k.b(vec3(0.0, y1 + 1.34, 0.0), vec3(0.3, 0.3, 0.3), 0.0, CORAL); k.sb(vec3(0.0, y1 + 0.35, 0.0), vec3(3.6, 0.8, 3.6));
+    k.cone(vec3(0.0, y1, 0.0), vec3(0.0, y1 + 1.25, 0.0), r + 0.22, 0.16, 16, VERD); k.b(vec3(0.0, y1 + 1.34, 0.0), vec3(0.3, 0.3, 0.3), 0.0, CORAL); k.sc(vec3(0.0, y1 - 0.05, 0.0), r + 0.2, 0.3); k.sc(vec3(0.0, y1, 0.0), 1.5, 0.75);
     if k.lod < 2 { k.b(vec3(0.0, y0 + 2.2, -r - 0.11), vec3(0.42, 3.2, 0.06), 0.0, CREAM); if k.hi() { for i in 0..9 { k.b(vec3(-0.06, y0 + 0.9 + 0.32 * i as f32, -r - 0.15), vec3(if i % 4 == 0 { 0.26 } else { 0.14 }, 0.04, 0.02), 0.0, INK) } } k.b(vec3(0.1, y0 + 3.0, -r - 0.17), vec3(0.16, 0.22, 0.08), 0.0, CORAL); k.rod(vec3(r + 0.16, 0.0, 0.0), vec3(r + 0.16, y0 + 0.6, 0.0), 0.08, 8, VERD_D); k.rod(vec3(r + 0.16, y0 + 0.6, 0.0), vec3(r - 0.05, y0 + 0.6, 0.0), 0.08, 8, VERD_D) }
 }
 /// Half of the lamp crew's way over the tram street: steps up from the roof (+Z), then ten metres of planks to -Z on two trusses, a rail on one side only.
@@ -327,6 +520,12 @@ fn gangway(k: &mut K) {
     // chalk: a run-up line, a mark for every try, and a cross where the best one took off
     if k.lod < 2 { let y = h + 0.006; k.b(vec3(-0.04, y, -6.0), vec3(1.25, 0.012, 0.1), 0.0, chalk); k.b(vec3(-0.04, y, -9.75), vec3(1.25, 0.012, 0.12), 0.0, chalk); if k.hi() { for i in 0..7 { k.b(vec3(-0.6 + 0.13 * i as f32, y, -6.5 - 0.1 * (i % 3) as f32), vec3(0.035, 0.012, 0.34), 0.0, chalk) } k.br(vec3(-0.1, y, -6.55), vec3(0.95, 0.012, 0.035), 0.0, Quat::from_rotation_y(0.3), chalk) } for q in [-0.8f32, 0.8] { k.br(vec3(0.1, y, -9.2), vec3(0.06, 0.012, 0.6), 0.0, Quat::from_rotation_y(q), chalk) } }
 }
+/// Door of the strong-room. Origin on the hinge at the foot of `strongroom`; it belongs at (1.3, 0, -2.62) of the room. Yaw 0 is shut, a turn to negative yaw swings it outwards.
+fn strongroom_door(k: &mut K) {
+    let steel = s(Mat::MetalBare, 0xA9B4BA); k.at(t(0.0, 1.5, 0.0), |k| { let m = vec3(-1.3, 0.0, -0.1); k.rod(m + Vec3::Z * 0.22, m - Vec3::Z * 0.2, 1.22, 28, steel); k.rod(m - Vec3::Z * 0.2, m - Vec3::Z * 0.27, 1.0, 28, steel.k(0.86)); k.sb(m, vec3(2.3, 2.3, 0.44));
+        if k.lod < 2 { k.at(t(m.x, m.y, m.z - 0.42) * rx(PI * 0.5), |k| k.ring(Vec3::ZERO, 0.5, 0.05, 20, BRONZE)); for i in 0..5 { let a = i as f32 / 5.0 * TAU; k.beam(m + vec3(0.0, 0.0, -0.42), m + vec3(a.cos() * 0.5, a.sin() * 0.5, -0.42), 0.06, 0.06, 0.0, BRONZE) } k.rod(m - Vec3::Z * 0.25, m - Vec3::Z * 0.48, 0.12, 10, BRONZE_D); for i in 0..12 { let a = (i as f32 + 0.5) / 12.0 * TAU; k.rod(m + vec3(a.cos() * 1.05, a.sin() * 1.05, 0.0), m + vec3(a.cos() * 1.31, a.sin() * 1.31, 0.0), 0.07, 8, CHROME) } }
+        for y in [-0.7f32, 0.7] { k.rod(vec3(0.0, y - 0.22, -0.1), vec3(0.0, y + 0.22, -0.1), 0.13, 10, IRON); k.b(vec3(-0.35, y, -0.36), vec3(0.8, 0.26, 0.08), 0.0, IRON) } });
+}
 /// The bank's strong-room, delivered before the bank: a concrete box on the open site, its round door one hand open. You see in, you do not get in.
 /// Six metres wide, front to -Z, standing on y = 0.
 fn strongroom(k: &mut K) {
@@ -334,10 +533,7 @@ fn strongroom(k: &mut K) {
     wall(k, vec3(0.0, 0.05, 0.0), vec3(6.4, 0.4, 5.4)); wall(k, vec3(0.0, 2.05, 2.25), vec3(6.0, 3.6, 0.5)); for q in [-1.0f32, 1.0] { wall(k, vec3(q * 2.75, 2.05, 0.0), vec3(0.5, 3.6, 4.0)); wall(k, vec3(q * 2.1, 2.05, -2.25), vec3(1.8, 3.6, 0.5)) } wall(k, vec3(0.0, 3.3, -2.25), vec3(2.4, 1.1, 0.5)); wall(k, vec3(0.0, 4.0, 0.0), vec3(6.3, 0.36, 5.3));
     // the round hole in the square one
     for (x, y) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { k.ex(&if x * y > 0.0 { [vec2(x * 1.2, y * 1.2), vec2(x * 0.5, y * 1.2), vec2(x * 1.2, y * 0.5)] } else { [vec2(x * 1.2, y * 1.2), vec2(x * 1.2, y * 0.5), vec2(x * 0.5, y * 1.2)] }, 0.4, 0.0, t(0.0, 1.5, -2.2), c.k(0.94)) } k.at(t(0.0, 1.5, -2.52) * rx(PI * 0.5), |k| k.ring(Vec3::ZERO, 1.26, 0.1, 28, BRONZE));
-    // the door, 12 degrees open, its hinge on the left as you stand before it
-    k.at(t(1.3, 1.5, -2.62) * ry(-0.21), |k| { let m = vec3(-1.3, 0.0, -0.1); k.rod(m + Vec3::Z * 0.22, m - Vec3::Z * 0.2, 1.22, 28, steel); k.rod(m - Vec3::Z * 0.2, m - Vec3::Z * 0.27, 1.0, 28, steel.k(0.86)); k.sb(m, vec3(2.3, 2.3, 0.44));
-        if k.lod < 2 { k.at(t(m.x, m.y, m.z - 0.42) * rx(PI * 0.5), |k| k.ring(Vec3::ZERO, 0.5, 0.05, 20, BRONZE)); for i in 0..5 { let a = i as f32 / 5.0 * TAU; k.beam(m + vec3(0.0, 0.0, -0.42), m + vec3(a.cos() * 0.5, a.sin() * 0.5, -0.42), 0.06, 0.06, 0.0, BRONZE) } k.rod(m - Vec3::Z * 0.25, m - Vec3::Z * 0.48, 0.12, 10, BRONZE_D); for i in 0..12 { let a = (i as f32 + 0.5) / 12.0 * TAU; k.rod(m + vec3(a.cos() * 1.05, a.sin() * 1.05, 0.0), m + vec3(a.cos() * 1.31, a.sin() * 1.31, 0.0), 0.07, 8, CHROME) } }
-        for y in [-0.7f32, 0.7] { k.rod(vec3(0.0, y - 0.22, -0.1), vec3(0.0, y + 0.22, -0.1), 0.13, 10, IRON); k.b(vec3(-0.35, y, -0.36), vec3(0.8, 0.26, 0.08), 0.0, IRON) } });
+    k.sb(vec3(0.0, 1.85, 1.92), vec3(4.7, 3.2, 0.3)); k.sb(vec3(0.5, 0.62, 0.7), vec3(1.5, 0.75, 0.8));
     // inside: a wall of boxes, two of them open, bars on a trolley, the light left on
     if k.lod < 2 { let (nx, ny) = if k.hi() { (9, 6) } else { (3, 3) }; for i in 0..nx { for j in 0..ny { let (w, h) = (4.6 / nx as f32, 2.9 / ny as f32); k.b(vec3(-2.3 + w * (i as f32 + 0.5), 0.4 + h * (j as f32 + 0.5), 1.93), vec3(w - 0.03, h - 0.03, if (i * 5 + j * 3) % 11 == 4 { 0.34 } else { 0.12 }), 0.0, if (i + j) % 7 == 2 { BRONZE } else { steel.k(0.92) }) } } k.b(vec3(0.0, 3.74, 0.0), vec3(2.6, 0.08, 0.3), 0.0, LAMP); k.b(vec3(0.5, 0.75, 0.7), vec3(1.5, 0.08, 0.8), 0.0, INK); for i in 0..6 { k.b(vec3(0.05 + 0.3 * (i % 4) as f32, 0.87 + 0.15 * (i / 4) as f32, 0.7), vec3(0.24, 0.14, 0.6), 0.02, BRONZE) } }
     // the first courses of the bank that will stand round it
@@ -414,12 +610,65 @@ fn page(k: &mut K, a: Vec2, b: Vec2, wet: bool) { let d = b - a; let l = d.lengt
 fn proof(k: &mut K, c: Vec3, i: i32) { let f = |x: u32| s(Mat::Fabric, x); k.b(c + vec3(0.0, 0.12, 0.0), vec3(0.9, 0.9, 0.02), 0.0, f(0xF0BC58)); if i > 0 { k.b(c + vec3(0.0, 0.1, 0.0), vec3(0.9, 0.08, 0.05), 0.0, f(0xDD5438)) } if i > 1 { for n in 0..if i > 3 { 5 } else { 4 } { let x = -0.36 + 0.18 * n as f32; let col = f(if n == 4 { 0xDD5438 } else { 0x2B3C78 }); k.b(c + vec3(x, 0.0, 0.0), vec3(0.03, 0.14, 0.036), 0.0, col); k.b(c + vec3(x, -0.1, 0.0), vec3(0.09, 0.14, 0.038), 0.0, col); k.b(c + vec3(x, -0.18, 0.0), vec3(0.15, 0.05, 0.04), 0.0, col) } } if i > 2 { k.b(c + vec3(0.0, -0.27, 0.0), vec3(0.9, 0.14, 0.042), 0.0, f(0x2F8F88)) } if i > 3 { for y in [-0.45f32, -0.54] { k.b(c + vec3(0.0, y, 0.0), vec3(0.9, 0.04, 0.02), 0.0, f(0x4A5068)) } } }
 /// Station roof bay, 20 m span (X), 5 m deep (Z): five straight ribs, no curve. y = 0 at the springing.
 fn vault(k: &mut K) {
+    // a walk for the window cleaners along both feet: the lowest panes are too steep to stand on, and between them and the wall somebody who had landed there stayed
+    for q in [-1.0f32, 1.0] { let x = q * 9.02; k.b(vec3(x, 3.12, 0.0), vec3(1.96, 0.1, 5.0), 0.0, VERD_D); k.b(vec3(q * 8.02, 3.12, 0.0), vec3(0.08, 0.2, 5.0), 0.0, IRON); k.sb(vec3(x, 3.09, 0.0), vec3(1.98, 0.18, 5.0));
+        if k.lod < 2 { for z in [-2.44f32, 0.0] { k.b(vec3(x, 3.19, z), vec3(1.9, 0.04, 0.06), 0.0, VERD); k.beam(vec3(q * 9.95, 1.7, z), vec3(q * 8.3, 3.05, z), 0.08, 0.1, 0.0, VERD_D) } } }
     let pts = [vec2(-10.0, 0.0), vec2(-8.2, 3.0), vec2(-3.6, 5.2), vec2(3.6, 5.2), vec2(8.2, 3.0), vec2(10.0, 0.0)]; for (z, w) in [(-2.5f32, 0.16f32), (0.0, 0.1), (2.5, 0.16)] { for p in pts.windows(2) { let (a, b) = (vec3(p[0].x, p[0].y, z), vec3(p[1].x, p[1].y, z)); k.beam(a, b, w, 0.28, 0.0, VERD_D); if k.lod < 2 && z != 0.0 { let d = vec3(0.0, -0.75, 0.0); let (c, e) = (a * vec3(0.94, 1.0, 1.0) + d, b * vec3(0.94, 1.0, 1.0) + d); k.beam(c, e, 0.09, 0.12, 0.0, VERD_D); let n = 4; for i in 0..n { let (u, v) = (i as f32 / n as f32, (i as f32 + 1.0) / n as f32); k.beam(c.lerp(e, u), a.lerp(b, v), 0.05, 0.05, 0.0, VERD_D) } } } }
     for p in &pts { k.b(vec3(p.x, p.y + 0.05, 0.0), vec3(0.14, 0.18, 5.0), 0.0, IRON) } for (i, p) in pts.windows(2).enumerate() { let (a, b) = (p[0], p[1]); let q = [vec3(a.x, a.y + 0.14, -2.5), vec3(b.x, b.y + 0.14, -2.5), vec3(b.x, b.y + 0.14, 2.5), vec3(a.x, a.y + 0.14, 2.5)]; k.put(hexa(q, q.map(|v| v + Vec3::Y * 0.03)), s(Mat::Glass, if i % 2 == 0 { 0xB8DAD4 } else { 0xCBE3DA })); let d = b - a; let c = (a + b) * 0.5; k.sbr(vec3(c.x, c.y + 0.1, 0.0), vec3(d.length(), 0.14, 5.0), Quat::from_rotation_z(d.y.atan2(d.x))); if k.hi() { for j in 1..3 { let m = a.lerp(b, j as f32 / 3.0); k.b(vec3(m.x, m.y + 0.18, 0.0), vec3(0.05, 0.06, 5.0), 0.0, IRON) } } }
 }
+/// Rubble behind a retaining wall, 5 m along z: fills the slot between a house and the bank under the pavement, where a player stood and could not get out. Origin at the foot, solid to 10 cm under the flags.
+fn bank_fill(k: &mut K) { k.b(vec3(0.0, 1.9, 0.0), vec3(1.5, 3.8, 5.0), 0.0, ST_D); k.sb(vec3(0.0, 1.9, 0.0), vec3(1.5, 3.8, 5.0)); }
 /// One storey of outside stair, 5 x 2.5 m, against a wall at +Z: up 2 m to the east, back 2 m to the west. Stacks every 4 m; lands at the west end.
 fn fire_stair(k: &mut K) {
     let st = IRON; let gr = s(Mat::MetalPanel, 0x6F7D88); for (a, b, z) in [(vec3(-1.3, 0.0, 0.0), vec3(1.3, 2.0, 0.0), -0.62f32), (vec3(1.3, 2.0, 0.0), vec3(-1.3, 4.0, 0.0), 0.62)] { let (a, b) = (a + Vec3::Z * z, b + Vec3::Z * z); k.sramp(a, b, 1.2, 0.18); for q in [-0.58f32, 0.58] { k.beam(a + vec3(0.0, -0.1, q), b + vec3(0.0, -0.1, q), 0.07, 0.24, 0.0, st) } let n = if k.lod == 0 { 9 } else { 4 }; if k.lod < 2 { for i in 0..n { let p = a.lerp(b, (i as f32 + 0.6) / n as f32); k.b(p, vec3(2.9 / n as f32, 0.05, 1.12), 0.0, gr) } } else { k.beam(a, b, 1.1, 0.06, 0.0, gr) } let o = Vec3::Z * if z < 0.0 { -0.58 } else { -0.58 }; k.beam(a + o + Vec3::Y, b + o + Vec3::Y, 0.05, 0.06, 0.0, AMBER); if k.hi() { for i in 0..4 { let p = a.lerp(b, i as f32 / 3.0) + o; k.b(p + Vec3::Y * 0.5, vec3(0.035, 1.0, 0.035), 0.0, st) } } }
     for (x, y) in [(1.88f32, 2.0f32), (-1.88, 4.0)] { k.b(vec3(x, y - 0.05, 0.0), vec3(1.2, 0.1, 2.44), 0.0, gr); k.sb(vec3(x, y - 0.09, 0.0), vec3(1.2, 0.18, 2.44)); let e = x.signum(); k.b(vec3(x + e * 0.58, y + 1.0, 0.0), vec3(0.05, 0.06, 2.4), 0.0, AMBER); k.b(vec3(x, y + 1.0, -1.2), vec3(1.2, 0.06, 0.05), 0.0, AMBER); k.sb(vec3(x + e * 0.58, y + 0.5, 0.0), vec3(0.06, 1.0, 2.44)); k.sb(vec3(x, y + 0.5, -1.2), vec3(1.2, 1.0, 0.06)); if k.lod < 2 { for z in [-1.2f32, 0.0, 1.2] { k.b(vec3(x + e * 0.58, y + 0.5, z), vec3(0.04, 1.0, 0.04), 0.0, st) } } }
     for x in [-2.44f32, 2.44] { for z in [-1.2f32, 1.2] { k.b(vec3(x, 2.0, z), vec3(0.1, 4.0, 0.1), 0.0, st) } }
+}
+
+/// Stone balustrade of the towers along X or Z from a to b (points on the floor), 1.1 m high.
+fn guard(k: &mut K, a: Vec3, b: Vec3) {
+    let c = (a + b) * 0.5; let d = (b - a).abs(); let l = d.max_element(); let along = |w: f32, h: f32| if d.x > d.z { vec3(l, h, w) } else { vec3(w, h, l) }; k.b(c + Vec3::Y * 0.1, along(0.34, 0.2), 0.02, ST); k.b(c + Vec3::Y * 1.0, along(0.32, 0.16), 0.03, ST); k.sb(c + Vec3::Y * 0.54, along(0.3, 1.08));
+    let n = (l / if k.lod == 0 { 0.55 } else { 1.6 }).ceil() as i32; if k.lod < 2 { for i in 0..=n { let u = (i as f32 / n as f32 - 0.5) * (l - 0.24) / l; let p = c + (b - a) * u; let post = i == 0 || i == n; k.b(p + Vec3::Y * 0.56, if post { vec3(0.32, 0.8, 0.32) } else { vec3(0.15, 0.76, 0.15) }, 0.0, if post { ST } else { ST_D }) } } else { k.b(c + Vec3::Y * 0.55, along(0.12, 0.8), 0.0, ST_D) }
+}
+/// Tower on the print works' corner, 10 x 10 m of roof, y = 0: a storey with a terrace on top, a slimmer one on its north-west corner, and an open belvedere where the drying lamp hangs under a copper spire.
+/// Two `fire_stair`s against the east sides lead up, so every level can be left on foot; the low roof drains to the stair's landing.
+fn tower_step(k: &mut K) {
+    k.jit = 0.03; let br = s(Mat::BrickPainted, 0xE2C79C); let four = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    for (n, (o, a, y, h)) in [(0.0f32, 4.7f32, 0.0f32, 4.0f32), (-2.2, 2.3, 4.0, 8.0)].into_iter().enumerate() { k.at(t4(o, y, o), |k| {
+        k.b(vec3(0.0, h * 0.5, 0.0), vec3(a * 2.0, h, a * 2.0), 0.0, br); k.sb(vec3(0.0, h * 0.5, 0.0), vec3(a * 2.0, h, a * 2.0)); k.b(vec3(0.0, 0.45, 0.0), vec3(a * 2.0 + 0.24, 0.9, a * 2.0 + 0.24), 0.05, ASH); k.b(vec3(0.0, h - 0.22, 0.0), vec3(a * 2.0 + 0.4, 0.44, a * 2.0 + 0.4), 0.06, ST); if k.lod < 2 { k.b(vec3(0.0, h - 0.95, 0.0), vec3(a * 2.0 + 0.16, 0.26, a * 2.0 + 0.16), 0.03, ST) }
+        for (sx, sz) in four { if k.lod == 0 { for j in 0..(h * 0.75) as i32 { let (w, d) = if j % 2 == 0 { (1.0, 0.6) } else { (0.6, 1.0) }; k.b(vec3(sx * (a + 0.06 - w * 0.5), 1.4 + 0.98 * j as f32, sz * (a + 0.06 - d * 0.5)), vec3(w, 0.9, d), 0.02, ST) } } else { k.b(vec3(sx * (a - 0.3), h * 0.5, sz * (a - 0.3)), vec3(0.72, h - 1.4, 0.72), 0.0, ST) } }
+        // no openings on the east side: the stair stands there
+        for r in 0..3 { k.at(ry(r as f32 * PI * 0.5) * t4(0.0, 0.0, 2.5 - a), |k| for x in if n == 0 { &[-2.5f32, 0.0, 2.5][..] } else { &[0.0f32][..] } { k.at(t4(*x, 0.0, 0.0) * Mat4::from_scale(vec3(0.72, 1.0, 1.0)), |k| belfry(k, if n == 0 { 1.2 } else { 1.9 }, h * 0.6 - 1.0)) }) }
+    }) }
+    let g = |k: &mut K, x0: f32, z0: f32, x1: f32, z1: f32, y: f32| guard(k, vec3(x0, y, z0), vec3(x1, y, z1));
+    g(k, 2.9, -4.55, 4.55, -4.55, 4.0); g(k, 4.55, -4.55, 4.55, -2.6, 4.0); g(k, 4.55, -1.1, 4.55, 4.55, 4.0); g(k, -4.55, 4.55, 4.55, 4.55, 4.0); g(k, -4.55, 0.3, -4.55, 4.55, 4.0);
+    g(k, -4.35, -4.35, -0.05, -4.35, 12.0); g(k, -4.35, -4.35, -4.35, -0.05, 12.0); g(k, -4.35, -0.05, -0.05, -0.05, 12.0); g(k, -0.05, -3.3, -0.05, -0.05, 12.0);
+    k.at(t4(-2.2, 12.0, -2.2), |k| {
+        for (x, z) in four { k.b(vec3(x * 2.05, 1.6, z * 2.05), vec3(0.42, 3.2, 0.42), 0.03, ST); k.sb(vec3(x * 2.05, 1.6, z * 2.05), vec3(0.42, 3.2, 0.42)) } k.b(vec3(0.0, 3.32, 0.0), vec3(5.2, 0.36, 5.2), 0.05, ST); k.put(stump(Vec2::ZERO, Vec2::splat(2.75), 3.48, Vec2::splat(0.55), 4.7), VERD); for i in 0..5 { let u = i as f32 / 4.0; k.sb(vec3(0.0, 3.3 + 0.13 * i as f32, 0.0), vec3(lerp(5.4, 1.6, u), 0.4 + 0.26 * i as f32, lerp(5.4, 1.6, u))) }
+        k.put(stump(Vec2::ZERO, Vec2::splat(0.62), 4.55, Vec2::splat(0.05), 7.9), VERD); k.sc(vec3(0.0, 4.4, 0.0), 0.5, 3.2); if k.hi() { for r in 0..4 { k.at(ry(r as f32 * PI * 0.5), |k| for i in 0..7 { let u = (i as f32 - 3.0) / 3.2; k.beam(vec3(u * 2.7, 3.52, -2.76), vec3(u * 0.55, 4.72, -0.57), 0.06, 0.05, 0.0, VERD_D) }) } }
+        k.rod(vec3(0.0, 7.7, 0.0), vec3(0.0, 9.9, 0.0), 0.06, 8, BRONZE); k.ball(vec3(0.0, 8.1, 0.0), 0.22, 10, BRONZE); k.rod(vec3(0.0, 2.6, 0.0), vec3(0.0, 3.2, 0.0), 0.03, 6, IRON); k.cone(vec3(0.0, 2.35, 0.0), vec3(0.0, 2.7, 0.0), 0.42, 0.1, 12, CORAL); k.ball(vec3(0.0, 2.3, 0.0), 0.2, 10, LAMP);
+        // the vane: a sheet of paper in the wind
+        k.put(two_sided(grid(&lin(0.0, 1.5, 6), &lin(0.0, 0.9, 2), 60.0, |u, v| vec3(0.07 + u, 8.8 + v, 0.13 * (u * 3.2).sin()))), CORAL.mat(Mat::MetalPainted)) });
+}
+/// Tower on the station's corner, 10 x 10 m of roof, y = 0: a square storey with a gallery on top (`fire_stair` on its east side), a round drum with tall windows, a ribbed copper dome that can be climbed down in steps.
+fn tower_dome(k: &mut K) {
+    k.jit = 0.02; let cream = s(Mat::Plaster, 0xEFE3C8); let a = 4.5f32; k.b(vec3(0.0, 2.0, 0.0), vec3(9.0, 4.0, 9.0), 0.0, cream); k.sb(vec3(0.0, 2.0, 0.0), vec3(9.0, 4.0, 9.0)); k.b(vec3(0.0, 0.4, 0.0), vec3(9.24, 0.8, 9.24), 0.05, ASH); k.b(vec3(0.0, 3.8, 0.0), vec3(9.4, 0.4, 9.4), 0.06, ST);
+    for r in 0..4 { k.at(ry(r as f32 * PI * 0.5), |k| { for x in [-4.2f32, -1.4, 1.4, 4.2] { k.b(vec3(x, 2.1, -a - 0.02), vec3(0.6, 3.2, 0.24), 0.02, ST) } if r != 3 && k.lod < 2 { for x in [-2.8f32, 0.0, 2.8] { k.b(vec3(x, 2.2, -a), vec3(1.3, 1.9, 0.12), 0.0, s(Mat::Plastic, 0x3E6276)); k.b(vec3(x, 1.18, -a - 0.06), vec3(1.6, 0.16, 0.3), 0.0, ST); k.b(vec3(x, 2.2, -a - 0.06), vec3(0.08, 1.9, 0.08), 0.0, IRON) } } }) }
+    let g = |k: &mut K, x0: f32, z0: f32, x1: f32, z1: f32| guard(k, vec3(x0, 4.0, z0), vec3(x1, 4.0, z1)); g(k, -4.35, -4.35, 4.35, -4.35); g(k, -4.35, 4.35, 4.35, 4.35); g(k, -4.35, -4.35, -4.35, 4.35); g(k, 4.35, -4.35, 4.35, -2.6); g(k, 4.35, -1.1, 4.35, 4.35);
+    let r = 2.9f32; k.c(vec3(0.0, 4.0, 0.0), r + 0.15, r + 0.15, 0.7, 28, 0.04, ASH); k.c(vec3(0.0, 4.4, 0.0), r, r, 4.7, 28, 0.0, cream); k.sc(vec3(0.0, 4.0, 0.0), r + 0.1, 5.2); k.c(vec3(0.0, 8.7, 0.0), r + 0.32, r + 0.42, 0.46, 28, 0.05, ST); k.c(vec3(0.0, 8.2, 0.0), r + 0.1, r + 0.1, 0.18, 28, 0.0, ST);
+    for i in 0..10 { k.at(ry(i as f32 / 10.0 * TAU), |k| { let z = -r; k.b(vec3(0.0, 6.4, z + 0.04), vec3(0.9, 2.9, 0.16), 0.0, s(Mat::Plastic, 0x3E6276)); if k.lod < 2 { k.ex(&[vec2(-0.56, 0.0), vec2(0.56, 0.0), vec2(0.56, 0.16), vec2(0.26, 0.5), vec2(-0.26, 0.5), vec2(-0.56, 0.16)], 0.3, 0.0, t4(0.0, 7.8, z), ST); k.b(vec3(0.0, 4.95, z - 0.02), vec3(1.2, 0.18, 0.36), 0.0, ST); k.b(vec3(0.0, 6.4, z - 0.05), vec3(0.06, 2.9, 0.06), 0.0, IRON); k.b(vec3(0.0, 6.7, z - 0.05), vec3(0.9, 0.06, 0.06), 0.0, IRON) } }); k.at(ry((i as f32 + 0.5) / 10.0 * TAU), |k| k.b(vec3(0.0, 6.5, -r - 0.05), vec3(0.42, 4.0, 0.24), 0.0, ST)) }
+    let prof = [(r + 0.3, 9.1f32), (r + 0.1, 9.9), (r - 0.4, 10.8), (r - 1.1, 11.6), (r - 1.9, 12.1)]; k.lathe(Vec3::ZERO, &prof, 28, VERD); if k.lod < 2 { for i in 0..10 { let a = (i as f32 + 0.5) / 10.0 * TAU; for w in prof.windows(2) { let q = |p: (f32, f32)| vec3(a.sin() * (p.0 + 0.03), p.1, a.cos() * (p.0 + 0.03)); k.beam(q(w[0]), q(w[1]), 0.12, 0.1, 0.0, VERD_D) } } }
+    for (q, y0, y1) in [(3.1f32, 9.1f32, 9.8f32), (2.75, 9.8, 10.6), (2.15, 10.6, 11.4), (1.35, 11.4, 12.1)] { k.sc(vec3(0.0, y0, 0.0), q, y1 - y0) }
+    k.c(vec3(0.0, 12.0, 0.0), 1.1, 1.1, 0.25, 16, 0.04, ST); for i in 0..8 { let a = i as f32 / 8.0 * TAU; k.b(vec3(a.sin() * 0.8, 13.0, a.cos() * 0.8), vec3(0.14, 1.7, 0.14), 0.0, ST) } k.c(vec3(0.0, 12.2, 0.0), 0.55, 0.55, 1.6, 12, 0.0, LAMP); k.sc(vec3(0.0, 12.0, 0.0), 0.9, 2.0); k.c(vec3(0.0, 13.8, 0.0), 1.1, 1.1, 0.2, 16, 0.03, ST); k.cone(vec3(0.0, 14.0, 0.0), vec3(0.0, 15.8, 0.0), 1.0, 0.07, 16, VERD); k.rod(vec3(0.0, 15.6, 0.0), vec3(0.0, 18.0, 0.0), 0.05, 8, BRONZE); k.ball(vec3(0.0, 16.3, 0.0), 0.2, 10, BRONZE);
+}
+/// Balustrade of a roof garden, 5 m along X, outside = -Z like the fronts, y = 0 the terrace. A player looks over it and jumps onto it.
+fn parapet(k: &mut K) {
+    k.jit = 0.02; k.b(vec3(0.0, 0.0, -0.06), vec3(5.0, 0.5, 0.62), 0.04, ST); k.b(vec3(0.0, 1.08, 0.0), vec3(5.0, 0.18, 0.46), 0.04, ST); k.sb(vec3(0.0, 0.55, 0.0), vec3(5.0, 1.24, 0.4)); for x in [-2.3f32, 2.3] { k.b(vec3(x, 0.66, 0.0), vec3(0.4, 0.84, 0.4), 0.02, ST) }
+    if k.lod < 2 { let n = if k.lod == 0 { 9 } else { 5 }; for i in 0..n { let x = -1.9 + 3.8 * (i as f32 + 0.5) / n as f32; if k.lod == 0 { k.lathe(vec3(x, 0.25, 0.0), &[(0.09, 0.0), (0.13, 0.22), (0.07, 0.5), (0.1, 0.74)], 8, ST_D) } else { k.b(vec3(x, 0.62, 0.0), vec3(0.24, 0.76, 0.2), 0.0, ST_D) } } } else { k.b(vec3(0.0, 0.62, 0.0), vec3(4.4, 0.76, 0.12), 0.0, ST_D) }
+}
+/// Footbridge between two roofs over a 10 m gap, along Z, y = 0 the roof on both sides: a hump over the low walls, coral trusses like the lamp crew's bridge.
+fn span(k: &mut K) {
+    let (h, w, l) = (0.62f32, 1.8f32, 5.5f32); let pl = s(Mat::WoodPlanks, 0xC49A66); for q in [-1.0f32, 1.0] { k.sramp(vec3(0.0, h, q * l), vec3(0.0, 0.0, q * (l + 1.7)), w, 0.2); for i in 0..4 { let u = (i as f32 + 0.5) / 4.0; k.b(vec3(0.0, h * (1.0 - u), q * (l + 1.7 * u)), vec3(w, 0.07, 0.4), 0.0, pl.k(0.93)) } }
+    let n = match k.lod { 0 => 22, 1 => 8, _ => 1 }; let d = 2.0 * l / n as f32; for i in 0..n { k.b(vec3(0.0, h - 0.04, -l + d * (i as f32 + 0.5)), vec3(w, 0.08, d - if k.lod == 0 { 0.015 } else { 0.0 }), 0.0, pl.k([1.0, 0.94, 1.04, 0.9][i % 4])) } k.sb(vec3(0.0, h - 0.1, 0.0), vec3(w, 0.2, l * 2.0));
+    for q in [-1.0f32, 1.0] { let x = q * (w * 0.5 - 0.03); k.b(vec3(x, h - 0.2, 0.0), vec3(0.14, 0.24, l * 2.0), 0.0, CORAL); k.b(vec3(x, h + 1.0, 0.0), vec3(0.07, 0.07, l * 2.0), 0.0, CORAL); k.sb(vec3(x, h + 0.5, 0.0), vec3(0.08, 1.0, l * 2.0)); if k.lod < 2 { for i in 0..10 { let z = -l + 1.1 * i as f32; let (a, b) = if i % 2 == 0 { (h, h + 1.0) } else { (h + 1.0, h) }; k.beam(vec3(x, a, z), vec3(x, b, z + 1.1), 0.05, 0.06, 0.0, CORAL); k.b(vec3(x, h + 0.5, z), vec3(0.05, 1.0, 0.05), 0.0, CORAL.k(0.9)) } } for e in [-1.0f32, 1.0] { k.beam(vec3(x, -2.0, e * 4.7), vec3(x, h - 0.3, e * 2.2), 0.12, 0.14, 0.0, CORAL) } }
 }

@@ -5,10 +5,7 @@
 use super::*;
 #[path = "assault_rifle.rs"] pub mod assault_rifle;
 #[path = "rocket_launcher.rs"] pub mod rocket_launcher;
-#[path = "pistol.rs"] pub mod pistol;
-#[allow(dead_code)] #[path = "pump.rs"] mod pump; // shapes for `tac` only
 #[path = "smg.rs"] pub mod smg;
-#[path = "tac.rs"] pub mod tac;
 #[path = "battle_rifle.rs"] pub mod battle_rifle;
 #[path = "bullpup_rifle.rs"] pub mod bullpup_rifle;
 #[path = "combat_shotgun.rs"] pub mod combat_shotgun;
@@ -21,6 +18,9 @@ use super::*;
 #[path = "marksman_rifle.rs"] pub mod marksman_rifle;
 #[path = "pump_shotgun.rs"] pub mod pump_shotgun;
 #[path = "revolver.rs"] pub mod revolver;
+#[path = "tactical_feed.rs"] pub mod tactical_feed;
+#[path = "outline.rs"] mod outline; // solids from side outlines and cross-sections
+#[path = "service_pistol.rs"] pub mod service_pistol;
 #[path = "heavy_shotgun.rs"] pub mod heavy_shotgun;
 #[path = "minigun.rs"] pub mod minigun;
 #[path = "tactical_shotgun.rs"] pub mod tactical_shotgun;
@@ -64,6 +64,9 @@ pub static GUNS: &[Gun] = &[
         ("gear/sniper_handle", || one("gear/sniper", "gear/sniper_handle", sniper::groups)), ("gear/sniper_mag", || one("gear/sniper", "gear/sniper_mag", sniper::groups)), ("gear/sniper_trigger", || one("gear/sniper", "gear/sniper_trigger", sniper::groups))] },
     gun!("gear/pump", pump_shotgun, Some(pump_shotgun::lods), ["pump", "bolt", "shell", "trigger"]),
     gun!("gear/revolver", revolver, Some(revolver::lods), ["cylinder", "crane", "ejector", "mag", "hammer", "trigger"]),
+    gun!("gear/tac", tactical_feed, Some(tactical_feed::lods), ["bolt", "trigger", "gate", "shell"]),
+    gun!("gear/pistol", service_pistol, Some(service_pistol::lods), ["slide", "mag", "trigger", "hammer"]),
+    gun!("gear/smg", smg, Some(smg::lods), ["bolt", "handle", "mag", "trigger"]),
     gun!("gear/heavy_shotgun", heavy_shotgun, Some(heavy_shotgun::lods), ["pump", "bolt", "trigger", "shell"]),
 ];
 /// The gun a mesh belongs to, whole or part.
@@ -77,5 +80,5 @@ pub fn carrier(mesh: &str, piece: &str) -> Option<&'static str> { let table: &[(
 pub fn parts(k: ItemKind) -> &'static [Part] { gun(k.mesh_name()).map_or(&[], |g| g.parts) }
 pub fn lods(mesh: &str) -> Option<Vec<(MeshData, f32)>> { gun(mesh)?.lods.map(|f| f()) }
 /// Guns in one piece that wait for their successor.
-static OLD: &[(ItemKind, Sockets, Entry)] = &[(ItemKind::TacShotgun, tac::S, ("gear/tac", tac::build)), (ItemKind::Smg, smg::S, ("gear/smg", smg::build)), (ItemKind::Pistol, pistol::S, ("gear/pistol", pistol::build))];
+static OLD: &[(ItemKind, Sockets, Entry)] = &[];
 pub(super) fn old() -> impl Iterator<Item = Entry> { OLD.iter().map(|o| o.2) }

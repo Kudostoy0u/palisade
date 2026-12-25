@@ -14,19 +14,20 @@ impl Vehicles {
     /// One tick of plane `i`.
     pub(crate) fn fly_run(&mut self, sim: &mut Sim, i: usize) {
         let mut c = std::mem::take(&mut self.cars[i]); let Some(mut a) = c.wing else { self.cars[i] = c; return }; let me = c.owner(); let was = a.mode;
-        if !c.wreck() { burn_fuel(sim, &mut c) }
+        if c.wreck() { c.asleep=true; self.cars[i]=c; return }
+        burn_fuel(sim, &mut c);
         // ---- what the world and its state do to it
         let q = a.pos; c.level = sim.water_level(q.x, q.z); let outside = sim.storm.active && vec2(q.x, q.z).distance(sim.storm.center) > sim.storm.radius;
         let power = if !c.engine || c.wreck() { 0.0 } else { (if c.fuse.is_some() { BURNING } else if c.stage >= 2 { WORN } else { 1.0 }) * if outside { SQUALL } else { 1.0 } };
         let ground = c.tyres[0].on.then(|| sim.surface_at(c.tyres[0].owner, c.tyres[0].p)).unwrap_or(Surface::Grass); let around = Around { level: c.level, ceiling: CEILING, power, gust: Vec3::ZERO, ground };
-        let stick = if c.wreck() || c.driver().is_none() { Stick::default() } else { c.stick }; if c.wreck() && a.mode == Mode::Air { a.speed = (a.speed * 0.985).max(3.0) }
-        // ---- the flight; light things give way, everything else stops it
+        let stick = if c.driver().is_none() { Stick::default() } else { c.stick };
+        // ---- Resolve breakable obstacles during the swept flight step, before collision response.
         let mut near = std::mem::take(&mut self.near); let mut ev: Vec<Fly> = vec![]; let mut broken: Vec<(Owner, Vec3, f32, f32)> = vec![]; let ram = c.spec().ram; let v0 = a.vel;
         { let sim = &*sim; let mut gone = |h: &Hit| {
-            if broken.iter().any(|b| b.0 == h.owner) { return true } if h.vn < 3.0 { return false } let hp = match h.owner {
-                Owner::Piece(id) => sim.build.pieces.get(&id).map(|p| p.hp), Owner::Object(o) => match (sim.world.objects.get(o as usize).and_then(|w| w.harvest), sim.objects.get(o as usize)) { (Some(w), Some(s)) if w.hp < damage::LIGHT && s.alive => Some(s.hp), _ => None }, _ => None };
-            let Some(hp) = hp else { return false }; if ram * h.vn * h.vn < hp { return false } broken.push((h.owner, h.p, h.vn, hp)); true };
-          a.tick(&stick, &around, &sim.phys, Some(me), &mut near, &mut gone, &mut ev) }
+            if broken.iter().any(|b| b.0 == h.owner) { return true } if h.vn < 3.0 || sim.spares(c.driver(), h.owner) { return false } let hp = match h.owner {
+                Owner::Piece(id) => sim.build.pieces.get(&id).map(|p| p.hp), Owner::Object(o) => match (sim.world.objects.get(o as usize).and_then(|w| w.harvest), sim.objects.get(o as usize)) { (Some(_), Some(s)) if s.alive => Some(s.hp), _ => None }, _ => None };
+            let Some(hp) = hp else { return false }; let speed = h.vn.max(v0.length() * 0.72); if ram * speed * speed < hp { return false } broken.push((h.owner, h.p, speed, hp)); true };
+          a.advance(&stick, &around, &sim.phys, Some(me), &mut near, &mut gone, &mut ev, c.paint == 255) }
         self.near = near;
         // ---- the body follows
         c.body.rot = a.rot; c.body.pos = a.at(c.spec().com); c.body.vel = a.vel; c.body.ang = a.turn - a.nose() * a.spin; c.acc = damp3(c.acc, ((a.vel - v0) / DT).clamp_length_max(40.0), 9.0, DT);
@@ -37,7 +38,7 @@ impl Vehicles {
         let boost = stick.boost && !a.hot && a.throttle > 0.5; c.rpm = damp(c.rpm, if c.engine { 0.12 + 0.70 * a.throttle + if boost { 0.18 } else { 0.0 } } else { 0.0 }, 5.0, DT); c.load = if c.engine { a.throttle } else { 0.0 }; c.gear = i8::from(c.engine); c.screw += c.rpm * 62.0 * DT + if c.engine { 0.0 } else { a.speed * 0.25 * DT };
         c.wade = 0.0; c.air = if a.mode == Mode::Air { c.air + DT } else { 0.0 };
         // ---- what came of it
-        for (o, p, v, hp) in broken { let blow = ram * v * v; let keep = (1.0 - 0.75 * hp / blow).max(0.05).sqrt(); let surface = sim.surface_at(o, p); sim.harm_solid(o, hp + 1.0, p); if let Some(w) = &mut c.wing { w.speed *= keep.max(0.6); w.vel *= keep.max(0.6) }
+        for (o, p, v, hp) in broken { let blow = ram * v * v; let keep = (1.0 - 0.28 * hp / blow).max(0.0).sqrt(); let surface = sim.surface_at(o, p); sim.harm_solid(o, hp + 1.0, p); if let Some(w) = &mut c.wing { w.speed *= keep; w.vel *= keep; c.body.vel = w.vel; }
             sim.events.push(GameEvent::Vehicle(VehicleEvent::Smash { vehicle: c.id, pos: p, dir: a.nose(), speed: v, surface })); damage::hurt(sim, &mut c, damage::car(v * (1.0 - keep)) + 4.0, None) }
         for e in ev { match e {
             Fly::LiftOff => sim.events.push(GameEvent::Vehicle(VehicleEvent::LiftOff { vehicle: c.id, pos: a.pos, speed: a.speed })),
@@ -46,7 +47,20 @@ impl Vehicles {
             Fly::Hit { p, n, speed, owner } => self.struck(sim, &mut c, p, n, speed, owner),
             Fly::Sunk => { for s in c.seats.into_iter().flatten() { self.leave(sim, &mut c, s as usize, true); } c.health = 0.0; c.fuse = None; c.stage = 4; stop(sim, &mut c); c.asleep = true; for k in c.cols.drain(..) { sim.phys.remove(k) } self.cars[i] = c; return }
             Fly::Stall => {} } }
-        self.mow(sim, &mut c, &a); self.shoot(sim, &mut c, &a); if !c.wreck() { self.burn(sim, &mut c) }
+        self.mow(sim, &mut c, &a); self.shoot(sim, &mut c, &a); self.burn(sim, &mut c);
+        // After the blast, only cosmetic fragments are left. Preserve the slot for replication.
+        if c.wreck() {
+            for k in c.cols.drain(..) { sim.phys.remove(k) }
+            c.asleep = true;
+            c.body.vel = Vec3::ZERO;
+            c.body.ang = Vec3::ZERO;
+            c.rpm = 0.;
+            a.speed = 0.;
+            a.vel = Vec3::ZERO;
+            c.wing = Some(a);
+            self.cars[i] = c;
+            return
+        }
         let still = a.mode == Mode::Ground && a.speed == 0.0 && c.fuse.is_none() && !c.occupied(); c.rest = if still { c.rest + DT } else { 0.0 }; if c.rest > REST { c.asleep = true; c.body.vel = Vec3::ZERO; c.body.ang = Vec3::ZERO; c.acc = Vec3::ZERO; let r = vec3(5.2, 3.0, 5.2); if self.changed.len() < 64 { self.changed.push((a.pos - r, a.pos + r)) } }
         if was != a.mode && a.mode == Mode::Air { c.wake() }
         self.carry(sim, &mut c); self.cars[i] = c;
@@ -54,8 +68,15 @@ impl Vehicles {
     /// It ran into something that stands.
     fn struck(&mut self, sim: &mut Sim, c: &mut Car, p: Vec3, n: Vec3, v: f32, owner: Owner) {
         if v < 2.0 || c.cool > 0.0 { return } let other = vehicle_of(owner); let surface = if other.is_some() { Surface::Metal } else { sim.surface_at(owner, p) }; sim.events.push(GameEvent::Vehicle(VehicleEvent::Impact { vehicle: c.id, pos: p, nrm: n, speed: v, surface }));
-        let by = c.driver(); if let Some(o) = other.and_then(|o| self.cars.get_mut(o as usize)) { damage::hurt(sim, o, damage::car(v * 0.7), by); o.wake() } else if matches!(owner, Owner::Piece(_) | Owner::Object(_)) && v > damage::SAFE { sim.harm_solid(owner, c.spec().ram * v * v, p) }
-        self.crash(sim, c, v); c.cool = c.cool.max(0.2);
+        let by = c.driver(); if let Some(o) = other.and_then(|o| self.cars.get_mut(o as usize)) { damage::hurt(sim, o, damage::car(v * 0.7), by); o.wake() } else if matches!(owner, Owner::Piece(_) | Owner::Object(_)) && v > damage::SAFE && !sim.spares(by,owner) { sim.harm_solid(owner, c.spec().ram * v * v, p) }
+        if owner == Owner::Terrain {
+            self.crash(sim, c, v);
+        } else {
+            // A head-on strike into an unbreakable structure costs at most a quarter hull.
+            damage::hurt(sim, c, (damage::car(v)*0.20).min(c.spec().health*0.25), None);
+            c.cool = 0.65;
+        }
+        c.cool = c.cool.max(0.2);
     }
     /// People hit by body, wings or wheels: thrown aside, once per meeting.
     fn mow(&mut self, sim: &mut Sim, c: &mut Car, a: &Air) {

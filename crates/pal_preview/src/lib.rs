@@ -1,8 +1,11 @@
 //! Offline CPU rasteriser so asset authors can LOOK at their work without the Metal renderer.
 //! Uses vertex colour, a rough per-material tone, sun + shadow map, sky ambient and baked AO.
+//!
+//! **Start with** [`Shot`] (camera and size), [`render`], [`sheet`] (several pictures on one page).
+//!
+//! **Not here:** anything the game uses while it runs, and judgement of light or material: that needs the real renderer.
 use pal_core::*;
 use pal_core::material::*;
-use pal_core::mesh::bbox;
 use rayon::prelude::*;
 
 pub struct Shot { pub eye: Vec3, pub target: Vec3, pub fov_deg: f32, pub size: (u32, u32), pub ground: bool, pub transparent: bool }

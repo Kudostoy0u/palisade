@@ -1,0 +1,9 @@
+# Down and revive, only for a copy with DOWNS on: a mate lies there, you help him up, you lie there yourself and a mate comes (scenes of the down/revive lead, stills instead of films).
+home squad; play ground; expect living; storm off; freeze on; god off; knock on; spot open; give AssaultRifle Epic 1; ammo 120; press Slot1; wait 1.0
+bot 1 1.3 15 1; bot 2 9 -70 2; bot 3 11 80 3; bot 4 45 0 3; hp 100 100; wait 0.6
+knock 1 4; wait 0.9; shot 160_mate_down; hold Use 6.6; wait 2.5; shot 161_helping; wait 5.3; shot 162_mate_up
+ui menu; until screen=Menu 20; wait 0.6
+home squad; play ground; expect living; storm off; freeze on; god off; knock on; spot open; give AssaultRifle Epic 1; ammo 120; press Slot1; wait 1.0
+bot 1 7 160 1; bot 2 13 -100 2; bot 3 15 95 3; bot 4 30 0 3; face bot 4; wait 0.6
+knock 0 4; wait 0.8; expect down=1; shot 163_you_down; freeze off; wait 3.0; shot 164_mate_comes; until down=0 45; expect living; wait 0.6; shot 165_up_again
+quit

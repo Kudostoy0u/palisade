@@ -8,7 +8,7 @@ use pal_core::*;
 const BLADE: u32 = 0x8E9391; const EDGE: u32 = 0xA9AFB0; const IRON: u32 = 0x45474C; const WOOD: u32 = 0x54301F; const STEEL: u32 = 0x7F868A;
 const EDGE_AT: f32 = 0.302;
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_mattock", parts, sockets: sockets(HEAD, EDGE_AT) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_mattock", title: "Mattock", line: "One broad blade, four bolts, no patience with walls.", parts, sockets: sockets(HEAD, EDGE_AT) };
 
 /// Outline of the blade: (ahead of the handle, above the middle of the head). The lower corner is clipped.
 static OUTLINE: std::sync::LazyLock<Vec<Vec2>> = std::sync::LazyLock::new(|| curve2(&[vec2(0.030, 0.031), vec2(0.075, 0.026), vec2(0.125, 0.032), vec2(0.180, 0.049), vec2(0.232, 0.071), vec2(0.276, 0.089), vec2(0.288, 0.086), vec2(0.297, 0.058), vec2(0.302, 0.022),

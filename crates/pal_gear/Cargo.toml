@@ -13,3 +13,4 @@ meshopt.workspace = true
 
 [dev-dependencies]
 pal_bake = { path = "../pal_bake" }
+pal_character.workspace = true

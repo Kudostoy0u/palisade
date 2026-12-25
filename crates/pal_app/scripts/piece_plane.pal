@@ -1,0 +1,4 @@
+# The plane beside the runway and in the air (24 Dec 00:52), flown by the pilot of the film.
+expect screen=Menu; play ground; storm off; god on; wait 1.0; freeze on
+tp -700 363; car plane; wait 1.2; shot 39_plane_runway; tp -776 363; face -90 0; wait 0.6; car plane here; wait 1.0; press Use; wait 1.4; car show first; wait 7; shot 40_plane_air; wait 3; shot 41_plane_air_later
+quit

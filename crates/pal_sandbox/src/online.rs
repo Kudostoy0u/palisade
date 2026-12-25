@@ -37,12 +37,13 @@ fn at(n: &[f32; 6], k: usize) -> Vec3 { vec3(n[k], n[k + 1], n[k + 2]) }
 enum Part { Food, Tank, Leak, Roof, Cell, Line, Spot, Rack, Cache, Camp, Spring, Pad, /// what everybody sees of a body
     Body, /// what only its owner is told: effects and the strain on the line
     Own, /// the chart of a cache, and digging
-    Chart }
+    Chart, /// what somebody read off the Squall Table
+    Seen, Trap }
 
 impl Sandbox {
-    fn rooms(&self) -> [(Part, usize); 15] {
+    fn rooms(&self) -> [(Part, usize); 17] {
         use Part::*; let n = self.bodies.len(); let t = self.fuel.tanks.len();
-        [(Food, self.food.items.len()), (Tank, t), (Leak, t * 3), (Roof, self.roofs.list.len()), (Cell, self.pools.cells.len()), (Line, self.lines.lines.len()), (Spot, self.fish.spots.len()), (Rack, self.fish.racks.len()), (Cache, CACHE_ROOM), (Camp, self.fires.list.len()), (Spring, self.springs.fixed), (Pad, launch::PADS), (Body, n), (Own, n), (Chart, n)]
+        [(Food, self.food.items.len()), (Tank, t), (Leak, t * 3), (Roof, self.roofs.list.len()), (Cell, self.pools.cells.len()), (Line, self.lines.lines.len()), (Spot, self.fish.spots.len()), (Rack, self.fish.racks.len()), (Cache, CACHE_ROOM), (Camp, self.fires.list.len()), (Spring, self.springs.fixed), (Pad, launch::PADS), (Body, n), (Own, n), (Chart, n), (Seen, self.table.seats()), (Trap, traps::LIMIT)]
     }
     fn part(&self, mut k: usize) -> Option<(Part, usize)> { for (p, n) in self.rooms() { if k < n { return Some((p, k)) } k -= n } None }
     /// Number of records; the same on every machine whose sites come from the same number.
@@ -57,7 +58,12 @@ impl Sandbox {
             Part::Cache => self.caches.list.get(i).map(|c| c.pos), Part::Spring => self.springs.list.get(i).map(|s| s.pos), Part::Body => sim.actors.get(i).map(|a| a.mv.pos), _ => None }
     }
     /// The one person a record is for, if it is nobody else's business.
-    pub fn told_only(&self, k: usize) -> Option<ActorId> { match self.part(k)? { (Part::Own | Part::Chart, i) => Some(i as u32), _ => None } }
+    pub fn told_only(&self, k: usize) -> Option<ActorId> { match self.part(k)? { (Part::Own | Part::Chart | Part::Seen, i) => Some(i as u32), _ => None } }
+
+    /// The person whose body, effects or chart a record is about: a machine that numbers people differently puts it at `told_of` that person's own number.
+    pub fn told_person(&self, k: usize) -> Option<ActorId> { let (p, i) = self.part(k)?; matches!(p, Part::Body | Part::Own | Part::Chart | Part::Seen).then_some(i as ActorId) }
+    /// The record that says about `person` what record `k` says about somebody else. Records that are about nobody, and people who do not exist, change nothing.
+    pub fn told_of(&self, k: usize, person: ActorId) -> usize { match self.told_person(k) { Some(i) if (person as usize) < self.bodies.len() => k - i as usize + person as usize, _ => k } }
 
     /// The state of one thing as a record.
     fn now(&self, p: Part, i: usize) -> Told {
@@ -74,11 +80,13 @@ impl Sandbox {
             Part::Cache => self.caches.list.get(i).filter(|c| c.there).map_or(none, |c| t([c.pos.x, c.pos.y, c.pos.z, c.yaw, 0.0, 0.0], 4 | c.digs.min(3))),
             Part::Camp => self.fires.list.get(i).map_or(none, |f| t([f.left, f.rest, 0.0, 0.0, 0.0, 0.0], 0)),
             Part::Spring => self.springs.list.get(i).map_or(none, |d| t([d.kick, 0.0, 0.0, 0.0, 0.0, 0.0], 0)),
+            Part::Trap => self.trap_record(i),
             Part::Pad => self.springs.list.get(self.springs.fixed + i).filter(|d| !d.dead).map_or(none, |d| { let n = d.rot * Vec3::Y; let q = Quat::from_rotation_arc(Vec3::Y, n.normalize_or(Vec3::Y)).inverse() * d.rot; t([d.pos.x, d.pos.y, d.pos.z, n.x, n.z, 2.0 * q.y.atan2(q.w)], 1) }),
             Part::Body => { let Some(b) = self.bodies.get(i) else { return none }; match b.busy { Busy::Free => none, Busy::Eat { id, food, t: s } => t([id as f32, food as u8 as f32, s, 0.0, 0.0, 0.0], 1), Busy::Ride(r) => t([r.line as f32, r.s, r.v, r.t, 0.0, 0.0], 2),
                 Busy::Fish(c) => { let (p, u) = c.tell(); t(if c.stage == FishStage::Fly { v(p, u) } else { [p.x, p.y, p.z, self.fish_hud(i as u32).and_then(|h| h.caught).map_or(-1.0, |k| k as u8 as f32), c.t, b.tug] }, 3 | (c.stage as u8) << 3) }
                 Busy::Hook(s) => t(v(s.at, s.dir), 4 | match s.stage { Hook::Out(_) => 0, Hook::Bite(_) => 8, Hook::Over(_) => 16, Hook::Back => 24 }) } }
             Part::Own => self.bodies.get(i).map_or(none, |b| { let c = self.cast(i as u32); t([b.effect[0], b.effect[1], b.effect[2], c.map_or(0.0, |c| c.strain), c.map_or(0.0, |c| c.done), 0.0], c.is_some_and(|c| c.pulling()) as u8) }),
+            Part::Seen => { let k = self.table.tell(i); t([k[0], k[1], k[2], 0.0, 0.0, 0.0], 0) }
             Part::Chart => { let (s, n) = self.caches.since(i); let c = self.caches.chart(i as u32); let p = c.unwrap_or(Vec3::ZERO); let dug = s < 1.2; t([p.x, p.y, p.z, if dug { s } else { 0.0 }, if dug { n as f32 } else { 0.0 }, 0.0], c.is_some() as u8 | (dug as u8) << 1) }
         }
     }
@@ -125,9 +133,11 @@ impl Sandbox {
             Part::Cache => if on(4) { self.caches.hear(sim, i, at(n, 0), n[3], t.bits & 3) },
             Part::Camp => if let Some(f) = self.fires.list.get_mut(i) { f.left = secs(n[0], fire::BURN); f.rest = secs(n[1], fire::COLD) },
             Part::Spring => if let Some(d) = self.springs.list.get_mut(i) { d.kick = saturate(n[0]) },
+            Part::Trap => self.hear_trap(i, at(n, 0), at(n, 3), t.bits),
             Part::Pad => { let up = vec3(n[3], 0.0, n[4]).clamp_length_max(0.6); let up = vec3(up.x, (1.0 - up.length_squared()).sqrt(), up.z); self.springs.hear(sim, i, on(1).then(|| (at(n, 0), Quat::from_rotation_arc(Vec3::Y, up.normalize_or(Vec3::Y)) * Quat::from_rotation_y(n[5]))), ch) }
             Part::Body => self.hear_body(i, &t),
             Part::Own => { let e = [secs(n[0], 60.0), secs(n[1], 60.0), secs(n[2], 60.0)]; if let Some(a) = sim.actors.get_mut(i) { self.affect(a, i, e) } if let Some(Busy::Fish(c)) = self.bodies.get_mut(i).map(|b| &mut b.busy) { c.hear(saturate(n[3]), saturate(n[4]), on(1)) } }
+            Part::Seen => self.table.hear(i, [n[0], n[1], n[2]]),
             Part::Chart => self.caches.hear_chart(i, on(1).then(|| at(n, 0)), if on(2) { secs(n[3], 9.0) } else { 9.0 }, n[4].clamp(0.0, 3.0) as u8),
         }
     }
@@ -138,7 +148,7 @@ impl Sandbox {
             2 => { let k = n[0].max(0.0) as u32; if self.lines.lines.get(k as usize).is_none() { return } let mut r = [0.0; RIDE]; r[1] = k as f32; r[2] = n[1]; r[3] = n[2]; r[4] = n[3]; Busy::Ride(Ride::unpack(&r)) }
             3 => { use FishStage::*; let s = [Charge, Fly, Wait, Bite, Reel, Land, Show][(t.bits >> 3).min(6) as usize]; let p = at(n, 0); if s == Fly { Busy::Fish(Cast::heard(s, p, at(n, 3).clamp_length_max(30.0), 0.0, None)) } else {
                 let item = if n[3] >= 0.0 { ItemKind::ALL.get(n[3] as usize).copied() } else { None }; b.tug = saturate(n[5]); let mut c = Cast::heard(s, p, Vec3::ZERO, n[4].clamp(0.0, 60.0), item); if let Busy::Fish(o) = b.busy { c.hear(o.strain, o.done, o.pulling()); if s == Reel { c.pos = if o.pos.distance_squared(p) < 9.0 { o.pos } else { p }; c.lead(p) } } Busy::Fish(c) } }
-            4 => { let mut s = [0.0; SHOT]; s[0] = (t.bits >> 3).min(3) as f32; s[1] = 60.0; for k in 0..6 { s[4 + k] = n[k] } Busy::Hook(Shot::unpack(&s)) }
+            4 => { let mut s = [0.0; SHOT]; s[0] = (t.bits >> 3).min(3) as f32; s[1] = 60.0; s[4..10].copy_from_slice(n); Busy::Hook(Shot::unpack(&s)) }
             _ => Busy::Free };
         // one's own body runs ahead: on a line or on the hook only `set_go` puts it right
         if mine && (matches!(new, Busy::Ride(_) | Busy::Hook(_)) || moves && new == Busy::Free) { if !moves { b.busy = Busy::Free } return } b.busy = new;
@@ -146,7 +156,7 @@ impl Sandbox {
     /// On every other machine, once a tick after its own step: fires, leaks, alarms, falling roofs, trolleys and lures move on for the eye and the ear.
     /// Hurts nobody, decides nothing, uses no luck and says nothing.
     pub fn coast_told(&mut self, sim: &mut Sim) {
-        self.time = sim.time; self.fish.step(); self.fuel.coast(); self.roofs.coast(sim, &mut self.changed); self.pools.coast(sim); self.caches.coast(); self.springs.coast(); self.fires.coast(); self.aside(sim);
+        self.time = sim.time; self.fish.step(); self.fuel.coast(); self.roofs.coast(sim, &mut self.changed); self.pools.coast(sim); self.caches.coast(); self.springs.coast(); self.fires.coast(); self.table.coast(sim); self.aside(sim);
         for i in 0..self.bodies.len().min(sim.actors.len()) { let mine = self.ahead == Some(i as u32); let mut e = self.bodies[i].effect; if e != [0.0; 3] { for (k, t) in e.iter_mut().enumerate() { if !(mine && k == 0) { *t = (*t - DT).max(0.0) } } if !sim.actors[i].alive { e = [0.0; 3] } self.affect(&mut sim.actors[i], i, e) }
             let a = &sim.actors[i]; let b = &mut self.bodies[i]; b.tip = None; b.hand = None; b.about = Some(rod_tip(&a.mv, a.mv.yaw)); b.feet = a.mv.pos; b.tug *= 0.88; if !a.alive { b.busy = Busy::Free }
             match &mut b.busy { Busy::Eat { food, t, .. } => *t = (*t + DT).min(rule(*food).secs), Busy::Fish(c) => c.coast(sim, a), Busy::Ride(r) if !mine => { r.t += DT; if let Some(l) = self.lines.lines.get(r.line as usize).filter(|l| !l.dead) { let s = l.nearest(a.mv.pos); let v = a.mv.vel.dot(l.dir(s)); r.s = s; if v.abs() > 0.5 { r.v = v.clamp(-TOP, TOP) } } else { b.busy = Busy::Free } } Busy::Hook(s) if !mine => if !s.coast() { b.busy = Busy::Free }, _ => {} }
@@ -163,7 +173,7 @@ impl Sandbox {
     /// What `before` does for one person, on that person's machine, right before the body is moved: rides, swings, throws, and the buttons that hands busy
     /// with something else do not have. `quiet` for ticks run again: no events. `sim.tick` and `sim.time` have to be those of the tick.
     pub fn foresee(&mut self, sim: &mut Sim, id: ActorId, input: &mut InputFrame, quiet: bool) {
-        let i = id as usize; if i >= self.bodies.len() || i >= sim.actors.len() { return } let n = sim.events.len(); self.ghost = true; self.act(sim, i, input); self.ghost = false; self.hang(sim, i); if quiet { sim.events.truncate(n) }
+        let i = id as usize; if i >= self.bodies.len() || i >= sim.actors.len() { return } let n = sim.events.len(); self.ghost = true; self.act(sim, i, input); self.leaves(sim, i); self.ghost = false; self.hang(sim, i); if quiet { sim.events.truncate(n) }
     }
     /// Right after the body was moved. A cargo line that `sim.used` names is taken at once; every other use waits for the server.
     pub fn foreseen(&mut self, sim: &mut Sim, id: ActorId, quiet: bool) {

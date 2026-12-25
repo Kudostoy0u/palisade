@@ -116,7 +116,9 @@ pub fn snow() -> Baked {
         // crests run along U, bend, fork and die out: long gentle windward side, short steep lee side
         let ph = (v * 13.0 + tn(u, v, 3, 2, 86) * 2.1 + tn(u, v, 8, 2, 87) * 0.42).rem_euclid(1.0); let rip = if ph < 0.70 { smoothstep(0.0, 0.70, ph) } else { 1.0 - smoothstep(0.70, 1.0, ph) }; let amp = calm * (0.60 + 0.55 * tn(u, v, 7, 2, 88)).max(0.0); let lee = smoothstep(0.70, 0.86, ph) * smoothstep(1.0, 0.86, ph) * amp;
         let cn = tn(u + tn(u, v, 5, 2, 90) * 0.10, v + tn(u, v, 5, 2, 91) * 0.10, 4, 3, 89) + tn(u, v, 17, 3, 92) * 0.10; let crust = smoothstep(0.16, 0.40, cn) * (1.0 - calm * 0.7);
-        p.h = b * 12.0 + rip * amp * 7.5 + tn(u, v, 34, 3, 84) * 0.9 * (1.0 - crust * 0.8) + crust * 0.6; let k = 0.66 + b * 0.22 + (rip - 0.45) * amp * 0.24 + sf.broad(x, y) * 0.05 + sf.fine(x, y) * 0.02;
+        // close to: soft lumps where the wind has dropped loose snow, and fine grain in between
+        let crumb = smoothstep(0.02, 0.40, tn(u, v, 40, 3, 93)) * smoothstep(-0.10, 0.25, tn(u, v, 5, 2, 96)); let grain = tn(u, v, 150, 2, 97); let pit = smoothstep(0.16, 0.42, tn(u, v, 46, 2, 98)) * (1.0 - crust);
+        p.h = b * 12.0 + rip * amp * 7.5 + tn(u, v, 34, 3, 84) * 0.9 * (1.0 - crust * 0.8) + crust * 0.6 + crumb * 2.0 + grain * 0.45 * (1.0 - crust * 0.6) - pit * 0.5; let k = 0.66 + b * 0.22 + (rip - 0.45) * amp * 0.24 + sf.broad(x, y) * 0.05 + sf.fine(x, y) * 0.02 + crumb * 0.08 + grain * 0.08 - pit * 0.12;
         p.c = mix(ramp(&[hex(0xC9D9ED), hex(0xDCE8F5), hex(0xEBF2F9), hex(0xF8FAFB), hex(0xFDFBF6)], k), hex(0xC4D4EC), lee * 0.42); p.c = mix(p.c, hex(0xE2EDF5), crust * 0.35); p.r = 0.78 - 0.06 * k - crust * 0.40;
     });
     finish(cv, Fin { edge: 0.04, cav: 0.08, light: 0.07, ns: 0.9, scale: 8.0, er: 6, ..Default::default() })
@@ -141,10 +143,10 @@ pub fn gravel() -> Baked {
 pub fn asphalt() -> Baked {
     let sf = Strokes::get(); let mut cv = Canvas::new(hex(0x55565E), 0.88);
     cv.each(|x, y, u, v, p| { // rolled aggregate in two sizes, wheel-polished tops, faint even crazing; big cracks and patches belong to decals
-        let w = tn(u, v, 4, 3, 101); let s = vor(u * 150.0 + tn(u, v, 200, 1, 111) * 0.4, v * 150.0 + tn(u, v, 200, 1, 112) * 0.4, 150, 150, 0.9, 102); let st = smoothstep(0.52, 0.30, s.f1) * smoothstep(0.30, 0.85, idf(s.id, 1)); let s2 = vor(u * 84.0, v * 84.0, 84, 84, 1.0, 108); let big = smoothstep(0.30, 0.20, s2.f1 + tn(u, v, 150, 2, 109) * 0.16) * smoothstep(0.62, 0.72, idf(s2.id, 1));
-        let k = 0.5 + w * 0.30 + sf.broad(x, y) * 0.10 + sf.fine(x, y) * 0.08 + sf.dab(x, y) * 0.07; let mut c = warm(ramp(&[hex(0x44454E), hex(0x51525A), hex(0x5E5F67), hex(0x6B6A70)], k), w * 0.03); c = mix(c, warm(hex(0x86858C), idf(s.id, 2) * 0.08 - 0.03), st * 0.27); c = mix(c, warm(hex(0x7E7C81), idf(s2.id, 2) * 0.10 - 0.04) * (0.88 + 0.2 * idf(s2.id, 3)), big * 0.42);
+        let w = tn(u, v, 4, 3, 101); let s = vor(u * 256.0 + tn(u, v, 300, 1, 111) * 0.4, v * 256.0 + tn(u, v, 300, 1, 112) * 0.4, 256, 256, 0.9, 102); let st = smoothstep(0.52, 0.30, s.f1) * smoothstep(0.30, 0.85, idf(s.id, 1)); let s2 = vor(u * 150.0, v * 150.0, 150, 150, 1.0, 108); let big = smoothstep(0.36, 0.22, s2.f1 + tn(u, v, 220, 1, 109) * 0.16) * smoothstep(0.74, 0.84, idf(s2.id, 1));
+        let k = 0.5 + w * 0.30 + sf.broad(x, y) * 0.10 + sf.fine(x, y) * 0.08 + sf.dab(x, y) * 0.07; let mut c = warm(ramp(&[hex(0x44454E), hex(0x51525A), hex(0x5E5F67), hex(0x6B6A70)], k), w * 0.03); c = mix(c, warm(hex(0x86858C), idf(s.id, 2) * 0.08 - 0.03), st * 0.20); c = mix(c, warm(hex(0x7E7C81), idf(s2.id, 2) * 0.10 - 0.04) * (0.88 + 0.2 * idf(s2.id, 3)), big * 0.30);
         let q = vor(u * 9.0 + tn(u, v, 14, 2, 104) * 0.22, v * 9.0 + tn(u, v, 14, 2, 105) * 0.22, 9, 9, 0.95, 106); let cr = (1.0 - smoothstep(0.003, 0.011, q.edge)) * smoothstep(0.10, 0.30, tn(u, v, 8, 2, 107)) * 0.5;
-        p.c = c * (1.0 - cr * 0.22); p.h = st * 1.5 + big * 2.0 + w * 2.0 + tn(u, v, 20, 2, 103) * 1.0 - cr * 2.2; p.r = 0.90 - st * 0.12 - big * 0.14;
+        p.c = c * (1.0 - cr * 0.22); p.h = st * 1.0 + big * 1.2 + w * 2.0 + tn(u, v, 20, 2, 103) * 1.0 - cr * 2.2; p.r = 0.90 - st * 0.12 - big * 0.14;
     });
     finish(cv, Fin { edge: 0.05, cav: 0.14, light: 0.04, ns: 0.7, scale: 4.0, ..Default::default() })
 }

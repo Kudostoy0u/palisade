@@ -70,7 +70,7 @@ fn barrow(k: &mut K) {
     let l = shaft_frame(); for sg in [1.0, -1.0f32] { let top = l.transform_point3(vec3(shaft_x(0.93) * sg + 0.01 * sg, 0.02, 0.93)); let foot = vec3(0.33 * sg, 0.014, 0.37); k.beam(top, foot, 0.052, 0.062, 0.007, TIMBER_G); if lod < 2 { k.b(foot, vec3(0.074, 0.028, 0.1), 0.006, IRON); let q = l.transform_point3(vec3(shaft_x(0.5) * sg, -0.02, 0.5)); k.beam(top.lerp(foot, 0.62), q, 0.026, 0.014, 0.0, IRON) } }
     if lod < 2 { k.beam(vec3(-0.31, 0.17, 0.335), vec3(0.31, 0.185, 0.335), 0.03, 0.045, 0.005, TIMBER_D) }
     if k.hi() { let p = l.transform_point3(vec3(-shaft_x(1.16), 0.0, 1.16)); for i in 0..4 { let q = p + vec3(0.0, i as f32 * 0.0045, i as f32 * 0.022); cord(k, q, 0.042, 0.009) } } // cord lashing where a shaft was mended
-    let c = l; k.at(c, |k| { k.sb(vec3(0.0, 0.2, 0.6), vec3(0.5, 0.28, 0.72)); k.sb(vec3(0.0, 0.0, 0.0), vec3(0.07, 0.32, 0.32)); for sg in [1.0, -1.0] { k.sb(vec3(0.29 * sg, 0.0, 1.25), vec3(0.05, 0.05, 0.6)) } })
+    let c = l; k.at(c, |k| { k.sb(vec3(0.0, 0.2, 0.6), vec3(0.5, 0.28, 0.72)); k.sb(vec3(0.0, 0.0, 0.0), vec3(0.07, 0.32, 0.32)); k.sb(vec3(0.0, 0.0, 1.25), vec3(0.63, 0.05, 0.6)) }) // one plate for both handles: nobody fits between them
 }
 /// Cord ring round a shaft that runs along Z.
 fn cord(k: &mut K, c: Vec3, r: f32, w: f32) { k.at(Mat4::from_translation(c) * rx(PI * 0.5 - 0.2), |k| k.ring(Vec3::ZERO, r, w, 8, s(Mat::Fabric, 0xD8C7A0))) }
@@ -96,7 +96,10 @@ fn barrow_tipped(k: &mut K) {
 }
 
 /// Put away on its nose against a wall: wheel on the ground, handles up, the mouth toward the wall. The wall stands at z = +0.33.
-fn barrow_leaning(k: &mut K) { let l = 0.19f32; let up = vec3(0.0, l.cos(), l.sin()); let out = vec3(0.0, -l.sin(), l.cos()); let m = Mat4::from_cols((-Vec3::X).extend(0.0), out.extend(0.0), up.extend(0.0), vec3(0.0, 0.226, -0.27).extend(1.0)); k.at(m * shaft_frame().inverse(), barrow) }
+fn barrow_leaning(k: &mut K) { let l = 0.19f32; let up = vec3(0.0, l.cos(), l.sin()); let out = vec3(0.0, -l.sin(), l.cos()); let m = Mat4::from_cols((-Vec3::X).extend(0.0), out.extend(0.0), up.extend(0.0), vec3(0.0, 0.226, -0.27).extend(1.0)); let n = k.shapes.len(); k.at(m * shaft_frame().inverse(), barrow); k.shapes.truncate(n);
+    // colliders of its own, all from the ground up: tray, wheel with the legs, handles
+    k.sb(vec3(0.0, 0.58, 0.04), vec3(0.62, 1.16, 0.42)); k.sb(vec3(0.0, 0.50, -0.30), vec3(0.10, 1.00, 0.26)); k.sb(vec3(0.0, 1.44, 0.06), vec3(0.60, 0.56, 0.10))
+}
 
 const CLOTH: S = s(Mat::Fabric, 0xF4F1EA).tint();
 const HIDE: S = s(Mat::Leather, 0x8E5636);
@@ -142,7 +145,9 @@ fn bike(k: &mut K, steer: f32, charts: bool) {
 fn bicycle(k: &mut K) { let l = rz(-0.075); k.at(l, |k| bike(k, 0.32, true)); if k.lod < 2 { let a = l.transform_point3(vec3(0.03, 0.29, 0.15)); k.rod(a, vec3(0.215, 0.006, 0.19), 0.011, 7, STEEL); k.b(vec3(0.218, 0.008, 0.19), vec3(0.06, 0.014, 0.05), 0.0, STEEL) } }
 /// Dropped on its right side: it rests on a tyre and the end of the handlebar; two charts have rolled out of the crate.
 fn bicycle_lying(k: &mut K) {
-    let d = vec3(0.30 - 0.026, 0.96, 0.0).normalize(); let q = Quat::from_rotation_arc(vec3(-d.y, d.x, 0.0), Vec3::Y); let p = q * vec3(0.026, 0.0, 0.0); k.at(t(-0.48, 0.004 - p.y, 0.0) * Mat4::from_quat(q), |k| bike(k, 0.0, false));
+    let d = vec3(0.30 - 0.026, 0.96, 0.0).normalize(); let q = Quat::from_rotation_arc(vec3(-d.y, d.x, 0.0), Vec3::Y); let p = q * vec3(0.026, 0.0, 0.0); let n = k.shapes.len(); k.at(t(-0.48, 0.004 - p.y, 0.0) * Mat4::from_quat(q), |k| bike(k, 0.0, false)); k.shapes.truncate(n);
+    // colliders of its own, all from the ground up and low enough to step over: wheels and frame, crate, saddle
+    k.sb(vec3(-0.12, 0.09, 0.0), vec3(0.72, 0.18, 1.56)); k.sb(vec3(0.325, 0.21, -0.58), vec3(0.27, 0.42, 0.26)); k.sb(vec3(0.41, 0.17, 0.31), vec3(0.10, 0.34, 0.24));
     if k.lod < 2 { for (a, b, p) in [(vec3(0.52, 0.03, -0.72), vec3(0.83, 0.03, -0.55), CHART), (vec3(0.60, 0.03, -0.34), vec3(0.90, 0.03, -0.40), s(Mat::Fabric, 0x5B7FA6))] { k.rod(a, b, 0.029, 9, p); k.rod(a.lerp(b, 0.7), a.lerp(b, 0.78), 0.0315, 9, CORAL) } }
 }
 
@@ -209,7 +214,7 @@ fn hand_cart(k: &mut K) {
     // load: two feed sacks and a survey crate
     let f = y + 0.057; sack(k, t(-0.17, f, 0.36) * ry(0.25), vec3(0.42, 0.24, 0.52), SACK); if !far { sack(k, t(-0.13, f + 0.2, 0.30) * ry(1.35), vec3(0.50, 0.2, 0.36), SACK.k(0.92)) }
     k.at(t(0.19, f, -0.28) * ry(-0.12), |k| { k.b(vec3(0.0, 0.18, 0.0), vec3(0.38, 0.36, 0.42), 0.01, TIMBER); if k.lod < 2 { for z in [-0.14, 0.14] { k.b(vec3(0.0, 0.181, z), vec3(0.394, 0.374, 0.04), 0.004, TIMBER_D) } k.mark(vec3(0.0, 0.18, -0.215), 0.13, 0.006, INK) } });
-    k.sb(vec3(0.0, 0.69, 0.03), vec3(0.88, 0.28, 1.34)); for x in [-0.555, 0.555] { k.sb(vec3(x, 0.403, 0.10), vec3(0.05, 0.56, 0.56)) } for sg in [1.0, -1.0] { k.sb(vec3(0.30 * sg, 0.60, -1.03), vec3(0.05, 0.06, 0.66)) } k.sb(vec3(0.19, 0.80, -0.28), vec3(0.34, 0.24, 0.38));
+    k.sb(vec3(0.0, 0.69, 0.03), vec3(0.88, 0.28, 1.34)); for x in [-0.555, 0.555] { k.sb(vec3(x, 0.403, 0.10), vec3(0.05, 0.56, 0.56)) } k.sb(vec3(0.0, 0.60, -1.03), vec3(0.65, 0.06, 0.66)); /* both shafts in one: nobody fits between them */ k.sb(vec3(0.19, 0.80, -0.28), vec3(0.34, 0.24, 0.38));
 }
 
 // ---------------------------------------------------------------- well, stile, milestone, trough, churns, hives

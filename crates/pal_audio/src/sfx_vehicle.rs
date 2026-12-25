@@ -120,3 +120,12 @@ pub fn wreck(r: &mut Rng) -> S {
 }
 pub fn righted(r: &mut Rng) -> S { S::zero(1.4).mix(creak(r, 0.6, 130.0, 230.0), 0.6, 0.0).mix(cloth(r, 0.4, 1800.0), 0.3, 0.05).mix(wheels_down(r), 1.0, 0.62).finish(0.3) }
 pub fn refuel(r: &mut Rng) -> S { let mut s = S::zero(1.4).mix(clack(r, 1.1, 0.9), 0.6, 0.0); for i in 0..6 { let f = 210.0 + 34.0 * i as f32 + r.range(-12.0, 12.0); s = s.mix(sine(0.13, move |t| f * (1.0 + 3.2 * t)).dec(0.008, 0.030), 0.8, 0.16 + 0.145 * i as f32) } s.mix(S::noise(0.95, r).bp(900.0, 1.0).swell(0.5, 0.35, 0.3), 0.22, 0.12).mix(clack(r, 0.9, 1.0), 0.7, 1.12).finish(0.12) }
+/// The air lets go of the wings: heavy uneven shaking of the frame, wires that lose their note. The warning of a stall.
+pub fn buffet(r: &mut Rng) -> S {
+    let l = 2.0; let mut ev = vec![]; for k in 0..18 { let t = (k as f32 + r.range(0.0, 0.45)) / 18.0 * l; ev.push((t, thud(58.0 * r.range(0.9, 1.15), 0.03, 0.14).mix(body(0.09, r, 210.0, &PLATE, 0.10), 0.25, 0.0), r.range(0.45, 1.0))) }
+    let flap = looped(S::noise(l + X, r).bp(520.0, 0.9), X).norm().map(|t, x| x * (0.35 + 0.65 * (t * cyc(9.0, l)).sin().max(0.0).powi(2))); S::zero(l).mix(wraps(r, l, ev).norm(), 0.8, 0.0).mix(flap, 0.40, 0.0)
+}
+/// a bullet goes into the vehicle one sits in: sheet metal right beside the ear, a splinter after it
+pub fn body_hit(r: &mut Rng) -> S { let f = r.range(330.0, 520.0); S::zero(0.4).mix(click(r, 3400.0, 0.9), 0.7, 0.0).mix(body(0.3, r, f, &PLATE, 0.08).map(|t, x| x * (-t / 0.05).exp()), 0.9, 0.001).mix(thud(120.0, 0.02, 0.1), 0.6, 0.0).mix(chips(r, 0.12, 4, 1800.0, 4200.0), 0.2, 0.05).finish(0.12) }
+/// A landing as one feels it from the seat: the springs bottom out, everything on board jumps once and settles
+pub fn springs(r: &mut Rng) -> S { let s = S::zero(0.9).mix(thud(66.0, 0.07, 0.4), 1.0, 0.0).mix(body(0.4, r, 172.0, &PLATE, 0.06).map(|t, x| x * (-t / 0.09).exp()), 0.75, 0.004).mix(S::noise(0.25, r).bp(480.0, 0.8).dec(0.002, 0.05), 0.6, 0.0); let rattle = grains(0.5, r, 16, 1.4, |r, _| { let f = r.range(420.0, 1500.0); body(0.06, r, f, &PLATE, 0.05).map(|t, x| x * (-t / 0.012).exp()) }); s.mix(rattle, 0.32, 0.05).mix(creak(r, 0.3, 160.0, 120.0), 0.22, 0.16).drive(1.3).finish(0.2) }

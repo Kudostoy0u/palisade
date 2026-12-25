@@ -1,0 +1,12 @@
+# Check the two High Summer outfits and the split apron on the live renderer.
+expect screen=Menu
+outfit 7; wait 1; shot leadline_home
+outfit 8; wait 1; shot dulse_home
+outfit 2; wait 1; shot kilnhand_home
+play ground; freeze on; storm off; god on; hud off
+expect screen=Playing
+tp -146 -305; face 90 0; press Pickaxe; orbit 180 -4 3.05 1.0
+outfit 7; wait 0.6; shot leadline
+outfit 8; wait 0.6; shot dulse
+outfit 2; wait 0.6; shot kilnhand
+quit

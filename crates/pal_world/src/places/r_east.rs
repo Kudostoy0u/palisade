@@ -28,7 +28,48 @@ pub fn region_next(p: &mut Plan, seed: u64) {
     cape(p, seed);
     wreck(p, seed);
     arm(p, seed);
+    halts(p, seed);
+    bathers(p, seed);
+    // two stretches the count of 02:31 still found too long: the foot of the east cliff (66 m) and the road past the surveyors' camp (62 m), where the post van brings them their letters
+    let mut s = Site::new(p, "Meridian Array", 725.0, -385.0, 31.9, 70.0, false, seed); let c = s.c;
+    for (m, x, z, yaw, y, tint) in [("east/clint_a", 851.6f32, -377.0f32, 0.35f32, Y::Ground, WHITE), ("boat_small", 853.0, -370.6, 1.25, Y::Tilt, TEAL_RGB), ("east/tideline", 853.6, -382.0, 1.2, Y::Ground, WHITE),
+        ("van", 706.0, -236.0, 0.36, Y::Tilt, MUSTARD_RGB), ("traffic_cone", 704.2, -231.6, 0.0, Y::Ground, WHITE), ("crate_wood", 708.4, -234.6, 0.5, Y::Ground, WHITE)] { s.put(m, x - c.x, z - c.y, yaw, y, 1.0, tint) }
 }
+/// Two bathing spots on the arm. The large one lies on the lagoon side with the bow of the ship in full view; whoever was here ran off to look at it. World metres.
+fn bathers(p: &mut Plan, seed: u64) {
+    let mut s = Site::new(p, "Petal Beach", 840.0, 90.0, 3.7, 70.0, false, seed); let c = s.c;
+    let mut set = |v: &[(&str, f32, f32, f32, [u8; 3])]| for (m, x, z, yaw, tint) in v { s.put(m, x - c.x, z - c.y, *yaw, if *m == "towel" { Y::Tilt } else { Y::Ground }, 1.0, *tint) };
+    set(&[("parasol", 792.8, 55.9, 0.15, CORAL_RGB), ("towel", 791.7, 57.6, 0.2, TEAL_RGB), ("towel", 793.1, 58.0, 0.05, MUSTARD_RGB), ("living/cool_box", 794.6, 57.2, 0.5, WHITE), ("windbreak", 795.6, 54.6, 0.4, MUSTARD_RGB),
+        ("parasol", 797.2, 62.6, -0.2, TEAL_RGB), ("towel", 795.8, 63.8, 0.7, CORAL_RGB), ("beach_ball", 798.6, 60.0, 0.4, CORAL_RGB), ("lookout_chair", 786.8, 54.6, W, WHITE),
+        // the castle, its builder's spade still upright in the sand, and the next heap already dug
+        ("sand_castle", 788.4, 64.0, 0.3, WHITE), ("sand_heap", 790.4, 64.9, 0.8, WHITE), ("spade", 787.1, 65.0, 0.6, CORAL_RGB), ("bucket", 788.9, 65.9, 0.0, MUSTARD_RGB), ("bucket", 786.9, 63.0, 1.1, TEAL_RGB),
+        // a kick-about with two cones for a goal and a limestone block behind it, so that nobody has to run after the ball
+        ("east/clint_a", 793.6, 74.6, 0.45, WHITE), ("traffic_cone", 790.9, 71.6, 0.0, WHITE), ("traffic_cone", 794.1, 71.2, 0.9, WHITE), ("football", 791.4, 67.4, 0.0, WHITE)]);
+    set(&[("parasol", 829.4, 124.6, 0.1, MUSTARD_RGB), ("towel", 828.2, 122.8, 0.3, CORAL_RGB), ("towel", 829.8, 122.5, 0.15, TEAL_RGB), ("sand_castle", 824.6, 121.4, 1.0, WHITE), ("spade", 825.7, 120.1, 0.4, TEAL_RGB), ("bucket", 823.2, 120.6, 0.0, CORAL_RGB), ("football", 829.9, 117.6, 0.0, WHITE)]);
+}
+/// Halts on the five open stretches of the east (78 to 114 m without anything to stand behind, measured with cover_gaps): each a small place of its own, something to look at, to search and to hide behind.
+/// World metres. The listening lane (724, -339) to (797, -112) stays free, 9 m to both sides.
+fn halts(p: &mut Plan, seed: u64) {
+    let mut s = Site::new(p, "Meridian Array", 725.0, -385.0, 31.9, 70.0, false, seed); let c = s.c;
+    let mut set = |v: &[(&str, f32, f32, f32, Y, [u8; 3])]| for (m, x, z, yaw, y, tint) in v { s.put(m, x - c.x, z - c.y, *yaw, *y, 1.0, *tint) };
+    let g = Y::Ground; let w = WHITE;
+    // west foot of the hill: the pitch of those who cut the lane, their logs stacked and never fetched, limestone ribs above and below it
+    set(&[("log_pile", 573.0, -285.0, 0.35, g, w), ("log_pile", 577.6, -281.4, 1.75, g, w), ("crate_stack", 571.4, -279.8, 0.5, g, w), ("hand_cart", 576.2, -288.6, 2.2, g, w), ("nature/stump_a", 569.0, -289.4, 0.0, g, w),
+        ("east/clint_a", 566.0, -312.0, 1.2, g, w), ("east/clint_b", 571.4, -308.2, 0.3, g, w), ("east/agave", 568.6, -308.6, 0.7, g, w), ("east/clint_b", 575.0, -255.0, 2.0, g, w), ("east/clint_a", 580.6, -258.6, 0.5, g, w), ("east/clint_c", 573.4, -250.6, 1.1, g, w), ("east/clint_b", 552.0, -276.0, 1.3, g, w), ("east/clint_a", 556.4, -272.2, 2.9, g, w), ("east/clint_a", 593.0, -291.0, 0.9, g, w), ("east/clint_b", 588.4, -294.6, 2.4, g, w)]);
+    // the south slope: ribs that follow the hill, and between them the surveyors' camp, its owner out for a walk
+    set(&[("east/clint_a", 668.0, -259.0, 0.2, g, w), ("east/clint_b", 673.4, -255.4, 1.4, g, w), ("east/agave", 670.6, -256.0, 2.0, g, w),
+        ("tent", 688.0, -264.0, 0.7, g, MUSTARD_RGB), ("crate_stack", 692.6, -266.6, 0.2, g, w), ("campfire", 687.4, -259.4, 0.0, g, w), ("crate_wood", 684.8, -260.2, 0.9, g, w), ("chair", 689.8, -259.0, 2.6, g, w), ("barrel", 691.8, -268.8, 0.0, g, w),
+        ("east/clint_b", 730.0, -238.0, 0.6, g, w), ("east/clint_a", 734.8, -242.0, 2.2, g, w), ("east/clint_c", 727.0, -243.4, 1.9, g, w), ("east/agave", 731.4, -241.4, 1.0, g, w)]);
+    // above the town: a last pair of ribs, and a cart that lost its load on the way down from the camp
+    set(&[("east/clint_b", 660.0, -221.0, 0.4, g, w), ("east/clint_a", 655.2, -217.4, 1.9, g, w), ("east/agave", 657.6, -221.6, 0.2, g, w), ("crate_stack", 628.0, -216.0, 0.7, g, w), ("hand_cart", 631.6, -219.0, 2.6, g, w), ("crate_wood", 626.0, -219.4, 0.2, g, w), ("east/clint_a", 621.6, -213.8, 1.1, g, w)]);
+    // the meadow above the north cliff: a bench that looks out to sea in the lee of two ribs
+    set(&[("east/clint_a", 788.0, -546.0, 2.5, g, w), ("east/clint_b", 793.2, -540.6, 0.9, g, w), ("bench", 791.0, -544.6, 5.6, g, w), ("east/agave", 786.4, -541.6, 0.4, g, w), ("milk_churns", 794.8, -544.0, 0.0, g, w)]);
+    // cargo of the freighter that the sea has carried ashore: north shore of the lagoon, and the south arm
+    set(&[("container_open", 744.0, -98.0, 2.1, Y::Tilt, CORAL_RGB), ("crate_stack", 748.8, -102.6, 0.8, g, w), ("barrel", 740.2, -93.4, 0.0, g, w), ("crate_wood", 739.0, -95.4, 1.2, g, w), ("east/tideline", 742.0, -89.6, 1.3, g, w),
+        ("shipping_container", 811.0, 158.0, 0.5, Y::Up(-0.55), TEAL_RGB), ("crate_stack", 815.6, 154.0, 1.9, g, w), ("crate_wood", 807.4, 162.4, 0.4, g, w), ("container_open", 812.0, 196.0, 2.7, Y::Tilt, CORAL_RGB), ("crate_stack", 807.0, 200.6, 0.3, g, w), ("barrel", 816.2, 200.0, 0.0, g, w)]);
+    for (kind, x, z, yaw) in [(LootKind::AmmoBox, 574.6f32, -282.6f32, 0.4f32), (LootKind::Floor, 690.0, -261.6, 0.0), (LootKind::Floor, 744.0, -98.0, 2.1), (LootKind::AmmoBox, 812.0, 196.0, 2.7)] { s.loot(kind, x - c.x, z - c.y, yaw) }
+}
+const MUSTARD_RGB: [u8; 3] = [0xE2, 0xB2, 0x4A]; const CORAL_RGB: [u8; 3] = [0xE0, 0x7A, 0x5F]; const TEAL_RGB: [u8; 3] = [0x3F, 0x9C, 0x98];
 /// The great dish. Base and head share one spot and one yaw; the bowl points at the knock room of the freighter (compass 165.9).
 const DISH_YAW: f32 = 3.38815;
 fn dish(p: &mut Plan, seed: u64) {
@@ -37,8 +78,10 @@ fn dish(p: &mut Plan, seed: u64) {
     cut(s.p);
     for m in ["east/dish_base", "east/drum"] { s.put(m, 0.0, 0.0, DISH_YAW, Y::Abs(31.9), 1.0, WHITE) }
     // the vault: the second lamp of the lighthouse waits here, packed for the ship that never sailed; two lockers; the desk of whoever kept count
-    let at = |x: f32, z: f32| { let q = Quat::from_rotation_y(DISH_YAW) * vec3(x, 0.0, z); (q.x, q.z) }; for (m, x, z, yaw) in [("desk", 4.6f32, -5.2f32, 0.7f32), ("chair", 3.9, -4.1, 3.6), ("bookshelf", 7.4, -1.6, -1.5), ("shelf_store", -5.4, 4.6, 2.3), ("crate_stack", -5.6, -4.4, 0.9), ("crate_wood", -4.0, -6.2, 0.3), ("floor_lamp", 5.8, -4.4, 0.0), ("crate_wood", 5.6, 4.9, 0.8)] { let (a, b) = at(x, z); s.put(m, a, b, yaw + DISH_YAW, Y::Abs(32.04), 1.0, WHITE) }
-    for (k, x, z, yaw) in [(LootKind::Chest, 3.4f32, 6.2f32, 0.0f32), (LootKind::Chest, -3.0, 6.6, 0.0)] { let (a, b) = at(x, z); let q = s.w(a, b); s.p.loot.push(LootAt { p: q, kind: k, yaw: yaw + DISH_YAW, y: Some(32.04) }) }
+    let at = |x: f32, z: f32| { let q = Quat::from_rotation_y(DISH_YAW) * vec3(x, 0.0, z); (q.x, q.z) }; for (m, x, z, yaw) in [("desk", 4.6f32, -5.2f32, 0.7f32), ("chair", 3.9, -4.1, 3.6), ("bookshelf", 7.4, -1.6, -1.5), ("shelf_store", -5.4, 4.6, 2.3), ("crate_stack", -5.6, -4.4, 0.9), ("crate_wood", -1.5, -7.75, 0.19), ("floor_lamp", 5.8, -4.4, 0.0), ("crate_wood", 5.6, 4.9, 0.8)] { let (a, b) = at(x, z); s.put(m, a, b, yaw + DISH_YAW, Y::Abs(32.04), 1.0, WHITE) }
+    for (k, x, z, yaw) in [(LootKind::Chest, 3.4f32, 6.2f32, 0.0f32), (LootKind::Floor, -3.0, 6.6, 0.0)] { let (a, b) = at(x, z); let q = s.w(a, b); s.p.loot.push(LootAt { p: q, kind: k, yaw: yaw + DISH_YAW, y: Some(32.04) }) }
+    // the best locker of the region stands in the drum: three steps from its door when somebody has turned the dish, else through the service door, across the vault, up the stair and round the railing
+    { let (a, b) = at(-3.1, 1.3); let q = s.w(a, b); s.p.loot.push(LootAt { p: q, kind: LootKind::Bonded, yaw: DISH_YAW - PI * 0.5, y: Some(36.14) }) }
     let q = s.w(20.2, -3.0); s.p.loot.push(LootAt { p: q, kind: LootKind::Floor, yaw: W, y: Some(28.6) });
 }
 /// Middle of the empty ring, world (x, z).
@@ -46,11 +89,15 @@ const RING: Vec2 = vec2(672.0, -415.0);
 /// Around the dish: the road, the empty ring with the island in it, a hark shell that listens to the freighter, hearing hall, crew house, workshop. World coordinates throughout.
 fn hill(p: &mut Plan, seed: u64) {
     p.claim("east", vec2(655.0, -432.0), vec2(689.0, -398.0), false); p.claim("east", vec2(704.0, -350.0), vec2(748.0, -334.0), false);
+    // the lane: whoever listened here cut the wood open towards the ship, wider with every step, so that shell, posts and freighter stand in one line
+    for i in 0..24 { let t = i as f32 / 23.0; let q = vec2(724.0, -339.0).lerp(vec2(797.0, -112.0), t); let h = vec2(5.5 + 3.5 * t, 6.0); p.claim("east", q - h, q + h, false) }
+    // and shaved the crest at z -205, up to 4 m, down to the line of sight from the slit to the ship's rail
+    for i in 0..8 { let z = -229.0 + 6.0 * i as f32; let t = (z + 342.0) / 255.0; p.pads.push(Pad { c: vec2(723.0 + 77.0 * t, z), half: vec2(7.0, 3.2), y: 33.0 - 22.1 * t, blend: 14.0 }) }
     p.looks.push(Look { lo: RING - 13.0, hi: RING + 13.0, fade: 2.0, tint: [1.0, 1.0, 1.0], grass: 0.0 });
     // round the mown ring the grass stands long; the ways people really take are worn through it
     for (lo, hi) in [(vec2(640.0, -438.0), vec2(655.0, -388.0)), (vec2(656.0, -440.0), vec2(686.0, -432.0)), (vec2(656.0, -398.0), vec2(688.0, -386.0))] { p.looks.push(Look { lo, hi, fade: 5.0, tint: [1.04, 1.0, 0.9], grass: 2.8 }) }
     for way in [&[(690.5f32, -415.0f32), (686.0, -415.0)][..], &[(672.0, -429.5), (670.0, -437.0), (667.0, -444.5)], &[(657.5, -415.0), (651.0, -405.0), (652.5, -390.0), (657.5, -374.0)], &[(672.0, -400.5), (676.0, -390.0), (690.0, -379.0)], &[(696.0, -350.0), (708.0, -345.0), (720.0, -342.0), (732.0, -343.5)]] { for w in way.windows(2) { let (a, b) = (vec2(w[0].0, w[0].1), vec2(w[1].0, w[1].1)); let n = a.distance(b).ceil() as i32; for i in 0..=n { let q = a.lerp(b, i as f32 / n as f32); let h = 0.62 + 0.2 * math::hash2(q.x as i32, q.y as i32, 19); p.paves.push(Pave { lo: q - h, hi: q + h, cover: Cover::Dirt }) } } }
-    let mut s = Site::new(p, "Meridian Array", 725.0, -385.0, 31.9, 70.0, true, seed); let c = s.c; let w = |x: f32, z: f32| (x - c.x, z - c.y);
+    let mut s = Site::new(p, "Meridian Array", 725.0, -385.0, 31.9, 70.0, false, seed); let c = s.c; let w = |x: f32, z: f32| (x - c.x, z - c.y);
     let (x, z) = w(RING.x, RING.y); s.pad_y(x, z, 16.0, 16.0, 9.0, 30.5); for i in 0..12 { let a = i as f32 * PI / 6.0 + PI / 12.0; let q = vec2(-a.sin(), -a.cos()) * 14.0; s.put("east/ring_seat", x + q.x, z + q.y, a, Y::Abs(30.4), 1.0, WHITE) } s.put("east/ring_map", x, z, 0.0, Y::Abs(30.4), 1.0, WHITE);
     // somebody has begun to bring the petals home: one of 24, on its sledge at the north gap
     s.put("east/petal_sledge", x + 1.5, z - 18.5, 0.2, Y::Ground, 1.0, WHITE);
@@ -96,7 +143,7 @@ fn cape(p: &mut Plan, seed: u64) {
     { let mut s = Site::new(p, "Cape Light", 877.0, -186.0, 5.2, 24.0, false, seed);
         // the bench above, level round the cut; the bench below, level along the ledge
         let c = s.c; for (x, z, hx, hz, b, y) in [(875.0f32, -194.5f32, 11.0f32, 3.4f32, 4.0f32, 9.1f32), (868.0, -186.0, 3.9, 1.4, 3.0, 9.1), (881.0, -181.0, 13.0, 2.2, 4.0, 5.25), (889.0, -186.0, 5.5, 4.0, 3.0, 5.25)] { s.pad_y(x - c.x, z - c.y, hx, hz, b, y) } }
-    for x in 866..=894 { for z in -190..=-183 { let (fx, fz) = (x as f32, z as f32); let y = if x > 881 { 5.25 } else if x >= 873 { 5.1 } else if z <= -188 { CAVE.y + 3.7 * ((CAVE.x - fx - 4.7) / 6.6).clamp(0.0, 1.0) - 0.8 } else { continue }; p.pads.push(Pad { c: vec2(fx, fz), half: Vec2::splat(0.3), y, blend: 0.0 }) } }
+    for x in 866..=894 { for z in -190..=-183 { let (fx, fz) = (x as f32, z as f32); let y = if x > 881 { 5.25 } else if x >= 873 { 4.85 } else if z <= -188 { CAVE.y + 3.7 * ((CAVE.x - fx - 4.7) / 6.6).clamp(0.0, 1.0) - 0.8 } else { continue }; p.pads.push(Pad { c: vec2(fx, fz), half: Vec2::splat(0.3), y, blend: 0.0 }) } }
     let mut s = Site::new(p, "Cape Light", 877.0, -186.0, 5.2, 24.0, false, seed); let c = s.c; let w = |x: f32, z: f32| (x - c.x, z - c.y); // a site moves its middle to the building grid
     let q = w(CAVE.x, CAVE.z); s.put("east/cave", q.0, q.1, PI, Y::Abs(CAVE.y), 1.0, WHITE);
     for (m, x, z, yaw, k) in [("east/clint_a", 868.4f32, -181.6f32, 0.2f32, 1.0f32), ("east/clint_b", 886.6, -191.6, 1.3, 1.0), ("east/clint_c", 892.4, -190.6, 0.5, 1.1), ("east/clint_a", 895.6, -183.4, 1.7, 0.9), ("east/agave", 870.8, -180.2, 0.4, 1.0), ("east/agave", 889.4, -190.2, 2.0, 0.9), ("east/agave", 883.4, -181.0, 3.0, 0.8), ("bench", 890.6, -180.4, S, 1.0), ("crate_wood", 871.8, -182.0, 0.4, 0.9), ("barrel", 882.6, -189.2, 0.0, 1.0)] { let q = w(x, z); s.put(m, q.0, q.1, yaw, Y::Ground, k, WHITE) }
@@ -228,4 +275,4 @@ pub fn info(name: &str) -> Option<Info> { let i = |harvest, surface, solid| Some
 //   clockwise from above, i.e. -0.8244 about +Y (bowl on the empty launch slip, west shore). 12 s each way. Only in "boat" the drum's opening stands before the door to the vault stair.
 //   Trigger: the lever on the base, object space (1.95, 5.6, 6.3), people stand at (1.95, 4.2, 7.3). Each use goes to the other state; no use while it turns.
 //   People: it waits while anyone stands 4.7 to 6.2 m from the axis at 3.9 to 7.5 m height, from the door (+Z) to 65 degrees towards +X. Gallery and platform do not turn; the bowl passes 3 m above heads.
-//   Never wired it rests on "ship", and the vault is still reached by its passage in the plinth.
+//   Whichever way it stands, the vault is reached by the service door in the plinth (`side_door` in region_east.rs) and by the passage under the promenade.

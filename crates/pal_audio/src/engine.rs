@@ -72,7 +72,8 @@ pub struct Engine {
     bank: Arc<Bank>, rx: Consumer<Cmd>, pub stats: Arc<Stats>, v: Box<[Voice; SLOTS]>, pend: [Play; PEND], pn: usize,
     lpos: Vec3, right: Vec3, fwd: Vec3, vol: f32, vol_t: f32, mus: f32, mus_t: f32, indoors: f32, in_s: f32, rev_s: f32,
     mg: [f32; Track::N], mt: [f32; Track::N], mfade: f32, mrise: f32, mp: [usize; Track::N], /// a change of music waiting for its bar line
-    cued: Option<([f32; Track::N], f32, f32, u32, f32)>, under: f32, under_t: f32, mdull: [f32; 2],
+    cued: Option<([f32; Track::N], f32, f32, u32, f32)>, under: f32, under_t: f32, mdull: [f32; 2], /// samples since the start: where a radio station is in its programme
+    now: usize,
     rev: Fdn, duck: f32, cue: f32, /// level of the loudest danger, smoothed
     threat: f32, /// loudest voice, smoothed: anything far below it cannot be heard
     top: f32, fight: f32, fight_t: f32, dip: f32, dip_v: f32, dull: [f32; 2], lim_prev: [[f32; 2]; BLOCK], req_prev: f32, node: f32, out: [[f32; 2]; BLOCK], out_i: usize,
@@ -81,7 +82,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(bank: Arc<Bank>, rx: Consumer<Cmd>, stats: Arc<Stats>) -> Engine {
         Engine { bank, rx, stats, v: Box::new([DEAD; SLOTS]), pend: [Play::default(); PEND], pn: 0, lpos: Vec3::ZERO, right: Vec3::X, fwd: Vec3::NEG_Z, vol: 0.0, vol_t: 0.0, mus: 0.0, mus_t: 0.0, indoors: 0.0, in_s: 0.0, rev_s: -1.0,
-            mg: [0.0; Track::N], mt: [0.0; Track::N], mfade: 1.0, mrise: 1.0, mp: [0; Track::N], cued: None, under: 0.0, under_t: 0.0, mdull: [0.0; 2], rev: Fdn::new(), duck: 0.0, cue: 0.0, lim_prev: [[0.0; 2]; BLOCK], req_prev: 1.0, node: 1.0, out: [[0.0; 2]; BLOCK], out_i: BLOCK,
+            mg: [0.0; Track::N], mt: [0.0; Track::N], mfade: 1.0, mrise: 1.0, mp: [0; Track::N], cued: None, under: 0.0, under_t: 0.0, mdull: [0.0; 2], now: 0, rev: Fdn::new(), duck: 0.0, cue: 0.0, lim_prev: [[0.0; 2]; BLOCK], req_prev: 1.0, node: 1.0, out: [[0.0; 2]; BLOCK], out_i: BLOCK,
             bus: Box::new([[[0.0; BLOCK]; 2]; 4]), hist: Box::new([[0.0; PRE]; SLOTS]), threat: 0.0, top: 0.0, fight: 0.0, fight_t: 0.0, dip: 0.0, dip_v: 1.0, dull: [0.0; 2], send: [0.0; BLOCK], work: Box::new([[0.0; BLOCK]; LANES]), lanes: [Lane::default(); LANES], ln: 0, jobs: [NO_JOB; LANES], jn: 0, scr: Box::new([0.0; SCR]), wide_scr: Box::new([0.0; SCR]) }
     }
     fn command(&mut self, c: Cmd) {
@@ -105,7 +106,7 @@ impl Engine {
     fn cue_music(&mut self, gains: [f32; Track::N], fall: f32, rise: f32, restart: u32) {
         self.mt = gains; self.mfade = fall.max(0.01); self.mrise = rise.max(0.004); for i in 0..Track::N { if restart >> i & 1 == 1 && self.mg[i] < 0.02 { self.mp[i] = 0; self.mg[i] = 0.0 } }
     }
-    fn head(&self, i: usize) -> usize { self.mp[if Track::ALL[i].layered() { Track::Tension1 as usize } else { i }] }
+    fn head(&self, i: usize) -> usize { self.mp[Track::ALL[i].lead() as usize] }
     fn slot(&mut self, prio: f32) -> Option<usize> {
         let mut live = 0; let (mut free, mut low, mut li) = (None, f32::MAX, 0);
         for (i, v) in self.v.iter().enumerate() {
@@ -139,8 +140,9 @@ impl Engine {
         if l.gain <= 1e-4 || self.bank.clip(l.id, 0).is_none() { return }
         for v in self.v.iter_mut().filter(|v| v.on && v.slot == l.slot && !v.dying) { v.dying = true; v.fade_v = 0.01 }
         let Some(i) = self.slot(DEFS[l.id as usize].prio as f32) else { return };
-        // loops fade in from silence, so the starting point is free to vary
-        self.v[i] = Voice { on: true, id: l.id, slot: l.slot, spatial: l.pos.is_some(), wide: l.wide, pos: l.pos.unwrap_or(Vec3::ZERO), gain: 0.0, tgt: l.gain, rate: l.rate, rate_t: l.rate, occ: l.occ, lp: l.lp, prio: DEFS[l.id as usize].prio as f32, tag: LOOP_TAG | l.slot as u32, threat: l.threat.max(0.0), ..DEAD };
+        // a loop starts at its beginning, a radio where its station is by now, so that two cars play the same bar
+        let play = if crate::sfx::Sfx::ALL[l.id as usize].radio() { self.bank.clip(l.id, 0).map_or(0, |c| self.now % c.data.len().max(1)) } else { 0 };
+        self.v[i] = Voice { on: true, play, id: l.id, slot: l.slot, spatial: l.pos.is_some(), wide: l.wide, pos: l.pos.unwrap_or(Vec3::ZERO), gain: 0.0, tgt: l.gain, rate: l.rate, rate_t: l.rate, occ: l.occ, lp: l.lp, prio: DEFS[l.id as usize].prio as f32, tag: LOOP_TAG | l.slot as u32, threat: l.threat.max(0.0), ..DEAD };
     }
 
     /// Fill interleaved stereo. Any length.
@@ -151,6 +153,7 @@ impl Engine {
         }
     }
     fn block(&mut self) {
+        self.now += BLOCK;
         while let Some(c) = self.rx.pop() { self.command(c) }
         let mut i = 0; while i < self.pn { if (self.pend[i].delay as usize) < BLOCK { let p = self.pend[i]; self.pn -= 1; self.pend[i] = self.pend[self.pn]; self.start(p) } else { self.pend[i].delay -= BLOCK as u32; i += 1 } }
         for b in self.bus.iter_mut() { *b = [[0.0; BLOCK]; 2] } self.send.fill(0.0);
@@ -190,18 +193,17 @@ impl Engine {
             if lead.is_none_or(|i| { let u = Track::ALL[i].bar() * unit; (self.head(i) as f32 + 2.0) % u + BLOCK as f32 >= u }) { self.cued = None; self.cue_music(g, fall, rise, restart) }
         }
         let (step, rise) = (BLOCK as f32 / 48_000.0 / self.mfade, BLOCK as f32 / 48_000.0 / self.mrise);
-        // the tension layers share one playhead so they stay sample-locked
-        let t1 = Track::Tension1 as usize; let tp = self.mp[t1]; let mut moved = false;
+        // layers follow the playhead of their lead, which moves once a block, after all of them were read
+        let heads = self.mp; let mut played = [false; Track::N];
         for i in 0..Track::N {
             let Some(s) = bank.stem(i) else { continue }; let n = s.frames(); if n == 0 { continue }
             let (g0, t) = (self.mg[i], self.mt[i]); self.mg[i] = if t > g0 { (g0 + rise).min(t) } else { (g0 - step).max(t) }; let g1 = self.mg[i];
             if g0 <= 0.0 && g1 <= 0.0 { continue }
-            let tens = Track::ALL[i].layered(); let mut p = if tens { tp } else { self.mp[i] };
+            let lead = Track::ALL[i].lead() as usize; let mut p = heads[lead];
             if p >= n { if s.looped { p %= n } else { continue } }
             let (a, b) = (g0 * (2.0 - g0) * m0 * s.scale * d0, g1 * (2.0 - g1) * self.mus * s.scale * d1); let k = (b - a) / BLOCK as f32;
             for (j, m) in mix.iter_mut().enumerate() { let mut q = p + j; if q >= n { if !s.looped { break } q -= n } let g = a + k * j as f32; m[0] += s.data[q * 2] as f32 * g; m[1] += s.data[q * 2 + 1] as f32 * g }
-            p = if s.looped { (p + BLOCK) % n } else { p + BLOCK };
-            if !tens { self.mp[i] = p } else if !moved { self.mp[t1] = p; moved = true }
+            if !played[lead] { played[lead] = true; let n = bank.stem(lead).map_or(n, |s| s.frames()); self.mp[lead] = if s.looped { (heads[lead] + BLOCK) % n.max(1) } else { p + BLOCK } }
         }
     }
     /// Block look-ahead limiter: gain is interpolated between nodes that each satisfy both neighbouring blocks, so peaks never pass the ceiling.

@@ -1,5 +1,5 @@
 //! CONDUCTOR: made from the head of a storm-struck lightning rod. Four forged prongs close to one blunt, melted tip and strike; between them stands
-//! the bare copper core, with air all round. Three ribbed ceramic insulators and a painted terminal trail. A cast hub clamps all of it onto a
+//! the bare copper core, with air all round. Three ribbed ceramic insulators and a turned copper terminal trail. A cast hub clamps all of it onto a
 //! handle of bone-white resin and glass; a braided earth strap still runs from the hub down the neck to its clamp. Our own design.
 use super::kit::*;
 use pal_core::math::{fbm3, smoothstep};
@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 const PRONG: u32 = 0x4A4F57; const COPPER: u32 = 0xA8683C; const HUB: u32 = 0x363D49; const CREAM: u32 = 0xE3D8C0; const CORAL: u32 = 0xE0685A; const RESIN: u32 = 0xDDD2BA; const INK: u32 = 0x262C38; const STEEL: u32 = 0x828A90;
 const TIP: f32 = 0.302;
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_conductor", parts, sockets: sockets(HEAD, TIP) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_conductor", title: "Conductor", line: "The head of a lightning rod that has done its duty once.", parts, sockets: sockets(HEAD, TIP) };
 
 /// One prong in its own plane: (distance from the blow's axis, ahead of the handle) with its radius. The other three are mirror images.
 static PRONGS: LazyLock<Vec<(V, f32)>> = LazyLock::new(|| {
@@ -75,17 +75,19 @@ fn ceramic(p: V, hi: bool) -> f32 {
     if hi { d += 0.00009 * (r * 1500.0).sin() }
     d
 }
-/// Painted terminal behind the insulators and the ring on the handle.
-fn painted(p: V, hi: bool) -> f32 {
+/// Copper terminal behind the insulators: a cone with a bead, two turned grooves and a blunt, burnt end.
+fn terminal(p: V, hi: bool) -> f32 {
     let c = vec3(p.x, p.y - HEAD, p.z);
     let r = vec2(c.x, c.y).length();
     let cone_to = |z0: f32, r0: f32, z1: f32, r1: f32| si((r - lerp(r0, r1, ((c.z - z0) / (z1 - z0)).clamp(0.0, 1.0))) * 0.93, (c.z - z1).max(z0 - c.z), 0.0025);
     let mut d = cone_to(0.176, 0.0190, 0.262, 0.0065);
     d = su(d, vec2(r - 0.0165, c.z - 0.190).length() - 0.0042, 0.002);
-    d = d.min(span(oval(p, 0.0218, 0.0240), p, 0.0800, 0.0920, 0.003));
+    for at in [0.204, 0.211] { d = ss(d, vec2(r - lerp(0.0190, 0.0065, (at - 0.176) / 0.086), c.z - at).length() - 0.0014, 0.0006) }
     if hi { d = dents(d, p, &[(vec3(0.010, HEAD + 0.007, 0.236), 0.0060), (vec3(-0.012, HEAD + 0.004, 0.214), 0.0060)]) }
     d
 }
+/// Painted ring above the grip.
+fn ring(p: V, _: bool) -> f32 { span(oval(p, 0.0218, 0.0240), p, 0.0800, 0.0920, 0.003) }
 fn body(p: V) -> f32 {
     let k = 0.0010 * (-((p.y - 0.240) / 0.080).powi(2)).exp();
     oval(p, 0.0178 - k, 0.0202 - k)
@@ -143,7 +145,8 @@ fn parts() -> Vec<Def> {
         part("core", "copper", (bare, COPPER), within(0.030, HEAD - 0.026, HEAD + 0.024, -0.208, -0.028), (0.0020, 500, 0.0010), core),
         part("hub", "cast", (iron, HUB), within(0.040, HEAD - 0.096, HEAD + 0.048, -0.052, 0.046), (0.0020, 1900, 0.0010), hub),
         part("ceramic", "ceramic", (Mat::Plaster, CREAM), within(0.058, HEAD - 0.058, HEAD + 0.058, 0.034, 0.164), (0.0019, 2900, 0.0009), ceramic),
-        part("painted", "enamel", (Mat::MetalPainted, CORAL), within(0.028, 0.074, HEAD + 0.026, -0.030, 0.268), (0.0017, 900, 0.0009), painted),
+        part("terminal", "copper", (bare, COPPER), within(0.028, HEAD - 0.026, HEAD + 0.026, 0.168, 0.268), (0.0016, 700, 0.0007), terminal).lengthwise(),
+        part("ring", "enamel", (Mat::MetalPainted, CORAL), within(0.028, 0.074, 0.098, -0.030, 0.030), (0.0017, 300, 0.0009), ring),
         part("handle", "resin", (Mat::Plaster, RESIN), within(0.024, 0.064, HEAD - 0.064, -0.026, 0.026), (0.0024, 300, 0.0012), handle),
         part("grip", "rubber", (Mat::Rubber, INK), within(0.034, FOOT - 0.018, 0.084, -0.034, 0.066), (0.0019, 1700, 0.0009), grip),
         part("braid", "copper", (bare, COPPER), within(0.048, 0.106, HEAD - 0.012, -0.015, 0.015), (0.0016, 700, 0.0007), braid),

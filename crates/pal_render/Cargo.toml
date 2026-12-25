@@ -9,6 +9,10 @@ bake = ["dep:pal_textures", "dep:pal_gear", "dep:pal_props", "dep:pal_build", "d
 ui = ["dep:pal_ui"]
 content = ["dep:pal_character", "dep:pal_fx"]
 
+# Vulkan everywhere else, see docs/VULKAN.md
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ash = "=0.38.0"
+
 [[example]]
 name = "ui_check"
 required-features = ["ui"]

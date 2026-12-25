@@ -78,12 +78,13 @@ fn reef_shoe(p: Vec3, sole: bool) -> f32 {
         let top = 0.021 + 0.010 * smoothstep(-0.11, -0.17, q.z);
         return si(edge, (q.y - top).max(-q.y), 0.005);
     }
-    let mut d = cone(q, vec3(0.0, 0.140, 0.006), vec3(0.0, 0.058, 0.008), 0.0385, 0.036);
+    let mut d = cone(q, vec3(0.0, 0.140, 0.006), vec3(0.0, 0.058, 0.008), 0.0495, 0.036);
     d = su(d, ellipsoid(q, vec3(0.0, 0.042, 0.034), vec3(0.034, 0.036, 0.039)), 0.022);
     d = su(d, cone(q, vec3(-0.003, 0.080, -0.024), vec3(-0.002, 0.042, -0.118), 0.033, 0.025), 0.030);
     d = su(d, ellipsoid(q, vec3(-0.004, 0.030, -0.136), vec3(0.040, 0.024, 0.044)), 0.026);
-    let collar = q.y - (0.106 + 0.10 * q.z.max(-0.02));
-    si(si(d, edge, 0.004), collar, 0.003).max(0.012 - q.y)
+    d = su(d, ellipsoid(q, vec3(0.0, 0.033, -0.046), vec3(0.036, 0.030, 0.101)), 0.014);
+    let collar = q.y - (0.149 + 0.10 * q.z.max(-0.02));
+    si(si(d, edge - 0.017 * smoothstep(0.060, 0.114, q.y), 0.004), collar, 0.003).max(0.012 - q.y)
 }
 
 /// Footbed of a sandal on the right foot.
@@ -93,7 +94,7 @@ fn footbed(p: Vec3) -> f32 {
 }
 
 fn right_foot(f: &Field, cell: f32, tris: usize) -> MeshData {
-    reduce(&nets(vec3(0.05, -0.006, -0.21), vec3(0.20, 0.13, 0.11), cell, 0.002, f), tris, &|_| 0.25)
+    reduce(&nets(vec3(0.05, -0.006, -0.21), vec3(0.20, 0.17, 0.11), cell, 0.002, f), tris, &|_| 0.25)
 }
 
 // ---------------------------------------------------------------- Dulse
@@ -271,9 +272,6 @@ pub fn leadline_gear(w: &Woman, kit: &mut Kit, suit: Rgb) {
     kit.bone(pencil, J::Head, 0.6, 1);
     // tied ends of the swimsuit: both hips and the middle of the back
     let knot = |m: MeshData| set_paint(m, Mat::Fabric, suit);
-    for s in [1.0f32, -1.0] {
-        lay(kit, &clothed, knot(bow(0.027, 0.0021)), vec3(0.15 * s, 0.972, -0.010), Vec3::X * s, 1);
-    }
     lay(kit, &clothed, knot(bow(0.034, 0.0024)), vec3(0.0, 1.240, 0.08), Vec3::Z, 1);
     // cord with a drop of sea glass, on the skin
     let base = [vec3(0.0, 1.436, -0.10), vec3(0.046, 1.462, -0.075), vec3(0.072, 1.515, -0.030), vec3(0.072, 1.540, 0.020), vec3(0.045, 1.530, 0.066), vec3(0.0, 1.520, 0.090), vec3(-0.045, 1.530, 0.066), vec3(-0.072, 1.540, 0.020), vec3(-0.072, 1.515, -0.030), vec3(-0.046, 1.462, -0.075)];
@@ -363,4 +361,11 @@ pub fn sea_chart(p: Vec3) -> f32 {
         ink = ink.max(smoothstep(0.0011, 0.0005, cross));
     }
     ink
+}
+
+pub fn hip_ties(skin:&Field, kit:&mut Kit, col:Rgb) {
+    for s in [-1.0f32,1.0] {
+        let tie = set_paint(bow(0.043,0.0031),Mat::Fabric,col);
+        lay(kit, &|p| skin(p)-0.0045,tie,vec3(0.15*s,0.971,-0.025),Vec3::X*s,1);
+    }
 }

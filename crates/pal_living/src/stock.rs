@@ -14,7 +14,7 @@ fn big(p: Vec3) -> (i32, i32) { ((p.x / 8.0).floor() as i32, (p.z / 8.0).floor()
 /// Runs after the doors are hung. `ways` = hinge positions: nothing may stand where a leaf swings.
 pub fn stock(w: &mut WorldData, reg: &MeshRegistry, seed: u64, ways: &[Vec3]) -> Stock {
     let mut out = Stock::default(); let (Some(till), Some(bag), Some(ice)) = (reg.get("living/till"), reg.get("living/tool_bag"), reg.get("living/cool_box")) else { return out }; w.objects.retain(|o| o.mesh != till && o.mesh != bag && o.mesh != ice);
-    let id = |n: &str| reg.get(&format!("clutter/{n}")); let beside: Vec<(MeshId, f32, f32)> = BESIDE.iter().filter_map(|b| Some((id(b.0)?, b.1, b.2))).collect(); let mut new: Vec<WorldObject> = vec![];
+    let id = |n: &str| reg.get(&format!("clutter/{n}")); let beside: Vec<(MeshId, f32, f32)> = BESIDE.iter().flat_map(|b| { let whole = format!("clutter/{}", b.0); reg.meshes.iter().enumerate().filter(move |(_, m)| crate::undressed(&m.name) == whole).map(|(i, _)| (MeshId(i as _), b.1, b.2)) }).collect(); let mut new: Vec<WorldObject> = vec![];
     let make = |mesh: MeshId, pos: Vec3, rot: Quat, res: Resource, surface: Surface| WorldObject { mesh, pos, rot, scale: 1.0, tint: [255; 4], harvest: Some(Harvest { res, hp: 30.0, yield_: 3 }), surface, solid: true };
     // tills: a counter is a shop's when shelves of goods stand near it; one till per shop front
     if let (Some(counter), Some(shelf)) = (id("counter"), id("shelf_store")) { let shelves: Vec<Vec3> = w.objects.iter().filter(|o| o.mesh == shelf).map(|o| o.pos).collect();

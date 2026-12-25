@@ -6,6 +6,8 @@ use crate::{ItemKind, TeamSize};
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct RoadStep {
     pub level: u32,
+    /// The key of the thing, as the Locker and the pictures know it.
+    pub key: &'static str,
     /// "Glider canvas", "Pack", ...
     pub kind: String,
     pub name: String,

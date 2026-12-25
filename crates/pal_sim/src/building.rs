@@ -49,8 +49,9 @@ impl Sim {
         if a.input.fire && !a.fire_lock || a.input.fire_pressed {
             if a.place_cd <= 1e-4 && !click {
                 let mat = next_mat(&a.res, a.build_mat, true); let id = i as ActorId;
-                let placed = match mat { Some(m) if t.valid => self.build.place(&t, m, id, &mut self.phys).map(|p| (p, m)), _ => None };
+                let placed = match mat { Some(m) if t.valid => self.build.place_as(&t, m, id, self.actors[i].bot, &mut self.phys).map(|p| (p, m)), _ => None };
                 if let Some((piece, res)) = placed {
+                    let piece = if self.ghost() { self.ghost_placed(piece) } else { piece };
                     let pos = BuildWorld::placement_xform(&t).w_axis.truncate();
                     let a = &mut self.actors[i]; a.res[res as usize] -= PIECE_COST; a.build_mat = res; a.place_cd = TURBO; a.begin(ActionKind::PlacePiece, 0.2);
                     self.events.push(GameEvent::PiecePlaced { actor: id, piece, kind: k, res, pos });
@@ -81,8 +82,12 @@ impl Sim {
         let first = self.phys.raycast(o, d, EDIT_REACH, |_| false);
         if let Some(RayHit { owner: Owner::Piece(id), .. }) = first { if own(id) { return Some(id) } }
         let limit = first.map_or(EDIT_REACH, |h| h.t);
-        let ids = self.phys.overlap_owners(eye - EDIT_REACH, eye + EDIT_REACH).into_iter().filter_map(|w| match w { Owner::Piece(id) if own(id) => Some(id), _ => None });
-        self.build.edit_aim(ids, o, d, limit)
+        let ids: Vec<u32> = self.phys.overlap_owners(eye - EDIT_REACH, eye + EDIT_REACH).into_iter().filter_map(|w| match w { Owner::Piece(id) if own(id) => Some(id), _ => None }).collect();
+        if let Some(id) = self.build.edit_aim(ids.iter().copied(), o, d, limit) { return Some(id) }
+        // Nothing of ours under the crosshair, and he does not look at somebody else's wall: of the pieces he built himself in front of him the one just built, else the nearest to it.
+        if matches!(first, Some(RayHit { owner: Owner::Piece(_), .. })) { return None }
+        let mine = ids.into_iter().filter(|id| self.build.pieces.get(id).is_some_and(|p| p.owner == me));
+        self.build.edit_beside(mine, o, d, EDIT_REACH, |id, q| { let v = q - o; let l = v.length(); self.phys.raycast(o, v / l.max(1e-3), l - 0.05, |w| w == Owner::Piece(id)).is_none() })
     }
     pub(crate) fn edit_start(&mut self, i: usize) {
         let id = i as ActorId;
@@ -123,6 +128,8 @@ impl Sim {
         let Some(p) = self.build.pieces.get(&e.piece) else { return self.edit_over(i) };
         let (kind, old) = (p.key.kind, p.mask); let pos = self.build.xform(e.piece).w_axis.truncate();
         if e.mask != old && (!BuildWorld::edit_legal(kind, e.mask) || !self.build.apply_edit(e.piece, e.mask, &mut self.phys)) { self.events.push(GameEvent::BuildDenied { actor: id }); return }
+        if e.mask != old && !self.actors[i].bot { self.build.keep(e.piece) }
+        if self.ghost() && e.mask != old { let t = self.tick; self.net.ops.push((t, net::BuildOp::Edited { piece: e.piece, was: old })) }
         self.edit_over(i);
         self.events.push(GameEvent::EditConfirm { actor: id, pos });
     }

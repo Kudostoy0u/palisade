@@ -41,6 +41,9 @@ fn replay(p: &mut Profile, s: &Seat, me: u32) -> Ledger {
 const CHIT_RUNS: u64 = 200;
 const CHIT_MATCHES: usize = 80;
 
+/// Chits: a small gesture, a larger one, a plain canvas, a rare one, and a great deal.
+const PRICES: [u32; 5] = [90, 150, 200, 300, 2_500];
+
 /// What one kind of player gets for the shop, first matches included, and how long things take to earn.
 fn chit_row(name: &str, pool: &[&(u32, Seat)], group: u64, fresh: &(dyn Fn(u64) -> Profile + Sync)) {
     let runs: Vec<Vec<(u32, bool)>> = (0..CHIT_RUNS)
@@ -69,9 +72,9 @@ fn chit_row(name: &str, pool: &[&(u32, Seat)], group: u64, fresh: &(dyn Fn(u64) 
     };
     let share = with.len() as f32 / all.len() as f32 * 100.0;
     println!(
-        "| {name} | {} | {:.0} | {} | {} to {} | {share:.0} % | {:.0} / {:.0} | {} | {} | {} |",
+        "| {name} | {} | {:.0} | {} | {} to {} | {share:.0} % | {:.0} / {:.0} | {} |",
         all.len(), mean(&all), at(50), at(10), at(90), mean(&with), mean(&without),
-        matches_to(200), matches_to(300), matches_to(2500)
+        PRICES.map(matches_to).join(" | ")
     );
 }
 
@@ -115,7 +118,7 @@ fn main() {
         println!("| {name} | {:.0} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.2} | median {} |", runs.iter().map(|r| r.1).sum::<u64>() as f32 / c / 50.0, at(1), at(3), at(5), at(10), at(20), at(30), at(50), 9.0 / (at(10) - at(1)), 40.0 / (at(50) - at(10)), runs.iter().map(|r| r.2).sum::<usize>() as f32 / c / 50.0, w[w.len() / 2]);
         if g == 1 { diary = runs[0].4.clone() } }
     println!("\nOne regular player, 50 matches:\n| match | finish | knockouts | marks | rank | unlocked | commissions done |\n|---|---|---|---|---|---|---|"); for d in diary { println!("{d}") }
-    println!("\n| player | matches | chits per match, mean | median | p10 to p90 | with a task done | mean with / without | matches to 200 | 300 | 2500, median and p90 |\n|---|---|---|---|---|---|---|---|---|---|");
+    println!("\n| player | matches | chits per match, mean | median | p10 to p90 | with a task done | mean with / without | matches to 90 | 150 | 200 | 300 | 2500, median and p90 |\n|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (g, name) in ["beginner", "regular", "strong"].iter().enumerate() { chit_row(name, &by_skill[g * third..(g + 1) * third], g as u64, &fresh) }
     chit_row("all", &by_skill, 3, &fresh);
     println!("\n{:.0} s in total", t.elapsed().as_secs_f32());

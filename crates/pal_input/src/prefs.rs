@@ -5,7 +5,9 @@
 use crate::{actions::*, keys::*, stick::Curve};
 use pal_core::{Level, Settings, Vision};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
+/// First version in which High draws with our own upscaler.
+const OWN_UPSCALER: u32 = 3;
 /// Per action: false = hold, true = press once to start and again to stop.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Modes { pub aim: bool, pub sprint: bool, pub crouch: bool, pub edit: bool }
@@ -16,12 +18,12 @@ pub struct PadPrefs { pub sens: f32, /// relative to `sens`
     pub aim_help: f32, pub auto_sprint: bool }
 impl Default for PadPrefs { fn default() -> Self { PadPrefs { sens: 1.0, ads: 0.6, scope: 0.45, build: 1.25, invert_y: false, curve: Curve::Steady, boost: 0.4, inner_l: 0.12, inner_r: 0.10, outer: 0.04, trigger: 0.30, rumble: 0.8, aim_help: 0.6, auto_sprint: false } } }
 #[derive(Clone, PartialEq, Debug)]
-pub struct Prefs { /// what the other crates read
+pub struct Prefs { pub run_default: bool, /// what the other crates read
     pub base: Settings, pub binds: Bindings, pub pad: PadPrefs, pub key_modes: Modes, pub pad_modes: Modes, /// keyboard piece keys place at once; pad piece buttons always do
     pub quick_place: bool, /// letting go of fire while editing confirms the edit
     pub edit_release: bool, /// lines this version does not know, kept for the program that wrote them (the app's own keys arrive here too)
     pub extra: Vec<(String, String)> }
-impl Default for Prefs { fn default() -> Self { Prefs { base: Settings::default(), binds: Bindings::default(), pad: PadPrefs::default(), key_modes: Modes { aim: false, sprint: false, crouch: true, edit: true }, pad_modes: Modes { aim: false, sprint: true, crouch: true, edit: true }, quick_place: false, edit_release: false, extra: vec![] } } }
+impl Default for Prefs { fn default() -> Self { Prefs { run_default: true, base: Settings::default(), binds: Bindings::default(), pad: PadPrefs::default(), key_modes: Modes { aim: false, sprint: false, crouch: true, edit: true }, pad_modes: Modes { aim: false, sprint: true, crouch: true, edit: true }, quick_place: false, edit_release: false, extra: vec![] } } }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page { Controls, Controller, Video, Sound, Access, Graphics, Building, Interface, Match }
@@ -34,7 +36,8 @@ impl Page { /// the pages of the first version; use [`Page::LIST`]
 pub enum Unit { /// two decimals
     Plain, /// value times 100, "%"
     Percent, Degrees, /// a whole number
-    Count }
+    Count, /// a whole number of metres, "m"
+    Metres }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind { Slider { lo: f32, hi: f32, step: f32, unit: Unit }, Toggle, Choice(&'static [&'static str]) }
 /// One option. Values travel as f32: a toggle is 0 or 1, a choice is its index.
@@ -50,11 +53,11 @@ impl Item {
     /// One step left or right for keys and pads: sliders stop at their ends, toggles and choices go round.
     pub fn nudge(&self, p: &mut Prefs, dir: i32) { let v = self.get(p); let n = match self.kind { Kind::Slider { lo, hi, step, .. } => (((v / step).round() + dir as f32) * step).clamp(lo, hi), Kind::Toggle => 1.0 - v, Kind::Choice(c) => (v as i32 + dir).rem_euclid(c.len() as i32) as f32 }; self.set(p, n) }
     /// Value as shown to the player.
-    pub fn text(&self, v: f32) -> String { match self.kind { Kind::Slider { unit: Unit::Plain, .. } => format!("{v:.2}"), Kind::Slider { unit: Unit::Percent, .. } => format!("{}%", (v * 100.0).round() as i32), Kind::Slider { unit: Unit::Degrees, .. } => format!("{}°", v.round() as i32), Kind::Slider { unit: Unit::Count, .. } => format!("{}", v.round() as i32), Kind::Toggle => if v > 0.5 { "On" } else { "Off" }.into(), Kind::Choice(c) => c.get(v as usize).copied().unwrap_or("?").into() } }
+    pub fn text(&self, v: f32) -> String { match self.kind { Kind::Slider { unit: Unit::Plain, .. } => format!("{v:.2}"), Kind::Slider { unit: Unit::Percent, .. } => format!("{}%", (v * 100.0).round() as i32), Kind::Slider { unit: Unit::Degrees, .. } => format!("{}°", v.round() as i32), Kind::Slider { unit: Unit::Count, .. } => format!("{}", v.round() as i32), Kind::Slider { unit: Unit::Metres, .. } => format!("{} m", v.round() as i32), Kind::Toggle => if v > 0.5 { "On" } else { "Off" }.into(), Kind::Choice(c) => c.get(v as usize).copied().unwrap_or("?").into() } }
     fn write(&self, v: f32) -> String { match self.kind { Kind::Slider { .. } => format!("{v}"), Kind::Toggle => (v > 0.5).to_string(), Kind::Choice(c) => c.get(v as usize).map_or(String::new(), |s| s.replace(' ', "_").to_lowercase()) } }
     fn read(&self, s: &str) -> Option<f32> {
         match self.kind { Kind::Slider { .. } => s.parse().ok().filter(|v: &f32| v.is_finite()), Kind::Toggle => match s.to_ascii_lowercase().as_str() { "true" | "1" | "on" | "yes" => Some(1.0), "false" | "0" | "off" | "no" => Some(0.0), _ => None },
-            Kind::Choice(c) => c.iter().position(|n| n.replace(' ', "_").eq_ignore_ascii_case(s)).or_else(|| match s { "true" => Some(1), "false" => Some(0), _ => None }).map(|i| i as f32) } // a switch that became a choice
+            Kind::Choice(c) => c.iter().position(|n| n.replace(' ', "_").eq_ignore_ascii_case(s)).or_else(|| match s { "true" | "sharp" => Some(1), "false" | "soft" => Some(0), _ => None }).map(|i| i as f32) } // a switch that became a choice; the upscaler's names until 24 Dec
     }
 }
 const HOLD: Kind = Kind::Choice(&["Hold", "Toggle"]);
@@ -77,7 +80,7 @@ items! {
     "graphics_level" Graphics "Level" "Sets the rows below and the resolution. Opponents are drawn equally far on all." Kind::Choice(&["Low", "Medium", "High", "Ultra", "Custom"]), (0.0, 4.0), |p| p.base.level().map_or(4, |l| l as u8), |v| p.base = { let mut b = p.base; if let Some(l) = Level::ALL.get(v as usize) { b.set_level(*l) } b };
     "render_scale" Video "Resolution" "Share of the display's resolution that is drawn. Decides most about sharpness and speed." sl(0.5, 1.0, 0.01, Percent), (0.5, 1.0), |p| p.base.render_scale, |v| p.base.render_scale = v;
     "dynamic_resolution" Video "Dynamic resolution" "Draws fewer pixels for a moment when a frame would come too late." Kind::Toggle, SW, |p| p.base.dynamic_res as u8, |v| p.base.dynamic_res = v > 0.5;
-    "upscaler" Graphics "Upscaling" "How clean edges and fine lines look after the picture is enlarged to the display." Kind::Choice(&["Soft", "Sharp"]), SW, |p| p.base.quality.upscaler, |v| p.base.quality.upscaler = v as u8;
+    "upscaler" Graphics "Upscaling" "Fast takes less time per frame." Kind::Choice(&["Fast", "Standard"]), SW, |p| p.base.quality.upscaler, |v| p.base.quality.upscaler = v as u8;
     "detail" Graphics "Distant detail" "How far away houses keep their fine shapes and small clutter is drawn." STEPS, (0.0, 3.0), |p| p.base.quality.detail, |v| p.base.quality.detail = v as u8;
     "shadows" Graphics "Shadows" "Sharpness and softness of shadows. Their reach never changes." THREE, (0.0, 2.0), |p| p.base.quality.shadows, |v| p.base.quality.shadows = v as u8;
     "grass" Graphics "Grass" "Number of blades. Grass never hides a player, not even one who crouches." STEPS, (0.0, 3.0), |p| p.base.quality.grass, |v| p.base.quality.grass = v as u8;
@@ -102,15 +105,16 @@ items! {
     "music" Sound "Music" "Menu and match music." sl(0.0, 1.0, 0.01, Percent), SW, |p| p.base.music, |v| p.base.music = v;
     "interface_volume" Sound "Interface" "Buttons, menus and pickup sounds." sl(0.0, 1.0, 0.01, Percent), SW, |p| p.base.interface_volume, |v| p.base.interface_volume = v;
     "ambience_volume" Sound "Surroundings" "Wind, sea, birds and the roar of the Squall. Its warning stays loud." sl(0.2, 1.0, 0.01, Percent), (0.2, 1.0), |p| p.base.ambience, |v| p.base.ambience = v;
-    "unfocused_volume" Sound "In another window" "What is left of the sound while you use another program." sl(0.0, 1.0, 0.05, Percent), SW, |p| p.base.unfocused, |v| p.base.unfocused = v;
+    "unfocused_volume" Sound "Sound in the background" "What is left of the sound while you use another program." sl(0.0, 1.0, 0.05, Percent), SW, |p| p.base.unfocused, |v| p.base.unfocused = v;
 
     "sensitivity" Controls "Look speed" "How far the view turns when the mouse moves." sl(0.1, 3.0, 0.05, Plain), (0.05, 5.0), |p| p.base.sens, |v| p.base.sens = v;
     "ads_sensitivity" Controls "Aim speed" "Look speed while aiming, compared with normal looking." sl(0.1, 2.0, 0.05, Plain), (0.05, 3.0), |p| p.base.ads_sens, |v| p.base.ads_sens = v;
     "scope_sensitivity" Controls "Scope speed" "Look speed through a scope." sl(0.1, 2.0, 0.05, Plain), (0.05, 3.0), |p| p.base.scope_sens, |v| p.base.scope_sens = v;
     "invert_y" Controls "Invert mouse up/down" "Moving the mouse forward looks down." Kind::Toggle, SW, |p| p.base.invert_y as u8, |v| p.base.invert_y = v > 0.5;
     "aim_mode" Controls "Aim" "Hold the button, or press once to start and again to stop." HOLD, SW, |p| p.key_modes.aim as u8, |v| p.key_modes.aim = v > 0.5;
+    "run_default" Controls "Run by default" "Sprint when moving forward on foot. Vehicle boost still needs the sprint button." Kind::Toggle, SW, |p| p.run_default as u8, |v| p.run_default = v > 0.5;
     "sprint_mode" Controls "Sprint" "Hold the button, or press once to start and again to stop." HOLD, SW, |p| p.key_modes.sprint as u8, |v| p.key_modes.sprint = v > 0.5;
-    "crouch_mode" Controls "Crouch" "Hold the button, or press once to start and again to stop." HOLD, SW, |p| p.key_modes.crouch as u8, |v| p.key_modes.crouch = v > 0.5;
+    "crouch_mode" Controls "Crouch" "In toggle mode, tap to crouch or stand. Hold while sprinting to slide." HOLD, SW, |p| p.key_modes.crouch as u8, |v| p.key_modes.crouch = v > 0.5;
 
     "pad_sensitivity" Controller "Look speed" "How fast the right stick turns the view." sl(0.2, 3.0, 0.05, Plain), (0.1, 5.0), |p| p.pad.sens, |v| p.pad.sens = v;
     "pad_ads_sensitivity" Controller "Aim speed" "Stick speed while aiming, compared with normal looking." sl(0.1, 2.0, 0.05, Plain), (0.05, 3.0), |p| p.pad.ads, |v| p.pad.ads = v;
@@ -132,16 +136,17 @@ items! {
     "turbo_build" Building "Keep placing" "Hold the button to keep placing pieces." Kind::Toggle, SW, |p| p.base.turbo_build as u8, |v| p.base.turbo_build = v > 0.5;
     "quick_place" Building "Piece keys place" "A piece key places at once instead of only choosing the piece." Kind::Toggle, SW, |p| p.quick_place as u8, |v| p.quick_place = v > 0.5;
     "edit_on_release" Building "Confirm edit on release" "Letting go after marking tiles finishes the edit. Also for controllers." Kind::Toggle, SW, |p| p.edit_release as u8, |v| p.edit_release = v > 0.5;
-    "edit_mode" Building "Edit key" "Hold: letting go of the key confirms. Toggle: press again to confirm." HOLD, SW, |p| p.key_modes.edit as u8, |v| p.key_modes.edit = v > 0.5;
-    "pad_edit_mode" Building "Edit button" "Hold: letting go of the button confirms. Toggle: press again to confirm." HOLD, SW, |p| p.pad_modes.edit as u8, |v| p.pad_modes.edit = v > 0.5;
+    "edit_mode" Building "Editing with keyboard" "Hold: letting go of the key confirms. Toggle: press again to confirm." HOLD, SW, |p| p.key_modes.edit as u8, |v| p.key_modes.edit = v > 0.5;
+    "pad_edit_mode" Building "Editing with controller" "Hold: letting go of the button confirms. Toggle: press again to confirm." HOLD, SW, |p| p.pad_modes.edit as u8, |v| p.pad_modes.edit = v > 0.5;
     "build_sensitivity" Building "Mouse speed" "Look speed while building and editing. Higher turns faster between walls." sl(0.1, 3.0, 0.05, Plain), (0.05, 5.0), |p| p.base.build_sens, |v| p.base.build_sens = v;
     "pad_build_sensitivity" Building "Stick speed" "Stick speed while building and editing." sl(0.2, 3.0, 0.05, Plain), (0.1, 5.0), |p| p.pad.build, |v| p.pad.build = v;
 
-    "interface_scale" Video "Interface size" "Size of text, bars and buttons." sl(0.8, 1.3, 0.05, Percent), (0.8, 1.3), |p| p.base.ui_scale, |v| p.base.ui_scale = v;
+    "interface_scale" Interface "Interface size" "Size of text, bars and buttons." sl(0.8, 1.3, 0.05, Percent), (0.8, 1.3), |p| p.base.ui_scale, |v| p.base.ui_scale = v;
     "show_fps" Video "Frame counter" "Detailed adds the average, the slowest 1 % and frame times of the last ten seconds." Kind::Choice(&["Off", "Rate", "Detailed"]), (0.0, 2.0), |p| p.base.show_fps as u8 + (p.base.show_fps && p.base.fps_detail) as u8, |v| { p.base.show_fps = v > 0.5; p.base.fps_detail = v > 1.5 };
     "minimap_turns" Interface "Turning map" "The small map turns with you, so that ahead is up. Otherwise north is up." Kind::Toggle, SW, |p| p.base.minimap_turns as u8, |v| p.base.minimap_turns = v > 0.5;
-    "minimap_range" Interface "Small map range" "Metres from you to the edge of the small map." sl(80.0, 250.0, 10.0, Count), (50.0, 400.0), |p| p.base.minimap_range, |v| p.base.minimap_range = v;
-    "reduced_motion" Interface "Calm interface" "No sliding or pulsing in menus and on the HUD." Kind::Toggle, SW, |p| p.base.reduced_motion as u8, |v| p.base.reduced_motion = v > 0.5;
+    "minimap_range" Interface "Small map range" "From you to the edge of the small map." sl(80.0, 250.0, 10.0, Metres), (50.0, 400.0), |p| p.base.minimap_range, |v| p.base.minimap_range = v;
+    "newcomer_hints" Interface "Hints for new players" "One short hint at a time in your first three matches, with your own keys." Kind::Toggle, SW, |p| p.base.hints as u8, |v| p.base.hints = v > 0.5;
+    "reduced_motion" Access "Calm interface" "No sliding or pulsing in menus and on the HUD." Kind::Toggle, SW, |p| p.base.reduced_motion as u8, |v| p.base.reduced_motion = v > 0.5;
 
     "sound_ring" Access "Sound directions" "Marks around the crosshair show where shots, steps, engines and lockers are heard." Kind::Toggle, SW, |p| p.base.sound_ring as u8, |v| p.base.sound_ring = v > 0.5;
     "captions" Access "Captions" "Important sounds as text, with direction and distance." Kind::Toggle, SW, |p| p.base.captions as u8, |v| p.base.captions = v > 0.5;
@@ -189,7 +194,15 @@ impl Prefs {
                 if !(bad && b.is_empty()) { p.binds.set(a, d, &b) }
             } else { keep(&mut p.extra, k, v) }
         }
-        p.binds.repair(); (p, r)
+        if r.version < OWN_UPSCALER { p.old_high(t) } p.binds.repair(); (p, r)
+    }
+    /// Until version 2 High was Apple's upscaler at 0.67. Who had exactly that gets the High of today; whoever changed a row keeps what he chose.
+    fn old_high(&mut self, t: &str) {
+        let says = |k: &str| t.lines().filter_map(|l| l.split('#').next()?.split_once('=')).filter(|l| l.0.trim() == k).last().map(|l| l.1.trim());
+        let named = says("graphics_level").and_then(|v| item("graphics_level")?.read(v)).and_then(|v| Level::ALL.get(v as usize)); let b = &mut self.base;
+        // a row that is missing had the value of the old High, unless the file names another level
+        if named.map_or(true, |l| *l == Level::High) { if says("upscaler").is_none() { b.quality.upscaler = 1 } if says("render_scale").is_none() { b.render_scale = 0.67 } }
+        let old = pal_core::Quality { upscaler: 1, ..Level::High.quality() }; if b.quality.steps() == old.steps() && (b.render_scale - 0.67).abs() < 1e-3 { b.set_level(Level::High) }
     }
     pub fn text(&self) -> String {
         let mut o = format!("# PALISADE settings. Safe to edit while the game is closed; delete to restore defaults.\nversion = {VERSION}\n"); let mut page = None;
@@ -235,6 +248,34 @@ mod t { use super::*; use pal_core::math::Rng;
             let line = format!("{} = ", i.id); let t = p.text(); assert_eq!(t.lines().filter(|l| l.starts_with(&line)).count(), 1, "{}", i.id);
             let old: String = t.lines().filter(|l| !l.starts_with(&line)).map(|l| format!("{l}\n")).collect(); let (q, r) = Prefs::parse(&old); assert_eq!(i.get(&q), i.default(), "{}", i.id); assert!(r.problems.is_empty(), "{}: {:?}", i.id, r.problems);
         }
+    }
+    #[test] fn yesterdays_high_becomes_todays() {
+        let level = |t: &str| Prefs::parse(t).0.base; let today = Prefs::default(); let old = today.text().replace(&format!("version = {VERSION}"), "version = 2").replace(&format!("render_scale = {}", today.base.render_scale), "render_scale = 0.67").replace("upscaler = fast", "upscaler = sharp"); assert!(old.contains("version = 2") && old.contains("render_scale = 0.67") && old.contains("upscaler = sharp"));
+        assert_eq!(level(&old), today.base, "the same High as a new player's"); assert_eq!(level("render_scale = 0.67\nfov = 92\n").level(), Some(Level::High), "a file from before there were rows");
+        let bright = level(&old.replace("brightness = 1", "brightness = 1.2")); assert!(bright.level() == Some(Level::High) && bright.quality.brightness == 1.2, "taste stays");
+        let grass = level(&old.replace("\ngrass = high", "\ngrass = low")); if old.contains("\ngrass = high") { assert!(grass.level().is_none() && grass.quality.upscaler == 1 && grass.render_scale == 0.67, "his own choice stays") }
+        let own = level(&old.replace("render_scale = 0.67", "render_scale = 0.8")); assert!(own.level().is_none() && own.render_scale == 0.8 && own.quality.upscaler == 1);
+        let now = today.text().replace(&format!("render_scale = {}", today.base.render_scale), "render_scale = 0.67").replace("upscaler = fast", "upscaler = standard"); assert_eq!(level(&now).render_scale, 0.67, "chosen today stays");
+        for short in ["", "fov = 92", "version = 2\ngraphics_level = high", "graphics_level = custom"] { assert_eq!(level(short).level(), Some(Level::High), "{short:?}") }
+        for (name, l) in [("low", Level::Low), ("medium", Level::Medium), ("ultra", Level::Ultra)] { assert_eq!(level(&format!("graphics_level = {name} # by hand")).level(), Some(l)) }
+        for l in [Level::Low, Level::Medium, Level::Ultra] { let mut p = Prefs::default(); p.base.set_level(l); assert_eq!(level(&p.text().replace(&format!("version = {VERSION}"), "version = 2")).level(), Some(l)) }
+    }
+    /// Every row of the file moved away from its default, keys and buttons changed: a file of version 2 comes through the new version whole.
+    #[test] fn a_file_of_version_2_loses_nothing() {
+        let mut p = Prefs::default(); for i in ITEMS.iter().filter(|i| i.id != "graphics_level") { let (lo, hi) = i.limits; let d = i.default(); let v = match i.kind { Kind::Slider { .. } => if (hi - d) > (d - lo) { d + (hi - d) * 0.5 } else { lo + (d - lo) * 0.5 }, _ => if d > lo { d - 1.0 } else { d + 1.0 } }; i.set(&mut p, v) }
+        p.binds.set(Act::Jump, Device::Keys, &[Btn::Mouse(3)]); p.binds.set(Act::Jump, Device::Pad, &[Btn::parse_pad("L3").expect("a button")]); p.set_extra("outfit", "3"); p.set_extra("hologram", "7");
+        let older = |t: &str| t.replace(&format!("version = {VERSION}"), "version = 2").replace("upscaler = fast", "upscaler = soft").replace("upscaler = standard", "upscaler = sharp"); let old = older(&p.text()); assert!(old.contains("version = 2") && !old.contains("upscaler = fast") && !old.contains("upscaler = standard"));
+        let (a, r) = Prefs::parse(&old); assert_eq!((r.version, r.problems), (2, vec![])); let (b, r) = Prefs::parse(&a.text()); assert_eq!((r.version, r.problems), (VERSION, vec![])); assert_eq!(a, b);
+        for i in ITEMS { assert!((i.get(&p) - i.get(&b)).abs() < 1e-3, "{}: {} became {}", i.id, i.get(&p), i.get(&b)); assert!(i.id == "graphics_level" || i.get(&b) != i.default(), "{} was not moved", i.id) }
+        assert_eq!(b.binds, p.binds); assert_eq!((b.extra("outfit"), b.extra("hologram")), (Some("3"), Some("7")));
+        // each level, with keys and sound changed: only the old High moves
+        for l in Level::ALL { let mut q = p.clone(); q.base.set_level(l); let mut want = q.clone(); if l == Level::High { q.base.quality.upscaler = 1; q.base.render_scale = 0.67; want.base.set_level(Level::High) } assert_eq!(Prefs::parse(&older(&q.text())).0, want, "{l:?}") }
+        // several rows changed by hand stay, the old upscaler and the old resolution with them
+        let mut q = p.clone(); q.base.set_level(Level::High); q.base.quality.upscaler = 1; q.base.render_scale = 0.67; q.base.quality.grass = 0; q.base.quality.shadows = 2; assert_eq!(Prefs::parse(&older(&q.text())).0, q);
+    }
+    #[test] fn upscaler_keeps_its_old_names() {
+        for (old, step) in [("soft", 0), ("sharp", 1), ("fast", 0), ("standard", 1)] { let (p, _) = Prefs::parse(&format!("upscaler = {old}\ntextures = soft\n")); assert_eq!((p.base.quality.upscaler, p.base.quality.textures), (step, 0), "{old}") }
+        let mut p = Prefs::default(); p.base.set_level(Level::Medium); let t = p.text().replace("upscaler = fast", "upscaler = soft"); assert!(t.contains("upscaler = soft")); assert_eq!(Prefs::parse(&t).0.base.level(), Some(Level::Medium), "nobody's level becomes Custom");
     }
     #[test] fn every_page_has_options() { for p in Page::LIST { assert!(ITEMS.iter().any(|i| i.page == *p), "{}", p.label()) } assert!(ITEMS.iter().all(|i| Page::LIST.contains(&i.page))) }
     #[test] fn texts_fit_the_page() { for i in ITEMS { assert!(i.label.chars().count() < 25, "{}", i.label); assert!(i.help.chars().count() < 90, "{}", i.help); assert_eq!(ITEMS.iter().filter(|o| o.id == i.id).count(), 1); assert_eq!(ITEMS.iter().filter(|o| o.page == i.page && o.label == i.label).count(), 1); assert!(!i.text(i.default()).is_empty()) } }

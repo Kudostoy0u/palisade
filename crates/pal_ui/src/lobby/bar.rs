@@ -1,13 +1,15 @@
-//! The bar along the top: wordmark, the five pages, chits and level, Settings and Quit.
-use super::MARGIN;
+//! The bar along the top: wordmark, the pages, chits and level, Settings and Quit.
+use super::{MARGIN, SMALL};
 use crate::display::{self, Pose, Style};
 use crate::draw::*;
 use crate::icons::Icon;
 use crate::motion::{ease, glide, step, SLOW};
-use crate::{Cx, Ui};
+use crate::{shop_art, Cx, Ui};
 use pal_core::lobby::{LobbyAct, LobbyPage};
 use pal_core::{vec2, UiAction};
 
+/// Numbers of all controls of the lobby.
+const LOBBY_IDS: std::ops::Range<u32> = 8000..10_000;
 const TAB_ID: u32 = 8000;
 const SETTINGS_ID: u32 = 8010;
 const QUIT_ID: u32 = 8011;
@@ -24,11 +26,26 @@ const TAB_PAD: f32 = 19.0;
 const UNDERLINE: f32 = 4.0;
 /// Seconds the coral line takes to the next page.
 const GLIDE: f32 = 0.16;
-const LEVEL_BAR: f32 = 86.0;
+const LEVEL_BAR: f32 = 156.0;
 
 /// Height of the bar without the strip of the camera housing.
 pub(super) fn height(cx: &Cx) -> f32 {
     if cx.s[1] > 10.0 { HEIGHT_BELOW_HOUSING } else { HEIGHT }
+}
+
+/// The pages in the bar: those the application names as finished, or all.
+pub(super) fn pages(named: &[LobbyPage]) -> &[LobbyPage] {
+    if named.is_empty() { &LobbyPage::ALL } else { named }
+}
+
+/// Whether left or right may lead from one control to another: not between bar and page, and on a page only to
+/// what lies beside a control, not to something narrower above or below it.
+pub(crate) fn beside(from: (u32, R), to: (u32, R)) -> bool {
+    if !LOBBY_IDS.contains(&from.0) {
+        return true;
+    }
+    let in_bar = |id: u32| (TAB_ID..=QUIT_ID).contains(&id);
+    in_bar(from.0) == in_bar(to.0) && (to.1.c().x - from.1.c().x).abs() > from.1.w * 0.5
 }
 
 impl Ui {
@@ -46,18 +63,26 @@ impl Ui {
         self.purse(cx, cx.w - MARGIN - cx.s[2], top + high * 0.5);
     }
 
+    /// The cap of a key that turns the pages, with its left edge at `left`; returns its width.
+    fn page_key(cx: &mut Cx, left: f32, middle: f32, label: &str) -> f32 {
+        const HIGH: f32 = 22.0;
+        let wide = crate::draw::key_w(&cx.p, HIGH, label);
+        cx.p.key(vec2(left + wide * 0.5, middle), HIGH, label, 0.0);
+        wide
+    }
+
     fn tabs(&mut self, cx: &mut Cx, start: f32, top: f32) {
         let high = height(cx);
         let middle = top + high * 0.5;
-        let mut x = start + cx.p.key(vec2(start + 11.0, middle), 22.0, "Q", 0.0) + 10.0;
+        let mut x = start + Self::page_key(cx, start, middle, &self.keys.page_prev) + 10.0;
         let mut goal = None;
-        for (index, page) in LobbyPage::ALL.into_iter().enumerate() {
+        for &page in pages(&cx.h.lobby.pages) {
             let style = Style { deep: 0.06, line: 0.05, shadow: 0.35, ..Style::cream(TAB_CAP) };
             let word = page.title().to_uppercase();
             let width = display::width(&cx.p, style, &word);
             let area = r(x, top, width + 2.0 * TAB_PAD, high);
             let open = page == cx.h.lobby.page;
-            let (lit, clicked) = self.hit(cx, TAB_ID + index as u32, area);
+            let (lit, clicked) = self.hit(cx, TAB_ID + page as u32, area);
             if clicked && !open {
                 cx.act.push(UiAction::Lobby(LobbyAct::Page(page)));
             }
@@ -74,7 +99,7 @@ impl Ui {
             }
             x = area.r();
         }
-        cx.p.key(vec2(x + 21.0, middle), 22.0, "E", 0.0);
+        Self::page_key(cx, x + 10.0, middle, &self.keys.page_next);
         let Some(goal) = goal else { return };
         let mut line = self.lobby.line.unwrap_or(goal);
         for (now, to) in line.iter_mut().zip(goal) {
@@ -102,13 +127,22 @@ impl Ui {
         if view.level > 0 {
             x -= LEVEL_BAR;
             cx.p.textc(T::label(17.0).col(pal::CHALK), x, middle - 8.0, &format!("Level {}", view.level));
+            // where the bar stands, in numbers: an empty bar alone looks broken
+            let [marks, whole] = view.level_marks;
+            if whole > 0 {
+                let words = format!("{} / {}", shop_art::grouped(marks), shop_art::grouped(whole));
+                let style = T::ui(SMALL).right().col(hex(0xC9D2E4));
+                cx.p.textc(style, x + LEVEL_BAR, middle - 7.5, &words);
+            }
             let done = if view.level_done.is_finite() { view.level_done.clamp(0.0, 1.0) } else { 0.0 };
             cx.p.rect(r(x, middle + 8.0, LEVEL_BAR, 5.0), 0.0, fade(pal::WHITE, 0.18));
             cx.p.hgrad(r(x, middle + 8.0, LEVEL_BAR * done, 5.0), hex(0x7FD8D0), pal::AQUA);
             x -= 26.0;
         }
         let Some(chits) = view.chits else { return };
-        let number = chits.to_string();
+        // it counts down when something is bought, and up after a match
+        let purse = self.lobby.purse.get_or_insert_with(|| shop_art::Counter::at(chits));
+        let number = shop_art::grouped(purse.follow(chits, cx.dt, self.still));
         x -= cx.p.textc(T::label(21.0).right().col(pal::CHALK), x, middle, &number) + 17.0;
         chit(cx, x, middle, 20.0);
     }
@@ -153,14 +187,38 @@ impl Ui {
     }
 }
 
-/// A chit: a stamped amber tag with one clipped corner and a hole, `size` high. `x` = its right edge.
+/// A chit `size` high. `x` = its right edge.
 pub(super) fn chit(cx: &mut Cx, x: f32, middle: f32, size: f32) {
-    let tag = r(x - size * 0.80, middle - size * 0.5, size * 0.80, size);
-    let cut = size * 0.30;
-    cx.p.shape(tag.mv(1.0, 2.0), Bx { cut, top: hex(0x8A4A12), bot: hex(0x8A4A12), ..Bx::S });
-    cx.p.shape(tag, Bx { cut, top: hex(0xFFD98A), bot: hex(0xF0982A), ..Bx::S });
-    cx.p.rect(r(tag.x, tag.y, tag.w - cut, 1.2), 0.0, hex(0xFFF2CF));
-    cx.p.circle(vec2(tag.x + size * 0.24, tag.y + size * 0.27), size * 0.09, hex(0x6E3A10));
-    let (x, foot) = (tag.x + size * 0.20, tag.b() - size * 0.16);
-    cx.p.stakes(x, foot, 2, size * 0.13, size * 0.10, size * 0.38, hex(0x9A5414));
+    shop_art::chit(&mut cx.p, vec2(x - size * 0.40, middle), size, 1.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDE: R = r(100.0, 100.0, 400.0, 100.0);
+    const BELOW: R = r(420.0, 300.0, 60.0, 60.0);
+    const RIGHT: R = r(700.0, 100.0, 80.0, 40.0);
+
+    #[test]
+    fn left_and_right_stay_on_the_page_and_go_only_to_what_lies_beside() {
+        assert!(beside((9101, WIDE), (9001, RIGHT)));
+        assert!(!beside((9101, WIDE), (9102, BELOW)));
+        assert!(!beside((9101, WIDE), (TAB_ID, RIGHT)));
+        assert!(beside((TAB_ID, WIDE), (SETTINGS_ID, RIGHT)));
+    }
+
+    #[test]
+    fn a_page_that_is_not_finished_is_left_out() {
+        assert_eq!(pages(&[]), LobbyPage::ALL);
+        assert_eq!(pages(&[LobbyPage::Play, LobbyPage::Quests]), [LobbyPage::Play, LobbyPage::Quests]);
+    }
+
+    /// Settings, bag, map and all the others have numbers of their own and keep the search they had.
+    #[test]
+    fn screens_outside_the_lobby_are_not_restricted() {
+        for id in [1, 7300, LOBBY_IDS.start - 1, LOBBY_IDS.end, u32::MAX] {
+            assert!(beside((id, WIDE), (id, BELOW)) && beside((id, WIDE), (TAB_ID, RIGHT)));
+        }
+    }
 }

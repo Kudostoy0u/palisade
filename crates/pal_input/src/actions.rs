@@ -39,11 +39,12 @@ acts! {
     BuildMode Build "Build mode", ON_FOOT, FIGHT | NEAR | BUILD, ["KeyB" ""], [Some(East), None];
     Wall Build "Wall", ON_FOOT, BUILD, ["KeyQ" "Mouse5"], [Some(L2), None]; Floor Build "Floor", ON_FOOT, BUILD, ["KeyZ" ""], [Some(R1), None]; Ramp Build "Ramp", ON_FOOT, BUILD, ["KeyX" "Mouse4"], [Some(R2), None]; Pyramid Build "Pyramid", ON_FOOT, BUILD, ["KeyV" ""], [Some(L1), None];
     Rotate Build "Rotate piece", BUILD, BUILD, ["KeyR" ""], [Some(West), None]; Material Build "Change material", BUILD, BUILD, ["Mouse2" "KeyT"], [Some(North), None]; Edit Build "Edit piece", ON_FOOT, BUILD | EDIT, ["KeyG" ""], [Some(R3), None];
-    Map Interface "Map", ALL, ALL, ["KeyM" ""], [Some(View), Some(Touchpad)]; Inventory Interface "Backpack", ALL, ALL, ["Tab" "KeyI"], [Some(Up), None]; Menu Interface "Pause menu", ALL, ALL, ["Escape" ""], [Some(Menu), None];
+    Map Interface "Map", ALL, ALL, ["KeyM" ""], [Some(View), Some(Touchpad)]; Inventory Interface "Backpack", ALL, ALL, ["Tab" "KeyI"], [Some(Up), None]; Gesture Interface "Gesture", ON_FOOT | MENU, ON_FOOT, ["KeyN" ""], [Some(Left), None]; Menu Interface "Pause menu", ALL, ALL, ["Escape" ""], [Some(Menu), None];
     Fullscreen Interface "Full screen", ALL, ALL, ["F11" ""], [None, None]; Perf Interface "Performance display", ALL, ALL, ["F3" ""], [None, None]; Screenshot Interface "Screenshot", ALL, ALL, ["F12" ""], [Some(Share), None];
     MenuUp Menus "Up", MENU, MENU, ["ArrowUp" ""], [Some(Up), None]; MenuDown Menus "Down", MENU, MENU, ["ArrowDown" ""], [Some(Down), None]; MenuLeft Menus "Left", MENU, MENU, ["ArrowLeft" ""], [Some(Left), None]; MenuRight Menus "Right", MENU, MENU, ["ArrowRight" ""], [Some(Right), None];
     MenuAccept Menus "Choose", MENU, MENU, ["Enter" "NumpadEnter"], [Some(South), None]; MenuBack Menus "Back", MENU, MENU, ["Backspace" ""], [Some(East), None]; MenuAlt Menus "Reset or special", MENU, MENU, ["KeyR" ""], [Some(North), None];
     MenuPrev Menus "Previous page", MENU, MENU, ["KeyQ" "PageUp"], [Some(L1), None]; MenuNext Menus "Next page", MENU, MENU, ["KeyE" "PageDown"], [Some(R1), None];
+    GestureMenu Menus "Gesture on Home", 0, MENU, ["" ""], [Some(R3), None];
     Accelerate Move "Accelerate", 0, DRIVE, ["" ""], [Some(R2), None]; Brake Move "Brake or reverse", 0, DRIVE, ["" ""], [Some(L2), None];
 }
 pub const ACT_N: usize = ACTS.len();

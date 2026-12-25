@@ -1,0 +1,22 @@
+[package]
+name = "pal_server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+pal_core.workspace = true
+pal_move.workspace = true
+pal_build.workspace = true
+pal_sim.workspace = true
+pal_ai.workspace = true
+pal_net = { path = "../pal_net" }
+pal_line = { path = "../pal_line" }
+pal_sandbox = { path = "../pal_sandbox" }
+pal_living = { path = "../pal_living" }
+pal_vehicle = { path = "../pal_vehicle" }
+pal_props.workspace = true
+pal_gear.workspace = true
+pal_world.workspace = true
+libc = "0.2"
+bytemuck.workspace = true

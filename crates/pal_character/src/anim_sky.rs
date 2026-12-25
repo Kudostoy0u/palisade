@@ -58,6 +58,12 @@ mod opening {
     pub const SNATCH: &[(f32, f32)] = &[(0.0, 0.0), (0.10, -0.03), (0.25, 0.15), (0.48, -0.03), (0.75, 0.0)];
     /// the wing: folded until both hands hold the bar, then full at once with the pull (`MoveEvent::GliderOpened`), a little too far, still
     pub const UNFOLD: &[(f32, f32)] = &[(0.0, 0.0), (super::CATCH, 0.45), (0.21, 1.0), (0.27, 1.12), (0.46, 1.0)];
+    /// A glider with ribs, wheels or a roof stands 0.56 s after the key (`Unfold` in pal_app wings.rs) and pulls a second time, about half as hard.
+    /// The same four curves for that, seconds since the glider opened.
+    pub const SWING_2: &[(f32, f32)] = &[(0.54, 0.0), (0.63, 0.09), (0.80, -0.16), (1.02, 0.03), (LENGTH, 0.0)];
+    pub const KICK_2: &[(f32, f32)] = &[(0.54, 0.0), (0.65, -0.35), (0.84, 0.62), (1.04, -0.06), (LENGTH, 0.0)];
+    pub const STRETCH_2: &[(f32, f32)] = &[(0.54, 0.0), (0.61, 0.07), (0.76, -0.07), (0.96, 0.0)];
+    pub const SNATCH_2: &[(f32, f32)] = &[(0.54, 0.0), (0.62, 0.12), (0.80, -0.03), (1.00, 0.0)];
     /// and how long it takes to fold it away
     pub const FOLD: f32 = 0.22;
 }
@@ -78,7 +84,8 @@ pub struct GliderAir { /// 0 folded in the pack, 1 open, up to 1.12 as it cracks
 #[derive(Clone, Debug, Default)]
 pub struct Sky { /// the glider in model space
     pub glider: (Vec3, Quat), open: f32, /// seconds after the glider in which stopping is part of the landing: two easy steps, no skid
-    pub alight: f32,
+    pub alight: f32, /// his glider has a frame that needs time to stand, and pulls once more when it does
+    pub frame: bool,
     slow: Vec3, track: Spring, dive: Spring, wide: Spring, heading: Spring, roll: Spring,
     wing: Spring, nose: Spring, swing: Spring, trail: Spring, legs: Spring, fast: Spring, brake: Spring, reach: f32 }
 
@@ -161,6 +168,7 @@ impl Sky {
         let drag = curve(&[(0.0, 0.0), (8.0, 0.12), (16.0, 0.32), (24.0, 0.85)], ahead) * lerp(0.3, 1.0, settled) - 0.34 * brake.max(0.0); let trail = self.trail.update(drag, 1.30, 0.50, dt); let breath = gust(time, 0.30, 0.0);
         // --- opening
         let (lie, kick, stretch, snatch) = if t < LENGTH { (curve(SWING, t), curve(KICK, t), curve(STRETCH, t), curve(SNATCH, t)) } else { (0.0, 0.0, 0.0, 0.0) };
+        let (lie, kick, stretch, snatch) = if self.frame && (0.54..LENGTH).contains(&t) { (lie + curve(SWING_2, t), kick + curve(KICK_2, t), stretch + curve(STRETCH_2, t), snatch + curve(SNATCH_2, t)) } else { (lie, kick, stretch, snatch) };
         let trail = trail + lie + 0.02 * breath; let hang = HANG + stretch - 0.05 * brake.max(0.0) - 0.05 * reach; let sway = rz(-swing) * rx(-trail) * ry(-swing * 0.35); let arm = sway * vec3(0.0, -hang, 0.10);
         // the bar is where his hands were as he lay in the air, then over his head; in fast flight a little ahead, so that his weight stays under the camera
         let quiet = BAR + vec3(0.0, snatch + 0.012 * breath, -0.55 * (trail - lie).max(0.0).sin()); let bar = (HIPS - arm).lerp(quiet, smoothstep(0.03, 0.25, t));

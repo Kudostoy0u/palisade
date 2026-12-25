@@ -73,7 +73,7 @@ fn posed(m: &MeshData, inp: AnimInput, seconds: f32) -> MeshData {
     skinned(m, &animated(inp, seconds).palette)
 }
 
-const STILL: AnimInput = AnimInput { mode: MoveMode::Ground, vel_local: Vec3::ZERO, yaw: 0.0, aim_pitch: 0.0, yaw_rate: 0.0, grounded: true, crouch: false, sprint: false, ads: 0.0, time_in_air: 0.0, land_impact: 0.0, hold: Hold::Pickaxe, action: ActionKind::None, action_t: 0.0, action_seq: 0, slope: 0.0, slide: 0.0, drop: 0.0 };
+const STILL: AnimInput = AnimInput { down: None, mode: MoveMode::Ground, vel_local: Vec3::ZERO, yaw: 0.0, aim_pitch: 0.0, yaw_rate: 0.0, grounded: true, crouch: false, sprint: false, ads: 0.0, time_in_air: 0.0, land_impact: 0.0, hold: Hold::Pickaxe, action: ActionKind::None, action_t: 0.0, action_seq: 0, slope: 0.0, slide: 0.0, drop: 0.0, emote: None };
 
 /// Prints how far the skin under the swimwear comes out of the cloth in the game's own movements, over one second each.
 /// Slide and climbing have no pose in the animator yet.

@@ -56,6 +56,29 @@ fn apart(a: &Animator, b: &Animator) -> f32 { use J::*; [Head, Chest, HandL, Han
 #[test] fn the_opening_snaps() { for (n, v) in FALLS { let mut a = settled(&air(MoveMode::Skydive, v)); let mut feet = vec![]; let mut hips = vec![]; for k in 0..120 { a.update(&air(MoveMode::Glide, opened(v, k as f32 * DT)), DT, 0, &flat); feet.push(-(at(&a, J::FootL).z + at(&a, J::FootR).z) * 0.5 + at(&a, J::Hips).z); hips.push(at(&a, J::Hips).y) }
         let ahead = feet.iter().cloned().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap(); let top = hips.iter().cloned().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap(); println!("opening from {n}: feet {:.2} m behind at first, {:.2} m ahead at {:.2} s, hips up to {:.2} at {:.2} s, rest at {:.2}", -feet[2], ahead.1, ahead.0 as f32 * DT, top.1, top.0 as f32 * DT, hips[119]);
         assert!(ahead.1 > 0.35 && (0.3..0.7).contains(&(ahead.0 as f32 * DT)) && top.1 > hips[119] + 0.10); } }
+/// A glider with a frame pulls a second time as it stands at 0.56 s: seen in the arms and legs, weaker than the first pull, hands on the bar, and gone when all is quiet.
+#[test]
+fn a_frame_pulls_again_when_it_stands() {
+    for (n, v) in FALLS {
+        let mut cloth = settled(&air(MoveMode::Skydive, v));
+        let mut frame = cloth.clone();
+        frame.set_glider_frame(true);
+        let (mut up, mut feet, mut head, mut hand) = ((0.0f32, 0.0f32), 0.0f32, 0.0f32, 0.0f32);
+        for k in 0..120 {
+            let t = k as f32 * DT;
+            for a in [&mut cloth, &mut frame] { a.update(&air(MoveMode::Glide, opened(v, t)), DT, 0, &flat) }
+            let off = |j: J| at(&frame, j) - at(&cloth, j);
+            let bar = frame.glider_xform().w_axis.y - cloth.glider_xform().w_axis.y;
+            if t < 0.53 || t > 1.4 { assert!(off(J::Head).length() < 0.012 && off(J::FootL).length() < 0.03, "{n} at {t}: {} {}", off(J::Head), off(J::FootL)) }
+            if bar > up.0 { up = (bar, t) }
+            feet = feet.max(off(J::FootL).length());
+            head = head.max(off(J::Head).length()).max(off(J::Chest).length());
+            if t > 0.3 { hand = hand.max(off_bar(&frame, 0)).max(off_bar(&frame, 1)) }
+        }
+        println!("second pull from {n}: bar {:.1} cm up at {:.2} s, feet {:.0} cm, head and chest {:.1} cm, hands {:.1} cm off the bar", up.0 * 100.0, up.1, feet * 100.0, head * 100.0, hand * 100.0);
+        assert!(up.0 > 0.05 && (0.56..0.70).contains(&up.1) && feet > 0.12 && head < 0.20 && hand < 0.02, "{n}");
+    }
+}
 /// Head (middle of the skull) and chest over the whole range of velocities, for `pal_core::carried`: prints the table, checks nothing.
 #[test] #[ignore] fn table_for_the_hit_shapes() { let show = |m: MoveMode, v: Vec3| { let mut a = settled(&air(m, v)); let (mut h, mut c, mut f) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO); for _ in 0..600 { a.update(&air(m, v), DT, 0, &flat); h += a.joints[J::Head as usize].transform_point3(Vec3::Y * 0.12) / 600.0; c += at(&a, J::Chest) / 600.0; f += (at(&a, J::FootL) + at(&a, J::FootR)) / 1200.0 } println!("table {m:?} x {:5.1} down {:4.1} ahead {:5.1} | head up {:.2} ahead {:.2} right {:.2} | chest up {:.2} ahead {:.2} right {:.2} | ankles up {:.2} ahead {:.2} right {:.2}", v.x, -v.y, v.z, h.y, -h.z, h.x, c.y, -c.z, c.x, f.y, -f.z, f.x) };
     for z in [-8.0, -3.0, 0.0, 6.0, 10.0, 13.0, 18.0, 26.0] { for (x, d) in [(0.0, 22.0), (0.0, 28.0), (0.0, 36.0), (0.0, 40.0), (0.0, 44.0), (0.0, 50.0), (9.0, 27.0), (18.0, 27.0)] { show(MoveMode::Skydive, vec3(x, -d, z)) } }
@@ -68,9 +91,10 @@ fn apart(a: &Animator, b: &Animator) -> f32 { use J::*; [Head, Chest, HandL, Han
     for (x, y, z) in [(0.0f32, -8.0f32, 2.5f32), (0.0, -7.0, 5.0), (0.0, -6.0, 8.0), (0.0, -7.0, 12.0), (0.0, -7.0, 16.0), (0.0, -9.0, 18.0), (0.0, -11.0, 20.0), (0.0, -13.0, 24.0), (12.0, -7.0, 8.0), (-12.0, -7.0, 8.0), (0.0, -3.5, 10.0), (0.0, -4.5, 13.0), (0.0, -4.0, 20.0), (0.0, -3.1, 11.4), (0.0, -3.4, 17.0), (0.0, -3.2, 1.3)] { ways.push((format!("glide x {x} down {} ahead {z}", -y), Box::new(move |_| (air(MoveMode::Glide, vec3(x, y, z)), true)))) }
     for (mode, all) in [(MoveMode::Skydive, &FALLS), (MoveMode::Glide, &GLIDES)] { for (from, v) in all { for (to, w) in all { if from != to { let (v, w) = (*v, *w); ways.push((format!("{mode:?} {from} -> {to}"), Box::new(move |t| (air(mode, ease_to(v, w, t)), false)))) } } } }
     for (n, v) in FALLS { ways.push((format!("{n} -> glider"), Box::new(move |t| (if t < 0.0 { air(MoveMode::Skydive, v) } else { air(MoveMode::Glide, opened(v, t)) }, false)))) }
+    for (n, v) in FALLS { ways.push((format!("{n} -> glider with a frame"), Box::new(move |t| (if t < 0.0 { air(MoveMode::Skydive, v) } else { air(MoveMode::Glide, opened(v, t)) }, false)))) }
     for (n, v) in GLIDES { ways.push((format!("glider {n} -> fall"), Box::new(move |t| (if t < 0.0 { air(MoveMode::Glide, v) } else { air(MoveMode::Skydive, ease_to(v, FALLS[1].1, t * 0.4)) }, false)))) }
     for rate in [-1.9f32, -0.9, 1.9] { ways.push((format!("glider turning at {rate}"), Box::new(move |t| { let a = rate * t.clamp(0.0, 1.5); (AnimInput { yaw: a, yaw_rate: if (0.0..1.5).contains(&t) { rate } else { 0.0 }, ..air(MoveMode::Glide, vec3(0.0, -7.0, 16.0)) }, false) }))) }
-    for (n, f) in &ways { let mut a = Animator::new(); let mut c = Change::default(); let mut worst = (-9.0f32, 0.0f32, ""); let mut legs = 0.0f32; let mut off = Vec3::ZERO; let mut over = 0; let mut long = 0; let steady = f(0.0).1;
+    for (n, f) in &ways { let mut a = Animator::new(); a.set_glider_frame(n.ends_with("frame")); let mut c = Change::default(); let mut worst = (-9.0f32, 0.0f32, ""); let mut legs = 0.0f32; let mut off = Vec3::ZERO; let mut over = 0; let mut long = 0; let steady = f(0.0).1;
         for k in -120..150 { let t = k as f32 * DT; let i = f(t).0; a.update(&i, DT, 0, &flat); let way = if i.mode == MoveMode::Glide { Way::Glide } else { Way::Dive }; let turn = ry(i.yaw); let vel = turn * vec3(i.vel_local.x, i.vel_local.y, -i.vel_local.z); c = c.tick(way, vel, ActionKind::None, 0.0, DT);
             let q = Posture { way, crouch: 0.0, vel, fwd: turn * Vec3::NEG_Z, pitch: 0.0, aim: 0.0, pistol: false, action: ActionKind::None, t: 0.0, heal: Heal::Cell }; let (h, b) = c.carried(q); if t < -0.3 { continue }
             if t < 0.0 || t > 0.3 { legs = legs.max(((at(&a, J::FootL) + at(&a, J::FootR)) * 0.5).distance(ry(-i.yaw) * c.ankles(&q).unwrap_or_default())) }

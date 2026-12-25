@@ -107,7 +107,7 @@ impl Assist {
                 // the same three reasons, and a Launch Pad in the bag
                 if look && sb.gear.pad.is_some() && sim.time > self.m[i].rest && a.mv.grounded && !a.mv.swimming && a.build_piece.is_none() && matches!(a.action.kind, ActionKind::None) { if let Some(k) = a.slots.iter().position(|q| q.is_some_and(|q| Some(q.item) == sb.gear.pad && q.count > 0)) {
                     let far = xz(a.mv.pos).distance(sim.storm.next_center) - sim.storm.next_radius; let hurt = sim.time - a.last_damage_time < 1.5 && a.health + a.shield < 60.0;
-                    if hurt || a.in_storm || sim.storm.active && far > 60.0 && idle(a.id) { if let Some(g) = glide_to(sb, sim, a, hurt && !a.in_storm) { self.m[i] = Mind { job: Job::Pad(k as u8 + 1, g, sim.time + 14.0), yaw: a.mv.yaw, ..Default::default() }; continue } self.m[i].rest = sim.time + 2.0 } } }
+                    if hurt || a.in_storm || sim.storm.active && far > 60.0 && idle(a.id) { if let Some(g) = glide_to(sb, sim, a, hurt && !a.in_storm) { self.m[i] = Mind { job: Job::Pad(k as u8 + 1, g, sim.time + 30.0), yaw: a.mv.yaw, ..Default::default() }; continue } self.m[i].rest = sim.time + 2.0 } } }
                 // a line that leads towards the next safe circle saves the walk
                 if look && sim.time > self.m[i].rest && sim.storm.active && a.mv.grounded && a.action.kind == ActionKind::None && a.interact.is_none() && idle(a.id) && xz(a.mv.pos).distance(sim.storm.next_center) > sim.storm.next_radius * 0.7 { if let Some((k, e)) = lift(sb, sim, a.mv.pos) { if Self::safe(sim, i, 50.0) { self.m[i] = Mind { job: Job::Line(k, e, sim.time + 6.5), yaw: a.mv.yaw, ..Default::default() }; continue } } }
                 // a stake with a rag, and nobody about
@@ -202,7 +202,7 @@ fn perch(sim: &Sim, a: &Actor, away: bool) -> Option<Vec3> {
 const PAD_LOOK: f32 = -0.5;
 /// Dry ground a glide away, towards the next circle or `away` from the fight, if a pad can stand in that direction.
 fn glide_to(sb: &Sandbox, sim: &Sim, a: &Actor, away: bool) -> Option<Vec2> {
-    let to = sim.storm.next_center - xz(a.mv.pos); let base = if away { a.mv.yaw + 2.6 } else { dir_to_yaw_pitch(vec3(to.x, 0.0, to.y)).0 }; let far = if away { 55.0 } else { to.length().min(60.0) };
+    let to = sim.storm.next_center - xz(a.mv.pos); let base = if away { a.mv.yaw + 2.6 } else { dir_to_yaw_pitch(vec3(to.x, 0.0, to.y)).0 }; let far = if away { 110.0 } else { to.length().min(170.0) };
     [0.0, 0.4, -0.4, 0.8, -0.8].into_iter().find_map(|t| { let y = base + t; if !sb.pad_spot(sim, a, y, PAD_LOOK).2 { return None } let g = xz(a.mv.pos) + xz(yaw_dir(y)) * far; (!sim.water_level(g.x, g.y).is_some_and(|l| l - sim.phys.ground(g.x, g.y) > 0.6)).then_some(g) })
 }
 /// The end of a line close by whose other end lies at least 40 m nearer to the middle of the next circle.

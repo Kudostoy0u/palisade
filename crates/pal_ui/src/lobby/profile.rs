@@ -1,7 +1,7 @@
 //! The Profile page: name card, level road, the numbers of all matches and the last ten of them (docs/HOME.md).
 //! It shows [`ProfileView`], which `pal_profile` fills from the saved log; nothing here is counted or guessed.
-use super::quests::{colour, number, shade, wing};
-use super::{heading, shortened};
+use super::quests::{colour, number, picture, shade};
+use super::{heading, shortened, NARROW, SMALL};
 use crate::draw::*;
 use crate::icons::Icon;
 use crate::motion::ease;
@@ -9,12 +9,14 @@ use crate::{Cx, Ui};
 use pal_core::{vec2, PastMatch, ProfileView, RoadStep, TeamSize};
 
 const PAGE: f32 = 768.0;
-const GAP: f32 = 14.0;
+const GAP: f32 = 12.0;
 const CARD: f32 = 116.0;
-const ROAD: f32 = 128.0;
+const ROAD: f32 = 144.0;
 const NUMBERS: f32 = 122.0;
 const HEAD: f32 = 34.0;
 const ROW: f32 = 27.0;
+/// The lowest a row gets so that all ten matches are seen.
+const LEAST: f32 = 24.0;
 /// Id of the bar to the next level, for its run when the page opens.
 const LEVEL_ID: u32 = 9800;
 
@@ -41,7 +43,7 @@ impl Ui {
         let badge = r(card.x, card.y, 116.0, card.h);
         cx.p.shape(badge, Bx { cut: 0.0, top: hex(0xF9684A), bot: hex(0xD94E30), ..Bx::S });
         cx.p.hatch(badge, 13.0, 1.2, fade(pal::WHITE, 0.10));
-        cx.p.textc(T::ui(13.0).mid().col(pal::CHALK), badge.cx(), badge.y + 24.0, "Level");
+        cx.p.textc(T::ui(SMALL).mid().col(pal::CHALK), badge.cx(), badge.y + 24.0, "Level");
         cx.p.textc(T::disp(62.0).mid().col(pal::CHALK).shade(0.6), badge.cx(), badge.y + 64.0, &view.level.to_string());
         if view.bars > 0 {
             let count = view.bars.min(8) as usize;
@@ -54,13 +56,16 @@ impl Ui {
         let [visited, all] = view.places;
         if all > 0 {
             cx.p.textc(T::disp(27.0).right().col(pal::CHALK), card.r() - 30.0, card.y + 27.0, &format!("{visited} / {all}"));
-            cx.p.textc(T::ui(12.5).right().col(pal::DIM), card.r() - 30.0, card.y + 50.0, "Places on your map");
+            cx.p.textc(T::ui(SMALL).right().col(pal::DIM), card.r() - 30.0, card.y + 50.0, "Places on your map");
         }
         let (first, second) = if view.name.is_empty() { (&view.title, "") } else { (&view.name, view.title.as_str()) };
-        let (style, name) = shortened(&cx.p, T::disp(36.0).col(pal::CHALK), first, room - 170.0);
+        let title = T::label(17.0).col(hex(0xF3D9A8));
+        let beside = if second.is_empty() { 0.0 } else { cx.p.tw(title, second) + 14.0 };
+        let (style, name) = shortened(&cx.p, T::disp(38.0).col(pal::CHALK), first, room - 160.0 - beside);
         cx.p.textc(style, x, card.y + 33.0, &name);
         if !second.is_empty() {
-            cx.p.textc(T::label(17.0).col(hex(0xF3D9A8)), x, card.y + 62.0, second);
+            // on the line of the name
+            cx.p.textc(title, x + cx.p.tw(style, &name) + 14.0, card.y + 40.0, second);
         }
         let track = r(x, card.b() - 28.0, room, 10.0);
         cx.p.rect(track, 0.0, fade(pal::DEEP, 0.85));
@@ -69,11 +74,11 @@ impl Ui {
         }
         let part = self.profile_run(LEVEL_ID, (view.into as f32 / view.need as f32).min(1.0), cx.dt);
         let full = R { w: track.w * part, ..track };
-        cx.p.hgrad(full, pal::AMBER, hex(0xFFD98A));
+        cx.p.hgrad(full, hex(0x7FD8D0), pal::AQUA); // the colour of the level in the bar above
         cx.p.rect(R { h: 1.6, ..full }, 0.0, fade(pal::WHITE, 0.4));
         let words = format!("{} of {} marks", number(view.into), number(view.need));
-        cx.p.textc(T::ui(13.5).col(pal::CHALK), track.x + 1.0, track.y - 12.0, &words);
-        cx.p.textc(T::ui(13.5).right().col(pal::CHALK), track.r(), track.y - 12.0, &format!("Level {}", view.level + 1));
+        cx.p.textc(T::ui(SMALL).col(pal::CHALK), track.x + 1.0, track.y - 12.0, &words);
+        cx.p.textc(T::ui(SMALL).right().col(pal::CHALK), track.r(), track.y - 12.0, &format!("Level {}", view.level + 1));
     }
 
     /// A number runs up when the page opens.
@@ -99,8 +104,8 @@ impl Ui {
             return;
         };
         let to_go = number(next.marks_to_go.min(u64::from(u32::MAX)) as u32);
-        let words = format!("{to_go} marks to level {}", next.level);
-        cx.p.textc(T::label(16.0).right().col(pal::CHALK).world(), area.r(), area.y + 9.0, &words);
+        let words = format!("{to_go} marks to {}", next.name);
+        cx.p.textc(T::label(NARROW).right().col(pal::CHALK).world(), area.r(), area.y + 9.0, &words);
         let count = view.road.len().max(1) as f32;
         let width = (area.w - (count - 1.0) * 8.0) / count;
         for (index, step) in view.road.iter().enumerate() {
@@ -115,12 +120,11 @@ impl Ui {
         let ink = if next { hex(0x2B3557) } else { hex(0x18233F) };
         cx.p.shape(stop, Bx { cut: 12.0, top: fade(ink, 0.88), bot: fade(ink, 0.88), ..Bx::S });
         cx.p.rect(R { h: 3.0, w: stop.w - 12.0, ..stop }, 0.0, if next { pal::AMBER } else { pal::LINE });
-        let [main, trim] = step.colours.map(colour);
-        wing(cx, vec2(stop.cx(), stop.y + 40.0), stop.w * 0.74, main, trim);
-        let (style, name) = shortened(&cx.p, T::label(14.5).mid().col(pal::CHALK), &step.name, stop.w - 12.0);
-        cx.p.textc(style, stop.cx(), stop.y + 68.0, &name);
+        picture(cx, step.key, &step.name, vec2(stop.cx(), stop.y + 43.0), 84.0, step.colours.map(colour));
+        let (style, name) = shortened(&cx.p, T::label(NARROW).mid().col(pal::CHALK), &step.name, stop.w - 12.0);
+        cx.p.textc(style, stop.cx(), stop.b() - 27.0, &name);
         let tone = if next { pal::AMBER } else { pal::DIM };
-        cx.p.textc(T::ui(12.5).mid().col(tone), stop.cx(), stop.y + 84.0, &format!("Level {}", step.level));
+        cx.p.textc(T::ui(SMALL).mid().col(tone), stop.cx(), stop.b() - 11.0, &format!("Level {}", step.level));
     }
 
     /// Six numbers, and the favourite gun.
@@ -142,22 +146,24 @@ impl Ui {
             cx.p.shape(cell, Bx { cut: 9.0, top: fade(hex(0x18233F), 0.86), bot: fade(hex(0x18233F), 0.86), ..Bx::S });
             let (style, value) = shortened(&cx.p, T::disp(25.0).col(pal::CHALK), value, w - 24.0);
             cx.p.textc(style, cell.x + 12.0, cell.y + 21.0, &value);
-            cx.p.textc(T::ui(12.5).col(pal::DIM), cell.x + 12.0, cell.y + 43.0, label);
+            cx.p.textc(T::ui(SMALL).col(pal::DIM), cell.x + 12.0, cell.y + 43.0, label);
         }
         self.profile_gun(cx, gun, view);
     }
 
     fn profile_gun(&mut self, cx: &mut Cx, cell: R, view: &ProfileView) {
-        cx.p.shape(cell, Bx { cut: 12.0, top: fade(hex(0x23385F), 0.90), bot: fade(hex(0x18233F), 0.90), ..Bx::S });
-        cx.p.textc(T::ui(12.5).col(pal::DIM), cell.x + 14.0, cell.y + 17.0, "Favourite gun");
+        cx.p.shape(cell, Bx { cut: 12.0, top: fade(hex(0x31507F), 0.94), bot: fade(hex(0x1B294A), 0.94), ..Bx::S });
+        cx.p.textc(T::ui(SMALL).col(pal::DIM), cell.x + 14.0, cell.y + 17.0, "Favourite gun");
         let Some((item, count)) = view.favourite else {
-            cx.p.textc(T::label(16.0).col(pal::DIM), cell.x + 14.0, cell.cy(), "The first elimination decides");
+            cx.p.textc(T::label(NARROW).col(pal::DIM), cell.x + 14.0, cell.cy(), "The first elimination decides");
             return;
         };
+        // light behind it: most guns are dark steel
+        cx.p.disc(vec2(cell.cx() + 8.0, cell.y + 56.0), 22.0, 0.0, 58.0, fade(hex(0xA9CBF2), 0.42));
         cx.p.profile(item, vec2(cell.cx() + 8.0, cell.y + 58.0), 172.0, pal::WHITE);
         let words = if count == 1 { "1 elimination".into() } else { format!("{} eliminations", number(count)) };
-        let width = cx.p.textc(T::ui(13.0).right().col(pal::AMBER), cell.r() - 12.0, cell.b() - 17.0, &words);
-        let (style, name) = shortened(&cx.p, T::label(18.0).col(pal::CHALK), item.def().name, cell.w - width - 36.0);
+        cx.p.textc(T::ui(SMALL).right().col(pal::AMBER), cell.r() - 16.0, cell.y + 17.0, &words);
+        let (style, name) = shortened(&cx.p, T::label(18.0).col(pal::CHALK), item.def().name, cell.w - 28.0);
         cx.p.textc(style, cell.x + 14.0, cell.b() - 17.0, &name);
     }
 
@@ -168,8 +174,8 @@ impl Ui {
             cx.p.textc(T::label(17.0).col(pal::CHALK).world(), area.x, area.y + 56.0, words);
             return;
         }
-        let fits = ((area.h - HEAD) / ROW).max(0.0) as usize;
-        let height = ((area.h - HEAD) / last.len().min(10) as f32).clamp(ROW * 0.9, ROW + 3.0);
+        let fits = ((area.h - HEAD) / LEAST).max(0.0) as usize;
+        let height = ((area.h - HEAD) / last.len().min(10) as f32).clamp(LEAST, ROW + 3.0);
         for (index, played) in last.iter().take(fits.min(10).max(1)).enumerate() {
             let come = if self.still { 1.0 } else { ease((self.lobby.age - 0.08 - index as f32 * 0.02) * 5.0) };
             let row = r(area.x + 10.0 * (1.0 - come), area.y + HEAD + index as f32 * height, area.w, height - 3.0);
@@ -187,16 +193,16 @@ fn past(cx: &mut Cx, row: R, played: &PastMatch) {
     let place = if played.place == 0 { "-".into() } else { ordinal(played.place) };
     cx.p.textc(T::label(18.0).col(if played.won { hex(0xFFD98A) } else { pal::CHALK }), row.x + 14.0, y, &place);
     if played.of > 0 {
-        cx.p.textc(T::ui(12.5).col(pal::DIM), row.x + 62.0, y, &format!("of {}", played.of));
+        cx.p.textc(T::ui(SMALL).col(pal::DIM), row.x + 62.0, y, &format!("of {}", played.of));
     }
     let team = if played.team == TeamSize::Solo { "Solo" } else { played.team.name() };
-    cx.p.textc(T::ui(13.5).col(pal::CHALK), row.x + 116.0, y, team);
+    cx.p.textc(T::ui(SMALL).col(pal::CHALK), row.x + 116.0, y, team);
     cx.p.icon(Icon::Elim, vec2(row.x + 184.0, y), 14.0, pal::DIM);
-    cx.p.textc(T::label(16.0).col(pal::CHALK), row.x + 197.0, y, &played.eliminations.to_string());
-    let (style, line) = shortened(&cx.p, T::ui(13.5).col(pal::CHALK), &played.line, row.w - 250.0 - 100.0);
+    cx.p.textc(T::label(NARROW).col(pal::CHALK), row.x + 197.0, y, &played.eliminations.to_string());
+    let (style, line) = shortened(&cx.p, T::ui(SMALL).col(pal::CHALK), &played.line, row.w - 250.0 - 100.0);
     cx.p.textc(style, row.x + 236.0, y, &line);
-    let width = cx.p.textc(T::ui(12.5).right().col(pal::DIM), row.r() - 14.0, y, "marks");
-    cx.p.textc(T::label(16.0).right().col(hex(0xF3D9A8)), row.r() - 20.0 - width, y, &format!("+{}", number(played.marks)));
+    let width = cx.p.textc(T::ui(SMALL).right().col(pal::DIM), row.r() - 14.0, y, "marks");
+    cx.p.textc(T::label(NARROW).right().col(hex(0xF3D9A8)), row.r() - 20.0 - width, y, &format!("+{}", number(played.marks)));
 }
 
 fn ordinal(value: u32) -> String {

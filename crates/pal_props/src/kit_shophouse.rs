@@ -11,8 +11,9 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 pub const PARTS: [&str; 22] = ["water_door", "wall_step", "arcade", "arcade_corner", "shutter_front", "upper_a", "upper_b", "upper_c", "side_wall", "party_l", "party_r", "roof_slope", "eave_end_l", "eave_end_r", "roof_ridge", "ridge_end_l", "ridge_end_r", "skirt_roof", "well_eave", "drydeck", "drydeck_long", "gallery_rail"];
 /// The blind side of a house with something on it, same size as `side_wall`: shuttered blind window, painted dado (ground floor), rain pipe with its hopper (top floor) and with a barrel (ground floor),
+/// `side_plain` = the bare wall without the two vents, so that a row need not be regular;
 /// and the outline of a neighbour that was pulled down (`_l` rises towards +X, `_r` falls; side by side they make the gable).
-pub const SIDES: [&str; 6] = ["side_shut", "side_band", "side_pipe", "side_barrel", "side_scar_l", "side_scar_r"];
+pub const SIDES: [&str; 7] = ["side_plain", "side_shut", "side_band", "side_pipe", "side_barrel", "side_scar_l", "side_scar_r"];
 /// Parts that show plaster and therefore come in four finishes.
 pub const PLASTERED: [&str; 11] = ["water_door", "wall_step", "arcade", "arcade_corner", "shutter_front", "upper_a", "upper_b", "upper_c", "side_wall", "party_l", "party_r"];
 /// Parts with roof tiles: three finishes.
@@ -148,7 +149,7 @@ fn even_inside(m: &mut MeshData, lod: u8) { if lod == 1 { for v in &mut m.verts 
 const OPEN: Rect = rect(-1.1, 1.1, 0.0, 2.6);
 fn shutter_front(lod: u8, f: u8) -> MeshData {
     let mut g = G::new(lod); let h = 4.0; let pl = plaster(f); let inner = fixed(Mat::Plaster, 250, 240, 218); let z = -T; let lf = shutters(f);
-    for (side, h, p) in [(-1.0f32, h, pl), (1.0, h - 0.015, inner)] { g.sheet(&Sheet { side, off: T, along_y: true, segs: &[seg(0.0, 0.0, h, 0.0, p)], c0: -2.5, c1: 2.5, holes: &[OPEN], cw: shade(lod, side), clip: None, fit: vec2(5.0, 4.0) }) }
+    for (side, h, p) in [(-1.0f32, h, pl), (1.0, h, inner)] { g.sheet(&Sheet { side, off: T, along_y: true, segs: &[seg(0.0, 0.0, h, 0.0, p)], c0: -2.5, c1: 2.5, holes: &[OPEN], cw: shade(lod, side), clip: None, fit: vec2(5.0, 4.0) }) }
     for (x, n) in [(-2.496f32, -1.0f32), (2.496, 1.0)] { g.quad([vec3(x, 0.0, -T), vec3(x, h - 0.01, -T), vec3(x, h - 0.01, T), vec3(x, 0.0, T)], Vec3::X * n, TIMBER) } g.quad([vec3(-2.5, h - 0.01, -T), vec3(2.5, h - 0.01, -T), vec3(2.5, h - 0.01, T), vec3(-2.5, h - 0.01, T)], Vec3::Y, TIMBER);
     // lining of the opening and its frame on both faces
     for s in [-1.0f32, 1.0] { let q = |w: f32| s * (1.1 + w); g.board(vec3(q(0.0), 0.0, z - 0.05), vec3(q(0.13), 2.73, T + 0.03), 0.014, NY, 0, TIMBER) } g.board(vec3(-1.23, 2.6, z - 0.06), vec3(1.23, 2.74, T + 0.03), 0.014, 0, 0, TIMBER);
@@ -171,6 +172,10 @@ fn shutter_shapes() -> Vec<Shape> { vec![Shape::boxy(vec3(-1.8, 2.0, 0.0), vec3(
 const UP_A: [Rect; 2] = [rect(-1.72, -0.68, 0.72, 2.82), rect(0.68, 1.72, 0.72, 2.82)];
 const UP_B: [Rect; 1] = [rect(-1.95, 1.95, 0.95, 2.95)];
 const UP_C: [Rect; 1] = [rect(-0.75, 0.75, 0.1, 2.75)];
+/// Where the pierced vents of a blind side sit. The rain pipe takes the place of the second.
+fn vents(part: &str) -> &'static [f32] { match part { "side_plain" => &[], "side_pipe" | "side_barrel" => &[-1.25], _ => &[-1.25, 1.25] } }
+/// The middle of a vent from afar, where its bars are left out: 55 % bars before 45 % dark, so that nothing changes colour on the way up to the house.
+const GRILLE: Paint = fixed(Mat::Plaster, 158, 152, 137);
 fn openings(part: &str) -> &'static [Rect] { match part { "upper_a" => &UP_A, "upper_b" => &UP_B, "upper_c" => &UP_C, _ => &[] } }
 /// Ground storey over water: a boat door 1.8 wide and 2.5 high with stone jambs, plank leaves folded back, a hoist beam above, and steps that lead down to half a metre
 /// below the floor. The stone foot goes on to 1.6 m under the floor, so the wall can stand in the water without a `foundation`.
@@ -179,7 +184,7 @@ const GATE: Rect = rect(-0.9, 0.9, 0.0, 2.5);
 const STAIR: [(f32, f32, f32); 4] = [(0.6, 0.0, 1.2), (0.92, -0.17, 1.26), (1.24, -0.34, 1.32), (1.62, -0.5, 1.38)];
 fn water_door(lod: u8, f: u8) -> MeshData {
     let mut g = G::new(lod); let h = 4.0; let pl = plaster(f); let inner = fixed(Mat::Plaster, 250, 240, 218); let z = -T; let lf = shutters(f); let iron = fixed(Mat::MetalPainted, 64, 62, 66);
-    for (side, h, p) in [(-1.0f32, h, pl), (1.0, h - 0.015, inner)] { g.sheet(&Sheet { side, off: T, along_y: true, segs: &[seg(0.0, 0.0, h, 0.0, p)], c0: -2.5, c1: 2.5, holes: &[GATE], cw: 0.14, clip: None, fit: vec2(5.0, 4.0) }) }
+    for (side, h, p) in [(-1.0f32, h, pl), (1.0, h, inner)] { g.sheet(&Sheet { side, off: T, along_y: true, segs: &[seg(0.0, 0.0, h, 0.0, p)], c0: -2.5, c1: 2.5, holes: &[GATE], cw: 0.14, clip: None, fit: vec2(5.0, 4.0) }) }
     for (x, n) in [(-2.496f32, -1.0f32), (2.496, 1.0)] { g.quad([vec3(x, 0.0, -T), vec3(x, h - 0.01, -T), vec3(x, h - 0.01, T), vec3(x, 0.0, T)], Vec3::X * n, pl) } g.quad([vec3(-2.5, h - 0.01, -T), vec3(2.5, h - 0.01, -T), vec3(2.5, h - 0.01, T), vec3(-2.5, h - 0.01, T)], Vec3::Y, LIME);
     // foot in the water, landing and steps
     for s in [-1.0f32, 1.0] { let (a, b) = ((s * 1.14).min(s * 2.5), (s * 1.14).max(s * 2.5)); g.board(vec3(a, -1.6, z - 0.08), vec3(b, 0.52, z), if lod < 2 { 0.02 } else { 0.0 }, NY | PZ, if s > 0.0 { PX } else { NX }, SLATE) } g.board(vec3(-1.14, -1.6, z - 0.07), vec3(1.14, 0.0, 0.0), 0.0, NY | NX | PX, 0, SLATE.k(0.94));
@@ -213,7 +218,7 @@ fn water_shapes() -> Vec<Shape> {
 fn upper(part: &str, lod: u8, f: u8) -> MeshData {
     let mut g = G::new(lod); let pl = plaster(f); let lf = shutters(f); let inner = fixed(Mat::Plaster, 250, 240, 218); let z = -T; let h = 4.0; let holes = openings(part);
     let bare = part.starts_with("side_"); let pl = if bare && lod > 0 { Paint { col: [(pl.col[0] as f32 * 0.95) as u8, (pl.col[1] as f32 * 0.94) as u8, (pl.col[2] as f32 * 0.91) as u8], ..pl } } else { pl }; /* mean tone of the stains, which need points only the near version has */ if bare { let (nx, ny) = if lod == 0 { (6, 5) } else { (1, 1) }; for (a, b) in cuts(nx, -2.5, 2.5) { for (c, d) in cuts(ny, 0.0, h) { g.quad([vec3(a, c, z), vec3(b, c, z), vec3(b, d, z), vec3(a, d, z)], Vec3::NEG_Z, pl) } } }
-    for (side, h, p) in [(-1.0f32, h, pl), (1.0, h - 0.015, inner)] { if bare && side < 0.0 { continue } g.sheet(&Sheet { side, off: T, along_y: true, segs: &[seg(0.0, 0.0, h, 0.0, p)], c0: -2.5, c1: 2.5, holes: if lod > 1 && side > 0.0 { &[] } else { holes } /* seen from 95 m the room side is a plain wall */, cw: shade(lod, side), clip: None, fit: vec2(5.0, 4.0) }) }
+    for (side, h, p) in [(-1.0f32, h, pl), (1.0, h, inner)] { if bare && side < 0.0 { continue } g.sheet(&Sheet { side, off: T, along_y: true, segs: &[seg(0.0, 0.0, h, 0.0, p)], c0: -2.5, c1: 2.5, holes: if lod > 1 && side > 0.0 { &[] } else { holes } /* seen from 95 m the room side is a plain wall */, cw: shade(lod, side), clip: None, fit: vec2(5.0, 4.0) }) }
     for (x, n) in [(-2.496f32, -1.0f32), (2.496, 1.0)] { g.quad([vec3(x, 0.0, -T), vec3(x, h - 0.01, -T), vec3(x, h - 0.01, T), vec3(x, 0.0, T)], Vec3::X * n, pl) } g.quad([vec3(-2.5, h - 0.01, -T), vec3(2.5, h - 0.01, -T), vec3(2.5, h - 0.01, T), vec3(-2.5, h - 0.01, T)], Vec3::Y, LIME);
     let post = |g: &mut G, a: Rect, z0: f32, z1: f32, bev: f32, om: u8, p: Paint| g.board(vec3(a.x0, a.y0, z0), vec3(a.x1, a.y1, z1), bev, if lod > 1 { NX | PX | NY | PY | PZ } else { om }, 0, p);
     for r in holes { // lining, frame, panes; the faces buried in the wall are left out from the middle version on
@@ -238,10 +243,10 @@ fn upper(part: &str, lod: u8, f: u8) -> MeshData {
         if lod == 0 { for i in 0..10 { let x = -2.25 + 0.5 * i as f32; g.board(vec3(x - 0.05, 3.58, z - 0.075), vec3(x + 0.05, 3.72, z), 0.0, PZ | PY, 0, LIME) } } }
     else if lod < 2 { // the blind side of a house: a lime course at each floor, two pierced vents under it, iron plates that tie the floor beams
         g.board(vec3(-2.5, 3.86, z - 0.045), vec3(2.5, 3.985, z), 0.014, if lod > 0 { PZ | NX | PX } else { PZ }, NX | PX, LIME);
-        for x in [-1.25f32, 1.25] { if x > 0.0 && matches!(part, "side_pipe" | "side_barrel") { continue } /* the rain pipe runs there */ let v = rect(x - 0.27, x + 0.27, 3.1, 3.46); g.board(vec3(v.x0 - 0.06, v.y0 - 0.06, z - 0.03), vec3(v.x1 + 0.06, v.y1 + 0.06, z), 0.01, if lod > 0 { NX | PX | NY | PY | PZ } else { PZ }, 0, LIME.k(0.96)); g.quad([vec3(v.x0, v.y0, z - 0.031), vec3(v.x1, v.y0, z - 0.031), vec3(v.x1, v.y1, z - 0.031), vec3(v.x0, v.y1, z - 0.031)], Vec3::NEG_Z, TIMBER.k(0.5)); if lod == 0 { for i in 0..5 { let c = v.x0 + 0.54 * i as f32 / 4.0; g.board(vec3(c - 0.022, v.y0, z - 0.05), vec3(c + 0.022, v.y1, z - 0.03), 0.0, PZ, 0, LIME.k(0.9)) } for i in 0..4 { let c = v.y0 + 0.36 * i as f32 / 3.0; g.board(vec3(v.x0, c - 0.02, z - 0.046), vec3(v.x1, c + 0.02, z - 0.03), 0.0, PZ, 0, LIME.k(0.86)) } } }
+        for &x in vents(part) { let v = rect(x - 0.27, x + 0.27, 3.1, 3.46); g.board(vec3(v.x0 - 0.06, v.y0 - 0.06, z - 0.03), vec3(v.x1 + 0.06, v.y1 + 0.06, z), 0.01, if lod > 0 { NX | PX | NY | PY | PZ } else { PZ }, 0, LIME.k(0.96)); g.quad([vec3(v.x0, v.y0, z - 0.031), vec3(v.x1, v.y0, z - 0.031), vec3(v.x1, v.y1, z - 0.031), vec3(v.x0, v.y1, z - 0.031)], Vec3::NEG_Z, if lod == 0 { TIMBER.k(0.5) } else { GRILLE }); if lod == 0 { for i in 0..5 { let c = v.x0 + 0.54 * i as f32 / 4.0; g.board(vec3(c - 0.022, v.y0, z - 0.05), vec3(c + 0.022, v.y1, z - 0.03), 0.0, PZ, 0, LIME.k(0.9)) } for i in 0..4 { let c = v.y0 + 0.36 * i as f32 / 3.0; g.board(vec3(v.x0, c - 0.02, z - 0.046), vec3(v.x1, c + 0.02, z - 0.03), 0.0, PZ, 0, LIME.k(0.86)) } } }
         for x in [-2.0f32, 0.0, 2.0] { let iron = fixed(Mat::MetalPainted, 64, 62, 66); /* plain round plates: two crossed bars read as a cross */ if lod > 0 { let p: Vec<Vec3> = (0..6).map(|k| { let (s, c) = (PI * k as f32 / 3.0).sin_cos(); vec3(x + c * 0.115, 3.66 + s * 0.115, z - 0.02) }).collect(); g.poly(&p, Vec3::NEG_Z, iron); continue } let turn = Mat4::from_translation(vec3(x, 3.66, z)) * Mat4::from_rotation_x(-FRAC_PI_2); for (r, h, n) in [(0.115f32, 0.02f32, 14), (0.036, 0.05, 6)] { g.m.append(&mesh::cylinder(r, r * 0.92, h, n, 0.0).paint(iron.mat, iron.col).flag(2).transform(turn)); } } }
-    else { for x in [-1.25f32, 1.25] { if x > 0.0 && matches!(part, "side_pipe" | "side_barrel") { continue } g.quad([vec3(x - 0.27, 3.1, z - 0.02), vec3(x + 0.27, 3.1, z - 0.02), vec3(x + 0.27, 3.46, z - 0.02), vec3(x - 0.27, 3.46, z - 0.02)], Vec3::NEG_Z, TIMBER.k(0.6)) } }
-    if bare && part != "side_wall" { side_dress(&mut g, part, f) }
+    else { for &x in vents(part) { for (e, d, c) in [(0.06f32, 0.018f32, LIME.k(0.96)), (0.0, 0.03, GRILLE)] { let r = rect(x - 0.27 - e, x + 0.27 + e, 3.1 - e, 3.46 + e); g.quad([vec3(r.x0, r.y0, z - d), vec3(r.x1, r.y0, z - d), vec3(r.x1, r.y1, z - d), vec3(r.x0, r.y1, z - d)], Vec3::NEG_Z, c) } } }
+    if bare && !matches!(part, "side_wall" | "side_plain") { side_dress(&mut g, part, f) }
     let sills: &[Rect] = if part == "upper_c" { &[] } else { holes }; let floor = if bare { MeshData::new() } else { occluder(-2.5, 2.5, -3.0, 3.0, 0.0) }; let mut m = if lod < 2 { g.bake(0.6, &floor) } else { g.m }; even_inside(&mut m, lod);
     if bare && lod == 1 { for v in &mut m.verts { if v.n().z < -0.9 && v.p().z > z - 0.006 { v.col[3] = v.col[3].max(228) } } } // its few points lie under pipes and scars and would darken the plaster around them
     if !bare { weather(&mut m, sills, 0.0, h, 0.16) } else if lod == 0 { // stains fade out towards the edges, so that panels join without a seam
@@ -357,13 +362,13 @@ fn skirt_shapes(d: f32) -> Vec<Shape> { let a = super::roof::slope(); let n = ve
 
 pub fn mesh(part: &str, lod: u8, f: u8) -> Option<MeshData> {
     Some(match part {
-        "arcade" => arcade(lod, f), "arcade_corner" => arcade_corner(lod, f), "shutter_front" => shutter_front(lod, f), "upper_a" | "upper_b" | "upper_c" | "side_wall" | "side_shut" | "side_band" | "side_pipe" | "side_barrel" | "side_scar_l" | "side_scar_r" => upper(part, lod, f), "wall_step" => step(lod, f), "water_door" => water_door(lod, f), "party_l" => party(1.0, lod, f), "party_r" => party(-1.0, lod, f),
+        "arcade" => arcade(lod, f), "arcade_corner" => arcade_corner(lod, f), "shutter_front" => shutter_front(lod, f), "upper_a" | "upper_b" | "upper_c" | "side_wall" | "side_plain" | "side_shut" | "side_band" | "side_pipe" | "side_barrel" | "side_scar_l" | "side_scar_r" => upper(part, lod, f), "wall_step" => step(lod, f), "water_door" => water_door(lod, f), "party_l" => party(1.0, lod, f), "party_r" => party(-1.0, lod, f),
         "roof_slope" => slope(0.0, lod, f), "eave_end_l" => slope(-rise(f), lod, f), "eave_end_r" => slope(rise(f), lod, f), "roof_ridge" => ridge(0.0, lod, f), "ridge_end_l" => ridge(-1.0, lod, f), "ridge_end_r" => ridge(1.0, lod, f), "skirt_roof" => skirt(1.2, true, lod, f), "well_eave" => skirt(0.8, false, lod, f),
         "drydeck" => drydeck(lod, 2.5), "drydeck_long" => drydeck(lod, 3.5), "gallery_rail" => gallery_rail(lod), _ => return None })
 }
 pub fn shapes(part: &str, f: u8) -> Vec<Shape> {
     match part {
-        "arcade" => arcade_shapes(), "arcade_corner" => arcade_corner_shapes(), "shutter_front" => shutter_shapes(), "water_door" => water_shapes(), "side_barrel" => { let mut o = around(&[]); o.push(Shape::Cyl { c: vec3(1.74, 0.0, -T - 0.4), r: 0.34, h: 0.97 }); o } "upper_a" | "upper_b" | "upper_c" | "side_wall" | "side_shut" | "side_band" | "side_pipe" | "side_scar_l" | "side_scar_r" => around(openings(part)), "wall_step" => vec![Shape::boxy(vec3(0.0, STEP * 0.5, 0.0), vec3(5.0, STEP, 2.0 * T))], "party_l" => party_shapes(1.0), "party_r" => party_shapes(-1.0),
+        "arcade" => arcade_shapes(), "arcade_corner" => arcade_corner_shapes(), "shutter_front" => shutter_shapes(), "water_door" => water_shapes(), "side_barrel" => { let mut o = around(&[]); o.push(Shape::Cyl { c: vec3(1.74, 0.0, -T - 0.4), r: 0.34, h: 0.97 }); o } "upper_a" | "upper_b" | "upper_c" | "side_wall" | "side_plain" | "side_shut" | "side_band" | "side_pipe" | "side_scar_l" | "side_scar_r" => around(openings(part)), "wall_step" => vec![Shape::boxy(vec3(0.0, STEP * 0.5, 0.0), vec3(5.0, STEP, 2.0 * T))], "party_l" => party_shapes(1.0), "party_r" => party_shapes(-1.0),
         "roof_slope" => slope_shapes(0.0), "eave_end_l" => slope_shapes(-rise(f)), "eave_end_r" => slope_shapes(rise(f)), "roof_ridge" => ridge_shapes(0.0), "ridge_end_l" => ridge_shapes(-1.0), "ridge_end_r" => ridge_shapes(1.0), "skirt_roof" => skirt_shapes(1.2), "well_eave" => skirt_shapes(0.8),
         "drydeck" => drydeck_shapes(2.5), "drydeck_long" => drydeck_shapes(3.5), "gallery_rail" => vec![Shape::boxy(vec3(0.0, 0.3, 0.0), vec3(5.0, 0.6, 0.1)), Shape::boxy(vec3(0.0, 0.97, 0.0), vec3(5.0, 0.08, 0.14))], _ => vec![] }
 }

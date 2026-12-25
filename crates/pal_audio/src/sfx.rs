@@ -21,6 +21,8 @@ pub struct Def {
 macro_rules! sfx {
     ($($n:ident: $v:expr, $l:expr, $near:expr, $far:expr, $p:expr, $s:expr, $j:expr, $d:expr, $c:expr, $b:ident, $lp:expr, $g:expr;)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)] #[repr(u16)] pub enum Sfx { $($n),* }
+        /// Rows that are whole tunes of the car radio; rendered last.
+        impl Sfx { pub fn radio(self) -> bool { matches!(self, Sfx::RadioShoals | Sfx::RadioNight | Sfx::RadioSalvage) } }
         impl Sfx { pub const ALL: &'static [Sfx] = &[$(Sfx::$n),*]; pub fn def(self) -> &'static Def { &DEFS[self as usize] } }
         pub static DEFS: &[Def] = &[$(Def { name: stringify!($n), vars: $v, loud: $l, near: $near, far: $far, prio: $p, send: $s, jit: $j, duck: $d, cap: $c, bus: Bus::$b, looped: $lp, gen: $g }),*];
     };
@@ -115,7 +117,7 @@ HurtShield:     4, -17.5, 1.0, 9.0, 235, 0.05, 0.04, 0.3, 3, Cue, false, hurt_sh
 ShieldLost:     4, -13.5, 1.0, 9.0, 245, 0.12, 0.0, 0.7, 1, Cue, false, |r, _| shield_break(r, 0.6);
 SelfDown:       2, -14.0, 1.0, 9.0, 250, 0.25, 0.0, 1.0, 1, Cue, false, |r, _| self_down(r);
 OtherDown:      4, -22.0, 8.0, 130.0, 150, 0.25, 0.04, 0.0, 3, World, false, |r, _| other_down(r);
-StepGrass:      6, -15.5, 9.0, 75.0, 160, 0.04, 0.05, 0.0, 6, World, false, |r, _| step_grass(r);
+StepGrass:      6, -14.4, 9.0, 75.0, 160, 0.04, 0.05, 0.0, 6, World, false, |r, _| step_grass(r);
 StepDirt:       6, -16.8, 9.0, 75.0, 160, 0.05, 0.05, 0.0, 6, World, false, |r, _| step_dirt(r);
 StepSand:       5, -16.8, 9.0, 75.0, 160, 0.04, 0.05, 0.0, 5, World, false, |r, _| step_grit(r, 0.8, 3400.0);
 StepStone:      6, -15.0, 9.0, 75.0, 160, 0.12, 0.05, 0.0, 6, World, false, |r, _| step_stone(r);
@@ -134,7 +136,9 @@ PickLegendary:  2, -20.0, 2.5, 16.0, 128, 0.22, 0.0, 0.2, 2, Cue, false, |r, _| 
 PickAmmo:       3, -26.0, 2.5, 14.0, 100, 0.05, 0.04, 0.0, 3, World, false, |r, _| pick_ammo(r);
 PickRes:        3, -26.0, 2.5, 14.0, 100, 0.05, 0.04, 0.0, 3, World, false, |r, _| pick_res(r);
 Dropped:        3, -25.0, 3.0, 22.0, 60, 0.08, 0.05, 0.0, 4, World, false, |r, _| dropped(r);
-LockerOpen:     2, -18.0, 5.0, 45.0, 180, 0.18, 0.02, 0.3, 3, World, false, |r, _| locker_open(r);
+Latch15:        1, -16.0, 3.0, 30.0, 180, 0.1, 0.0, 0.0, 2, World, false, |_, _| recorded(include_bytes!("../media/lock.pcm"));
+Jet15:          1, -15.0, 5.0, 65.0, 160, 0.1, 0.0, 0.0, 2, World, false, |_, _| recorded(include_bytes!("../media/jet.pcm"));
+LockerOpen:     1, -14.5, 5.0, 45.0, 180, 0.18, 0.02, 0.3, 3, World, false, |r, _| locker_open(r);
 RevealCommon:   1, -22.0, 5.0, 40.0, 182, 0.22, 0.0, 0.2, 2, World, false, |r, _| reveal(r, 0);
 RevealUncommon: 1, -21.0, 5.0, 40.0, 182, 0.24, 0.0, 0.2, 2, World, false, |r, _| reveal(r, 1);
 RevealRare:     1, -20.0, 5.0, 45.0, 183, 0.26, 0.0, 0.3, 2, World, false, |r, _| reveal(r, 2);
@@ -149,7 +153,7 @@ Debris:         3, -24.0, 9.0, 90.0, 70, 0.12, 0.05, 0.0, 3, World, false, |r, _
 GrenadeBounce:  4, -19.0, 5.0, 48.0, 185, 0.10, 0.06, 0.0, 3, World, false, |r, _| nade_bounce(r);
 GliderOpen:     2, -12.5, 5.0, 70.0, 170, 0.08, 0.03, 0.3, 4, World, false, |r, _| glider_open(r);
 GliderClose:    2, -22.0, 4.0, 40.0, 130, 0.06, 0.03, 0.0, 3, World, false, |r, _| glider_close(r);
-TransportHorn:  1, -19.0, 40.0, 700.0, 170, 0.35, 0.0, 0.3, 1, World, false, |r, _| horn(r);
+TransportHorn:  1, -14.0, 40.0, 700.0, 170, 0.35, 0.0, 0.3, 1, World, false, |r, _| horn(r);
 HatchJump:      2, -18.0, 6.0, 80.0, 160, 0.06, 0.03, 0.4, 3, World, false, |r, _| hatch(r);
 StormWarn:      1, -18.5, 1.0, 9.0, 240, 0.30, 0.0, 0.6, 1, Cue, false, |r, _| storm_warn(r);
 StormMove:      1, -15.5, 1.0, 9.0, 240, 0.30, 0.0, 0.7, 1, Cue, false, |r, _| storm_move(r);
@@ -181,12 +185,12 @@ LoopSea:        1, -22.0, 1.0, 9.0, 50, 0.0, 0.0, 0.0, 2, Ambience, true, |r, _|
 LoopLeaves:     1, -25.0, 1.0, 9.0, 40, 0.0, 0.0, 0.0, 2, Ambience, true, |r, _| loop_leaves(r);
 LoopInsects:    1, -30.0, 1.0, 9.0, 40, 0.0, 0.0, 0.0, 2, Ambience, true, |r, _| loop_insects(r);
 LoopRoom:       1, -36.0, 1.0, 9.0, 40, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| loop_room(r);
-LoopLocker:     1, -24.0, 2.2, 22.0, 120, 0.12, 0.0, 0.0, 4, World, true, |r, _| loop_locker(r);
+LoopLocker:     1, -16.0, 4.5, 38.0, 120, 0.12, 0.0, 0.0, 4, World, true, |_, _| recorded(include_bytes!("../media/beacon.pcm"));
 LoopHeart:      1, -18.0, 1.0, 9.0, 225, 0.0, 0.0, 0.0, 1, Cue, true, |r, _| loop_heart(r);
 LoopRocket:     1, -16.0, 7.0, 150.0, 170, 0.12, 0.0, 0.0, 3, World, true, |r, _| loop_rocket(r);
 LoopWrap:       1, -26.0, 3.0, 24.0, 150, 0.05, 0.0, 0.0, 3, World, true, |r, _| loop_wrap(r);
 LoopMedkit:     1, -25.0, 3.0, 24.0, 150, 0.05, 0.0, 0.0, 3, World, true, |r, _| loop_medkit(r);
-LoopCharge:     1, -24.0, 3.0, 28.0, 150, 0.08, 0.0, 0.0, 3, World, true, |r, _| loop_charge(r);
+LoopCharge:     1, -24.0, 3.0, 28.0, 150, 0.08, 0.0, 0.0, 3, World, false, |_, _| recorded(include_bytes!("../media/drink.pcm"));
 // ---- vehicles
 TruckLow:       1, -15.5, 12.0, 280.0, 165, 0.08, 0.0, 0.0, 4, World, true, |r, _| vehicle::truck_low(r);
 TruckHigh:      1, -14.5, 12.0, 280.0, 165, 0.08, 0.0, 0.0, 4, World, true, |r, _| vehicle::truck_high(r);
@@ -409,9 +413,9 @@ PadThrow:       4, -12.5, 9.0, 160.0, 190, 0.20, 0.04, 0.5, 3, World, false, |r,
 PadBreak:       3, -16.5, 7.0, 100.0, 150, 0.16, 0.05, 0.2, 2, World, false, |r, _| gadget::pad_break(r);
 Trampoline:     4, -17.0, 6.0, 80.0, 150, 0.12, 0.05, 0.2, 3, World, false, |r, _| gadget::bounce(r);
 HoleGurgle:     4, -19.0, 8.0, 90.0, 170, 0.16, 0.04, 0.0, 3, World, false, |r, _| gadget::gurgle(r);
-HoleJet:        4, -13.5, 11.0, 200.0, 180, 0.22, 0.04, 0.4, 3, World, false, |r, _| gadget::jet(r);
+HoleJet:        4, -12.3, 11.0, 120.0, 180, 0.22, 0.04, 0.4, 3, World, false, |r, _| gadget::jet(r);
 FireLight:      3, -21.0, 4.0, 45.0, 130, 0.08, 0.04, 0.0, 2, World, false, |r, _| gadget::light(r);
-LoopCampfire:   1, -24.5, 6.0, 60.0, 110, 0.08, 0.0, 0.0, 3, World, true, |r, _| gadget::campfire(r);
+LoopCampfire:   1, -19.0, 6.0, 60.0, 110, 0.08, 0.0, 0.0, 3, World, true, |r, _| gadget::campfire(r);
 // ---- a fuel stop comes down
 RoofGroan:      4, -14.5, 13.0, 170.0, 195, 0.18, 0.05, 0.0, 3, World, false, |r, _| roof::groan(r);
 RoofTear:       4, -15.5, 11.0, 140.0, 180, 0.18, 0.05, 0.0, 3, World, false, |r, _| roof::tear(r);
@@ -504,22 +508,171 @@ EmoteSnap: 4, -20.0, 5.0, 20.0, 76, 0.0, 0.03, 0.0, 4, World, false, |r, _| emot
 EmoteStamp: 4, -19.0, 5.0, 20.0, 76, 0.0, 0.04, 0.0, 4, World, false, |r, _| emote_fx::stamp(r);
 EmoteRope: 4, -22.0, 5.0, 20.0, 68, 0.0, 0.05, 0.0, 4, World, false, |r, _| emote_fx::rope(r);
 EmoteDrip: 4, -23.0, 5.0, 20.0, 62, 0.0, 0.05, 0.0, 3, World, false, |r, _| emote_fx::drip(r);
+// ---- places: beds, rooms, what runs, what happens now and then
+BedTown: 1, -30.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_town(r);
+BedRig: 1, -25.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_rig(r);
+BedField: 1, -28.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_field(r);
+BedLake: 1, -29.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_lake(r);
+BedLarch: 1, -27.5, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_larch(r);
+BedYard: 1, -28.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_yard(r);
+BedPort: 1, -27.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_port(r);
+BedHigh: 1, -26.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_high(r);
+BedDam: 1, -29.0, 1.0, 9.0, 45, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::bed_dam(r);
+RoomDuct: 1, -32.0, 1.0, 9.0, 44, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::room_duct(r);
+RoomTimber: 1, -31.0, 1.0, 9.0, 44, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::room_timber(r);
+RoomHall: 1, -29.0, 1.0, 9.0, 44, 0.0, 0.0, 0.0, 1, Ambience, true, |r, _| spot::room_hall(r);
+LoopVent: 1, -29.0, 3.0, 26.0, 48, 0.02, 0.0, 0.0, 2, Ambience, true, |r, _| spot::vent(r);
+LoopFlag: 1, -28.0, 5.0, 38.0, 48, 0.04, 0.0, 0.0, 2, Ambience, true, |r, _| spot::flag(r);
+LoopSock: 1, -25.0, 7.0, 60.0, 50, 0.05, 0.0, 0.0, 1, Ambience, true, |r, _| spot::sock(r);
+LoopHalyard: 1, -22.5, 7.0, 75.0, 50, 0.10, 0.0, 0.0, 1, Ambience, true, |r, _| spot::halyard(r);
+LoopRadar: 1, -29.0, 6.0, 42.0, 48, 0.04, 0.0, 0.0, 1, Ambience, true, |r, _| spot::radar(r);
+LoopWindpump: 1, -26.0, 7.0, 70.0, 50, 0.08, 0.0, 0.0, 2, Ambience, true, |r, _| spot::windpump(r);
+LoopLegs: 1, -22.5, 7.0, 55.0, 50, 0.10, 0.0, 0.0, 2, Ambience, true, |r, _| spot::legs(r);
+LoopPump: 1, -27.0, 4.0, 32.0, 48, 0.06, 0.0, 0.0, 1, Ambience, true, |r, _| spot::pump(r);
+LoopClock: 1, -31.0, 1.6, 12.0, 46, 0.02, 0.0, 0.0, 2, Ambience, true, |r, _| spot::clock(r);
+LoopSaw: 1, -24.0, 6.0, 55.0, 50, 0.08, 0.0, 0.0, 1, Ambience, true, |r, _| spot::saw(r);
+LoopDust: 1, -26.0, 5.0, 40.0, 48, 0.04, 0.0, 0.0, 1, Ambience, true, |r, _| spot::dust(r);
+LoopCable: 1, -26.5, 8.0, 80.0, 50, 0.08, 0.0, 0.0, 2, Ambience, true, |r, _| spot::cable(r);
+LoopSpill: 1, -24.5, 14.0, 130.0, 50, 0.06, 0.0, 0.0, 2, Ambience, true, |r, _| spot::spill(r);
+LoopMoored: 1, -28.0, 4.0, 30.0, 48, 0.04, 0.0, 0.0, 2, Ambience, true, |r, _| spot::moored(r);
+LoopMill: 1, -23.0, 11.0, 90.0, 50, 0.08, 0.0, 0.0, 1, Ambience, true, |r, _| spot::mill(r);
+LoopFridge: 1, -36.0, 1.5, 9.0, 44, 0.0, 0.0, 0.0, 2, Ambience, true, |r, _| spot::fridge(r);
+TramBell: 3, -21.0, 12.0, 140.0, 58, 0.22, 0.01, 0.0, 1, Ambience, false, |r, _| spot::tram_bell(r);
+Pigeon: 5, -25.0, 7.0, 55.0, 54, 0.10, 0.05, 0.0, 2, Ambience, false, |r, _| spot::pigeon(r);
+PigeonOff: 3, -26.0, 6.0, 45.0, 54, 0.10, 0.05, 0.0, 1, Ambience, false, |r, _| spot::pigeon_off(r);
+Steel: 4, -21.5, 12.0, 130.0, 56, 0.20, 0.06, 0.0, 1, Ambience, false, |r, _| spot::steel(r);
+Chains: 5, -26.0, 7.0, 55.0, 54, 0.14, 0.05, 0.0, 1, Ambience, false, |r, _| spot::chains(r);
+Wheel: 3, -23.0, 12.0, 110.0, 55, 0.14, 0.05, 0.0, 1, Ambience, false, |r, _| spot::wheel(r);
+BreakerBay: 4, -21.5, 14.0, 85.0, 52, 0.06, 0.06, 0.0, 3, Ambience, false, |r, _| spot::breaker(r, 0.15);
+BreakerSea: 5, -18.5, 16.0, 125.0, 52, 0.08, 0.06, 0.0, 3, Ambience, false, |r, _| spot::breaker(r, 1.0);
+Loon: 4, -24.0, 22.0, 240.0, 56, 0.35, 0.04, 0.0, 1, Ambience, false, |r, _| spot::loon(r);
+Rope: 4, -27.0, 5.0, 40.0, 52, 0.06, 0.06, 0.0, 1, Ambience, false, |r, _| spot::rope(r);
+Trunk: 4, -24.5, 9.0, 75.0, 54, 0.12, 0.06, 0.0, 1, Ambience, false, |r, _| spot::trunk(r);
+Pecker: 3, -24.0, 14.0, 130.0, 54, 0.25, 0.05, 0.0, 1, Ambience, false, |r, _| spot::pecker(r);
+Hull: 4, -23.5, 8.0, 70.0, 55, 0.12, 0.06, 0.0, 1, Ambience, false, |r, _| spot::hull(r);
+BoxBoom: 4, -22.0, 11.0, 110.0, 55, 0.20, 0.05, 0.0, 1, Ambience, false, |r, _| spot::boxboom(r);
+Buoy: 3, -21.0, 24.0, 260.0, 55, 0.18, 0.02, 0.0, 1, Ambience, false, |r, _| spot::buoy(r);
+Ice: 6, -22.0, 16.0, 170.0, 56, 0.28, 0.06, 0.0, 1, Ambience, false, |r, _| spot::ice(r);
+Drowned: 2, -24.0, 26.0, 210.0, 56, 0.30, 0.01, 0.0, 1, Ambience, false, |r, _| spot::drowned(r);
+Lamp: 4, -28.0, 5.0, 34.0, 52, 0.06, 0.04, 0.0, 1, Ambience, false, |r, _| spot::lamp(r);
+Hen: 5, -25.5, 5.0, 42.0, 53, 0.05, 0.06, 0.0, 1, Ambience, false, |r, _| spot::hen(r);
+Duck: 4, -24.5, 6.0, 55.0, 53, 0.06, 0.06, 0.0, 1, Ambience, false, |r, _| spot::duck(r);
+LobbyPage:   3, -27.5, 1.0, 9.0, 250, 0.03, 0.01, 0.0, 1, Cue, false, |r, _| hall::page(r);
+DiscJoinA:   1, -22.5, 1.0, 9.0, 255, 0.14, 0.0, 0.0, 1, Cue, false, |r, _| hall::join(r, 0);
+DiscJoinB:   1, -22.5, 1.0, 9.0, 255, 0.14, 0.0, 0.0, 1, Cue, false, |r, _| hall::join(r, 1);
+DiscJoinC:   1, -22.5, 1.0, 9.0, 255, 0.14, 0.0, 0.0, 1, Cue, false, |r, _| hall::join(r, 2);
+DiscLeave:   1, -26.0, 1.0, 9.0, 250, 0.12, 0.0, 0.0, 1, Cue, false, |r, _| hall::leave(r);
+DiscInvite:  2, -26.5, 1.0, 9.0, 250, 0.08, 0.0, 0.0, 1, Cue, false, |r, _| hall::invite(r);
+ReadyOn:     1, -23.0, 1.0, 9.0, 255, 0.10, 0.0, 0.0, 2, Cue, false, |r, _| hall::ready(r);
+ReadyOff:    1, -27.0, 1.0, 9.0, 250, 0.08, 0.0, 0.0, 2, Cue, false, |r, _| hall::unready(r);
+LobbyPlay:   1, -18.5, 1.0, 9.0, 255, 0.16, 0.0, 0.35, 1, Cue, false, |r, _| hall::play(r);
+Bought:      2, -20.5, 1.0, 9.0, 255, 0.12, 0.0, 0.3, 1, Cue, false, |r, _| hall::bought(r);
+QuestClaim:  2, -21.5, 1.0, 9.0, 255, 0.12, 0.0, 0.25, 1, Cue, false, |r, _| hall::claim(r);
+Wear:        4, -27.0, 1.0, 9.0, 250, 0.03, 0.02, 0.0, 1, Cue, false, |r, _| hall::wear(r);
+RadioShoals:  1, -23.0, 3.0, 34.0, 200, 0.02, 0.0, 0.0, 3, Ambience, true, |_, _| crate::recordings::recorded(Sfx::RadioShoals).unwrap();
+RadioNight:   1, -23.0, 3.0, 34.0, 200, 0.02, 0.0, 0.0, 3, Ambience, true, |_, _| crate::recordings::recorded(Sfx::RadioNight).unwrap();
+RadioSalvage: 1, -23.0, 3.0, 34.0, 200, 0.02, 0.0, 0.0, 3, Ambience, true, |_, _| crate::recordings::recorded(Sfx::RadioSalvage).unwrap();
+RadioKnob:    4, -29.0, 1.5, 12.0, 200, 0.0, 0.03, 0.0, 1, Ambience, false, |r, _| radio_knob(r);
+PumpTuneA:  1, -23.0, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::pump_tune(r, 0);
+PumpTuneB:  1, -23.0, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::pump_tune(r, 1);
+PumpTuneC:  1, -23.0, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::pump_tune(r, 2);
+PumpTuneD:  1, -23.0, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::pump_tune(r, 3);
+BuoyTuneA:  1, -22.0, 5.0, 20.0, 110, 0.08, 0.0, 0.0, 2, World, false, |r, _| emote_fx::buoy_tune(r, 0);
+BuoyTuneB:  1, -22.0, 5.0, 20.0, 110, 0.08, 0.0, 0.0, 2, World, false, |r, _| emote_fx::buoy_tune(r, 1);
+BuoyTuneC:  1, -22.0, 5.0, 20.0, 110, 0.08, 0.0, 0.0, 2, World, false, |r, _| emote_fx::buoy_tune(r, 2);
+PiperTuneA: 1, -21.5, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::piper_tune(r, 0);
+PiperTuneB: 1, -21.5, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::piper_tune(r, 1);
+PiperTuneC: 1, -21.5, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::piper_tune(r, 2);
+PiperTuneD: 1, -21.5, 5.0, 20.0, 110, 0.06, 0.0, 0.0, 2, World, false, |r, _| emote_fx::piper_tune(r, 3);
+LoopWagon:   1, -24.0, 9.0, 95.0, 150, 0.06, 0.0, 0.0, 2, World, true, |r, _| mover_fx::wagon(r);
+LoopRope:    1, -29.0, 7.0, 60.0, 130, 0.05, 0.0, 0.0, 2, World, true, |r, _| mover_fx::rope(r);
+WagonStart:  2, -20.0, 12.0, 120.0, 170, 0.15, 0.03, 0.0, 2, World, false, |r, _| mover_fx::wagon_start(r);
+WagonStop:   2, -18.5, 14.0, 150.0, 170, 0.18, 0.03, 0.0, 2, World, false, |r, _| mover_fx::wagon_stop(r);
+WagonBell:   2, -23.0, 10.0, 90.0, 165, 0.12, 0.01, 0.0, 1, World, false, |r, _| mover_fx::hand_bell(r);
+TowerBell:   1, -16.0, 34.0, 520.0, 160, 0.30, 0.0, 0.0, 4, World, false, |r, _| mover_fx::tower_bell(r);
+TankBell:    1, -20.0, 12.0, 150.0, 160, 0.24, 0.01, 0.0, 1, World, false, |r, _| mover_fx::tank_bell(r);
+Rotor15: 1, -17.0, 9.0, 230.0, 168, 0.05, 0.0, 0.0, 4, World, true, |_, _| recorded(include_bytes!("../media/chopper.pcm"));
+PlaneBuffet: 1, -15.5, 6.0, 60.0, 168, 0.05, 0.0, 0.0, 2, World, true, |r, _| vehicle::buffet(r);
+BodyHit:     4, -19.0, 6.0, 60.0, 172, 0.10, 0.04, 0.1, 4, World, false, |r, _| vehicle::body_hit(r);
+// ---- what the nine gliders are made of; levels against GliderOpen
+GliderRibs:  2, -13.0, 5.0, 70.0, 170, 0.08, 0.03, 0.3, 4, World, false, |r, _| glide::ribs(r);
+GliderMetal: 2, -13.0, 5.0, 70.0, 170, 0.08, 0.03, 0.3, 4, World, false, |r, _| glide::metal(r);
+GliderTatters: 1, -16.5, 5.0, 60.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| glide::tatters(r);
+GliderTiles: 1, -20.0, 5.0, 60.0, 150, 0.10, 0.03, 0.0, 3, World, false, |r, _| glide::tiles(r);
+GliderBell:  1, -25.0, 5.0, 60.0, 150, 0.16, 0.01, 0.0, 2, World, false, |r, _| glide::bell_once(r);
+GliderWheels: 1, -21.0, 5.0, 60.0, 150, 0.08, 0.02, 0.0, 3, World, false, |r, _| glide::wheels(r);
+GliderPanes: 1, -23.0, 5.0, 60.0, 150, 0.12, 0.03, 0.0, 3, World, false, |r, _| glide::panes(r);
+GliderChair: 1, -18.5, 5.0, 60.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| glide::chair(r);
+GliderFrost: 1, -17.0, 5.0, 60.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| glide::frost(r);
+GliderFan:   1, -18.0, 5.0, 60.0, 150, 0.08, 0.03, 0.0, 3, World, false, |r, _| glide::fan(r);
+SpringsDown: 3, -16.0, 8.0, 40.0, 168, 0.10, 0.04, 0.1, 2, World, false, |r, _| vehicle::springs(r);
+ShipGroan: 4, -21.5, 13.0, 110.0, 56, 0.24, 0.05, 0.0, 1, Ambience, false, |r, _| outpost::ship_groan(r);
+HoldDrip: 5, -29.0, 4.0, 26.0, 52, 0.22, 0.05, 0.0, 2, Ambience, false, |r, _| outpost::hold_drip(r);
+LoosePlate: 3, -25.0, 7.0, 60.0, 54, 0.12, 0.05, 0.0, 1, Ambience, false, |r, _| outpost::loose_plate(r);
+LoopDish: 1, -23.5, 12.0, 95.0, 50, 0.06, 0.0, 0.0, 1, Ambience, true, |r, _| outpost::dish(r);
+PumpStroke: 4, -22.5, 9.0, 70.0, 55, 0.22, 0.05, 0.0, 3, Ambience, false, |r, _| outpost::pump_stroke(r);
+LoopRill: 1, -27.0, 7.0, 48.0, 48, 0.04, 0.0, 0.0, 2, Ambience, true, |r, _| outpost::rill(r);
+LoopFlue: 1, -23.0, 6.0, 45.0, 50, 0.10, 0.0, 0.0, 2, Ambience, true, |r, _| outpost::flue(r);
+LoopBees: 1, -31.0, 2.5, 13.0, 47, 0.0, 0.0, 0.0, 2, Ambience, true, |r, _| outpost::bees(r);
+TinyBell: 2, -28.0, 4.0, 34.0, 53, 0.14, 0.01, 0.0, 1, Ambience, false, |r, _| outpost::tiny_bell(r);
+LoopDrumFire: 1, -15.0, 4.0, 35.0, 108, 0.06, 0.0, 0.0, 3, World, true, |r, _| outpost::drum_fire(r);
+SquallRead: 1, -25.0, 4.0, 20.0, 60, 0.12, 0.0, 0.0, 1, Cue, false, |r, _| outpost::squall_read(r);
+// down and helped up: cues of the screen, then what others hear
+DownCue: 1, -15.0, 1.0, 9.0, 255, 0.18, 0.0, 0.7, 1, Cue, false, |r, _| downs::down(r);
+DownLand: 3, -22.0, 1.0, 9.0, 250, 0.08, 0.01, 0.0, 1, Cue, false, |r, _| downs::land(r);
+StakeFall: 5, -22.0, 1.0, 9.0, 250, 0.08, 0.02, 0.0, 2, Cue, false, |r, _| downs::stake(r);
+StakeLow: 1, -21.0, 1.0, 9.0, 250, 0.0, 0.0, 0.0, 1, Cue, false, |r, _| downs::low(r);
+RingClose: 2, -19.0, 1.0, 9.0, 252, 0.14, 0.0, 0.2, 1, Cue, false, |r, _| downs::ring_closes(r);
+RingBreak: 2, -30.0, 1.0, 9.0, 240, 0.0, 0.01, 0.0, 1, Cue, false, |r, _| downs::ring_breaks(r);
+BackUp: 1, -15.5, 1.0, 9.0, 255, 0.18, 0.0, 0.5, 1, Cue, false, |r, _| downs::back_up(r);
+DownHit: 2, -16.0, 1.0, 9.0, 250, 0.16, 0.0, 0.6, 1, Cue, false, |r, _| downs::hit_down(r);
+MateDown: 1, -19.0, 1.0, 9.0, 252, 0.14, 0.0, 0.4, 1, Cue, false, |r, _| downs::mate_down(r);
+DownDrop: 3, -17.5, 6.0, 90.0, 185, 0.12, 0.03, 0.2, 3, World, false, |r, _| downs::drops(r);
+UpAgain: 2, -19.0, 6.0, 80.0, 180, 0.14, 0.02, 0.1, 2, World, false, |r, _| downs::stands(r);
+LoopHelp: 1, -24.0, 5.0, 50.0, 170, 0.06, 0.0, 0.0, 3, World, true, |r, _| downs::helping(r);
+Crawl: 5, -20.0, 6.0, 55.0, 150, 0.05, 0.05, 0.0, 4, World, false, |r, _| downs::crawl(r);
+// the double-barrel shotgun, then the six-shot launcher with its charges
+ShotDouble: 4, -9.3, 8.0, 230.0, 210, 0.09, 0.012, 1.0, 5, World, false, |r, _| guns::blast(r, &barrels::DOUBLE);
+FarDouble: 4, -16.5, 55.0, 950.0, 155, 0.24, 0.03, 0.1, 5, World, false, |r, _| guns::away(r, 38.0, 300.0, 0.075, 0.5);
+OpenDouble: 3, -23.0, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 2, World, false, |r, _| barrels::open(r);
+LoadDouble: 3, -23.0, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 2, World, false, |r, _| barrels::load(r);
+ShutDouble: 3, -20.5, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 2, World, false, |r, _| barrels::shut(r);
+DrawDouble: 3, -25.0, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 2, World, false, |r, _| guns::draw(r, 640.0, 0.32);
+DryDouble: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 860.0);
+ShotLobber: 5, -13.5, 7.0, 170.0, 200, 0.14, 0.015, 0.6, 5, World, false, |r, _| barrels::lob(r);
+FarLobber: 4, -20.0, 40.0, 520.0, 150, 0.26, 0.03, 0.0, 4, World, false, |r, _| guns::away(r, 105.0, 260.0, 0.050, 0.25);
+OpenLobber: 3, -23.0, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 2, World, false, |r, _| barrels::drum_out(r);
+LoadLobber: 5, -23.0, 3.0, 34.0, 130, 0.10, 0.03, 0.0, 3, World, false, |r, _| barrels::drum_load(r);
+ShutLobber: 3, -21.0, 3.0, 37.0, 130, 0.09, 0.02, 0.0, 2, World, false, |r, _| barrels::drum_in(r);
+DrawLobber: 3, -24.5, 2.5, 24.0, 90, 0.08, 0.03, 0.0, 2, World, false, |r, _| guns::draw(r, 520.0, 0.48);
+DryLobber: 3, -24.0, 3.0, 25.0, 140, 0.06, 0.02, 0.0, 2, World, false, |r, _| guns::dry(r, 640.0);
+ChargeGround: 4, -20.0, 5.0, 48.0, 185, 0.06, 0.05, 0.0, 4, World, false, |r, _| barrels::bounce(r, barrels::On::Ground);
+ChargeStone: 4, -19.0, 5.0, 48.0, 185, 0.10, 0.05, 0.0, 4, World, false, |r, _| barrels::bounce(r, barrels::On::Stone);
+ChargeWood: 4, -19.0, 5.0, 48.0, 185, 0.12, 0.05, 0.0, 4, World, false, |r, _| barrels::bounce(r, barrels::On::Wood);
+ChargeMetal: 4, -19.0, 5.0, 52.0, 185, 0.14, 0.05, 0.0, 4, World, false, |r, _| barrels::bounce(r, barrels::On::Metal);
+ChargeBurst: 4, -9.8, 10.0, 280.0, 240, 0.26, 0.03, 0.9, 5, World, false, |r, _| barrels::burst(r);
 // New rows go here, at the end: the number of a row seeds its sound, so a row in the middle changes every sound after it.
 }
+#[path = "sfx_places.rs"] mod spot;
+#[path = "sfx_outposts.rs"] mod outpost;
+#[path = "sfx_lobby.rs"] mod hall;
 #[path = "sfx_door.rs"] mod door;
 #[path = "sfx_recap.rs"] mod recap;
 #[path = "sfx_rooms.rs"] mod rooms;
 #[path = "sfx_fish.rs"] mod fish;
 #[path = "sfx_tree.rs"] mod tree;
 #[path = "sfx_guns.rs"] mod guns;
+#[path = "sfx_barrels.rs"] mod barrels;
 #[path = "sfx_roof.rs"] mod roof;
 #[path = "sfx_gadget.rs"] mod gadget;
 #[path = "sfx_mover.rs"] mod mover_fx;
 #[path = "sfx_body.rs"] mod body_fx;
 #[path = "sfx_emote.rs"] mod emote_fx;
 #[path = "sfx_dig.rs"] mod dig;
+#[path = "sfx_down.rs"] mod downs;
 #[path = "sfx_sandbox.rs"] mod sandbox;
 #[path = "sfx_water.rs"] mod water;
+#[path = "sfx_glider.rs"] mod glide;
 #[path = "sfx_vehicle.rs"] mod vehicle;
 /// Exhaust pulses per second in the low and high engine loops at rate 1, in `VehicleKind` order.
 pub const VEHICLE_HZ: [[f32; 2]; pal_core::VehicleKind::ALL.len()] = vehicle::HZ;
@@ -836,6 +989,8 @@ fn ui_click(r: &mut Rng) -> S { S::zero(0.14).mix(wood(r, 587.3, 0.1, 0.5), 0.8,
 fn ui_hover(r: &mut Rng) -> S { S::zero(0.08).mix(blip(NOTE(A6), 0.008, 0.2), 1.0, 0.0).mix(click(r, 3500.0, 0.5), 0.25, 0.0).finish(0.03) }
 /// two wooden pegs seating in turn
 fn pegs(r: &mut Rng, a: f32, b: f32, gap: f32, tau: f32) -> S { S::zero(gap + tau * 7.0 + 0.05).mix(wood(r, NOTE(a), 0.1, 0.5), 0.8, 0.0).mix(blip(NOTE(a + 12.0), 0.014, 0.3), 0.4, 0.0).mix(click(r, 2500.0, 0.8), 0.35, 0.0).mix(wood(r, NOTE(b), 0.1, 0.5), 0.7, gap).mix(blip(NOTE(b + 12.0), tau, 0.3), 0.5, gap) }
+/// a knob between two stations: the click of the wheel, a rush, a scrap of somebody else's programme
+fn radio_knob(r: &mut Rng) -> S { let f = r.range(700.0, 1300.0); S::zero(0.34).mix(clack(r, 2.4, 0.4), 0.5, 0.0).mix(S::noise(0.26, r).vbp(0.9, move |t| f + 9000.0 * (t - 0.10).abs()).swell(0.08, 0.05, 0.07).norm(), 0.6, 0.01).mix(bits(r, 0.22, 12, 1200.0, 6000.0, 1.2), 0.5, 0.02).mix(osc(0.12, W::Saw, 0.0, move |t| f * 0.5 * (1.0 + 2.0 * t)).bp(f, 3.0).swell(0.05, 0.03, 0.03).norm(), 0.22, 0.07).finish(0.05) }
 fn ui_confirm(r: &mut Rng) -> S { pegs(r, D5, A5, 0.075, 0.05).mix(bell(NOTE(D6), 0.12, 0.6), 0.5, 0.075).mix(thud(110.0, 0.03, 0.15), 0.5, 0.0).finish(0.2) }
 fn ui_back(r: &mut Rng) -> S { pegs(r, A4, D4, 0.055, 0.018).finish(0.05) }
 fn ui_slot(r: &mut Rng) -> S { S::zero(0.09).mix(clack(r, 2.1, 0.5), 0.9, 0.0).mix(blip(NOTE(FS6), 0.007, 0.3), 0.5, 0.004).finish(0.03) }
@@ -933,15 +1088,6 @@ fn loop_insects(r: &mut Rng) -> S {
     } o
 }
 fn loop_room(r: &mut Rng) -> S { looped(S::pink(5.0 + X, r).hp(60.0).lp(380.0), X).norm() }
-/// salvage locker: soft steel hum with a slow scanner tick so it can be hunted by ear
-fn loop_locker(r: &mut Rng) -> S {
-    let l = 2.4; let w = move |t: f32, k: f32| (t * cyc((k * l).round(), l)).sin();
-    let hum = S::zero(l).map(|t, _| (w(t, 146.8) + 0.7 * w(t, 220.0) * (0.7 + 0.3 * (t * cyc(1.0, l)).sin()) + 0.5 * w(t, 293.7) + 0.35 * w(t, 441.0) * (0.6 + 0.4 * (t * cyc(2.0, l)).sin()) + 0.22 * w(t, 880.0) * (0.5 + 0.5 * (t * cyc(1.0, l) + 2.0).sin())) * (0.85 + 0.15 * (t * cyc(3.0, l)).sin()));
-    let air = looped(S::noise(l + 0.3, r).bp(2400.0, 1.2), 0.3);
-    let mut o = S::zero(l).mix(hum, 0.55, 0.0).mix(air, 0.10, 0.0); let n = o.0.len();
-    for (at, m, g) in [(0.1, 81.0, 0.5), (0.4, 88.0, 0.36), (1.3, 81.0, 0.42), (1.6, 86.0, 0.3)] { let f = NOTE(m); let s = modal(0.6, &[(f, 1.0, 0.10), (f * 2.01, 0.4, 0.06)]).map(|t, x| x * smooth(0.0, 0.004, t)).norm(); for (i, x) in s.0.iter().enumerate() { o.0[(ns(at) + i) % n] += x * g } }
-    o
-}
 fn loop_heart(_: &mut Rng) -> S { let b = |f: f32| sine(0.3, move |t| f * (1.0 + 0.7 * (-t / 0.02).exp())).dec(0.008, 0.055).drive(2.5); let mut s = S::zero(0.86).mix(b(58.0), 1.0, 0.03).mix(b(68.0), 0.7, 0.27).lp(420.0); s.0.truncate(ns(0.86)); s.map(|t, x| x * smooth(0.86, 0.80, t)) }
 fn loop_rocket(r: &mut Rng) -> S { let l = 3.0; let a = looped(S::noise(l + X, r).hp(120.0).lp(1300.0), X).norm(); let b = looped(S::noise(l + X, r).bp(3800.0, 0.6), X).norm(); a.map(|t, x| x * (0.8 + 0.25 * (t * cyc(75.0, l)).sin())).drive(1.8).mix(b, 0.35, 0.0) }
 fn wraps(r: &mut Rng, l: f32, ev: Vec<(f32, S, f32)>) -> S { let mut o = vec![0.0; ns(l)]; let n = o.len(); for (at, s, g) in ev { let s = s.norm(); for (i, x) in s.0.iter().enumerate() { o[(ns(at) + i) % n] += x * g } } let _ = r; S(o) }
@@ -951,9 +1097,6 @@ fn loop_wrap(r: &mut Rng) -> S {
 fn loop_medkit(r: &mut Rng) -> S {
     let mut ev = vec![]; for i in 0..3 { let t = 0.05 + i as f32 * 0.9; ev.push((t, clack(r, 1.6, 0.8), 0.5)); ev.push((t + 0.12, clack(r, 2.1, 0.7), 0.35)); ev.push((t + 0.3, cloth(r, 0.35, 3400.0), 0.7)); ev.push((t + 0.68, S::noise(0.12, r).hp(3000.0).dec(0.02, 0.03), 0.3)) } wraps(r, 2.7, ev)
 }
-fn loop_charge(r: &mut Rng) -> S {
-    // charge cell discharging into the suit: bubbling ring-modulated tone
-    let l = 2.0; let hum = S::zero(l).map(|t, _| { let w = |k: f32| (t * cyc(k, l)).sin(); (w(440.0) + 0.5 * w(880.0) + 0.35 * w(1324.0)) * (0.55 + 0.45 * w(18.0)) * (0.8 + 0.2 * w(2.0)) });
-    let mut ev = vec![]; for i in 0..16 { let f = r.range(700.0, 1700.0); ev.push((i as f32 * 0.125 + r.range(0.0, 0.05), sine(0.09, move |t| f * (1.0 + 5.0 * t)).dec(0.004, 0.018), r.range(0.3, 0.8))) }
-    wraps(r, l, ev).mix(hum, 0.5, 0.0).mix(looped(S::noise(l + 0.3, r).hp(3500.0), 0.3), 0.06, 0.0)
+fn recorded(bytes: &[u8]) -> crate::dsp::S {
+    crate::dsp::S(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
 }

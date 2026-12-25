@@ -1,0 +1,14 @@
+# env PALISADE_LOBBY=1 PALISADE_FRIENDS=chat
+# Sixth preview (copy of 24 Dec 05:06): what nobody has seen in the engine yet (Production, 05:01). Four new heads in the Locker, four new back pieces, friends window, field from the air, city street that climbs, Glasswort.
+until screen=Menu 20; wait 2.5; party open; wait 1.2; shot 140_friends_window; party close; wait 0.4
+shelf outfit 0; wait 1.8; shot 141_head_datum; shelf outfit 1; wait 1.8; shot 142_head_tidewright; shelf outfit 2; wait 1.8; shot 143_head_kilnhand; shelf outfit 4; wait 1.8; shot 144_head_weatherglass
+shelf outfit 0; page play; wait 1.8; shot 145_home; shelf back; wait 1.4; shot 146_locker_back; shelf outfit; wait 0.4
+wear back 5; wait 0.4; play ground; freeze on; storm off; god on; hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; orbit -25 -4 2.6 1.2; wait 0.8; shot 147_back_birdbox; orbit off; ui menu; until screen=Menu 20; wait 1.0
+wear back 6; wait 0.4; play ground; freeze on; storm off; god on; hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; orbit -25 -4 2.6 1.2; wait 0.8; shot 148_back_lantern; orbit off; ui menu; until screen=Menu 20; wait 1.0
+wear back 7; wait 0.4; play ground; freeze on; storm off; god on; hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; orbit -25 -4 2.6 1.2; wait 0.8; shot 149_back_platecam; orbit off; ui menu; until screen=Menu 20; wait 1.0
+wear back 8; wait 0.4; play ground; freeze on; storm off; god on; hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; orbit -25 -4 2.6 1.2; wait 0.8; shot 150_back_boxkite; orbit off
+play ground; freeze on; storm off; god on; tp -146 -305; face 90 0; give Minigun Epic 1; give Grappler Epic 2; give HeavyPistol Epic 3; ammo 90; press Slot1; wait 1.2; orbit 160 -4 3.0 1.1; wait 0.6; shot 154_minigun; press Slot2; wait 1.2; shot 155_grappler; press Slot3; wait 1.2; shot 156_hand_cannon; orbit off; hold Forward 3; hold Sprint 3; wait 1.4; orbit 90 -3 4.2 1.0; press Crouch; wait 0.5; shot 157_slide; wait 1.5; orbit off; hud off
+view Barrowmead 20 170 95; wait 2.0; shot 151_field_from_the_air
+cam 20 18.4 -31 66 20.5 -30 65; wait 2.0; shot 152_street_climbs
+view Glasswort 40 120 38; wait 2.0; shot 153_glasswort
+view off; quit

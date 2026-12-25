@@ -1,5 +1,5 @@
 //! The wait for the Courier. Everything can be harvested, broken and built with exactly as in the match, but nobody is hurt, no locker
-//! opens and no loot is picked up. At departure the island is as it was: whatever the wait changes is noted here at the first touch and
+//! opens and practice guns stay behind. At departure the island is as it was: whatever the wait changes is noted here at the first touch and
 //! put back, down to the order in which the colliders were made, so that a match after a wild wait is the same as after a quiet one.
 //!
 //! Feature crates that take an object apart themselves call `Sim::take_colliders` and `Sim::take_down`, and tidy up their own state when
@@ -25,7 +25,9 @@ pub(crate) struct Wait {
     aims: Vec<Aim>,
     objects: BTreeMap<u32, Kept>,
     chests: BTreeMap<u32, (Chest, Vec<Lifted>)>,
-    pickups: BTreeMap<u32, Pickup>,
+    // Taking a gun swap-removes it. Restore order as well as contents.
+    pickups: Vec<Pickup>,
+    kits: Vec<([Option<Stack>; 5], [u32; 5])>,
     /// what hung on walls that came down: index into `Sim::hung`, and the list
     hung: Vec<(usize, Vec<(u32, Vec3)>)>,
     /// the empty one for the match
@@ -41,7 +43,7 @@ impl Wait {
             aims: vec![],
             objects: BTreeMap::new(),
             chests: BTreeMap::new(),
-            pickups: BTreeMap::new(),
+            pickups: vec![], kits: vec![],
             hung: vec![],
             build: BuildWorld::new(reg),
         }
@@ -62,6 +64,9 @@ impl Sim {
         self.wait.rng = self.rng.clone();
         self.wait.first_id = self.next_id;
         self.wait.aims = self.aims.clone();
+        self.wait.pickups.clone_from(&self.pickups);
+        self.wait.kits = self.actors.iter().map(|a| (a.slots, a.ammo)).collect();
+        self.practice_guns();
     }
 
     /// Before anything about this object changes.
@@ -107,7 +112,11 @@ impl Sim {
             o.alive = false;
             o.hp = 0.0;
         }
+        for a in &mut self.actors {
+            if a.weak_point.is_some_and(|w| w.0 == object) { a.weak_point = None }
+        }
         self.build.object_removed(object, &self.phys);
+        self.houses.removed(object, self.tick);
         true
     }
 
@@ -121,13 +130,6 @@ impl Sim {
             self.wait.hung.push((k, list.clone()));
         }
         list
-    }
-
-    /// Loot is about to fall because something under it is gone.
-    pub(crate) fn note_pickup(&mut self, p: Pickup) {
-        if self.waiting() {
-            self.wait.pickups.entry(p.id).or_insert(p);
-        }
     }
 
     /// A locker is about to fall: its colliders move with it from now on.
@@ -145,6 +147,7 @@ impl Sim {
     /// The Courier leaves: the island as it was when the wait began, and empty hands for everybody.
     pub(crate) fn end_wait(&mut self) {
         self.clear_builds();
+        self.houses.checks.clear();
         self.restore_objects();
         self.restore_loot();
         for (k, list) in std::mem::take(&mut self.wait.hung) {
@@ -155,7 +158,15 @@ impl Sim {
         }
         // what broke in the very last moment was never broken
         self.events.retain(|e| !matches!(e, GameEvent::ObjectDestroyed { .. } | GameEvent::PieceDestroyed { .. }));
-        self.actors.iter_mut().for_each(empty_hands);
+        self.projectiles.clear();
+        for (i, a) in self.actors.iter_mut().enumerate() {
+            if let Some(&(slots, ammo)) = self.wait.kits.get(i) {
+                a.slots = slots;
+                a.ammo = ammo;
+            }
+            empty_hands(a);
+        }
+        self.wait.kits.clear();
     }
 
     fn clear_builds(&mut self) {
@@ -165,7 +176,7 @@ impl Sim {
             let cols = self.build.pieces.get_mut(&id).map(|p| std::mem::take(&mut p.colliders));
             cols.into_iter().flatten().for_each(|c| self.phys.remove(c));
         }
-        self.build = std::mem::take(&mut self.wait.build);
+        let keep = self.build.keep_walls; self.build = std::mem::take(&mut self.wait.build); self.build.keep_walls = keep;
     }
 
     fn restore_objects(&mut self) {
@@ -173,17 +184,33 @@ impl Sim {
             self.objects[i as usize].shake = 0.0;
         }
         for (i, kept) in std::mem::take(&mut self.wait.objects) {
-            let o = &mut self.objects[i as usize];
-            if kept.alive && !o.alive {
-                self.restored.push(i);
-            }
-            o.alive = kept.alive;
-            o.hp = kept.hp;
-            if let Some(lifted) = kept.lifted {
-                o.colliders.drain(..).for_each(|c| self.phys.remove(c));
-                o.colliders.extend(lifted.into_iter().map(|l| self.phys.put_back(l)));
-            }
+            self.restore_object(i, kept);
         }
+    }
+
+    fn restore_object(&mut self, i: u32, kept: Kept) {
+        let o = &mut self.objects[i as usize];
+        if kept.alive && !o.alive {
+            self.restored.push(i);
+        }
+        o.alive = kept.alive;
+        o.hp = kept.hp;
+        if let Some(lifted) = kept.lifted {
+            o.colliders.drain(..).for_each(|c| self.phys.remove(c));
+            o.colliders.extend(lifted.into_iter().map(|l| self.phys.put_back(l)));
+        }
+    }
+
+    /// Client: the server says that an object broken during the wait stands again. True when it was gone here.
+    pub fn return_object(&mut self, object: u32) -> bool {
+        if self.objects.get(object as usize).is_none_or(|o| o.alive) {
+            return false;
+        }
+        let Some(kept) = self.wait.objects.remove(&object) else {
+            return false;
+        };
+        self.restore_object(object, kept);
+        true
     }
 
     fn restore_loot(&mut self) {
@@ -194,15 +221,9 @@ impl Sim {
             self.chest_cols[i] = lifted.into_iter().map(|l| self.phys.put_back(l)).collect();
             self.chests[i] = chest;
         }
-        let was = std::mem::take(&mut self.wait.pickups);
-        for p in &mut self.pickups {
-            if let Some(w) = was.get(&p.id) {
-                *p = *w;
-            }
-        }
         if self.wait.begun {
+            self.pickups = std::mem::take(&mut self.wait.pickups);
             let first = self.wait.first_id;
-            self.pickups.retain(|p| p.id < first);
             self.next_id = first;
             self.aims = std::mem::take(&mut self.wait.aims);
         }
@@ -212,6 +233,7 @@ impl Sim {
 /// Materials, build mode, marks and counters of the wait are gone. Everything not named here starts afresh, so a new field needs no line.
 fn empty_hands(a: &mut Actor) {
     let mut new = Actor::fresh(a.id, std::mem::take(&mut a.name), a.bot, a.outfit, a.buffer); // nobody can be hurt while waiting: the buffer is still full
+    new.wear = a.wear;
     new.mv = a.mv.clone();
     new.input = a.input;
     new.prev = a.prev;

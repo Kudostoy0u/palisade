@@ -1,5 +1,10 @@
 //! Immediate-mode HUD + menus producing a UiDrawList.
 //!
+//! **Start with** [`Ui`] ([`Ui::frame`] turns a `HudState` into a draw list and a list of `UiAction`), [`Painter`] (all drawing calls),
+//! [`UiTextures`] (font, icons, map).
+//!
+//! **Not here:** reading the match: pal_app fills the `HudState`. Options are rows in pal_input (`prefs.rs`), not code here.
+//!
 //! # Contract for the renderer (`soft.rs` is the executable reference of exactly this maths)
 //! * `verts` is a non-indexed triangle list in pixels (top-left origin), no culling, no depth. Draw `cmds` in order.
 //!   Positions -> clip: `x/w*2-1, 1-y/h*2`. `mode`, `extra` are flat; `pos/uv/color/rect` interpolate linearly.
@@ -27,25 +32,32 @@
 //! * `HudState::item_names` gives the UI display names; `HudState::build_denied` flags a refused placement; `Settings::reduced_motion` stops movement.
 //! * The scope overlay draws the black surround and reticle; the renderer only needs to blur/zoom the world.
 pub mod display;
+mod downed;
 pub mod draw;
 pub mod font;
 #[cfg(target_os = "macos")] mod font_mac;
 mod chat;
 mod ending;
-pub use ending::{Beats, Show};
+pub use downed::DownBeat; pub use ending::{Beats, Show};
 mod home;
 pub use scope::{Glass, Reticle, GLASS, RANGES, SHOULDERS};
 mod hud;
+mod lesson;
+mod note;
+pub use note::Note;
 pub mod icons;
 mod lobby;
+pub use lobby::{locker_name, ShopStand, HOLD_TIME};
 mod party;
 mod map;
 mod mode_picker;
 mod moments;
 mod screens;
+mod shelf;
+mod shop_art;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] mod sign;
 mod motion;
-mod finds; mod loading; mod options; mod rack; mod rose; mod scope; mod tackle; mod team; mod tips; mod wheel;
+mod emote_marks; mod emote_wheel; pub use emote_wheel::emote_wheel_place; mod finds; mod loading; mod low_health; mod staff; mod cockpit; mod loot; mod buffer; mod second_ring; mod supply; mod options; mod rack; mod rose; mod scope; mod tackle; mod team; mod tips; mod wheel;
 pub mod soft;
 use draw::*;
 use motion::*;
@@ -139,9 +151,10 @@ pub struct UiTextures { /// R8 SDF glyph atlas
 /// Labels shown on keycaps. "LMB"/"RMB"/"MMB" draw a mouse.
 #[derive(Clone, Debug)]
 pub struct Keys { pub pickaxe: String, pub slots: [String; 5], /// wall, floor, ramp, pyramid
-    pub pieces: [String; 4], pub build: String, pub edit: String, pub rotate: String, pub material: String, pub use_: String, pub reload: String, pub map: String, pub inventory: String, pub jump: String, pub menu: String, pub forward: String, pub fire: String, pub drop: String, pub aim: String, /// chooses in menus: a mouse button, or the controller's
-    pub accept: String }
-impl Default for Keys { fn default() -> Self { let s = |s: &str| s.to_string(); Keys { pickaxe: s("F"), slots: ["1", "2", "3", "4", "5"].map(s), pieces: ["Q", "Z", "X", "V"].map(s), build: s("B"), edit: s("G"), rotate: s("R"), material: s("RMB"), use_: s("E"), reload: s("R"), map: s("M"), inventory: s("TAB"), jump: s("SPACE"), menu: s("ESC"), forward: s("W"), fire: s("LMB"), drop: s("H"), aim: s("RMB"), accept: s("LMB") } } }
+    pub pieces: [String; 4], pub build: String, pub edit: String, pub rotate: String, pub material: String, pub use_: String, pub reload: String, pub map: String, pub inventory: String, pub jump: String, pub menu: String, pub forward: String, pub fire: String, pub drop: String, pub aim: String, pub sprint: String, pub crouch: String, /// chooses in menus: a mouse button, or the controller's
+    pub accept: String, /// one page back and forward in menus
+    pub page_prev: String, pub page_next: String }
+impl Default for Keys { fn default() -> Self { let s = |s: &str| s.to_string(); Keys { pickaxe: s("F"), slots: ["1", "2", "3", "4", "5"].map(s), pieces: ["Q", "Z", "X", "V"].map(s), build: s("B"), edit: s("G"), rotate: s("R"), material: s("RMB"), use_: s("E"), reload: s("R"), map: s("M"), inventory: s("TAB"), jump: s("SPACE"), sprint: s("SHIFT"), crouch: s("CTRL"), menu: s("ESC"), forward: s("W"), fire: s("LMB"), drop: s("H"), aim: s("RMB"), accept: s("LMB"), page_prev: s("Q"), page_next: s("E") } } }
 
 /// Pointer state in design units.
 #[derive(Clone, Copy, Default)]
@@ -156,14 +169,23 @@ impl Default for Hist { fn default() -> Self { Hist([0.0; 64]) } }
 /// HUD animation state. Fields named *_k are linear 0..1 progress values, *_t seconds since something happened.
 #[derive(Default)]
 pub(crate) struct Anim {
-    on: bool, hp: Bar, sh: Bar, hp_n: Roll, sh_n: Roll, cell_t: [f32; 4], crack_t: [f32; 4], heal_t: f32, mag: Roll, reserve: Roll, res: [Roll; 3], res_t: [f32; 3], res_d: [i32; 3], cost: rack::Cost, kills: Roll, kills_t: f32, alive: Roll, alive_t: f32,
+    on: bool, hp: Bar, sh: Bar, buffer: Bar, buffer_full: f32, hp_n: Roll, sh_n: Roll, cell_t: [f32; 4], crack_t: [f32; 4], heal_t: f32, mag: Roll, reserve: Roll, res: [Roll; 3], res_t: [f32; 3], res_d: [i32; 3], cost: rack::Cost, kills: Roll, kills_t: f32, alive: Roll, alive_t: f32,
     sel: u8, sel_t: f32, last_slot: u8, raise: [f32; 6], had: [Option<(ItemKind, Option<Rarity>)>; 5], slot_t: [f32; 5], gone: [Option<(ItemKind, Option<Rarity>)>; 5], gone_t: [f32; 5],
     gap: f32, build_k: f32, piece: Option<PieceKind>, piece_k: [f32; 4], mat: u8, mat_k: [f32; 3], deny: f32, deny_t: f32, deny_why: Option<BuildRefusal>, storm_k: f32, low_k: f32, air_k: f32,
     prompt_k: f32, prompt: Option<WorldPrompt>, prog_k: f32, prog: Option<(String, f32)>, spec_k: f32, spec: String, spec_t: f32, edit_k: f32, edit: Option<EditView>, cell_k: Vec<f32>, hint_k: f32, hint: Option<hud::Hint>, legend_k: f32, legend: u8, squall_k: f32,
     end_k: f32, str_k: f32, str: Option<PieceStrength>, str_bar: Bar, alt: f32, sink: f32, hist: Hist, hist_i: usize }
+#[derive(Default)]
+pub enum ReelOverlay { #[default] Off, Hint, Library(Vec<(bool,String)>), Player(Option<String>) }
 pub struct Ui {
+    pub reel: ReelOverlay,
+    pub media: [u8;2], pub media_changed: bool,
+    pub inspect_zoom: f32, pub inspect_anchor: Vec2,
+    /// Something was pressed that cannot be done now; read and cleared by `take_refused`.
+    pub(crate) refused: bool,
     /// Name of a build that is not a release ("Preview 23:55 baa89609"), shown in the main menu. Empty in a release.
-    pub build: String,
+    pub build: String, /// waits over the menu for an answer; None = nothing to say
+    pub note: Option<Note>, /// the player asked to see this file; the application opens it
+    pub show_file: Option<String>, pub(crate) learn: lesson::State,
     pub(crate) font: font::Font, pub(crate) sheet: icons::IconSheet,
     pub keys: Keys, /// rotate the minimap so forward is up (default: north up)
     pub minimap_rotate: bool, /// metres from centre to edge
@@ -180,16 +202,19 @@ pub struct Ui {
     pub(crate) prev: Screen, pub(crate) screen_t: f32, pub(crate) ptr: Ptr, pub(crate) hot: HashMap<u32, [f32; 3]>, pub(crate) hovered: u32, pub(crate) held: u32, pub(crate) an: Anim,
     pub(crate) map_c: Vec2, pub(crate) map_z: f32, pub(crate) map_zt: f32, pub(crate) map_drag: Option<(Vec2, f32)>, pub(crate) wheel: f32, pub(crate) drag_slot: Option<u8>, pub(crate) contours: Vec<Vec<Vec2>>,
     /// how open the screen being drawn is (eased 0..1), and whether it is the one just left (drawn fading, inert)
-    pub(crate) tk: tackle::State, fi: finds::Finds, pub(crate) wh: wheel::State, pub(crate) en: ending::State, pub(crate) en_tag: f32, pub(crate) open: f32, pub(crate) ghost: bool, leaving: Option<(Screen, f32)>, pub(crate) still: bool,
+    pub(crate) tk: tackle::State, fi: finds::Finds, pub(crate) wh: wheel::State, cockpit: cockpit::State, ew: emote_wheel::State, pub(crate) en: ending::State, pub(crate) en_tag: f32, pub(crate) open: f32, pub(crate) ghost: bool, leaving: Option<(Screen, f32)>, pub(crate) still: bool,
     navq: Vec<Nav>, pub(crate) foc: Vec<(u32, R, bool)>, foc_new: Vec<(u32, R, bool)>, pub(crate) focus: u32, pub(crate) foc_vis: bool, foc_r: Option<R>, foc_k: f32, pub(crate) primary: u32, pub(crate) fire: u32, pub(crate) adj: i32,
     pub(crate) load: loading::Loading, /// how solid the rose of the big map is, see rose.rs
     pub(crate) rose_k: f32, /// see chat.rs
     pub(crate) chat: chat::State, /// see lobby/mod.rs
     pub(crate) lobby: lobby::State, /// health of the mates by place, with what a hit just took
-    pub(crate) mates: [motion::Bar; pal_core::PLACES],
+    pub(crate) mates: [motion::Bar; pal_core::PLACES], /// down and revive, see downed.rs
+    pub(crate) dn: downed::State,
     /// reticle, fall of the round and sun for the scope (scope.rs); set it every frame while a scope is up
     pub glass: Glass,
-    pub(crate) sway: scope::Sway,
+    /// How far the scope is at its second magnification step, 0 to 1
+    pub scope_step: f32,
+    pub(crate) sway: scope::Sway, raises: scope::Raises,
     pub(crate) carry: Option<u8>, pub(crate) map_cur: Option<Vec2>, pub(crate) map_me: Vec2, pub(crate) map_kk: f32, pub(crate) map_half: Vec2, last_size: Vec2, last_mouse: Vec2, pub(crate) help: u32,
 }
 /// Frame context: everything is in design units.
@@ -203,9 +228,11 @@ pub fn font_atlas_file() -> Vec<u8> { let (f, px) = font::drawn(); font::encode(
 impl Ui {
     pub fn new() -> (Ui, UiTextures) {
         let ((font, fpx), (sheet, icons)) = rayon::join(font::build, icons::build); let tex = UiTextures { font: (font.w, font.h, fpx), icons };
-        (Ui { chat: Default::default(), lobby: Default::default(), build: String::new(), font, sheet, keys: Keys::default(), moments: false, recolour: vec![], bars: 0..0, minimap_rotate: false, minimap_range: 150.0, outfit: 0, outfit_names: vec![], outfit_t: 9.0, outfit_d: 0, scope_drop: 11.0 / (2.0 * 260.0 * 260.0), new_items: true, key_hints: true, safe: None, pois: vec![], prev: Screen::Menu, screen_t: 0.0, ptr: Ptr::default(), hot: HashMap::new(), hovered: 0, held: 0,
-            an: Anim::default(), map_c: Vec2::ZERO, map_z: 1.0, map_zt: 1.0, map_drag: None, wheel: 0.0, drag_slot: None, contours: screens::contours(), tk: Default::default(), fi: Default::default(), wh: Default::default(), en: Default::default(), en_tag: 0.0, open: 1.0, ghost: false, leaving: None, still: false, navq: vec![], foc: vec![], foc_new: vec![], focus: 0, foc_vis: false, foc_r: None, foc_k: 0.0, primary: 0, fire: 0, adj: 0, load: Default::default(), rose_k: 1.0, mates: Default::default(), glass: Default::default(), sway: Default::default(), carry: None, map_cur: None, map_me: Vec2::ZERO, map_kk: 1.0, map_half: Vec2::ONE, last_size: Vec2::ZERO, last_mouse: Vec2::ZERO, help: 0 }, tex)
+        (Ui { reel: Default::default(),media: [0;2], media_changed: false, inspect_zoom: 0.0, inspect_anchor: Vec2::ZERO, scope_step: 0.0, raises: Default::default(), refused: false, chat: Default::default(), lobby: Default::default(), build: String::new(), note: None, show_file: None, learn: Default::default(), font, sheet, keys: Keys::default(), moments: false, recolour: vec![], bars: 0..0, minimap_rotate: false, minimap_range: 150.0, outfit: 0, outfit_names: vec![], outfit_t: 9.0, outfit_d: 0, scope_drop: 11.0 / (2.0 * 260.0 * 260.0), new_items: true, key_hints: true, safe: None, pois: vec![], prev: Screen::Menu, screen_t: 0.0, ptr: Ptr::default(), hot: HashMap::new(), hovered: 0, held: 0,
+            an: Anim::default(), map_c: Vec2::ZERO, map_z: 1.0, map_zt: 1.0, map_drag: None, wheel: 0.0, drag_slot: None, contours: screens::contours(), tk: Default::default(), fi: Default::default(), wh: Default::default(), cockpit: Default::default(), ew: Default::default(), en: Default::default(), en_tag: 0.0, open: 1.0, ghost: false, leaving: None, still: false, navq: vec![], foc: vec![], foc_new: vec![], focus: 0, foc_vis: false, foc_r: None, foc_k: 0.0, primary: 0, fire: 0, adj: 0, load: Default::default(), rose_k: 1.0, mates: Default::default(), dn: Default::default(), glass: Default::default(), sway: Default::default(), carry: None, map_cur: None, map_me: Vec2::ZERO, map_kk: 1.0, map_half: Vec2::ONE, last_size: Vec2::ZERO, last_mouse: Vec2::ZERO, help: 0 }, tex)
     }
+    /// True once after the player pressed something that cannot be done now: a locked mode, a button that waits.
+    pub fn take_refused(&mut self) -> bool { std::mem::take(&mut self.refused) }
     /// Labels for the maps.
     pub fn set_pois(&mut self, p: &[Poi]) { self.pois = p.iter().map(|p| (p.name.clone(), p.pos, p.named)).collect() }
     /// Wheel delta in notches (positive = zoom in). Only the full map uses it.
@@ -231,17 +258,21 @@ impl Ui {
         let mut act0 = vec![]; self.fire = 0; self.adj = 0; if h.screen == Screen::Playing { self.navq.clear() } if !self.navq.is_empty() { let n = self.navq.remove(0); self.step_focus(n, &mut act0) }
         let (font, sheet) = (std::mem::replace(&mut self.font, font::Font { faces: vec![], w: 1, h: 1, disp: Default::default() }), std::mem::take(&mut self.sheet));
         let mut cx = Cx { h, p: Painter::new(out, &font, &sheet, u), w, hh, s: sa, act: act0, dt }; cx.p.sheet2 = self.new_items; let hov = self.hovered; self.hovered = 0; self.foc_new.clear();
-        self.track(&mut cx); self.track_team(&cx); self.open = ease(self.screen_t / SLOW); self.ghost = false; self.draw_screen(&mut cx, h.screen);
+        self.track(&mut cx); self.track_team(&cx); self.dn.tick(h, dt); self.open = ease(self.screen_t / SLOW); self.ghost = false; if !matches!(self.reel,ReelOverlay::Library(_)|ReelOverlay::Player(_)){ self.draw_screen(&mut cx, h.screen); }
         if let Some((s, t)) = self.leaving { let k = 1.0 - ease(t / 0.11); if k <= 0.01 { self.leaving = None } else { self.leaving = Some((s, t + dt)); self.ghost = true; self.open = k; let (st, n) = (std::mem::replace(&mut self.screen_t, 60.0), cx.act.len()); let ptr = std::mem::replace(&mut self.ptr, Ptr { p: Vec2::splat(-1e4), ..Default::default() }); let a = cx.p.alpha; cx.p.alpha = k; match s { Screen::Map => self.full_map(&mut cx), Screen::Inventory => self.inventory(&mut cx), Screen::Settings => self.settings(&mut cx), _ => self.paused(&mut cx) } cx.p.alpha = a; cx.act.truncate(n); self.ptr = ptr; self.screen_t = st; self.ghost = false } }
-        std::mem::swap(&mut self.foc, &mut self.foc_new); self.focus_ring(&mut cx);
+        std::mem::swap(&mut self.foc, &mut self.foc_new); self.focus_ring(&mut cx); self.emote_wheel(&mut cx);
         if h.show_perf || h.settings.show_fps { self.perf(&mut cx) }
         if self.hovered != 0 && self.hovered != hov { cx.act.push(UiAction::Hover) } if self.ptr.release { self.held = 0 } self.wheel = 0.0;
+        self.draw_reels(&mut cx);
         let act = cx.act; drop(cx.p); if !self.recolour.is_empty() { for (i, v) in out.verts.iter_mut().enumerate() { let t = if self.bars.contains(&i) { &self.recolour[..self.recolour.len().min(3)] } else { &self.recolour[..] }; let n = options::recoloured([v.color[0], v.color[1], v.color[2]], t); v.color[..3].copy_from_slice(&n) } } self.font = font; self.sheet = sheet; act
     }
     fn draw_screen(&mut self, cx: &mut Cx, s: Screen) {
+        if s == Screen::Menu && self.note.is_some() && !self.ghost { self.ghost = true; self.draw_under(cx, s); self.ghost = false; self.menu_note(cx) } else { self.draw_under(cx, s) }
+    }
+    fn draw_under(&mut self, cx: &mut Cx, s: Screen) {
         match s {
             Screen::Menu if cx.h.lobby.on => self.lobby(cx),
-            Screen::Menu => { self.menu(cx); self.social(cx); self.chat(cx, 1.0); if !self.build.is_empty() { cx.p.text(T::label(22.0).col(pal::CORAL).world(), 72.0, cx.hh - 36.0, &self.build); } }
+            Screen::Menu => { self.menu(cx); self.social(cx); self.chat(cx, 1.0); if !self.build.is_empty() { let preview = self.build.starts_with("Preview"); cx.p.text(T::label(if preview { 22.0 } else { 14.0 }).col(if preview { pal::CORAL } else { pal::DIM }).world(), 72.0, cx.hh - 36.0, &self.build); } }
             Screen::Settings => self.settings(cx), Screen::Loading => self.loading(cx), Screen::Playing => self.hud(cx), Screen::Paused => self.paused(cx),
             Screen::Map => self.full_map(cx), Screen::Inventory => { self.hud(cx); self.inventory(cx) } Screen::Defeat => self.recap(cx, false), Screen::Victory => self.recap(cx, true) }
     }
@@ -256,7 +287,7 @@ impl Ui {
         let j = match n { Nav::Next => (i + 1) % len, Nav::Prev => (i + len - 1) % len, _ => { let d = match n { Nav::Up => vec2(0., -1.), Nav::Down => vec2(0., 1.), Nav::Left => vec2(-1., 0.), _ => vec2(1., 0.) };
             // nearest control that way, sideways distance counts more; past the end, up and down wrap round
             let cost = |o: &R, far: f32| { let v = o.c() - q.c(); let along = v.dot(d); let gap = if d.x == 0.0 { (o.x - q.r()).max(q.x - o.r()).max(0.0) } else { (o.y - q.b()).max(q.y - o.b()).max(0.0) }; let side = v.perp_dot(d).abs(); along * far + gap * 4.0 + side * 0.4 };
-            let best = |want: bool| self.foc.iter().enumerate().filter(|(k, f)| *k != i && if want { (f.1.c() - q.c()).dot(d) > 3.0 } else { d.x == 0.0 && (f.1.c() - q.c()).dot(d) < -3.0 }).min_by(|a, b| cost(&a.1.1, 1.0).total_cmp(&cost(&b.1.1, 1.0))).map(|x| x.0); best(true).or_else(|| best(false)).unwrap_or(i) } };
+            let best = |want: bool| self.foc.iter().enumerate().filter(|(k, f)| *k != i && if want { (f.1.c() - q.c()).dot(d) > 3.0 && (d.x == 0.0 || lobby::beside((self.focus, q), (f.0, f.1))) } else { d.x == 0.0 && (f.1.c() - q.c()).dot(d) < -3.0 }).min_by(|a, b| cost(&a.1.1, 1.0).total_cmp(&cost(&b.1.1, 1.0))).map(|x| x.0); best(true).or_else(|| best(false)).unwrap_or(i) } };
         if j != i { self.focus = self.foc[j].0; act.push(UiAction::Hover) }
     }
     /// One amber ring that travels between controls.

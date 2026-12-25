@@ -26,8 +26,8 @@ const NEARER: f32 = 1.5;
 /// Seconds an old tip takes to go and a new one to come.
 const TIP_OUT: f32 = 0.16;
 const TIP_IN: f32 = 0.28;
-/// Seconds a tip stays when no picture changes it.
-const TIP_ALONE: f32 = 8.0;
+/// Seconds between field notes, including the short text transition.
+const TIP_PERIOD: f32 = 3.5;
 /// Space left and right of everything on this screen, in design units.
 const SIDE: f32 = 72.0;
 
@@ -43,7 +43,7 @@ const fn picture(file: &'static str, place: &'static str, drift: Vec2) -> Pictur
 }
 
 /// In the order in which the pictures are made. A file that is not listed is shown without a place name.
-const PICTURES: [Picture; 10] = [
+const PICTURES: [Picture; 20] = [
     picture("jump", "Over the Shoals", vec2(0.3, 1.0)),
     picture("shortcut", "Sluicegate", vec2(-1.0, -0.3)),
     picture("drowned_street", "Drowned Underquill", vec2(1.0, 0.0)),
@@ -54,6 +54,16 @@ const PICTURES: [Picture; 10] = [
     picture("hold_on", "Kerfwood", vec2(1.0, 0.3)),
     picture("finders", "Copperleaf", vec2(-0.7, 0.7)),
     picture("white_silence", "Zenith Station", vec2(0.6, 0.8)),
+    picture("roof_bridge", "Carillon", vec2(0.3, -1.0)),
+    picture("tram_street", "Carillon", vec2(0.2, -1.0)),
+    picture("salvage_rig", "Soundings", vec2(1.0, 0.2)),
+    picture("house_eight", "Quillhaven", vec2(-1.0, 0.0)),
+    picture("before_squall", "Cape Light", vec2(0.2, -0.8)),
+    picture("over_the_shoals", "Over the Shoals", vec2(0.3, 1.0)),
+    picture("low_pass", "The Slipway", vec2(0.8, -0.4)),
+    picture("shore_road", "Lanternmouth", vec2(-1.0, 0.2)),
+    picture("beach_day", "Lanternmouth", vec2(0.8, -0.2)),
+    picture("ramp_fight", "Barrowmead", vec2(1.0, 0.1)),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,14 +114,11 @@ impl Loading {
             shown.age += dt;
         }
         let due = self.ready(self.front).is_some_and(|shown| shown.age >= SHOW - FADE);
-        if !due || self.ready(back).is_none() {
-            if self.tip_age > TIP_ALONE {
-                self.change_tip(self.front);
-            }
-            return;
+        if self.tip_age >= TIP_PERIOD {
+            self.change_tip(if due && self.ready(back).is_some() { back } else { self.front });
         }
-        if self.fade == 0.0 {
-            self.change_tip(back);
+        if !due || self.ready(back).is_none() {
+            return;
         }
         self.fade += dt / FADE;
         if let Slot::Ready(shown) = &mut self.slots[back] {
@@ -208,19 +215,9 @@ impl Ui {
         }
     }
 
-    /// The player wants to read on: a click or a key on the loading screen.
-    pub fn next_tip(&mut self) {
-        if self.load.tip_age > TIP_OUT {
-            self.load.change_tip(self.load.front);
-        }
-    }
-
     pub(crate) fn loading(&mut self, cx: &mut Cx) {
         if self.load.order.is_empty() {
             self.set_pictures(vec![], 0);
-        }
-        if self.ptr.press {
-            self.next_tip();
         }
         self.load.step(cx.dt);
         self.pictures(cx);
@@ -257,7 +254,7 @@ impl Ui {
         }
     }
 
-    /// The tip with its foot at `bottom`; on the right the place in the picture and how to read on.
+    /// The tip with its foot at `bottom`; on the right the place in the picture.
     fn tip_block(&self, cx: &mut Cx, bottom: f32) {
         const LINE: f32 = 30.0;
         let load = &self.load;
@@ -279,11 +276,7 @@ impl Ui {
         cx.p.text(T::label(16.0).col(hex(0xFF8A6C)).shade(0.8), SIDE, top - 33.0, "Field note");
 
         let right = cx.w - SIDE;
-        let key = key_w(&cx.p, 24.0, &self.keys.jump);
-        cx.p.key(vec2(right - key * 0.5, bottom - 7.0), 24.0, &self.keys.jump, 0.0);
-        let hint = T::label(16.0).right().col(pal::TEXT).shade(0.8);
-        cx.p.textc(hint, right - key - 10.0, bottom - 7.0, "Next tip");
-        self.place_in_picture(cx, right, bottom - 46.0);
+        self.place_in_picture(cx, right, bottom - 7.0);
     }
 
     /// Name of the place in the picture. It changes in the middle of a cross-fade.
@@ -423,6 +416,20 @@ mod tests {
         assert!(TIPS[ui.load.tip().unwrap()].pictures.contains(&"keeper"));
         ui.set_pictures(files, 2);
         assert_eq!(run(&mut ui, 0.1)[0], "keeper", "the next start begins with another picture");
+    }
+
+    #[test]
+    fn tips_follow_their_own_clock() {
+        let (mut ui, _) = Ui::new();
+        ui.set_pictures(vec!["rescue".into(), "aurora".into()], 0);
+        run(&mut ui, 3.4);
+        assert_eq!(ui.load.used, 1);
+        run(&mut ui, 0.2);
+        assert_eq!(ui.load.used, 2);
+        run(&mut ui, 3.1);
+        assert_eq!(ui.load.used, 2);
+        run(&mut ui, 0.5);
+        assert_eq!(ui.load.used, 3);
     }
 
     #[test]

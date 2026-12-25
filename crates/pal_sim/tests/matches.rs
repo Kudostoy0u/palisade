@@ -69,3 +69,18 @@ fn hash(s: &Sim) -> u64 {
     assert_eq!(s.alive(), 100); assert!(res > 0 || shots > 3000, "not much of a fight: {shots}"); assert!(avg < 2.0, "budget: {avg}");
     }
 }
+
+#[test]
+fn each_passenger_can_thank_the_driver_once() {
+    let r = reg();
+    let mut s = Sim::new(Arc::new(world(&r, false)), &r, &SimConfig { seed: 7, bots: 1, ground_start: false });
+    let events = run(&mut s, (LOBBY_SECS * 60.0) as usize + 60, |s, t, input| {
+        if s.phase == Phase::Transport {
+            input[0].use_pressed = t % 2 == 0;
+            input[1].use_pressed = t % 2 == 1;
+        }
+    });
+    for id in [0, 1] {
+        assert_eq!(events.iter().filter(|e| matches!(e, E::DriverThanks { actor } if *actor == id)).count(), 1);
+    }
+}

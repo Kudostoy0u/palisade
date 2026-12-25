@@ -208,7 +208,8 @@ pub const fn within(x: f32, y0: f32, y1: f32, z0: f32, z1: f32) -> (V, V) { (Vec
 /// Far versions: triangles, largest error (share of the part's size), used up to this distance.
 const FAR: [(f32, f32, f32); 2] = [(3000.0, 0.05, 28.0), (1050.0, 0.12, 90.0)];
 
-pub struct Pick { pub mesh: &'static str, pub parts: fn() -> Vec<Def>, pub sockets: Sockets }
+/// `title` and `line` stand in the Locker.
+pub struct Pick { pub mesh: &'static str, pub title: &'static str, pub line: &'static str, pub parts: fn() -> Vec<Def>, pub sockets: Sockets }
 /// One bakeable part: game mesh and dense sculpt of the same shape.
 pub struct SculptPart { pub name: &'static str, pub kind: &'static str, pub col: u32, pub grain: V, pub low: MeshData, pub high: MeshData }
 

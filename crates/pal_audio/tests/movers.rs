@@ -34,3 +34,31 @@ impl T { fn go(&mut self, s: f32, m: &[MoverSound]) -> Vec<f32> { let mut b = [0
     println!("crop, dB over the background in the best band at {far:?} m: run {run:.1?}, sprint {sprint:.1?}, crouch {crouch:.1?}; own {own:.1}, standing {still:.0}");
     assert!(run[4] > 3.0 && run[6] < 0.0 && crouch[1] > 3.0 && crouch[3] < 1.0 && sprint[4] > run[4] && still < -30.0);
 }
+/// The four bells of the tower climb with every one that is struck, ring for seconds, and carry across the city.
+#[test]
+fn bells_climb_and_carry() {
+    use pal_audio::{dsp, *};
+    use pal_core::*;
+    let ring = |count: u8, d: f32| {
+        let mut a = Audio::offline_shared(false);
+        a.set_ambience(0.0);
+        a.bell(vec3(0.0, 2.0, -d), count);
+        let mut block = [0f32; 1600];
+        let mut out = vec![];
+        for _ in 0..480 {
+            a.update_dt(1.0 / 60.0, &Listener { pos: vec3(0.0, 2.0, 0.0), ..Listener::default() }, &Settings { music: 0.0, ..Settings::default() }, MusicMood::None, &Ambient { storm_dist: 9999.0, ..Ambient::default() });
+            a.render(&mut block);
+            out.extend(block.chunks(2).map(|c| (c[0] + c[1]) * 0.5));
+        }
+        out
+    };
+    // the strike note is the loudest partial an octave above the prime
+    let pitch = |v: &[f32]| (230..480).map(|f| (dsp::loudness(&dsp::S(v[24_000..96_000].to_vec()).bp(f as f32, 40.0).0, 0.0), f)).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |x| x.1);
+    let notes: Vec<i32> = (1..=4).map(|n| pitch(&ring(n, 20.0))).collect();
+    let near = ring(1, 20.0);
+    let (start, late) = (dsp::loudness(&near[..48_000], 0.0), dsp::loudness(&near[48_000 * 5..48_000 * 6], 0.0));
+    let (far, tank) = (dsp::loudness(&ring(1, 180.0)[..96_000], 0.0), dsp::loudness(&ring(0, 20.0)[..48_000], 0.0));
+    println!("bells: notes {notes:?} Hz, first second {start:.1}, sixth {late:.1}, at 180 m {far:.1}, tank {tank:.1} dB");
+    assert!(notes.windows(2).all(|n| n[1] > n[0] + 15));
+    assert!(late > -62.0 && late < start - 8.0 && far > -45.0);
+}

@@ -104,9 +104,101 @@ fn pitch(v: &[f32]) -> f32 { let n = v.len().min(24_000); let mut best = (0.0f32
         for surface in [Surface::Grass, Surface::Dirt, Surface::Rock, Surface::Wood] { let over = |d: f32, loud: f32| { let s = bands(&take(Some((d, loud, surface)), MusicMood::None, 0.0), 0.90); s.iter().zip(&rest).map(|(a, b)| dsp::to_db(a / b.max(1e-6))).fold(-99.0, f32::max) };
             let run30 = over(30.0, 0.6); let sprint30 = over(30.0, 1.0); let walk15 = over(15.0, 0.35); let crouch = [over(5.0, 0.15), over(14.0, 0.15)]; let fall: Vec<f32> = [3.0, 6.0, 10.0, 15.0, 20.0, 30.0, 40.0].iter().map(|d| over(*d, 0.6)).collect();
             println!("  {surface:?}: running 30 m {run30:.1}, sprinting 30 m {sprint30:.1}, walking 15 m {walk15:.1}, crouched 5 and 14 m {crouch:.1?}; running at 3 6 10 15 20 30 40 m {fall:.1?}");
-            if !(run30 > 4.0 && sprint30 > 6.0 && walk15 > 4.0 && crouch[0] > 1.0 && crouch[1] < 0.0 && fall.windows(2).all(|w| w[1] < w[0] + 0.8) && fall[0] > fall[5] + 5.0) { bad.push(surface) }
+            if !(run30 > 4.0 && sprint30 > 6.0 && walk15 > 4.0 && crouch[0] > 3.0 && crouch[1] < 0.0 && fall.windows(2).all(|w| w[1] < w[0] + 0.8) && fall[0] > fall[5] + 5.0) { bad.push(surface) }
         } }
     assert!(bad.is_empty(), "{bad:?}");
+}
+/// Twelve people run about: the three nearest are heard as if they were alone, the others are a murmur behind them.
+#[test]
+fn a_crowd_does_not_drown_the_nearest() {
+    let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() };
+    let heard = |people: &[usize]| -> f32 {
+        let mut a = Audio::offline_shared(false);
+        a.set_ambience(0.0);
+        let mut out = vec![];
+        for tick in 0..240 {
+            for &who in people {
+                // everybody in his own time and direction, 6 to 39 m away
+                if tick % 20 == (who * 7) % 20 {
+                    let (d, turn) = (6.0 + 3.0 * who as f32, who as f32 * 2.4);
+                    a.event(&GameEvent::Footstep { actor: 5 + who as ActorId, pos: vec3(d * turn.cos(), 0.0, d * turn.sin()), surface: Surface::Grass, loud: 0.6 }, 0);
+                }
+            }
+            out.extend(run(&mut a, 1.0 / 60.0, &l, &st(0.0), MusicMood::None, &still()));
+        }
+        dsp::to_db(rms(&mono(&out)[48_000..]))
+    };
+    let (three, all, far) = (heard(&[0, 1, 2]), heard(&(0..12).collect::<Vec<_>>()), heard(&(3..12).collect::<Vec<_>>()));
+    println!("feet: nearest three {three:.1}, all twelve {all:.1}, the nine others by themselves {far:.1} dB");
+    assert!(all < three + 2.5, "{all} over {three}");
+    assert!(far > three - 6.0, "without the three nearest, the next three count in full");
+}
+/// Low health and the Squall warn loudly at first and then step back; a new hit makes the heart loud again.
+#[test]
+fn warnings_step_back_once_they_are_known() {
+    let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() };
+    let level = |v: &[f32]| dsp::to_db(rms(&mono(v)));
+    let weak = Ambient { low_health: true, ..still() };
+    let mut a = Audio::offline_shared(false);
+    a.set_ambience(0.0);
+    let news = level(&run(&mut a, 4.0, &l, &st(0.0), MusicMood::None, &weak));
+    run(&mut a, 12.0, &l, &st(0.0), MusicMood::None, &weak);
+    let known = level(&run(&mut a, 4.0, &l, &st(0.0), MusicMood::None, &weak));
+    println!("heart: news {news:.1}, known {known:.1} dB");
+    assert!(news > -30.0 && known < news - 7.0 && known > -45.0, "{news} {known}");
+    let wall = Ambient { storm_dist: 5.0, ..Ambient::default() };
+    let mut a = Audio::offline_shared(false);
+    let news = level(&run(&mut a, 6.0, &l, &st(0.0), MusicMood::None, &wall));
+    run(&mut a, 25.0, &l, &st(0.0), MusicMood::None, &wall);
+    let known = level(&run(&mut a, 6.0, &l, &st(0.0), MusicMood::None, &wall));
+    println!("Squall at 5 m: news {news:.1}, known {known:.1} dB");
+    assert!(known < news - 3.0 && known > news - 9.0, "{news} {known}");
+}
+/// In a team the feet of a friend are quieter than an enemy's at every distance, and gone where an enemy is still heard.
+#[test]
+fn a_friend_does_not_sound_like_an_enemy() {
+    let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() };
+    let heard = |friend: bool, d: f32| {
+        let mut a = Audio::offline_shared(false);
+        a.set_ambience(0.0);
+        let mut out = vec![];
+        for _ in 0..6 {
+            a.mates(friend.then_some(7));
+            a.event(&GameEvent::Footstep { actor: 7, pos: vec3(d, 0.0, 0.0), surface: Surface::Grass, loud: 0.6 }, 0);
+            out.extend(run(&mut a, 0.35, &l, &st(0.0), MusicMood::None, &still()));
+        }
+        dsp::to_db(rms(&mono(&out)))
+    };
+    for d in [4.0, 12.0, 30.0] {
+        let (friend, enemy) = (heard(true, d), heard(false, d));
+        println!("feet at {d} m: friend {friend:.1}, enemy {enemy:.1} dB");
+        assert!(friend < enemy - 6.0, "{d} m");
+    }
+}
+/// Near and far steps are told apart by level and by colour: about 14 dB between 10 and 40 m, and duller all the way.
+#[test]
+fn steps_tell_how_far_away_somebody_is() {
+    // the camera stands behind the player, the metres count from the player
+    let l = Listener { pos: vec3(0.0, 3.2, 4.0), ..Listener::default() };
+    let heard = |d: f32| {
+        let mut a = Audio::offline_shared(false);
+        a.set_ambience(0.0);
+        let mut out = vec![];
+        for _ in 0..12 {
+            a.event(&GameEvent::Footstep { actor: 7, pos: vec3(0.0, 0.0, -d), surface: Surface::Grass, loud: 0.6 }, 0);
+            out.extend(run(&mut a, 0.35, &l, &st(0.0), MusicMood::None, &still()));
+        }
+        let v = dsp::S(mono(&out));
+        let dull = dsp::to_db(rms(&v.clone().hp(3000.0).0) / rms(&v.clone().lp(1500.0).0).max(1e-9));
+        (dsp::to_db(rms(&v.0)), dull)
+    };
+    let rows: Vec<(f32, (f32, f32))> = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0].iter().map(|d| (*d, heard(*d))).collect();
+    for (d, (level, high)) in &rows { println!("step at {d} m: {level:.1} dB, highs against lows {high:.1} dB") }
+    let at = |d: f32| rows.iter().find(|r| r.0 == d).map(|r| r.1).unwrap_or_default();
+    let drop = at(10.0).0 - at(40.0).0;
+    assert!((12.0..16.0).contains(&drop), "10 to 40 m: {drop} dB");
+    assert!(at(25.0).0 > at(10.0).0 - 4.5, "clear up to 25 m");
+    assert!(at(40.0).1 < at(10.0).1 - 8.0, "far steps are dull");
 }
 /// O10: the sound of a far shot comes late by the speed of sound, loses its highs, still carries 600 m, and what stands around decides the echo.
 #[test] fn far_shots_come_late_dull_and_with_the_echo_of_the_place() {
@@ -120,4 +212,13 @@ fn pitch(v: &[f32]) -> f32 { let n = v.len().min(24_000); let mut best = (0.0f32
     let (o, h, t) = (shot(200.0, &open), shot(200.0, &hill), shot(200.0, &town)); let e = |v: &[f32]| { let k = (v.len() / 48) as usize; (0..k).map(|i| rms(&v[i * 48..i * 48 + 48])).collect::<Vec<_>>() }; let differ = |a: &[f32], b: &[f32]| { let (a, b) = (e(a), e(b)); (a.iter().zip(&b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.iter().map(|x| x * x).sum::<f32>()).sqrt() };
     println!("200 m, 1.1-2.4 s after the shot: open {:.5}, hill {:.5}, town {:.5}; hill against town {:.2}", part(&o, 1.1, 2.4), part(&h, 1.1, 2.4), part(&t, 1.1, 2.4), differ(&h, &t));
     assert!(part(&h, 1.1, 2.4) > 1.5 * part(&o, 1.1, 2.4), "a hill answers"); assert!(differ(&h, &t) > 0.1, "places sound different");
+}
+/// Driftwood fire: heard at 15 m, gone at 60, quieter in the rain. The blowhole warns before it throws; the trampoline goes down before it goes up.
+#[test] fn fire_blowhole_and_trampoline() {
+    use pal_core::sandbox::{Ambience, AmbienceKind, SandboxEvent}; let l = Listener { pos: vec3(0.0, 1.6, 0.0), ..Listener::default() };
+    let fire = |d: f32, storm: bool| { let mut a = Audio::offline_shared(false); a.set_ambience(0.0); let amb = Ambient { in_storm: storm, ..still() }; let f = [Ambience { key: 5, kind: AmbienceKind::Campfire, pos: vec3(d, 0.3, 0.0), dir: Vec3::Y, size: 1.0, k: 1.0 }]; let mut b = [0f32; FRAME * 2]; let mut o = vec![]; for i in 0..300 { if d < 900.0 { a.sandbox(&f) } a.update_dt(1.0 / 60.0, &l, &st(0.0), MusicMood::None, &amb); a.render(&mut b); if i > 60 { o.extend_from_slice(&b) } } dsp::to_db(rms(&dsp::S(mono(&o)).hp(700.0).0)) };
+    let v = [fire(3.0, false), fire(15.0, false), fire(40.0, false)]; println!("fire at 3, 15, 40 m: {v:.1?} dB"); assert!(v[0] > v[1] + 5.0 && v[1] > v[2] + 5.0 && v[1] > -60.0);
+    let ev = |e: SandboxEvent| { let mut a = Audio::offline_shared(false); a.set_ambience(0.0); run(&mut a, 0.5, &l, &st(0.0), MusicMood::None, &still()); a.event(&GameEvent::Sandbox(e), 0); mono(&run(&mut a, 1.6, &l, &st(0.0), MusicMood::None, &still())) }; let p = vec3(6.0, 0.0, -6.0);
+    let (g, j) = (ev(SandboxEvent::Blowhole { pos: p, jet: false, secs: 1.4 }), ev(SandboxEvent::Blowhole { pos: p, jet: true, secs: 1.4 })); println!("blowhole: warning {:.1}, burst {:.1} dB", dsp::to_db(rms(&g)), dsp::to_db(rms(&j))); assert!(rms(&g) > 1e-3 && rms(&j) > 1.8 * rms(&g));
+    let t = ev(SandboxEvent::Launched { actor: 3, pos: p, vel: vec3(0.0, 14.0, 0.0), pad: false }); assert!(rms(&t) > 1e-3);
 }

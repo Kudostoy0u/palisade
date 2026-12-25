@@ -1,0 +1,7 @@
+outfit 0; play ground; god on; freeze on; storm off; hud off; wait 1
+tp -146 -305; face 90 0; give HeavySniper Legendary 1; ammo 300; press Slot1; wait 1; bot 1 19 0 1; aim 1 on; wait 0.5; face bot 1; hold Ads 3; wait 0.44; film sniper 2.3; wait 1.15; press Fire; wait 1.8
+outfit 6; spot open; face 60 0; give Launcher Legendary 2; press Slot2; wait 1; wearboard; wait 1; film smash 2.1; wait 0.18; press Fire; wait 2
+outfit 1; tp -146 -305; face 90 0; give CompactSmg Epic 3; press Slot3; wait 1; bot 11 6 -10 6; bot 12 7 9 4; bot 13 9 0 3; bot 14 8 17 2; face bot 11; wait 0.35; orbit 68 -4 6 1.35 3; freeze off; hold Ads 3; wait 0.3; film cross 2.7; wait 0.15; hold Fire 2.55; wait 0.7; face bot 12; wait 0.7; face bot 13; wait 1.55; orbit off; freeze on
+outfit 4; tp 429 144; face 196 -4; give BattleRifle Legendary 4; press Slot4; wait 1; bot 15 7 0 0; bot 16 9 12 1; face bot 15; hold Ads 3; wait 0.3; orbit 164 0 2.1 1.43; film muzzle 2; wait 0.24; hold Fire 1.7; wait 2.1; orbit off
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 5; hold Sprint 5; wait 1.6; film slide 1.8; wait 0.44; hold Crouch 1.6; wait 2
+quit

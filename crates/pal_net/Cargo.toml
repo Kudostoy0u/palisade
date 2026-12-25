@@ -1,0 +1,15 @@
+[package]
+name = "pal_net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+pal_core.workspace = true
+pal_move.workspace = true
+pal_build.workspace = true
+pal_sim.workspace = true
+pal_living = { path = "../pal_living" }
+pal_vehicle = { path = "../pal_vehicle" }
+pal_sandbox = { path = "../pal_sandbox" }
+pal_line = { path = "../pal_line" }

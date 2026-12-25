@@ -13,6 +13,13 @@ use std::sync::Arc;
 
 /// Marks that make one chit.
 pub const MARKS_PER_CHIT: u64 = 4;
+/// From so many matches on, the player's own average counts.
+const OWN_AVERAGE_FROM: usize = 5;
+/// Chits a match brings a newcomer. Measured 24 Dec 2026, 04:51, with `cargo run --release -p pal_profile
+/// --features matches --example career -- 12`: 12 matches of 50 bots, careers drawn from the weakest third of the
+/// 600 seats. Median 99, mean 106, one in ten below 31. The median, because 300 chits then read "about 4 matches",
+/// which nine careers in ten kept (their median was 3). Bots, not people: measure again when people have played.
+const NEWCOMER_CHITS: f32 = 99.0;
 /// Marks from before the shop existed are paid once, up to this many chits.
 pub const OLD_MARKS_CHITS: u64 = 1000;
 /// More things than this cannot be read from a file; far above what the shop will ever hold.
@@ -68,6 +75,17 @@ fn earned(marks: u64, since: u64) -> u64 {
 }
 
 impl Profile {
+    /// Chits that a match brings this player on average: his last matches, up to twenty, or for a newcomer what
+    /// was measured. Rewards for quests come on top. None if his matches brought nothing.
+    pub fn chits_a_match(&self) -> Option<f32> {
+        let matches = self.results().len();
+        if matches < OWN_AVERAGE_FROM {
+            return Some(NEWCOMER_CHITS);
+        }
+        let marks: u64 = self.results().map(|result| u64::from(result.marks)).sum();
+        (marks > 0).then(|| marks as f32 / matches as f32 / MARKS_PER_CHIT as f32)
+    }
+
     /// What the player can spend.
     pub fn chits(&self) -> u32 {
         let left = self.balance().saturating_add(self.purse.staged.unwrap_or(0)).max(0);
@@ -92,8 +110,10 @@ impl Profile {
     }
 
     /// Bought in the shop, earned with a rank, or the reward of a quest.
+    pub fn enable_beta_cosmetics(&mut self) { self.beta_cosmetics = true }
+
     pub fn owns(&self, id: &str) -> bool {
-        self.has(id)
+        self.has(id) || self.beta_cosmetics && (stock::row(id).is_some() || stock::finish(id).is_some() || crate::earned_piece(id).is_some())
     }
 
     /// Pays for a thing of the stock. Save the profile right after it.
@@ -192,4 +212,13 @@ mod tests {
         // marks that shrank in a damaged file do not underflow
         assert_eq!(earned(0, 80_000), 1000);
     }
+}
+
+#[test]
+fn beta_access_does_not_award_or_purchase_items() {
+    let mut p = Profile::new(1);
+    p.enable_beta_cosmetics();
+    assert!(p.owns("outfit.4") && !p.has("outfit.4"));
+    assert!(!p.owns("unknown"));
+    assert!(p.buy("outfit.4").is_err());
 }

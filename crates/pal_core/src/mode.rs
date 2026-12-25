@@ -90,6 +90,16 @@ impl MatchMode {
         MatchMode::ALL.into_iter().find(|mode| mode.key() == key)
     }
 
+    /// What a match is about, in one line under the Play button; the same with and without building. `wanted` players come as
+    /// whole teams, as in [`MatchMode::players`]: fifty in teams of three are 48 in 16 teams.
+    pub fn goal(self, wanted: u32) -> String {
+        let players = self.players(wanted);
+        match self.team {
+            TeamSize::Solo => format!("Be the last of {players}"),
+            size => format!("Be the last of {} teams", players / size.people() as u32),
+        }
+    }
+
     /// Players for a wish of `wanted`: whole teams, at least two of them, at most a full match.
     /// Solo takes the wish as it is, so that a match alone stays exactly what it was.
     pub fn players(self, wanted: u32) -> u32 {
@@ -174,6 +184,24 @@ pub fn paid_place(team_place: u32, size: TeamSize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line under the Play button promises as many teams as the match has, also when the wish does not divide evenly.
+    #[test]
+    fn the_goal_counts_the_teams_of_the_match() {
+        let goal = |team, build| MatchMode { team, build }.goal(50);
+        assert_eq!(goal(TeamSize::Solo, true), "Be the last of 50");
+        assert_eq!(goal(TeamSize::Duo, true), "Be the last of 25 teams");
+        assert_eq!(goal(TeamSize::Trio, true), "Be the last of 16 teams");
+        assert_eq!(goal(TeamSize::Squad, true), "Be the last of 12 teams");
+        for mode in MatchMode::ALL {
+            assert_eq!(mode.goal(50), goal(mode.team, !mode.build));
+            for wanted in [2, 7, 16, 47, 50] {
+                let plan = TeamPlan::new(mode.team, mode.team.people(), mode.players(wanted));
+                let said: String = mode.goal(wanted).chars().filter(char::is_ascii_digit).collect();
+                assert_eq!(said, plan.teams().to_string(), "{mode:?} with {wanted}");
+            }
+        }
+    }
 
     #[test]
     fn the_default_is_the_match_of_old() {

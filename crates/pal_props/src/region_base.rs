@@ -14,26 +14,26 @@ const SHEET: S = s(Mat::Corrugated, 0x8E9874);
 const SHEET_IN: S = s(Mat::Corrugated, 0xB9C0A8);
 const BOARD: S = s(Mat::Siding, 0x929B78);
 const BOARD_IN: S = s(Mat::WoodPainted, 0xC9CBB4);
-const TRIM: S = s(Mat::MetalPainted, 0x4C5644);
+pub(crate) const TRIM: S = s(Mat::MetalPainted, 0x4C5644);
 const TRIM_W: S = s(Mat::WoodPainted, 0x566049);
-const PLATE: S = s(Mat::MetalPainted, 0x7C8770);
-const PLATE_D: S = s(Mat::MetalPainted, 0x535C4B);
+pub(crate) const PLATE: S = s(Mat::MetalPainted, 0x7C8770);
+pub(crate) const PLATE_D: S = s(Mat::MetalPainted, 0x535C4B);
 const GRATE: S = s(Mat::MetalPanel, 0x7E867A);
-const BASE: S = s(Mat::Concrete, 0xB9B7AA);
-const BASE_D: S = s(Mat::Concrete, 0x8F8F84);
-const STENCIL: S = s(Mat::Flat, 0xE8E2CC);
-const STENCIL_D: S = s(Mat::Flat, 0x38403A);
-const YELLOW: S = s(Mat::MetalPainted, 0xD6A63E);
-const RED: S = s(Mat::MetalPainted, 0xA93F36);
-const PALE: S = s(Mat::MetalPainted, 0xCDD0C0);
+pub(crate) const BASE: S = s(Mat::Concrete, 0xB9B7AA);
+pub(crate) const BASE_D: S = s(Mat::Concrete, 0x8F8F84);
+pub(crate) const STENCIL: S = s(Mat::Flat, 0xE8E2CC);
+pub(crate) const STENCIL_D: S = s(Mat::Flat, 0x38403A);
+pub(crate) const YELLOW: S = s(Mat::MetalPainted, 0xD6A63E);
+pub(crate) const RED: S = s(Mat::MetalPainted, 0xA93F36);
+pub(crate) const PALE: S = s(Mat::MetalPainted, 0xCDD0C0);
 const SAND: S = s(Mat::Fabric, 0xB9A67C);
 const BLANKET: S = s(Mat::Fabric, 0x7D7A58);
 const BLANKET_B: S = s(Mat::Fabric, 0x5F7078);
 const PILLOW: S = s(Mat::Fabric, 0xE6E0CE);
 /// Planks that have been outside for years, tarred poles.
-const DECK: S = s(Mat::WoodRough, 0x99907A);
-const DECK_D: S = s(Mat::WoodRough, 0x6E6655);
-const OIL: S = s(Mat::Concrete, 0x5D5A54);
+pub(crate) const DECK: S = s(Mat::WoodRough, 0x99907A);
+pub(crate) const DECK_D: S = s(Mat::WoodRough, 0x6E6655);
+pub(crate) const OIL: S = s(Mat::Concrete, 0x5D5A54);
 /// The three tones that are sprayed over roofs and nets.
 const SPRAY: [[u8; 3]; 3] = [[126, 137, 98], [84, 95, 70], [156, 158, 130]];
 
@@ -49,7 +49,7 @@ fn right(hx: f32, th: f32) -> Mat4 { t(hx - th * 0.5, 0.0, 0.0) * ry(PI * 0.5) }
 /// Draws `f` as if the prop had the radius `r`: a smaller one keeps thin parts in the far versions that the shape cannot do without. Colliders made inside are dropped.
 fn keep(k: &mut K, r: f32, f: impl FnOnce(&mut K)) { let mut q = K::new(k.lod, r); q.jit = k.jit; q.tl = k.tl; f(&mut q); let m = q.m; k.raw(m) }
 /// Solid block that is seen and felt.
-fn block(k: &mut K, c: Vec3, q: Vec3, p: S) { k.b(c, q, 0.0, p); k.sb(c, q) }
+pub(crate) fn block(k: &mut K, c: Vec3, q: Vec3, p: S) { k.b(c, q, 0.0, p); k.sb(c, q) }
 /// Opening in a wall: left, right, sill, head.
 type Gap = (f32, f32, f32, f32);
 /// Wall along local x at z = 0 from x0 to x1, foot 0.3 m in the ground, with openings from left to right; what is left is solid. Two skins, `out` on the side `o` (-1 or 1), `inn` on the other.
@@ -98,7 +98,7 @@ fn rail(k: &mut K, a: Vec3, b: Vec3, p: S) {
     if k.lod < 2 { for i in 0..=n { let q = a + d * (i as f32 / n as f32); k.b(q + Vec3::Y * 0.5, vec3(0.05, 1.0, 0.05), 0.0, p) } } k.sb((a + b) * 0.5 + Vec3::Y * 0.52, vec3(d.x.abs().max(0.08), 1.0, d.z.abs().max(0.08)))
 }
 /// Black and yellow bars from `a` to `b`, `w` wide: the edge of everything that moves.
-fn hazard(k: &mut K, a: Vec3, b: Vec3, w: f32) { let n = (((b - a).length() / if k.lod == 2 { 1.0 } else { 0.5 }).round() as i32 | 1).max(1); let d = (b - a) / n as f32; let q = vec3(d.x.abs().max(w), d.y.abs().max(w), d.z.abs().max(0.05)); keep(k, 4.0, |k| for i in 0..n { k.b(a + d * (i as f32 + 0.5), q, 0.0, if i % 2 == 0 { YELLOW } else { DARK }) }) }
+pub(crate) fn hazard(k: &mut K, a: Vec3, b: Vec3, w: f32) { let n = (((b - a).length() / if k.lod == 2 { 1.0 } else { 0.5 }).round() as i32 | 1).max(1); let d = (b - a) / n as f32; let q = vec3(d.x.abs().max(w), d.y.abs().max(w), d.z.abs().max(0.05)); keep(k, 4.0, |k| for i in 0..n { k.b(a + d * (i as f32 + 0.5), q, 0.0, if i % 2 == 0 { YELLOW } else { DARK }) }) }
 /// Slab between two opposite faces: `q` = the four corners of the middle plane, round once.
 fn slab(q: [Vec3; 4], th: f32) -> MeshData {
     let n = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y) * th * 0.5; let mut m = MeshData::new();
@@ -119,7 +119,7 @@ fn stencil(txt: &str, h: f32) -> MeshData {
     m.at(vec3(-(x - 0.75 * u) * 0.5, 0.0, 0.0))
 }
 /// Stencil on a surface: `m` puts it there, it reads from the frame's -Z like everything that faces the front. Stays at every distance as long as it is big enough to be seen.
-fn sten(k: &mut K, m: Mat4, txt: &str, h: f32, p: S) { k.at(m, |k| { let q = stencil(txt, h).ry(PI).at(vec3(0.0, 0.0, -0.03)); k.put(q, p) }) }
+pub(crate) fn sten(k: &mut K, m: Mat4, txt: &str, h: f32, p: S) { k.at(m, |k| { let q = stencil(txt, h).ry(PI).at(vec3(0.0, 0.0, -0.03)); k.put(q, p) }) }
 /// Frame of a flat roof or floor that is read from the front: letters lie on it, their heads away from the front.
 fn lying() -> Mat4 { Mat4::from_cols(vec4(-1.0, 0.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), Vec4::W) }
 /// Paint sprayed in soft clouds of three tones, the same at every distance because it follows the place and not the part.
@@ -130,7 +130,7 @@ fn sprayed(m: MeshData, mat: Mat, scale: f32, seed: i32) -> MeshData {
 /// Dark spot that oil has left on a floor.
 fn oil(k: &mut K, c: Vec3, r: f32, seed: i32) { if k.lod > 1 { return } let n = if k.hi() { 26 } else { 14 }; let ph = h2(3, seed) * TAU; let mut m = MeshData::new(); m.verts.push(Vertex::new(c, Vec3::Y, vec2(c.x, c.z))); for i in 0..n { let a = -(i as f32) / n as f32 * TAU; let q = c + vec3(a.cos(), 0.0, a.sin()) * r * (0.86 + 0.13 * (a * 2.0 + ph).sin() + 0.09 * (a * 3.0 - ph).cos() + 0.05 * (a * 7.0 + ph).sin()); m.verts.push(Vertex::new(q, Vec3::Y, vec2(q.x, q.z))) } for i in 0..n as u32 { m.idx.extend([0, 1 + i, 1 + (i + 1) % n as u32]) } k.put(m, OIL) }
 /// Filled sack, soft and a little uneven.
-fn sack(k: &mut K, c: Vec3, q: Vec3, yaw: f32, seed: i32) {
+pub(crate) fn sack(k: &mut K, c: Vec3, q: Vec3, yaw: f32, seed: i32) {
     let q = if k.lod == 1 { q * 1.05 } else { q }; let (nu, nv) = match k.lod { 0 => (10, 5), 1 => (8, 4), _ => { k.br(c, q * vec3(0.97, 0.97, 0.94), 0.0, Quat::from_rotation_y(yaw), SAND); return } }; let sq = |v: f32| v.signum() * v.abs().powf(0.55);
     let m = grid(&lin(0.0, TAU, nu), &lin(-PI * 0.5, PI * 0.5, nv), 70.0, |u, v| vec3(sq(u.cos()) * sq(v.cos()) * q.x, sq(v.sin()) * q.y, -sq(u.sin()) * sq(v.cos()) * q.z) * 0.5); let c = c + vec3(j2(seed, 1), 0.0, j2(seed, 2)) * 0.02; k.put(m.rot(Quat::from_rotation_y(yaw + 0.07 * j2(seed, 3)) * Quat::from_rotation_z(0.05 * j2(seed, 4))).at(c), SAND.k(0.93 + 0.14 * h2(seed, 5)))
 }
@@ -282,6 +282,13 @@ fn mess(k: &mut K) {
     // kitchen behind a wall with a hatch
     k.at(t(-5.6, 0.0, 0.0) * ry(PI * 0.5), |k| wall(k, -4.7, 4.7, h - 0.05, 0.16, &[(-4.2, -2.8, -0.3, 2.3), (-1.8, 2.4, 1.05, 2.2)], 1.0, BOARD_IN, BOARD_IN)); block(k, vec3(-5.1, 1.0, -0.3), vec3(0.8, 0.08, 4.2), PALE); k.b(vec3(-5.2, 0.5, -0.3), vec3(0.5, 0.96, 4.0), 0.0, PLATE); k.sb(vec3(-5.2, 0.5, -0.3), vec3(0.5, 0.96, 4.0));
     block(k, vec3(-11.3, 0.45, -3.0), vec3(0.8, 0.9, 2.2), PLATE_D); block(k, vec3(-9.0, 0.45, 4.35), vec3(3.4, 0.9, 0.7), PLATE); if k.lod < 2 { for z in [-3.6f32, -2.6] { k.c(vec3(-11.3, 0.9, z), 0.26, 0.26, 0.3, 12, 0.02, GALV) } for x in [-9.9f32, -9.1, -8.2] { k.c(vec3(x, 0.9, 4.35), 0.15, 0.13, 0.24, 10, 0.02, PALE) } for i in 0..3 { k.b(vec3(-11.72, 1.75 + i as f32 * 0.02, 1.9 + i as f32 * 0.9), vec3(0.3, 0.3, 0.6), 0.0, TIMBER_G) } }
+    if k.lod < 2 { // the cook's side: a rail of ladles and pans over the hatch, plates and tins on shelves, trays, pots, sacks; on both sides of the wall the menu, the same for eleven weeks
+        k.rod(vec3(-5.95, 2.42, -2.4), vec3(-5.95, 2.42, 1.8), 0.018, 6, GALV); for i in 0..9 { let z = -2.2 + i as f32 * 0.47; let l = 0.28 + 0.1 * h2(i, 4); k.rod(vec3(-5.95, 2.42, z), vec3(-5.95, 2.42 - l, z), 0.012, 5, GALV); if i % 3 == 0 { k.at(t(-5.95, 2.3 - l, z) * rz(PI * 0.5), |k| k.c(vec3(0.0, -0.03, 0.0), 0.15, 0.17, 0.06, 12, 0.0, PLATE_D)) } else { k.ball(vec3(-5.95, 2.4 - l, z), 0.06, 8, GALV) } }
+        for (zs, n) in [(4.55f32, 0i32), (-4.55, 7)] { for y in [1.35f32, 1.8] { k.b(vec3(-7.9, y, zs), vec3(1.5, 0.05, 0.36), 0.0, DECK); for i in 0..5 { let e = h2(i + n, (y * 10.0) as i32); let c = vec3(-8.5 + i as f32 * 0.3, y + 0.025, zs); if e > 0.3 { k.c(c, 0.09, 0.09, 0.14 + 0.12 * e, 10, 0.0, if e > 0.75 { RED } else if e > 0.55 { PALE } else { GALV }) } else { for j in 0..3 { k.c(c + Vec3::Y * j as f32 * 0.03, 0.12, 0.14, 0.025, 10, 0.0, PALE) } } } } }
+        for i in 0..7 { k.b(vec3(-5.1, 1.06 + i as f32 * 0.028, 1.4), vec3(0.46, 0.02, 0.62), 0.0, if i % 2 == 0 { PLATE } else { PALE }) } k.c(vec3(-5.15, 1.04, -1.5), 0.27, 0.27, 0.34, 14, 0.02, GALV); k.c(vec3(-5.15, 1.38, -1.5), 0.29, 0.27, 0.04, 14, 0.0, PLATE_D); k.beam(vec3(-5.15, 1.3, -1.5), vec3(-4.9, 1.75, -1.2), 0.02, 0.02, 0.0, GALV);
+        for (x, z, i) in [(-6.9f32, -4.3f32, 1i32), (-6.4, -4.25, 2), (-6.6, -3.8, 3)] { k.rb(vec3(x, 0.32, z), vec3(0.46, 0.66, 0.42), 0.14, 3, SAND.k(0.9 + 0.06 * i as f32)) } block(k, vec3(-8.6, 0.88, -1.0), vec3(1.9, 0.07, 0.95), DECK); for x in [-9.4f32, -7.8] { for z in [-1.4f32, -0.6] { k.b(vec3(x, 0.42, z), vec3(0.08, 0.86, 0.08), 0.0, DECK_D) } } for i in 0..5 { k.ball(vec3(-8.9 + 0.17 * i as f32, 0.97, -1.0 + 0.1 * j2(i, 9)), 0.055, 7, DECK_D) } k.b(vec3(-8.0, 0.93, -0.95), vec3(0.3, 0.03, 0.42), 0.0, TIMBER_G);
+        for (x, o) in [(-5.49f32, 1.0f32), (-5.71, -1.0)] { k.at(t(x, 1.62, -3.55) * ry(-o * PI * 0.5), |k| { k.b(Vec3::ZERO, vec3(1.3, 1.5, 0.04), 0.0, DECK_D); k.b(vec3(0.0, 0.0, -0.015), vec3(1.2, 1.4, 0.04), 0.0, s(Mat::Flat, 0x2F3A36)); if k.hi() { for (i, q) in ["MON SOUP", "TUE SOUP", "WED SOUP", "THU STEW", "FRI SOUP"].iter().enumerate() { sten(k, t(0.0, 0.52 - i as f32 * 0.24, -0.02), q, 0.13, STENCIL) } k.at(t(0.22, -0.2, -0.05) * rz(0.12), |k| k.b(Vec3::ZERO, vec3(0.52, 0.03, 0.012), 0.0, RED)); sten(k, t(0.0, -0.64, -0.02), "WEEK 11", 0.09, YELLOW) } }) }
+    }
     pipe_up(k, -11.3, -2.0, 0.9, h + 2.3); pipe_up(k, 1.2, 2.2, 0.95, h + 2.6); k.c(vec3(1.2, 0.02, 2.2), 0.34, 0.3, 0.95, 12, 0.03, DARK); k.sc(vec3(1.2, 0.0, 2.2), 0.36, 1.1);
     sten(k, t(4.5, 2.62, -hz), "MESS", 0.5, STENCIL); sten(k, t(hx, 2.1, 3.0) * ry(-PI * 0.5), "6", 1.4, STENCIL); sten(k, t(-hx, 2.1, 3.0) * ry(PI * 0.5), "6", 1.4, STENCIL); k.at(t(-5.48, 2.5, 0.3) * ry(-PI * 0.5), |k| sten(k, Mat4::IDENTITY, "SOUP", 0.28, STENCIL_D)); clutter_front(k, hz);
 }
@@ -304,6 +311,8 @@ fn tower(k: &mut K) {
     sten(k, t(3.8, 2.96, -5.0), "TOWER", 0.55, STENCIL_D);
     k.at(t(c.x, 0.0, c.z), |k| { shaft(k, top, wall_c, inn); k.at(t(0.0, top, 0.0), cab) });
     block(k, vec3(-4.6, 0.45, 1.6), vec3(2.6, 0.9, 1.0), PLATE); block(k, vec3(-5.9, 0.9, 4.2), vec3(1.4, 1.8, 0.6), PLATE_D); if k.hi() { k.b(vec3(-4.9, 1.05, 1.7), vec3(0.5, 0.3, 0.35), 0.03, TRIM); k.b(vec3(-4.1, 0.92, 1.5), vec3(0.6, 0.03, 0.42), 0.0, PILLOW) }
+    // the tally on the roof of the block, to be read from the apron: one more went up than came down; the one that did not is beside the runway
+    k.at(t(-4.7, bh, -4.35), |k| { for x in [-1.15f32, 1.15] { k.b(vec3(x, 0.9, 0.08), vec3(0.1, 1.9, 0.1), 0.0, TRIM); k.beam(vec3(x, 1.5, 0.1), vec3(x, 0.05, 1.0), 0.06, 0.06, 0.0, TRIM) } k.b(vec3(0.0, 1.25, 0.0), vec3(2.9, 1.3, 0.07), 0.02, PLATE_D); keep(k, 2.0, |k| { for (y, q, n) in [(1.55f32, "TAKE-OFFS", "42"), (0.95, "LANDINGS", "41")] { sten(k, t(0.42, y, -0.035), q, 0.26, STENCIL); sten(k, t(-1.1, y, -0.035), n, 0.4, YELLOW) } }); k.sb(vec3(0.0, 1.0, 0.0), vec3(2.9, 1.9, 0.16)) });
 }
 /// Shaft of the tower, 6 x 6 m, with the stair going up round a core in five flights.
 fn shaft(k: &mut K, top: f32, wall_c: S, inn: S) {
@@ -513,8 +522,8 @@ fn camo_net(k: &mut K) {
 }
 /// Sandbag post: a low wall bent round on both sides, a board and a box behind it.
 fn sandbags(k: &mut K) {
-    for r in 0..3 { let y = 0.17 + r as f32 * 0.33; let odd = r % 2 == 1; for i in 0..7 { let w = 0.82; sack(k, vec3(-2.46 + w * i as f32 + if odd { 0.1 } else { -0.04 }, y, 0.0), vec3(w * 1.05, 0.38, 0.56), 0.0, r * 20 + i) } for sx in [-1.0f32, 1.0] { for i in 0..2 { sack(k, vec3(sx * 2.75, y, 0.62 + i as f32 * 0.74 + if odd { -0.1 } else { 0.05 }), vec3(0.78, 0.38, 0.54), PI * 0.5, r * 20 + 11 + i + sx as i32 * 3) } } }
-    if k.lod < 2 { k.b(vec3(0.3, 1.05, 0.02), vec3(1.9, 0.05, 0.34), 0.0, DECK); k.b(vec3(-1.5, 0.2, 0.62), vec3(0.75, 0.4, 0.42), 0.02, PLATE); k.b(vec3(-1.5, 0.41, 0.62), vec3(0.79, 0.05, 0.46), 0.0, PLATE_D) } k.sb(vec3(0.0, 0.5, 0.0), vec3(6.0, 1.06, 0.55)); for sx in [-1.0f32, 1.0] { k.sb(vec3(sx * 2.75, 0.5, 0.95), vec3(0.55, 1.06, 1.5)) }
+    for r in 0..4 { let y = 0.17 + r as f32 * 0.33; let odd = r % 2 == 1; for i in 0..7 { let w = 0.82; sack(k, vec3(-2.46 + w * i as f32 + if odd { 0.1 } else { -0.04 }, y, 0.0), vec3(w * 1.05, 0.38, 0.56), 0.0, r * 20 + i) } for sx in [-1.0f32, 1.0] { for i in 0..2 { sack(k, vec3(sx * 2.75, y, 0.62 + i as f32 * 0.74 + if odd { -0.1 } else { 0.05 }), vec3(0.78, 0.38, 0.54), PI * 0.5, r * 20 + 11 + i + sx as i32 * 3) } } }
+    if k.lod < 2 { k.b(vec3(0.3, 1.38, 0.02), vec3(1.9, 0.05, 0.34), 0.0, DECK); k.b(vec3(-1.5, 0.2, 0.62), vec3(0.75, 0.4, 0.42), 0.02, PLATE); k.b(vec3(-1.5, 0.41, 0.62), vec3(0.79, 0.05, 0.46), 0.0, PLATE_D) } k.sb(vec3(0.0, 0.63, 0.0), vec3(6.0, 1.26, 0.55)); for sx in [-1.0f32, 1.0] { k.sb(vec3(sx * 2.75, 0.63, 0.95), vec3(0.55, 1.26, 1.5)) }
 }
 
 /// Name, function, radius (LOD distances, culling of small parts), longest edge near, stands on the ground, visible to the horizon.

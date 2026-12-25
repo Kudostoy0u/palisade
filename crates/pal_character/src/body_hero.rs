@@ -15,8 +15,12 @@ pub struct Datum { pub fr: Form, pub head: Head, pub boot: Boot, pub sling: Vec<
 impl Default for Datum { fn default() -> Self { Self::new() } }
 impl Datum {
     pub fn new() -> Self {
-        let face = Face { jaw: 1.13, chin: 1.20, chin_f: 0.003, chin_y: 0.002, width: 1.00, brow: 1.0, nose_w: 1.16, nose_len: 1.05, nose_f: 0.003, bridge: 1.3, lip: 0.80, mouth_w: 1.06, neck: 1.10, lash: 0.12, eye_w: 0.98, brow_w: 1.37, brow_tilt: 0.55, eye_open: 0.80, eye_tilt: -0.0006, age: 0.80, cheek: 0.42, bone: 0.55, smile: -0.0010,
-            skin: rgb(0xC98F69), lips: rgb(0xA8654F), blush: rgb(0xB9684C), iris: rgb(0x55748A), hair: rgb(0x77726F), stubble: Some((rgb(0x666A70), 0.34)), ..Default::default() };
+        let m = |lid, squint, brow, corner, tuck| Mood { lid, squint, brow, corner, tuck };
+        // surveyor in his fifties, confident: long face, square jaw, nose with a hump, heavy lids, creases from forty summers of looking into the light; a pale scar on the left cheekbone
+        let face = Face { width: 0.99, temple: 0.985, crown: 1.01, slope: 0.005, long: 1.045, jaw: 1.09, angle: 0.95, chin: 1.14, chin_f: 0.003, chin_y: 0.001, neck: 1.10, cheek: 0.12, bone: 0.85, brow: 0.80, nose_w: 1.10, nose_len: 1.07, nose_f: 0.003, bridge: 1.3, bent: 0.0012, lip: 0.84, mouth_w: 1.08, ear: 1.10, ear_out: 0.06, hood: 0.50, bags: 0.60, crow: 1.0, age: 0.95,
+            eye_open: 0.90, eye_w: 0.98, eye_tilt: -0.0004, lash: 0.12, brow_w: 1.20, brow_tilt: 0.05, smile: 0.0002, mood: [m(0.08, 0.45, 0.0026, 0.0046, 1.0), m(0.18, 0.42, 0.0006, 0.0022, 0.5)],
+            skin: rgb(0xC98F69), lips: rgb(0xB0715A), blush: rgb(0xBC664A), iris: rgb(0x55748A), hair: rgb(0x77726F), stubble: Some((rgb(0x666A70), 0.34)),
+            marks: vec![Mark { a: vec3(-0.0400, -0.0165, 0.072), b: vec3(-0.0555, -0.0290, 0.052), w: 0.0015, deep: 0.0006, col: rgb(0xE0B090), k: 0.7 }], roots: Some(([0.070, 0.056, -0.004, -0.006, -0.062], 0.35)), ..Default::default() };
         let sling = curve(&[vec3(0.140, 1.120, 0.16), vec3(0.182, 1.128, 0.10), vec3(0.205, 1.135, 0.0), vec3(0.125, 1.18, -0.16), vec3(0.0, 1.290, -0.18), vec3(-0.080, 1.430, -0.178), vec3(-0.138, 1.600, -0.045), vec3(-0.136, 1.600, 0.075), vec3(-0.082, 1.460, 0.205), vec3(-0.013, 1.362, 0.17)], 38);
         let hem = Prof::new(&[(0.80, [0.238, 0.166, 0.200]), (0.86, [0.236, 0.163, 0.196]), (0.92, [0.228, 0.156, 0.186]), (0.98, [0.209, 0.143, 0.165]), (1.045, [0.173, 0.121, 0.117]), (1.10, [0.164, 0.116, 0.108])]); // half width, front, back
         Datum { fr: Form::heroic(1.24), head: Head::new(face), boot: Boot { top: 0.20, shaft: 1.10, wide: 1.28, sole: 0.048, toe: 1.26 }, sling, hem }
@@ -101,8 +105,8 @@ impl Datum {
         let h = &self.head; let mut r = Rng::new(77); let mut l: Vec<Sweep> = vec![]; const PART: f32 = -30.0; let grain = if fine { 0.0006 } else { 0.0 };
         let at = |p: [(f32, f32, f32); 4]| -> Vec<Vec3> { p.iter().map(|(a, e, u)| scalp(h, *a, *e, *u)).collect() };
         // the long side: ten locks along the brow, every other one lies higher and runs further
-        for i in 0..10 { let a = PART + 5.0 + 9.2 * i as f32 + r.range(-1.6, 1.6); let up = i % 2 == 0; let e = 19.5 + 5.0 * (1.0 - ((a - 8.0) / 50.0).powi(2)) + r.range(-2.2, 2.2); let run = if up { 1.12 } else { 0.86 } * r.range(0.90, 1.12); let hi = if up { 0.0135 } else { 0.0085 } * (1.0 - 0.35 * (a / 60.0).abs());
-            let q = at([(a, e, 0.0022), (a + 7.0 * run, e + 13.0 * run, hi), (a + 21.0 * run, e + 32.0 * run, hi + 0.0010), (a + 45.0 * run, e + 47.0 * run, 0.0080)]); let w = if up { 0.0122 } else { 0.0098 } * r.range(0.90, 1.10); l.push(Sweep::new(&q, w, &[0.46, 0.92, 1.0, 0.82, 0.10], 0.0105).split(if up { 3 } else { 2 }, 0.80, &mut r)) }
+        for i in 0..10 { let a = PART + 5.0 + 9.2 * i as f32 + r.range(-1.6, 1.6); let up = i % 2 == 0; let e = 19.5 + 5.0 * (1.0 - ((a - 8.0) / 50.0).powi(2)) + r.range(-2.2, 2.2); let run = if up { 1.12 } else { 0.86 } * r.range(0.90, 1.12); let hi = if up { 0.0140 } else { 0.0104 } * (1.0 - 0.35 * (a / 60.0).abs());
+            let q = at([(a, e, 0.0022), (a + 7.0 * run, e + 13.0 * run, hi), (a + 21.0 * run, e + 32.0 * run, hi + 0.0010), (a + 45.0 * run, e + 47.0 * run, 0.0080)]); let w = if up { 0.0136 } else { 0.0112 } * r.range(0.90, 1.10); l.push(Sweep::new(&q, w, &[0.46, 0.92, 1.0, 0.82, 0.10], 0.0105).split(if up { 4 } else { 3 }, 0.70, &mut r)) }
         // over the crown, filling behind the front row
         for i in 0..5 { let e = 44.0 + 7.5 * i as f32; let k = r.range(0.9, 1.15); let low = 1.0 - 0.12 * i as f32; let q = at([(PART + 4.0, e, 0.0020), (PART + 30.0 * k, e + 8.0, 0.0105 * low), (PART + 68.0 * k, e + 6.0, 0.0090 * low), (PART + 112.0 * k, e - 8.0, 0.0080 * low)]); l.push(Sweep::new(&q, 0.0128 * r.range(0.8, 1.1), &[0.25, 0.85, 1.0, 0.8, 0.10], 0.0095).split(3, 0.78, &mut r)) }
         // the short side of the parting, down and back
@@ -111,8 +115,8 @@ impl Datum {
         l.push(Sweep::new(&at([(PART + 9.0, 36.0, 0.0110), (PART + 14.0, 27.0, 0.0165), (PART + 21.0, 17.0, 0.0130), (PART + 31.0, 8.5, 0.0035)]), 0.0070, &[0.4, 0.9, 1.0, 0.75, 0.14], 0.0056).split(2, 0.8, &mut r));
         l.push(Sweep::new(&at([(PART + 20.0, 37.0, 0.0120), (PART + 25.0, 28.0, 0.0165), (PART + 31.0, 19.0, 0.0130), (PART + 39.0, 12.5, 0.0040)]), 0.0058, &[0.4, 0.9, 1.0, 0.75, 0.14], 0.0050));
         // sides, back over the ear; every third one slim and lying on top, tips off the head
-        for s in [1.0f32, -1.0] { for i in 0..8 { let (a, e) = [(60.0f32, 38.0f32), (58.0, 31.0), (57.0, 25.0), (58.0, 19.0), (61.0, 14.0), (66.0, 9.0), (74.0, 6.0), (83.0, 3.0)][i]; let j = r.range(-4.0, 4.0); let len = [90.0f32, 84.0, 86.0, 72.0, 66.0, 58.0, 50.0, 42.0][i] * r.range(0.80, 1.12); let down = 15.0 + r.range(-3.0, 9.0); let slim = i % 3 == 2; let hi = if slim { 0.0098 } else if i % 2 == 0 { 0.0074 } else { 0.0050 };
-            let q = at([(a * s, e, 0.0010), ((a + len * 0.33) * s, e + 3.0 + j, hi), ((a + len * 0.68) * s, e - down * 0.45 + j, hi - 0.0005), ((a + len) * s, e - down, if slim { 0.0092 } else { 0.0080 })]); let w = if slim { 0.0068 } else { [0.0116, 0.0086][i % 2] } * r.range(0.9, 1.1); l.push(Sweep::new(&q, w, if slim { &[0.30, 0.90, 1.0, 0.84, 0.42] } else { &[0.30, 0.90, 1.0, 0.76, 0.24] }, if slim { 0.0056 } else { 0.0088 }).split(if slim { 1 } else { 3 }, 0.76, &mut r)) } }
+        for s in [1.0f32, -1.0] { for i in 0..8 { let (a, e) = [(60.0f32, 38.0f32), (58.0, 31.0), (57.0, 25.0), (58.0, 19.0), (61.0, 14.0), (66.0, 9.0), (74.0, 6.0), (83.0, 3.0)][i]; let j = r.range(-2.0, 2.0); let len = [90.0f32, 84.0, 86.0, 72.0, 66.0, 58.0, 50.0, 42.0][i] * r.range(0.80, 1.12); let down = 15.0 + r.range(-3.0, 9.0); let slim = i % 3 == 2; let hi = if slim { 0.0084 } else if i % 2 == 0 { 0.0072 } else { 0.0058 };
+            let q = at([(a * s, e, 0.0010), ((a + len * 0.33) * s, e + 3.0 + j, hi), ((a + len * 0.68) * s, e - down * 0.45 + j, hi - 0.0005), ((a + len) * s, e - down, if slim { 0.0092 } else { 0.0080 })]); let w = if slim { 0.0068 } else { [0.0126, 0.0104][i % 2] } * r.range(0.9, 1.1); l.push(Sweep::new(&q, w, if slim { &[0.30, 0.90, 1.0, 0.84, 0.42] } else { &[0.30, 0.90, 1.0, 0.76, 0.24] }, if slim { 0.0056 } else { 0.0088 }).split(if slim { 1 } else { 4 }, 0.70, &mut r)) } }
         // the back turns out of the crown in four rows, the lowest first: each lies on the one below
         let mut row = |n: usize, half: f32, r0: f32, r1: f32, hi: f32, w: [f32; 3], turn: f32, loose: f32, thick: f32| { for i in 0..n {
             let a = -half + 2.0 * half * (i as f32 + 0.5) / n as f32 + r.range(-0.32, 0.32) * 2.0 * half / n as f32; let k = [0usize, 2, 1, 0, 1, 2, 1][(i * 3 + n) % 7]; let end = r1 + r.range(-9.0, 7.0); let sw = turn * r.range(0.6, 1.35); let hi = hi + if k == 2 { 0.0022 } else { r.range(-0.0010, 0.0010) };
@@ -126,7 +130,7 @@ impl Datum {
     }
     /// Grey hair with a side parting: locks over a close cap, one closed mass, so no gap can open between them. `fine` adds the strand relief for the bake.
     pub fn hair_at(&self, fine: bool) -> impl Fn(Vec3) -> f32 + Sync + '_ {
-        let h = &self.head; let base = cap(h, Line([0.071, 0.057, -0.010, -0.002, -0.052]), 0.0062, |_| 0.0); let l = self.sweeps(fine); const PART: f32 = -30.0;
+        let h = &self.head; let base = cap(h, Line([0.071, 0.057, -0.010, -0.002, -0.052]), 0.0078, |_| 0.0); let l = self.sweeps(fine); const PART: f32 = -30.0;
         let part = [scalp(h, PART, 27.0, 0.0145), scalp(h, PART, 45.0, 0.0145), scalp(h, PART + 2.0, 62.0, 0.0145), scalp(h, PART + 8.0, 76.0, 0.0150)];
         move |p: Vec3| { let b = base(p); if b > 0.05 { return b } let mut d = b; for s in &l { d = su(d, s.sdf(p), 0.0008) } let mut g = f32::MAX; for w in part.windows(2) { g = g.min(cone_f(p, w[0], w[1], 0.0095, 0.0085)) } ss(d, g, 0.0020) }
     }

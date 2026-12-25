@@ -11,8 +11,11 @@ pal_core.workspace = true
 pal_preview.workspace = true
 pal_props = { workspace = true, optional = true }
 
+[dev-dependencies]
+pal_props.workspace = true
+
 [features]
-# `props` links the real meshes; only the cache_props example needs it, so a broken props build never blocks world work.
+# `props` links the real meshes: the cache_props example and the tests of pal_ai, pal_sim and pal_vehicle use it. The library alone builds without them.
 props = ["dep:pal_props"]
 
 [[example]]

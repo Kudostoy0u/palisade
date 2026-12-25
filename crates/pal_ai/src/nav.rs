@@ -11,6 +11,9 @@ use pal_core::{phys::*, WaterBody, WORLD_HALF};
 use rayon::prelude::*;
 use std::{cmp::Ordering, collections::{BinaryHeap, HashMap, VecDeque}};
 
+mod stalks;
+use stalks::STALKS;
+
 /// Column size, columns per side, blocks per side, coarse cells per side.
 const COL: f32 = 0.5;
 const N: i32 = 4096;
@@ -20,7 +23,7 @@ const LAYERS: usize = 16;
 const DENSE: u32 = 1 << 31;
 
 /// A jump clears this much; a walk steps up / down this much per column (dense, open terrain).
-const JUMP: f32 = 1.15;
+const JUMP: f32 = 1.30;
 const STEP: f32 = 0.6;
 /// Taller than this it must be a slope rather than a ledge (step-up is 0.5; stored heights are rounded to 1/16 m).
 const LEDGE: f32 = 0.46;
@@ -70,7 +73,8 @@ struct Cell { p: Vec3, ok: bool, w: f32, link: [u16; 8], /// lower cell: the way
 const CC: i32 = C * C;
 
 pub struct NavGrid { doors: Vec<bool>, code: Vec<u32>, pool: Vec<Dense>, free: Vec<u32>, /// per block: 0 = sea only, else lake index + 1
-    lake: Vec<u8>, level: Vec<f32>, queue: VecDeque<u32>, queued: Vec<bool>, scratch: (Nearby, Vec<Contact>), cells: Vec<Cell>, comp_size: Vec<u32> }
+    lake: Vec<u8>, level: Vec<f32>, queue: VecDeque<u32>, queued: Vec<bool>, scratch: (Nearby, Vec<Contact>), cells: Vec<Cell>, comp_size: Vec<u32>, /// one bit per block: a crop taller than a person; empty = there is none
+    stalks: Vec<u64> }
 
 /// Column centre / containing column.
 fn cen(i: i32) -> f32 { (i as f32 + 0.5) * COL - WORLD_HALF }
@@ -97,7 +101,7 @@ fn clear(phys: &PhysWorld, dr: &[bool], p: Vec3, r: f32) -> bool { let mut c = V
     let dh = (a.y - b.y).abs(); let k = if a.x != b.x && a.z != b.z { 1.41 } else { 1.0 }; if open { return dh <= STEP_OPEN * k } if dh <= LEDGE { return true } if dh > STEP * k { return false }
     let m = (a + b) * 0.5; let top = a.y.max(b.y) + 0.6; phys.raycast(vec3(m.x, top, m.z), -Vec3::Y, 2.0, |o| door(dr, o)).is_some_and(|h| (h.pos.y - m.y).abs() < 0.25 * dh)
 }
-fn steep(hf: &HeightField, x: f32, z: f32) -> bool { hf.normal(x, z).y < 0.65 }
+fn steep(hf: &HeightField, x: f32, z: f32) -> bool { pal_move::steep_terrain(hf, x, z) }
 
 /// The top of a wall, fence or beam: open drops 0.6 m to both sides of it. One hops over that, nobody walks along it. A wall at one side is no drop.
 fn narrow(hf: &HeightField, near: &Nearby, p: Vec3) -> bool {
@@ -151,7 +155,7 @@ impl NavGrid {
             let codes = (0..B).map(|bx| match raster(phys, &doors, bx, bz, level[lake[(bz * B + bx) as usize] as usize], &mut con) { Ok(m) => m, Err(d) => { pool.push(d); DENSE | (pool.len() as u32 - 1) } }).collect(); (codes, pool) }).collect();
         let mut code = Vec::with_capacity((B * B) as usize); let mut pool = Vec::with_capacity(rows.iter().map(|r| r.1.len()).sum::<usize>() + 12000); // room for a whole match of building: growing would copy 30 MB in one tick
         for (c, p) in rows { let base = pool.len() as u32; code.extend(c.iter().map(|&c| if c & DENSE != 0 { c + base } else { c })); pool.extend(p) }
-        let mut nav = NavGrid { doors, code, pool, free: vec![], lake, level, queue: VecDeque::new(), queued: vec![false; (B * B) as usize], scratch: Default::default(), cells: vec![], comp_size: vec![] };
+        let mut nav = NavGrid { doors, code, pool, free: vec![], lake, level, queue: VecDeque::new(), queued: vec![false; (B * B) as usize], scratch: Default::default(), cells: vec![], comp_size: vec![], stalks: vec![] };
         nav.build_coarse(phys); nav
     }
 
@@ -216,7 +220,7 @@ impl NavGrid {
     }
     #[inline] fn depth(&self, ix: i32, iz: i32, y: f32) -> f32 { self.level[self.lake[((iz >> 2) * B + (ix >> 2)) as usize] as usize] - y }
     /// Cost per metre of standing on this surface.
-    #[inline] fn weight(&self, ix: i32, iz: i32, h: &Hit) -> f32 { 1.0 + if h.flag == FREE { 0.0 } else { 0.6 } + if self.depth(ix, iz, h.y) > 0.15 { 1.0 } else { 0.0 } }
+    #[inline] fn weight(&self, ix: i32, iz: i32, h: &Hit) -> f32 { 1.0 + if h.flag == FREE { 0.0 } else { 0.6 } + if self.depth(ix, iz, h.y) > 0.15 { 1.0 } else { 0.0 } + if self.in_stalks(ix, iz) { STALKS } else { 0.0 } }
 
     /// Straight walk from a to b: path cost, or None when something is in the way. Counts samples for budgeting.
     fn trace(&self, phys: &PhysWorld, a: Vec3, b: Vec3, work: &mut usize) -> Option<f32> {
@@ -254,8 +258,10 @@ impl NavGrid {
     /// Lake or sea deeper than wading depth over the TERRAIN here (true under bridges and docks too).
     pub fn deep_water(&self, phys: &PhysWorld, x: f32, z: f32) -> bool { let p = sane(vec3(x, 0.0, z)); self.depth(col(p.x), col(p.z), phys.ground(p.x, p.z)) > DEEP }
     /// Way out of deep water: shallow or dry ground in the cheapest of 16 directions, up to 160 m; `towards` breaks ties.
-    pub fn shore(&self, phys: &PhysWorld, p: Vec3, towards: Vec2) -> Option<Vec2> {
-        let mut best: Option<(f32, Vec2)> = None; for k in 0..16 { let d = Vec2::from_angle(k as f32 * 0.3927); let mut r = 2.0; while r < 160.0 { let q = p.xz() + d * r; if q.abs().max_element() > WORLD_HALF - 4.0 { break } if !self.deep_water(phys, q.x, q.y) { let c = r - d.dot(towards) * 8.0; if best.map_or(true, |b| c < b.0) { best = Some((c, q)) } break } r += 2.0 + r * 0.06 } }
+    pub fn shore(&self, phys: &PhysWorld, p: Vec3, towards: Vec2) -> Option<Vec2> { self.shore_except(phys, p, towards, None) }
+    /// The same for somebody who could not get out at `shut`: nothing within 5 m of it.
+    pub fn shore_except(&self, phys: &PhysWorld, p: Vec3, towards: Vec2, shut: Option<Vec2>) -> Option<Vec2> {
+        let mut best: Option<(f32, Vec2)> = None; for k in 0..16 { let d = Vec2::from_angle(k as f32 * 0.3927); let mut r = 2.0; while r < 160.0 { let q = p.xz() + d * r; if q.abs().max_element() > WORLD_HALF - 4.0 { break } if !self.deep_water(phys, q.x, q.y) { let c = r - d.dot(towards) * 8.0; if shut.is_none_or(|s| s.distance(q) > 5.0) && best.map_or(true, |b| c < b.0) { best = Some((c, q)) } break } r += 2.0 + r * 0.06 } }
         best.map(|b| b.1)
     }
     /// Lies in a hole: well below the ground around it (bunker, cellar, cutting).
@@ -291,38 +297,47 @@ impl NavGrid {
 
     // ---- coarse level ----
     fn build_coarse(&mut self, phys: &PhysWorld) {
-        let score = |x: i32, z: i32, x0: i32, z0: i32, roof: bool, h: &Hit| octile(2 * (x - x0) - 15, 2 * (z - z0) - 15) * 0.25 + if roof { 12.0 } else { 0.0 } + if h.flag == TIGHT { 2.0 } else { 0.0 };
-        let mut cells: Vec<Cell> = (0..CC).into_par_iter().map(|i| { let (x0, z0) = (i % C * 16, i / C * 16); let mut best: Option<(f32, Vec3)> = None; let (mut free, mut wet) = (0, 0);
+        let mut cells: Vec<Cell> = (0..CC).into_par_iter().map(|i| self.low_cell(phys, i)).collect();
+        let upper: Vec<Cell> = (0..CC).into_par_iter().map(|i| self.high_cell(phys, i, &cells[i as usize])).collect(); cells.extend(upper);
+        let links: Vec<([u16; 8], u16)> = (0..2 * CC).into_par_iter().map(|i| self.cell_links(phys, &cells, i)).collect();
+        for (c, l) in cells.iter_mut().zip(links) { (c.link, c.stair) = l }
+        self.cells = cells; self.join_cells();
+    }
+    /// How badly a column suits as the point of its square: the smaller the better.
+    fn score(&self, x: i32, z: i32, x0: i32, z0: i32, roof: bool, h: &Hit) -> f32 { octile(2 * (x - x0) - 15, 2 * (z - z0) - 15) * 0.25 + if roof { 12.0 } else { 0.0 } + if h.flag == TIGHT { 2.0 } else { 0.0 } + if self.in_stalks(x, z) { 24.0 } else { 0.0 } }
+    /// The lowest place to stand in square `i`, without links.
+    fn low_cell(&self, phys: &PhysWorld, i: i32) -> Cell { let (x0, z0) = (i % C * 16, i / C * 16); let mut best: Option<(f32, Vec3)> = None; let (mut free, mut wet) = (0, 0);
             let mut low = vec![]; let mut floor = f32::MAX; for z in z0..z0 + 16 { for x in x0..x0 + 16 { if let Some((h, roof)) = self.lowest(phys, x, z) { floor = floor.min(h.y); low.push((x, z, h, roof)) } } }
             for (x, z, h, roof) in low { { free += 1; if self.depth(x, z, h.y) > 0.15 { wet += 1 }
                 // prefer the middle, open air (rooms are often sealed off within one cell) and elbow room
                 // and not the roof of a house whose rooms lie below
-                let s = score(x, z, x0, z0, roof, &h) + if h.y > floor + 2.2 { 14.0 } else { 0.0 }; if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } }
-            Cell { p: best.map_or(vec3(cen(x0 + 8), 0.0, cen(z0 + 8)), |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0) + wet as f32 / 256.0, link: [0; 8], stair: 0, comp: 0 } }).collect();
-        // the second level: something built, at least 2.2 m above the first point, open air preferred
-        let upper: Vec<Cell> = (0..CC).into_par_iter().map(|i| { let (x0, z0) = (i % C * 16, i / C * 16); let low = &cells[i as usize]; let mut best: Option<(f32, Vec3)> = None; let mut free = 0;
-            if low.ok { for z in z0..z0 + 16 { for x in x0..x0 + 16 { let (mut top, mut n) = (1e6, 0); while let Some(h) = self.probe(phys, x, z, top) { if h.open || h.y < low.p.y + 2.2 { break } if h.stand() { if n == 0 { free += 1 } let s = score(x, z, x0, z0, n > 0, &h); if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } n += 1; top = h.y - 0.01 } } } }
-            Cell { p: best.map_or(low.p, |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0), link: [0; 8], stair: 0, comp: 0 } }).collect(); cells.extend(upper);
-        let links: Vec<([u16; 8], u16)> = (0..2 * CC).into_par_iter().map(|i| { let mut l = [0; 8]; let mut stair = 0; let (x, z) = (i % CC % C, i % CC / C); let a = &cells[i as usize]; if !a.ok { return (l, 0) }
-            let cost = |b: &Cell, lo: (i32, i32), hi: (i32, i32)| -> u16 { let k = if self.trace(phys, a.p, b.p, &mut 0).is_some() { 1.0 } else if self.linked(phys, a.p, b.p, lo, hi) { 1.4 } else { return 0 };
+                let s = self.score(x, z, x0, z0, roof, &h) + if h.y > floor + 2.2 { 14.0 } else { 0.0 }; if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } }
+            Cell { p: best.map_or(vec3(cen(x0 + 8), 0.0, cen(z0 + 8)), |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0) + wet as f32 / 256.0, link: [0; 8], stair: 0, comp: 0 } }
+    /// The second level: something built, at least 2.2 m above the first point, open air preferred.
+    fn high_cell(&self, phys: &PhysWorld, i: i32, low: &Cell) -> Cell { let (x0, z0) = (i % C * 16, i / C * 16); let mut best: Option<(f32, Vec3)> = None; let mut free = 0;
+            if low.ok { for z in z0..z0 + 16 { for x in x0..x0 + 16 { let (mut top, mut n) = (1e6, 0); while let Some(h) = self.probe(phys, x, z, top) { if h.open || h.y < low.p.y + 2.2 { break } if h.stand() { if n == 0 { free += 1 } let s = self.score(x, z, x0, z0, n > 0, &h); if best.is_none_or(|b| s < b.0) { best = Some((s, at(x, z, h.y))) } } n += 1; top = h.y - 0.01 } } } }
+            Cell { p: best.map_or(low.p, |b| b.1), ok: best.is_some(), w: 1.0 + 1.5 * (1.0 - free as f32 / 256.0), link: [0; 8], stair: 0, comp: 0 } }
+    /// The ways out of square `i` that are kept with it, and the one between its two levels.
+    fn cell_links(&self, phys: &PhysWorld, cells: &[Cell], i: i32) -> ([u16; 8], u16) { let mut l = [0; 8]; let mut stair = 0; let (x, z) = (i % CC % C, i % CC / C); let a = &cells[i as usize]; if !a.ok { return (l, 0) }
+            let cost = |b: &Cell, lo: (i32, i32), hi: (i32, i32)| -> u16 { let Some(k) = self.stretch(phys, a.p, b.p, lo, hi) else { return 0 };
                 ((flat(a.p, b.p).max(6.0) * k * (a.w + b.w) * 0.5 + CLIMB * (a.p.y - b.p.y).abs()) * 16.0) as u16 };
             for k in 0..8 { let (dx, dz) = DIRS8[k & 3]; let (nx, nz) = (x + dx, z + dz); if nx < 0 || nx >= C || nz >= C { continue } let b = &cells[(nz * C + nx + (k as i32 >> 2) * CC) as usize]; if !b.ok { continue }
                 l[k] = cost(b, (x.min(nx) * 16 - 4, z * 16 - 4), (x.max(nx) * 16 + 20, nz * 16 + 20)) }
-            if i < CC && cells[(i + CC) as usize].ok { stair = cost(&cells[(i + CC) as usize], (x * 16 - 4, z * 16 - 4), (x * 16 + 20, z * 16 + 20)) } (l, stair) }).collect();
-        for (c, l) in cells.iter_mut().zip(links) { (c.link, c.stair) = l }
-        // connected components: lets a search be refused (or redirected) without flooding the island
-        self.comp_size = vec![0]; let mut st = vec![];
+            if i < CC && cells[(i + CC) as usize].ok { stair = cost(&cells[(i + CC) as usize], (x * 16 - 4, z * 16 - 4), (x * 16 + 20, z * 16 + 20)) } (l, stair) }
+    /// Connected components: lets a search be refused (or redirected) without flooding the island.
+    fn join_cells(&mut self) {
+        let mut cells = std::mem::take(&mut self.cells); for c in &mut cells { c.comp = 0 } self.comp_size = vec![0]; let mut st = vec![];
         for i in 0..cells.len() { if !cells[i].ok || cells[i].comp != 0 { continue } let id = self.comp_size.len() as u32; let mut n = 0; st.push(i); cells[i].comp = id;
             while let Some(c) = st.pop() { n += 1; for d in 0..LINKS { if let Some((j, _)) = link(&cells, c as i32, d) { if cells[j].comp == 0 { cells[j].comp = id; st.push(j) } } } } self.comp_size.push(n) }
         self.cells = cells;
     }
     /// Lowest standable surface of a column, and whether something is above it.
     fn lowest(&self, phys: &PhysWorld, ix: i32, iz: i32) -> Option<(Hit, bool)> { let mut top = 1e6; let mut best = None; let mut n = 0; while let Some(h) = self.probe(phys, ix, iz, top) { if h.stand() { best = Some((h, n > 0)) } n += 1; top = h.y - 0.01; if h.open { break } } best }
-    /// Local flood between two standing points inside a column box, using only moves that work both ways.
-    fn linked(&self, phys: &PhysWorld, a: Vec3, b: Vec3, lo: (i32, i32), hi: (i32, i32)) -> bool {
+    /// Local flood between two standing points inside a column box, using only moves that work both ways; `lanes` = and never through stalks.
+    fn linked(&self, phys: &PhysWorld, a: Vec3, b: Vec3, lo: (i32, i32), hi: (i32, i32), lanes: bool) -> bool {
         let w = hi.0 - lo.0; let mut seen = vec![0u16; (w * (hi.1 - lo.1)) as usize]; let goal = (col(b.x), col(b.z)); let mut st = VecDeque::from([(col(a.x), col(a.z), a.y)]);
         while let Some((x, z, y)) = st.pop_front() { if (x, z) == goal && (y - b.y).abs() < 0.5 { return true }
-            for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] { let (nx, nz) = (x + dx, z + dz); if nx < lo.0 || nz < lo.1 || nx >= hi.0 || nz >= hi.1 { continue } let Some(h) = self.probe(phys, nx, nz, y + JUMP) else { continue };
+            for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] { let (nx, nz) = (x + dx, z + dz); if nx < lo.0 || nz < lo.1 || nx >= hi.0 || nz >= hi.1 || lanes && self.in_stalks(nx, nz) { continue } let Some(h) = self.probe(phys, nx, nz, y + JUMP) else { continue };
                 if h.flag > HOP || h.y < y - JUMP { continue } let s = &mut seen[((nz - lo.1) * w + nx - lo.0) as usize]; if *s >> h.layer & 1 == 0 { *s |= 1 << h.layer; st.push_back((nx, nz, h.y)) } } }
         false
     }
@@ -587,7 +602,7 @@ impl Coarse {
             while step > 0 && lo < last { let j = (lo + step).min(last); let q = nav.cells[ids[j]].p; let n = (flat(p, q) / 2.5).ceil().max(1.0); let mut c = ids[a]; let mut cost = 0.0; let mut ok = true; *left -= 1 + n as isize / 16;
                 for k in 1..=n as i32 { let m = p.lerp(q, k as f32 / n); let e = NavGrid::cell_of(m); if e != c as i32 % CC { let (dx, dz) = (e % C - c as i32 % CC % C, e / C - c as i32 % CC / C); let Some(d) = DIRS8.iter().position(|d| *d == (dx, dz)) else { ok = false; break };
                     // onto the level nearer to the line
-                    let Some(e) = [d, d + 8].into_iter().filter_map(|k| link(&nav.cells, c as i32, k)).map(|l| l.0).min_by(|a, b| (nav.cells[*a].p.y - m.y).abs().total_cmp(&(nav.cells[*b].p.y - m.y).abs())) else { ok = false; break }; cost += CLIMB * (nav.cells[c].p.y - nav.cells[e].p.y).abs(); c = e } cost += nav.cells[c].w * flat(p, q) / n }
+                    let Some(e) = [d, d + 8].into_iter().filter_map(|k| link(&nav.cells, c as i32, k)).map(|l| l.0).min_by(|a, b| (nav.cells[*a].p.y - m.y).abs().total_cmp(&(nav.cells[*b].p.y - m.y).abs())) else { ok = false; break }; cost += CLIMB * (nav.cells[c].p.y - nav.cells[e].p.y).abs(); c = e } cost += (nav.cells[c].w + if nav.in_stalks(col(m.x), col(m.z)) { STALKS } else { 0.0 }) * flat(p, q) / n }
                 ok &= c == ids[j];
                 if ok && cost <= (self.nodes[ids[j]].g - self.nodes[ids[a]].g) * 1.03 + 4.0 { lo = j; step = if j == last { 0 } else { step * 2 } } else { step = (j - lo) / 2 } }
             let q = nav.cells[ids[lo]].p; let n = (flat(p, q) / 16.0).ceil().max(1.0) as i32;

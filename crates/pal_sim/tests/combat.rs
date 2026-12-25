@@ -276,6 +276,24 @@ fn look_yaw(s: &Sim) -> f32 { let mut i = InputFrame::default(); look_at(s, 0, v
 }
 /// One stroke of the pump, and one hull, for each shot of a gun that is worked by hand; the ones that load themselves have none.
 #[test] fn guns_worked_by_hand_pump_once_per_shot() {
-    for (k, n) in [(ItemKind::PumpShotgun, 1), (ItemKind::HeavyShotgun, 1), (ItemKind::Sniper, 1), (ItemKind::CombatShotgun, 0), (ItemKind::TacShotgun, 0)] { let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -300.0)]); arm(&mut s, 0, k); run(&mut s, 60, |_, _, _| {});
-        let ev = run(&mut s, 100, |_, t, i| { i[0].fire = t == 0; i[0].fire_pressed = t == 0; }); assert_eq!(count(&ev, |e| matches!(e, E::Shot { actor: 0, .. })), 1, "{k:?}"); assert_eq!(count(&ev, |e| matches!(e, E::PumpAction { actor: 0, .. })), n, "{k:?}"); }
+    for (k, n) in [(ItemKind::PumpShotgun, 1), (ItemKind::HeavyShotgun, 1), (ItemKind::Sniper, 1), (ItemKind::HeavySniper, 1), (ItemKind::CombatShotgun, 1), (ItemKind::TacShotgun, 1), (ItemKind::SawnOff, 1)] { let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -300.0)]); arm(&mut s, 0, k); run(&mut s, 60, |_, _, _| {});
+        let ev = run(&mut s, 100, |_, t, i| { i[0].fire = true; i[0].fire_pressed = t == 0; }); assert_eq!(count(&ev, |e| matches!(e, E::Shot { actor: 0, .. })), 1, "{k:?}"); assert_eq!(count(&ev, |e| matches!(e, E::PumpAction { actor: 0, .. })), n, "{k:?}"); }
+}
+
+#[test]
+fn point_blank_window_sill_can_be_harvested() {
+    let mut r = reg();
+    let shape = vec3(3.,0.84,0.18);
+    r.add("sill", pal_core::mesh::bbox(shape,0.,1).at(Vec3::Y*0.42),
+        vec![Shape::boxy(Vec3::Y*0.42,shape)]);
+    let mut w = world(&r,false);
+    w.objects.push(WorldObject {mesh:r.id("sill"),pos:vec3(0.,Y,-0.6),rot:Quat::IDENTITY,scale:1.,tint:[255;4],
+        harvest:Some(Harvest{res:Resource::Wood,hp:100.,yield_:10}),surface:Surface::Wood,solid:true});
+    let mut s = Sim::new(std::sync::Arc::new(w), &r, &SimConfig { seed:1,bots:1,ground_start:true });
+    s.storm.active=false;
+    s.actors[0].mv=pal_move::MoveState::spawn(vec3(0.,Y,0.),0.,MoveMode::Ground);
+    s.actors[1].mv.pos=vec3(100.,Y,100.);
+    let events = run(&mut s,180,|_,_,input| { input[0].fire=true; input[0].pitch=0.; });
+    assert!(events.iter().any(|e| matches!(e,E::HarvestHit{..})));
+    assert!(!s.objects.last().unwrap().alive);
 }

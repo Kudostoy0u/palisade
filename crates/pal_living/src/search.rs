@@ -52,12 +52,17 @@ impl Stores {
         if !p.is_finite() { return } let (a, b) = (cell(p.x - r, p.z - r), cell(p.x + r, p.z + r));
         for z in a.1..=b.1 { for x in a.0..=b.0 { let k = (z * N + x) as usize; for &i in &self.list[self.start[k] as usize..self.start[k + 1] as usize] { let s = &self.all[i as usize]; if !s.gone && s.pos.distance_squared(p) <= r * r { f(s) } } } }
     }
+    /// What bots may plan with: everything that nobody has searched or broken, in the order of the island. Call it again when `left` has changed.
+    pub fn spots(&self, mut f: impl FnMut(UseOffer)) { for s in &self.all { if let Some(o) = s.offer() { f(o) } } }
+    pub fn left(&self) -> usize { self.all.iter().filter(|s| !s.done && !s.gone).count() }
     pub fn offers(&self, a: &Actor, mut f: impl FnMut(UseOffer)) { if a.alive && a.mv.mode == MoveMode::Ground { self.near(a.center(), USE_REACH, |s| if let Some(o) = s.offer() { f(o) }) } }
     /// The hold is complete. Two hands in one tick: the first one gets it.
     pub fn search(&mut self, sim: &mut Sim, actor: ActorId, object: u32) {
         let Some(k) = self.index(object) else { return }; let s = self.all[k]; if s.done || s.gone || !sim.actors.get(actor as usize).is_some_and(|a| a.alive) { return }
         self.all[k].done = true; self.dirty.push(k as u32); spill(sim, &s); sim.events.push(GameEvent::Living(LivingEvent::SearchDone { object, what: s.what, actor, pos: s.pos }));
     }
+    /// A client's copy, as the server has it.
+    pub(crate) fn set(&mut self, object: u32, done: bool, gone: bool) { if let Some(k) = self.index(object) { let s = &mut self.all[k]; if done && !s.done { self.dirty.push(k as u32) } s.done = done; s.gone = gone } }
     /// Once a tick after the sim: what broke, and who has begun to rummage.
     pub fn step(&mut self, sim: &mut Sim) {
         let mut e = 0; while e < sim.events.len() { if let GameEvent::ObjectDestroyed { object, .. } = sim.events[e] {
@@ -69,9 +74,11 @@ impl Stores {
     }
     /// The Courier leaves: nothing has been broken or searched.
     pub(crate) fn restore(&mut self) { for s in &mut self.all { s.done = false; s.gone = false } self.dirty.clear(); }
+    /// Client: this one was broken during the wait and stands again.
+    pub(crate) fn back(&mut self, object: u32) { if let Some(k) = self.index(object) { let s = &mut self.all[k]; s.done = false; s.gone = false; self.dirty.retain(|d| *d as usize != k) } }
     pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for k in self.dirty.drain(..) { f(self.all[k as usize].object, false) } }
     /// The searched ones: their static copy is hidden, this one is drawn.
-    pub fn look(&self, w: &WorldData, object: u32) -> Option<Drawn> { let s = self.by_object(object)?; if !s.done || s.gone { return None } let o = w.objects.get(object as usize)?; Some(Drawn { object, mesh: s.open, pos: o.pos, rot: o.rot }) }
+    pub fn look(&self, w: &WorldData, object: u32) -> Option<Drawn> { let s = self.by_object(object)?; if !s.done || s.gone { return None } let o = w.objects.get(object as usize)?; Some(Drawn::new(object, s.open, o.pos, o.rot)) }
     pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, mut f: impl FnMut(Drawn)) { self.near(eye, range, |s| if s.done { if let Some(d) = self.look(w, s.object) { f(d) } }) }
     pub fn hash(&self, u: &mut impl FnMut(u64)) { for s in &self.all { if s.done || s.gone { u((s.object as u64) << 2 | (s.done as u64) << 1 | s.gone as u64) } } }
 }

@@ -102,8 +102,8 @@ impl SoftHead {
         let a = ax(p);
         let mut d = cone(p, vec3(0.0, 1.650, 0.022), vec3(0.0, 1.470, 0.024), 0.0455, 0.0485);
         d = su(d, cone(a, vec3(0.036, 1.625, 0.010), vec3(0.012, 1.480, -0.024), 0.0060, 0.0060), 0.030);
-        d = su(d, cone(a, vec3(0.022, 1.572, 0.030), vec3(0.126, 1.478, 0.012), 0.013, 0.026), 0.032);
-        su(d, cone(a, vec3(0.012, 1.530, 0.026), vec3(0.110, 1.462, 0.010), 0.030, 0.030), 0.030) // fills the hollow under the slope
+        d = su(d, cone(a, vec3(0.022, 1.538, 0.030), vec3(0.122, 1.454, 0.012), 0.013, 0.026), 0.032);
+        su(d, cone(a, vec3(0.012, 1.507, 0.026), vec3(0.110, 1.462, 0.010), 0.030, 0.030), 0.030) // fills the hollow under the slope
     }
 
     /// Opening of the lids: (position across the eye -1..1, height above the line of the eye, upper lid, lower lid).

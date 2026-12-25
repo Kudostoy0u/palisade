@@ -24,7 +24,8 @@ pub enum Y { /// rest on terrain, upright
     Floor(i32), /// terrain + offset
     Up(f32), Abs(f32), /// tilt to the terrain normal (vehicles)
     Tilt, /// pitch along local X so both ends of a long part touch the ground (fences)
-    Span }
+    Span, /// flat on the mean plane under the whole footprint, ground never through it (towels)
+    Lie }
 #[derive(Clone, Debug)]
 pub struct Prop { pub mesh: String, pub p: Vec2, pub y: Y, pub yaw: f32, pub scale: f32, pub tint: [u8; 3], /// footprint radius for region meshes, from their real bounds; 0 = by name
     pub r: f32 }
@@ -48,14 +49,17 @@ pub struct Dam { pub x0: f32, pub x1: f32, pub z: f32, pub crest: f32 }
 #[derive(Clone, Copy, Debug)]
 pub struct Claim { pub key: &'static str, pub lo: Vec2, pub hi: Vec2, pub wild: bool }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Crop { Wheat, Barley, Maize, Sunflower, Lavender, Poppy, Reed, Stubble }
+pub enum Crop { Wheat, Barley, Maize, Sunflower, Lavender, Poppy, Reed, Stubble, /// clipped maize hedges of 2.4 m, the one crop above 1.3 m: only for the maze at the farm (Director, 24 Dec 08:15)
+    Maze }
+/// The maze at the farm in stalks of 2.4 m (`Crop::Maze`) with a rope round it. Off: the same paths and clearings in ordinary low maize, no rope. To be turned off if it costs more than 0.3 ms on High (Director, 24 Dec).
+pub const TALL_MAZE: bool = true;
 /// `poly`: convex outline, either way round. `rows`: yaw of the rows (0 = they run north-south). `gaps`: lanes (from, to, half width) kept free to walk.
 #[derive(Clone, Debug)]
 pub struct CropField { pub poly: Vec<Vec2>, pub kind: Crop, pub height: f32, pub rows: f32, pub gaps: Vec<(Vec2, Vec2, f32)> }
 impl Crop {
-    pub fn mesh(self) -> &'static str { match self { Crop::Wheat => "wheat", Crop::Barley => "barley", Crop::Maize => "maize", Crop::Sunflower => "sunflower", Crop::Lavender => "lavender", Crop::Poppy => "poppy", Crop::Reed => "reed", Crop::Stubble => "stubble" } }
+    pub fn mesh(self) -> &'static str { match self { Crop::Wheat => "wheat", Crop::Barley => "barley", Crop::Maize => "maize", Crop::Sunflower => "sunflower", Crop::Lavender => "lavender", Crop::Poppy => "poppy", Crop::Reed => "reed", Crop::Stubble => "stubble", Crop::Maze => "maze" } }
     /// height of the mesh `nature/crop_<name>_a` as modelled; `CropField.height` scales it
-    pub fn full(self) -> f32 { match self { Crop::Wheat => 1.2, Crop::Barley => 1.0, Crop::Maize => 2.2, Crop::Sunflower => 1.9, Crop::Lavender => 0.6, Crop::Poppy => 0.6, Crop::Reed => 2.0, Crop::Stubble => 0.2 } } }
+    pub fn full(self) -> f32 { match self { Crop::Wheat | Crop::Barley | Crop::Maize | Crop::Sunflower | Crop::Reed => 1.2, Crop::Lavender => 0.6, Crop::Poppy => 0.6, Crop::Stubble => 0.2, Crop::Maze => 2.4 } } }
 /// The edges of a crop field worked out once: start, direction, and which side is inside.
 pub struct Edges(Vec<(Vec2, Vec2)>, pub(crate) f32);
 impl Edges { /// `CropField::depth(p) > m`, given up at the first edge that says no
@@ -78,7 +82,8 @@ pub struct Plan {
     pub river: Vec<(Vec2, f32)>, pub quarry: Option<Quarry>, pub dam: Option<Dam>, /// tree-free discs (centre, radius)
     pub clear: Vec<(Vec2, f32)>, /// foot paths added by `dress` once doors are known; painted like roads, never graded
     /// authored props that could not be placed: mesh, where, why
-    pub lost: Vec<(String, Vec2, &'static str)>,
+    pub lost: Vec<(String, Vec2, &'static str)>, /// what the beaches were given: mesh (or "loot") and place, whether it could be put there or not
+    pub meant: Vec<(String, Vec2)>,
     pub paths: Vec<Road>, /// raised timber decks (min, max) at building floor height; no ground dressing under them
     pub decks: Vec<(Vec2, Vec2)>, /// no street lamps and power poles inside these discs (centre, radius): keeps a view down a road open
     pub no_poles: Vec<(Vec2, f32)>, /// inclined timber ways: (top, bottom, top height, bottom height)

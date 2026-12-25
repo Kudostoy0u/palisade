@@ -23,12 +23,30 @@ fn lands(phys: &phys::PhysWorld, from: Vec3, yaw: f32, pitch: f32, at: Vec3) -> 
 fn ideal(k: ItemKind) -> f32 { k.def().bot.range }
 
 
+/// Where to aim at somebody crouched, from his feet (metres): he is bent forward, so a fixed height above his feet would find his head.
+/// `body` = his body can be seen, not only his head; `high` = the shooter aims high; the capsules are thick, so the upper end of the chest already lies on the head.
+fn low_aim(o: &Actor, body: bool, high: bool) -> Vec3 {
+    let shapes = hit_shapes(o);
+    let (waist, chest, _) = shapes.body[0];
+    let at = match (body, high) {
+        (false, _) => shapes.head,
+        (true, true) => waist.lerp(chest, 0.5),
+        (true, false) => waist.lerp(chest, 0.1),
+    };
+    at - o.mv.pos
+}
+
+/// How far a bot believes its aim trails a runner, in half widths of him: decides between rifle and shotgun up close.
+const TRAIL: f32 = 1.9;
+
 impl Bot {
     pub fn fight_tick(&mut self, w: &World, paths: &mut PathService, a: &Actor, id: ActorId, c: &mut Cmd) {
         let now = w.sim.time; let Some(k) = self.senses.get(id).copied() else { self.act = Act::Hold; self.next_think = 0; return };
+        if w.sh.arrivals.in_peace(id) && now - k.hurt_me > 6.0 { self.act = Act::Hold; self.next_think = 0; return }
         let est = k.at(now); let to = est - a.mv.pos; let flat = xz(to); let d = to.length().max(0.5); let dir = flat.normalize_or(Vec2::X); let (yaw, _) = dir_to_yaw_pitch(to); let ehp = a.health + a.shield + a.buffer; let m = mats(a);
         c.grip = Grip { freq: lerp(1.9, 3.9, self.t.aim), damp: lerp(0.62, 0.86, self.t.aim), max: lerp(6.0, 13.0, self.t.aim) };
         if self.build.tick(w.sim, a, &self.aim, self.t.build, c) { return }
+        if self.advance(w, paths, a, &k, c) { return }
         // who has a gun for this distance keeps the distance: close in only on somebody hurt or reloading, or with nothing that reaches
         let reach = reach(a);
         let soft = k.dealt > lerp(70.0, 150.0, self.t.skill); let press = reach < 8.0 || soft || k.visible && w.sim.actors.get(id as usize).is_some_and(|o| o.reloading());
@@ -62,30 +80,28 @@ impl Bot {
         if now > self.fight.slot_t || self.fight.slot == 0 {
             let pumped = cur.is_some_and(|s| s.item == ItemKind::PumpShotgun) && a.fire_cd > 0.3 && self.t.skill > 0.3;
             let skip = if pumped && d < 11.0 { a.selected } else { 0 }; // how far the aim trails somebody running past, which beginners do not realise, and a judgement that gets worse with less skill
-            let (track, f) = (w.tune.track * lerp(1.15, 0.5, self.t.aim) * 0.36 / d * lerp(0.1, 1.0, saturate(self.t.skill * 1.7)), lerp(0.42, 0.06, self.t.skill)); let t = self.fight.taste; let own = |i: usize| (t[i] * f).exp();
+            let (track, f) = (TRAIL * lerp(1.15, 0.5, self.t.aim) * 0.36 / d * lerp(0.1, 1.0, saturate(self.t.skill * 1.7)), lerp(0.42, 0.06, self.t.skill)); let t = self.fight.taste; let own = |i: usize| if a.slots[i].is_some_and(|s| !self.may_use(s.item)) { -1.0 } else { (t[i] * f).exp() };
             let b = best_gun_for(a, d, err, track, skip, own).filter(|b| skip == 0 || b.1 > 40.0).or_else(|| best_gun_for(a, d, err, track, 0, own));
             let s = b.map_or(0, |b| b.0); if s != self.fight.slot { self.fight.slot = s; self.fight.slot_t = now + if pumped { 0.75 } else { 0.55 } } else { self.fight.slot_t = now + 0.12 }
         }
         let slot = self.fight.slot; if a.selected != slot || a.build_piece.is_some() || a.edit.is_some() { c.select = Some(slot) }
         let item = if slot == 0 { ItemKind::Pickaxe } else { a.slots[slot as usize - 1].map_or(ItemKind::Pickaxe, |s| s.item) };
-        let gun = a.gun().filter(|_| a.selected == slot); let shotgun = item.is_shotgun(); let scoped = item == ItemKind::Sniper;
+        let gun = a.gun().filter(|_| a.selected == slot); let shotgun = item.is_shotgun(); let (scoped, explosive) = (crate::heavy::scoped(item), crate::heavy::explosive(item));
         // ---- aim
-        let on = self.aim.on; let base = self.steady(); let mut sig = w.tune.sigma * base * (1.0 + 4.4 * (-on / lerp(1.0, 0.32, self.t.aim)).exp());
-        let rel = k.vel - a.mv.vel; let side = (rel - to / d * rel.dot(to / d)).length() / d; sig *= 1.0 + (side * 1.8).min(1.4); if now - self.hit_at < 0.4 { sig *= 1.45 } if !grounded { sig *= 1.4 } if k.air { sig *= 1.25 } if a.ads > 0.7 && d > 20.0 { sig *= 0.72 }
-        // up close the hand is limited by how fast the target moves across the view, not by a fixed angle: part of its apparent size stays as error
-        let size = 0.36 / d; let track = w.tune.track * lerp(1.15, 0.5, self.t.aim) * size * (0.75 + (rel.length() / 7.0).min(1.3) * 0.6); sig = (sig * sig + track * track).sqrt().min(0.3);
-        let low = k.crouch; let h = if item == ItemKind::Launcher && !k.air { 0.15 } else if k.visible && !k.body { if low { 1.12 } else { 1.66 } } else if self.fight.high && self.t.aim > 0.35 && d < 45.0 { if low { 1.05 } else { 1.58 } } else if low { 0.75 } else { 1.18 };
-        let mut at = est + Vec3::Y * h; if let Some((v, g)) = gun.and_then(|g| g.projectile) { let t = (d / v).min(2.0); at += vec3(k.vel.x, 0.0, k.vel.z) * t * lerp(0.6, 1.0, self.t.aim) + Vec3::Y * 0.5 * g * t * t }
+        self.resight(k.visible); let on = self.aim.on; let first = self.first_look(w.tune.first, item, d); let high = self.fight.high && !first.no_head(); let sig = self.wobble(w, a, &k, d, &first);
+        let low = k.crouch; let h = if explosive && !k.air { 0.15 } else if k.visible && !k.body { if low { 1.12 } else { 1.66 } } else if high && self.t.aim > 0.35 && d < 45.0 { if low { 1.05 } else { 1.58 } } else if low { 0.75 } else { 1.18 };
+        let low_at = (low && k.visible && !explosive).then(|| w.sim.actors.get(id as usize)).flatten().map(|o| low_aim(o, k.body, high && self.t.aim > 0.35 && d < 45.0));
+        let mut at = est + low_at.unwrap_or(Vec3::Y * if k.body { first.height(h) } else { h }); if let Some((v, g)) = gun.and_then(|g| g.projectile) { let t = (d / v).min(2.0); at += vec3(k.vel.x, 0.0, k.vel.z) * t * lerp(0.6, 1.0, self.t.aim) + Vec3::Y * 0.5 * g * t * t }
         let e = self.aim.error(sig, &mut self.rng, DT); let (ty, tp) = aim_angles_in(&a.mv, a.ads, at, &w.sim.phys); let comp = lerp(0.35, 0.92, self.t.aim);
         let look = (ty + e.x - a.recoil.y * comp, tp + e.y * 0.8 - a.recoil.x * comp); c.look = Some(look);
         c.ads = gun.is_some() && !shotgun && (d > 13.0 || scoped) && (k.visible || now - k.seen < 3.0) && !(scoped && d < 12.0);
         // ---- trigger
-        let seen_enough = k.visible && now >= self.fight.ready.max(k.since + self.t.react * 0.8); let spread = a.spread; let off = self.aim.off(look.0, look.1);
+        let seen_enough = k.visible && self.sees_body(&k, &first) && now >= self.fight.ready.max(k.since + self.t.react * 0.8); let spread = a.spread; let off = self.aim.off(look.0, look.1);
         let wall_target = !k.visible && k.behind.is_some_and(|p| w.sim.build.pieces.get(&p).is_some_and(|p| !w.squads.same(a.id, p.owner))) && d < 32.0 && now - k.seen < 7.0 && a.slots.iter().flatten().any(|s| s.mag > 0) && !scoped && (self.t.aggro > 0.35 || d < 12.0);
         if let Some(g) = gun {
             if a.shots != self.fight.shots { self.fight.burst -= (a.shots - self.fight.shots) as i32; self.fight.shots = a.shots; if self.fight.burst <= 0 { self.fight.rest = now + if d > 20.0 { self.rng.range(0.16, 0.42) } else { self.rng.range(0.03, 0.12) }; self.fight.burst = if shotgun || !g.auto { 1 } else { (remap(d, 12.0, 75.0, 14.0, 3.0) * self.rng.range(0.7, 1.4)) as i32 } } }
             let tol = (if shotgun { 0.42 } else if scoped { 0.22 } else { 0.34 } / d).atan() + if scoped { 0.002 } else { spread * 0.6 + 0.006 };
-            let range_ok = if shotgun { d < 20.0 } else if item == ItemKind::Launcher { d > 6.5 } else { true };
+            let range_ok = if shotgun { d < 20.0 } else { !explosive || d > crate::heavy::from(item) && crate::heavy::clear_of_me(&w.sim.phys, a.mv.eye(), look_dir(self.aim.yaw, self.aim.pitch), item) };
             let steady = !scoped || (a.ads > 0.97 && on > lerp(1.1, 0.45, self.t.aim));
             let go = (seen_enough || wall_target && now > self.fight.ready) && off < if wall_target { 0.12 } else { tol } && range_ok && steady && now > self.fight.rest && !a.reloading() && !w.squads.in_line(w.sim, self.id, a.mv.eye(), look_dir(self.aim.yaw, self.aim.pitch), d);
             if go { if g.auto { c.fire = true; if a.reloading() { c.press = true } } else if a.fire_cd <= 0.0 { c.fire = true; c.press = true; self.fight.rest = now + if d > 25.0 { self.rng.range(0.12, 0.3) } else { self.rng.range(0.03, 0.1) } } }
@@ -102,12 +118,13 @@ impl Bot {
             let push = self.t.aggro > 0.42 || slot == 0 || d < 9.0; let wait = now - k.known < 1.6 && !push;
             if wall_target && d > 3.0 { c.dir = dir.perp() * self.fight.strafe * 0.5; self.guard_feet(w, a, now, c); return }
             if !wait && !a.reloading() && ehp > 45.0 { let hurry = d > 24.0 && k.err > 2.0; let keep = c.look; if !self.walk(w, paths, a, est, if press { 1.5 } else { reach * 0.85 }, c) { if hurry { c.ads = false } else { if c.select.is_none() && c.build.is_none() && a.selected == slot { c.look = keep } c.sprint = false } } else { self.look_scan(a, now, c) } return }
+            if shelled { c.dir = dir.perp() * self.fight.strafe * 0.95; self.guard_feet(w, a, now, c); return }
             c.dir = Vec2::ZERO; c.crouch = d > 15.0; return
         }
-        let gap = d - want; let mut v = dir.perp() * self.fight.strafe * if self.fight.still { 0.0 } else { 0.95 };
+        let gap = d - want; let mut v = dir.perp() * self.fight.strafe * if self.fight.still && !shelled { 0.0 } else { 0.95 };
         if gap > want * 0.35 + 1.0 && !shelled { v += dir * if d > 60.0 || shotgun || slot == 0 { 1.1 } else { 0.55 } } else if gap < -want * 0.4 { v -= dir * 0.7 }
         if self.urgency(w, a.mv.pos) > 0.95 { let z = w.sim.storm.next_center - xz(a.mv.pos); v += z.normalize_or_zero() * 1.3 }
-        c.dir = v.normalize_or_zero() * v.length().min(1.0); c.sprint = press && (shotgun || slot == 0) && d > 11.0; c.crouch = self.fight.crouch;
+        c.dir = v.normalize_or_zero() * v.length().min(1.0); c.sprint = press && (shotgun || slot == 0) && d > 11.0; c.crouch = self.fight.crouch && !shelled;
         if !self.guard_feet(w, a, now, c) && gap > 3.0 && !shelled && (shotgun || slot == 0 || d > want * 2.0) { let keep = c.look; self.walk(w, paths, a, est, 1.2, c); if a.selected == slot && c.select.is_none() { c.look = keep; c.sprint = false } }
         if now > self.fight.jump_t && grounded { self.fight.jump_t = now + self.rng.range(0.7, 2.6) / lerp(0.6, 1.3, self.t.skill); if d < 12.0 && self.rng.chance(0.6) || self.rng.chance(0.08) { c.jump = true } }
     }

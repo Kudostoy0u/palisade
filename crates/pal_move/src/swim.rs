@@ -54,24 +54,30 @@ pub(crate) fn thrust(s: &mut MoveState, v: Vec2, dir: Vec2, top: f32, dt: f32) -
 /// Floating, or still floating although the bottom just touches the feet?
 pub(crate) fn afloat(s: &MoveState, floats: bool) -> bool { s.grounded && (floats || s.wet.was && !s.wet.hop && s.water_level - s.pos.y > SWIM_DEPTH - SWIM_HOLD) }
 
-/// Steering between a jump out of the water and the next landing: never faster than swimming, and straight up past the edge the jump is meant for, so
-/// that head and shoulders do not catch under it.
+/// Carry a dolphin leap forward, but go straight up past a dock edge to clear it.
 pub(crate) fn drift(s: &MoveState, w: &Near3, v: Vec2, dir: Vec2, top: f32, full: f32, dt: f32) -> Vec2 {
-    if top <= 1e-3 { return v } let d = dir * top - v; let (l, r) = (d.length(), full * 2.0 * dt); let v = if l <= r { dir * top } else { v + d * (r / l) }; let p = s.pos;
+    if top <= 1e-3 { return v } let target = dir * (top * 1.23).max(v.length() * (-1.1 * dt).exp()); let d = target - v; let (l, r) = (d.length(), full * 2.0 * dt); let v = if l <= r { target } else { v + d * (r / l) }; let p = s.pos;
     let passing = s.vel.y > 0.0 && s.wet.edge.is_some_and(|e| p.y + 0.3 < e); if passing && w.deepest(p.x + v.x * dt, p.z + v.y * dt, p.y + 0.3, p.y + HEIGHT + 0.6, 0.002, |_| true).is_some() { Vec2::ZERO } else { v }
 }
 
-/// A jump was asked for while afloat: how high it goes. Just over an edge in front one can stand on, with room above for the whole way; else an ordinary hop.
+/// A jump was asked for while afloat: how high it goes. Just over an edge in front one can stand on, with room above for the whole way; else a low, fast leap in the direction of travel.
 /// None = not yet: shoulders are still under that edge, so back out first (the jump stays buffered).
 pub(crate) fn leap(s: &mut MoveState, phys: &PhysWorld, wish: Vec3, dt: f32) -> Option<f32> {
     let dir = vec3(wish.x, 0.0, wish.z).normalize_or(yaw_dir(s.yaw)); let p = s.pos; let top = s.water_level + CLIMB_OUT; let r = EDGE_REACH + RADIUS;
     let (up, under) = with_near(phys, p - vec3(r, 0.2, r), vec3(p.x + r, top + HEIGHT + 0.4, p.z + r), s.water_level, |w| {
         let shaft = |c: Vec3, top: f32| w.deepest(c.x, c.z, p.y + 0.3, top + 0.2 + HEIGHT, 0.03, |_| true).is_none(); let mut under = false;
         let up = (1..=7).find_map(|k| { let q = p + dir * (EDGE_REACH * k as f32 / 7.0); let e = w.column(q.x, q.z, top, s.water_level - 0.3)?;
-            if e.swim || e.y > top || e.n.y < WALK_COS || !w.walkable(&e, q.x, q.z, e.y - STEP_UP) || w.deepest(q.x, q.z, e.y + STEP_UP, e.y + HEIGHT, 0.03, |_| true).is_some() { return None }
+            if e.swim || e.y > top || e.n.y < WALK_COS || !w.walkable(&e, e.y - STEP_UP) || w.deepest(q.x, q.z, e.y + STEP_UP, e.y + HEIGHT, 0.03, |_| true).is_some() { return None }
             if shaft(p, e.y) { return Some(e.y - p.y + 0.3) } under |= shaft(p - dir * BACK_REACH, e.y); None }); (up, under) });
     if up.is_none() && under && s.jump_buf > dt * 1.5 { s.wet.back = true; return None }
-    if s.wet.backed { s.vel = Vec3::ZERO } s.wet.edge = up.map(|u| p.y + u - 0.3); Some(up.map_or(JUMP_APEX, |u| u.clamp(JUMP_APEX, SWIM_DEPTH + CLIMB_OUT + 0.3)))
+    if s.wet.backed { s.vel = Vec3::ZERO } if up.is_none() && !s.wet.backed && wish.length_squared() > 0.1 {
+        let launch = wish.normalize_or_zero() * 9.5;
+        s.vel.x = launch.x;
+        s.vel.z = launch.z;
+        s.wet.edge = None;
+        return Some(JUMP_APEX * 0.78);
+    }
+    s.wet.edge = up.map(|u| p.y + u - 0.3); Some(up.map_or(JUMP_APEX, |u| u.clamp(JUMP_APEX, SWIM_DEPTH + CLIMB_OUT + 0.3)))
 }
 
 /// After the move: publish where the water is and what happened.

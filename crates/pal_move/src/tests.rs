@@ -93,21 +93,31 @@ fn pen(w: &PhysWorld, s: &MoveState) -> f32 { let lift = if s.grounded { STEP_UP
 }
 fn hills(f: impl Fn(f32, f32) -> f32) -> PhysWorld { let n = 257; let s = 2.0; let o = -256.0; PhysWorld::new(HeightField { n, spacing: s, origin: vec2(o, o), h: (0..n * n).map(|k| f(o + (k % n) as f32 * s, o + (k / n) as f32 * s)).collect() }) }
 #[test] fn slopes_steep_and_walkable() {
-    let w = hills(|_, z| (-z).max(0.0) * 1.0); let mut t = T::go(Vec2::Y, vec3(0., 0., 3.)); t.run(&w, 180); assert!(t.s.pos.y > 10. && t.s.grounded, "45 deg is walkable: {:?}", t.s.pos);
+    let w = hills(|_, z| (-z).max(0.0) * 0.75); let mut t = T::go(Vec2::Y, vec3(0., 0., 3.)); t.run(&w, 180); assert!(t.s.pos.y > 10. && t.s.grounded, "37 deg is walkable: {:?}", t.s.pos);
+    let w = hills(|_, z| (-z).max(0.0));
+    for mv in [Vec2::ZERO, Vec2::Y] {
+        let mut t = T::go(mv, vec3(0., 20., -20.)); t.i.sprint = true;
+        t.run(&w, 120); assert!(t.s.pos.y < 15., "automatic slide against {mv}: {:?}", t.s);
+    }
+    // One steep triangle between flat terraces: the averaged normal is gentle.
+    let w = hills(|_, z| (-z).clamp(0., 2.));
+    assert!(steep_terrain(&w.hf, 0., -1.));
+    let mut t = T::go(Vec2::Y, vec3(0., 0., 3.)); t.i.sprint = true;
+    t.run(&w, 180); assert!(t.s.pos.y < 0.05, "sprinted up a cliff: {:?}", t.s.pos);
     let w = hills(|_, z| (-z).max(0.0) * 1.6); let mut t = T::go(Vec2::Y, vec3(0., 0., 3.)); for k in 0..600 { t.i.jump_pressed = k % 7 == 0; t.tick(&w) } println!("58 deg climbed to {:.2}", t.s.pos.y); assert!(t.s.pos.y < 3.1);
     let mut t = T::new(vec3(0., 81., -50.)); let mut top = 0f32; for _ in 0..900 { t.tick(&w); top = top.max(t.s.vel.length()) } assert!(t.s.grounded && t.s.pos.y < 1.7, "{:?}", t.s.pos); let worst = t.ev.iter().filter_map(|e| if let MoveEvent::Landed { fall_height, .. } = e { Some(*fall_height) } else { None }).fold(0f32, f32::max); println!("slide top speed {top:.1}, fall height reported {worst:.1}"); assert!(worst < 10. && top < 14.);
     // run over bumpy ground: never airborne
     let w = hills(|x, z| fbm2(vec2(x, z) * 0.03, 3, 5) * 8.0 + 12.0); let mut t = T::go(Vec2::Y, vec3(0., 14., 0.)); t.i.sprint = true; t.run(&w, 60); let mut air = 0; for k in 0..1500 { t.i.yaw = k as f32 * 0.004; t.tick(&w); if !t.s.grounded { air += 1 } } println!("bumpy sprint airborne ticks {air}/1500"); assert!(air < 5);
 }
 #[test] fn sea_and_world_edge() {
-    let w = hills(|_, z| z.clamp(-60., 60.) * 0.12 + 0.5); let mut t = T::go(Vec2::Y, vec3(0., 3., 10.)); t.run(&w, 30); let dry = t.hs(); while t.s.wade < 0.8 { t.tick(&w) } let wade = t.hs(); while !t.s.swimming { t.tick(&w) } t.run(&w, 60); let swim = t.hs(); t.run(&w, 1500); let deep = t.hs(); println!("dry {dry:.2} wade {wade:.2} swim {swim:.2} deep {deep:.2}"); assert!(dry > wade && wade > swim && swim > deep && deep > 1.5 && (t.s.pos.y + SWIM_DEPTH).abs() < 0.01);
+    let w = hills(|_, z| z.clamp(-60., 60.) * 0.12 + 0.5); let mut t = T::go(Vec2::Y, vec3(0., 3., 10.)); t.run(&w, 30); let dry = t.hs(); while t.s.wade < 0.8 { t.tick(&w) } let wade = t.hs(); while !t.s.swimming { t.tick(&w) } t.run(&w, 60); let swim = t.hs(); t.run(&w, 1500); let deep = t.hs(); println!("dry {dry:.2} wade {wade:.2} swim {swim:.2} deep {deep:.2}"); assert!(dry > swim && swim > wade && wade > deep && deep > 1.5 && (t.s.pos.y + SWIM_DEPTH).abs() < 0.01);
     let w = flat(); let mut t = T::go(Vec2::Y, vec3(0., 0., -1000.)); t.run(&w, 600); assert!(t.s.pos.z >= -WORLD_HALF + 1.9 && t.s.vel.z.abs() < 1e-3);
 }
 #[test] fn drop_glide_land() {
     let mut w = flat(); boxy(&mut w, vec3(0., 5., 0.), vec3(120., 10., 120.), 7); let mut t = T::new(vec3(0., 400., 0.)); t.s.mode = MoveMode::Transport; t.tick(&w); assert_eq!(t.s.pos.y, 400.); t.s.drop_from_transport(vec3(30., 0., 0.)); t.i.mv = Vec2::ZERO; t.run(&w, 240); let spread = -t.s.vel.y; assert!((spread - 28.).abs() < 0.3);
     let mut u = T::go(Vec2::Y, vec3(0., 900., 0.)); u.s.mode = MoveMode::Skydive; u.i.pitch = -1.4; u.run(&w, 240); println!("spread {spread:.1} dive {:.1} dive fwd {:.1}", -u.s.vel.y, u.hs()); assert!((-u.s.vel.y - 50.).abs() < 0.5);
-    u.i.pitch = 0.; u.i.jump_pressed = true; u.run(&w, 420); assert_eq!(u.s.mode, MoveMode::Glide); println!("glide fwd {:.1} sink {:.1}", u.hs(), -u.s.vel.y); assert!((u.hs() - 16.).abs() < 0.5 && (u.s.vel.y + 7.).abs() < 0.1); u.i.jump_pressed = true; u.tick(&w); assert_eq!(u.s.mode, MoveMode::Skydive);
-    t.i.mv = Vec2::ZERO; t.s.pos.x = 0.; t.s.pos.z = 5.; t.s.vel = vec3(0., -28., 0.); let mut open = 0.; while t.s.mode != MoveMode::Ground { t.tick(&w); if open == 0. && t.s.mode == MoveMode::Glide { open = t.s.pos.y; t.i.mv = vec2(0., -0.5); t.s.vel.x = 0.; t.s.vel.z = 0. } if t.s.mode == MoveMode::Glide && t.s.pos.y < 60. { t.i.jump_pressed = true } } println!("auto-open at {open:.1}"); assert!((79.0..=80.5).contains(&open) && t.s.grounded && (t.s.pos.y - 10.).abs() < 0.01, "{:?}", t.s.pos);
+    u.i.pitch = 0.; u.i.jump_pressed = true; u.run(&w, 420); assert_eq!(u.s.mode, MoveMode::Glide); println!("glide fwd {:.1} sink {:.1}", u.hs(), -u.s.vel.y); assert!((u.hs() - 20.).abs() < 0.5 && (u.s.vel.y + 6.5).abs() < 0.1); u.i.jump_pressed = true; u.tick(&w); assert_eq!(u.s.mode, MoveMode::Skydive);
+    t.i.mv = Vec2::ZERO; t.s.pos.x = 0.; t.s.pos.z = 5.; t.s.vel = vec3(0., -28., 0.); let mut open = 0.; while t.s.mode != MoveMode::Ground { t.tick(&w); if open == 0. && t.s.mode == MoveMode::Glide { open = t.s.pos.y; t.i.mv = Vec2::ZERO; t.s.vel.x = 0.; t.s.vel.z = 0. } if t.s.mode == MoveMode::Glide && t.s.pos.y < 60. { t.i.jump_pressed = true } } println!("auto-open at {open:.1}"); assert!((79.0..=80.5).contains(&open) && t.s.grounded && (t.s.pos.y - 10.).abs() < 0.01, "{:?}", t.s.pos);
     let n = |e: MoveEvent| t.ev.iter().filter(|x| **x == e).count(); assert!(n(MoveEvent::GliderOpened) == 1 && n(MoveEvent::GliderClosed) == 1); assert!(t.ev.iter().any(|e| matches!(e, MoveEvent::Landed { fall_height, .. } if *fall_height == 0.0)));
 }
 
@@ -386,17 +396,17 @@ fn boxed() -> PhysWorld { let mut w = flat(); for (k, (c, h)) in [(vec3(0.0, 2.0
 }
 /// Posts and rails do not push the camera in; the cone that may fade never holds anything solid.
 #[test] fn posts_pass_and_walls_stay() {
-    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.12, 3.0, 0.12)), vec3(0.72, 1.5, 2.0), Quat::IDENTITY, 1.0, Owner::Object(0)); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); }
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.12, 3.0, 0.12)), vec3(0.72, 1.5, 2.0), Quat::IDENTITY, 1.0, Owner::Object(0)); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); }
     println!("post behind: {:.2} m back, open {:.2}", rig.reach(), rig.open()); assert!(rig.reach() > 4.4 && rig.open() > 0.9);
     // the same post built by a player stops the view like any wall
-    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.12, 3.0, 0.12)), vec3(0.72, 1.5, 2.0), Quat::IDENTITY, 1.0, Owner::Piece(0)); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } assert!(rig.reach() < 2.0);
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.12, 3.0, 0.12)), vec3(0.72, 1.5, 2.0), Quat::IDENTITY, 1.0, Owner::Piece(0)); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } assert!(rig.reach() < 2.0);
     // a 32 cm upright post passes too; the same thing lying behind him (a floor strip beside a stairwell) holds the lens
-    let back = |size: Vec3, at: Vec3| { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, size), at, Quat::IDENTITY, 1.0, Owner::Object(0)); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } rig.reach() };
+    let back = |size: Vec3, at: Vec3| { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, size), at, Quat::IDENTITY, 1.0, Owner::Object(0)); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } rig.reach() };
     let (up, lying) = (back(vec3(0.31, 3.0, 0.31), vec3(0.72, 1.5, 2.0)), back(vec3(5.0, 0.25, 0.3), vec3(0.72, 1.7, 2.0))); println!("thick post: {up:.2} m back, floor strip: {lying:.2} m"); assert!(up > 4.4 && lying < 2.0);
     // rooms with walls all around: every point of the cone is outside every wall
     let mut r = Rng::new(77); let (mut n, mut used, mut bad) = (0, 0, 0); let mut sum = 0.0;
     for _ in 0..400 { let mut w = flat(); let mut walls = vec![]; for i in 0..5 { let s = vec3(r.range(1.5, 5.0), 3.0, 0.3); let p = vec3(r.range(-4.0, 4.0), 1.5, r.range(-4.0, 4.0)); let q = Quat::from_rotation_y(r.range(0.0, 3.1)); let near = q.inverse() * -p; if near.x.abs() < s.x * 0.5 + 0.5 && near.z.abs() < 0.65 { continue } w.add(&Shape::boxy(Vec3::ZERO, s), p, q, 1.0, Owner::Object(i)); walls.push((p, q, s * 0.5)) }
-        let mut t = T::new(Vec3::ZERO); t.s.yaw = r.range(-3.1, 3.1); t.s.pitch = r.range(-0.7, 0.5); let mut rig = CameraRig::default(); rig.indoor = true; let mut c = rig.update(&cam_in(&t.s, 0.0), &w, DT); for _ in 0..40 { c = rig.update(&cam_in(&t.s, 0.0), &w, DT) }
+        let mut t = T::new(Vec3::ZERO); t.s.yaw = r.range(-3.1, 3.1); t.s.pitch = r.range(-0.7, 0.5); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true; let mut c = rig.update(&cam_in(&t.s, 0.0), &w, DT); for _ in 0..40 { c = rig.update(&cam_in(&t.s, 0.0), &w, DT) }
         n += 1; let (d, o) = (rig.reach(), rig.open()); if o <= 0.0 { continue } used += 1; sum += o; let (f, x, y) = (c.rot * -Vec3::Z, c.rot * Vec3::X, c.rot * Vec3::Y);
         for _ in 0..300 { let z = r.range(0.0, 1.0) * (d - 0.35); let k = z / d; let a = r.range(0.0, 6.28); let q = c.pos + f * z - x * (0.34 * k) + (x * a.cos() + y * a.sin()) * (lerp(0.15, o, k) * r.range(0.0, 1.0).sqrt()); if walls.iter().any(|(p, r, h)| { let l = (r.inverse() * (q - *p)).abs(); l.cmplt(*h).all() }) { bad += 1 } } }
     println!("rooms: cone in {used} of {n} views, mean radius {:.2}, points inside a wall {bad} of {}", sum / used as f32, used * 300); assert!(used > n / 2 && bad == 0);
@@ -406,13 +416,13 @@ fn boxed() -> PhysWorld { let mut w = flat(); for (k, (c, h)) in [(vec3(0.0, 2.0
     let post = |w: &mut PhysWorld, x: f32| { w.add(&Shape::boxy(Vec3::ZERO, vec3(1.0, 3.0, 0.3)), vec3(x + 0.5, 1.5, 0.45), Quat::IDENTITY, 1.0, Owner::Object(0)) };
     // walking through a door, its right edge anywhere between the body and well clear of the shoulder: [as before, now]
     let mut drop = [0.0f32; 2]; let mut jumps = [0; 2]; for (k, on) in [false, true].into_iter().enumerate() { for gap in 0..36 { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(3.0, 3.0, 0.3)), vec3(0.42 + gap as f32 * 0.02 + 1.5, 1.5, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0));
-        let mut t = T::go(Vec2::Y, vec3(0.0, 0.0, 6.0)); let mut rig = CameraRig::default(); rig.indoor = on; let mut last = None::<f32>; for _ in 0..150 { t.tick(&w); rig.update(&cam_in(&t.s, 0.0), &w, DT); let d = rig.reach(); if let Some(l) = last { drop[k] = drop[k].max(l - d); if l - d > 1.0 { jumps[k] += 1 } } last = Some(d) } } }
+        let mut t = T::go(Vec2::Y, vec3(0.0, 0.0, 6.0)); let mut rig = CameraRig::default(); rig.indoor = on; rig.slim = on; let mut last = None::<f32>; for _ in 0..150 { t.tick(&w); rig.update(&cam_in(&t.s, 0.0), &w, DT); let d = rig.reach(); if let Some(l) = last { drop[k] = drop[k].max(l - d); if l - d > 1.0 { jumps[k] += 1 } } last = Some(d) } } }
     // the edge of an upper floor slides into the view while he climbs and looks down: the lens is never on the other side of it
-    let (mut n, mut lost) = (0, 0); for k in 0..60 { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(5.0, 0.25, 5.0)), vec3(0.0, 2.6, 2.6 + k as f32 * 0.02), Quat::IDENTITY, 1.0, Owner::Object(0)); let mut t = T::new(vec3(0.0, 0.0, -1.0)); t.s.pitch = -1.1; let mut rig = CameraRig::default(); rig.indoor = true;
+    let (mut n, mut lost) = (0, 0); for k in 0..60 { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(5.0, 0.25, 5.0)), vec3(0.0, 2.6, 2.6 + k as f32 * 0.02), Quat::IDENTITY, 1.0, Owner::Object(0)); let mut t = T::new(vec3(0.0, 0.0, -1.0)); t.s.pitch = -1.1; let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true;
         for f in 0..90 { t.s.pitch = -1.1 + f as f32 * 0.012; let c = rig.update(&cam_in(&t.s, 0.0), &w, DT); n += 1; let q = t.s.pos + Vec3::Y * t.s.height(); if [0.06, 0.36, 0.7, 1.1].iter().all(|d| !w.line_clear(q - Vec3::Y * *d, c.pos, |_| false)) { lost += 1 } } }
     println!("floor edge: lens behind it in {lost} of {n} frames"); assert_eq!(lost, 0);
     println!("36 doors: jumps over 1 m {} before, {} now; largest {:.2} m before, {:.2} m now", jumps[0], jumps[1], drop[0], drop[1]); assert!(jumps[0] > 0 && jumps[1] * 3 <= jumps[0]);
-    let mut w = flat(); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } let mut last = rig.reach(); let far = last; post(&mut w, 0.3); let (mut worst, mut n) = (0.0f32, 0); while rig.reach() > 0.6 && n < 60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); worst = worst.max(last - rig.reach()); last = rig.reach(); n += 1 }
+    let mut w = flat(); let t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true; for _ in 0..60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); } let mut last = rig.reach(); let far = last; post(&mut w, 0.3); let (mut worst, mut n) = (0.0f32, 0); while rig.reach() > 0.6 && n < 60 { rig.update(&cam_in(&t.s, 0.0), &w, DT); worst = worst.max(last - rig.reach()); last = rig.reach(); n += 1 }
     println!("edge in between: from {far:.2} m in {n} frames, {worst:.2} m in one frame at most"); assert!(n >= 4 && n <= 12 && worst < far * 0.5);
 }
 
@@ -444,4 +454,142 @@ fn boxed() -> PhysWorld { let mut w = flat(); for (k, (c, h)) in [(vec3(0.0, 2.0
                 if deep.0 > 0.12 { n += 1; if t.s.grounded { bad.1 = true } else { bad.0 = true } if deep.0 > worst { worst = deep.0; show = format!("run {k} tick {tick} jump {jump} at {:.2} v {:.1} grounded {} normal {:.2}", t.s.pos, t.s.vel, t.s.grounded, deep.1) } } }
             onto += (t.s.pos.y > 0.3) as u32; longest = longest.max(n); runs += (n > 0) as u32; air += bad.0 as u32; ground += bad.1 as u32 }
         println!("LEGS {name}: {onto} end on top of it, {runs} of 6000 runs deeper than 12 cm ({air} in the air, {ground} on the ground), deepest {worst:.2} m, longest {longest} ticks | {show}") }
+}
+
+/// Whoever can still walk is never carried away: ten seconds of running and jumping against a stack, from all sides.
+#[test] fn a_bench_stops_a_slide_and_a_kerb_does_not() {
+    for (high, stops) in [(0.15f32, false), (0.28, false), (0.46, true), (0.9, true)] { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(3.0, high * 0.5, 0.25)), vec3(0.0, high * 0.5, -9.0), Quat::IDENTITY, 1.0, Owner::Object(0));
+        let mut t = T::go(Vec2::Y, Vec3::ZERO); t.i.sprint = true; for _ in 0..40 { t.tick(&w) } t.i.crouch_pressed = true; let mut slid = false; for _ in 0..90 { t.tick(&w); slid |= t.s.slide > 0.0; if t.s.slide <= 0.0 && slid { break } }
+        let past = t.s.pos.z < -9.3; println!("{high:.2} m high: slide ends at {:.2}", t.s.pos); assert!(slid && past != stops, "{high} m high, slid {slid}: ends at {:.2}", t.s.pos) }
+}
+#[test] fn a_wall_behind_a_truck_never_pushes_the_lens_into_it() {
+    let size = vec3(2.24, 2.1, 5.8); let (up, back, rest) = DriveRig::view_of(size, false); let (mut inside, mut most, mut frames, mut worst) = (0, 0, 0, 0);
+    // backing up to a house wall, looking ahead, along it and at the wall itself; and getting in where the wall already stands
+    for turn in 0..16 { for start in [12.0f32, 3.4] { let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(12.0, 4.0, 0.3)), vec3(0.0, 4.0, start + 0.3), Quat::IDENTITY, 1.0, Owner::Object(0)); let mut r = DriveRig::default(); r.body = size; let mut run = 0;
+        for n in 0..300 { let z = (n as f32 * DT * 4.0).min(start - 3.0); let c = r.update(&DriveInput { pos: vec3(0.0, 0.0, z), vel: if z < start - 3.0 { Vec3::Z * 4.0 } else { Vec3::ZERO }, yaw: turn as f32 * std::f32::consts::TAU / 16.0, pitch: rest, up, back, own: Owner::Object(9), fov_deg: 80.0 }, &w, DT); let d = c.pos - vec3(0.0, 0.0, z); frames += 1;
+            if d.x.abs() < size.x * 0.5 + 0.1 && d.z.abs() < size.z * 0.5 + 0.1 && d.y < size.y + 0.1 { inside += 1; run += 1; most = most.max(run) } else { run = 0 } if c.pos.z > start { worst += 1 } } } }
+    println!("truck at a wall: lens inside the body in {inside} of {frames} frames, {most} at a stretch, behind the wall {worst}"); assert!(inside == 0 && worst == 0);
+}
+#[test] fn a_boat_at_a_jetty_is_never_seen_from_under_water() {
+    let mut w = hills(|_, _| -3.0); w.add(&Shape::boxy(Vec3::ZERO, vec3(2.5, 0.15, 20.0)), vec3(3.8, 0.95, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0)); let (up, back, _) = DriveRig::view_of(vec3(2.0, 1.35, 5.3), true); let (mut low, mut close) = (9.0f32, 99.0f32);
+    for k in 0..24 { for p in -10..=4 { let mut rig = DriveRig::default(); for _ in 0..30 { let c = rig.update(&DriveInput { pos: vec3(0.0, 0.05, 0.0), vel: Vec3::ZERO, yaw: k as f32 * std::f32::consts::TAU / 24.0, pitch: p as f32 * 0.1, up, back, own: Owner::Object(9), fov_deg: 80.0 }, &w, DT); low = low.min(c.pos.y); close = close.min(c.pos.with_y(0.0).length()); assert!(!c.pos.is_nan() && c.pos.y >= 0.4, "side {k} pitch {p}: lens at {:.2}", c.pos) } } }
+    println!("lowest lens over the water {low:.2} m, never nearer than {close:.1} m to the middle of the boat");
+}
+#[test] fn the_way_out_never_leads_under_the_ground() {
+    // a steep groove with a slab over it: straight up is blocked, so he is taken out along the face, whose edge stands above the direct line
+    let groove = |x: f32| (x.abs() * 2.0).min(4.0); let mut w = hills(|x, _| groove(x)); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.3, 0.1, 3.0)), vec3(0.0, 3.2, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0));
+    let mut t = T::new(vec3(0.0, 0.0, 0.0)); let mut straight = false;
+    for n in 0..240 { if t.s.freeing.is_none() && t.s.pos.y < 3.0 { t.s.air.rest_for = 9.0 } t.tick(&w); straight |= t.s.freeing.is_some() && t.s.air.straight; let g = w.ground(t.s.pos.x, t.s.pos.z); assert!(t.s.pos.y > g - 0.03, "tick {n}: {:.2} m under the ground at {:.2}", g - t.s.pos.y, t.s.pos) }
+    assert!(straight && t.s.pos.y > 3.9, "still in the groove at {:.2}, straight {straight}", t.s.pos);
+}
+#[test] fn a_walker_beside_a_stack_is_never_rescued() {
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(1.3, 2.6, 1.3)), vec3(0.0, 1.3, 0.0), Quat::from_rotation_y(0.4), 1.0, Owner::Object(0));
+    for k in 0..24 { let a = k as f32 * std::f32::consts::TAU / 24.0; let at = vec3(a.sin(), 0.0, a.cos()) * 2.4; let mut t = T::go(Vec2::Y, at); t.s.yaw = a; t.i.yaw = a; for n in 0..600 { t.i.jump_pressed = n % 50 == 0; t.i.jump = n % 50 < 10; t.tick(&w); assert!(t.s.freeing.is_none(), "rescued from {:.2} after {n} ticks, side {k}", t.s.pos) } }
+}
+
+/// Getting in: behind the vehicle after 0.6 s even with the hand on the mouse, then the hand rules again. Crops: the lens is above them, never jumps, and comes down afterwards.
+#[test] fn getting_in_and_driving_through_maize() {
+    let mut r = DriveRig::default(); r.snap(); let (mut yaw, mut pitch, nose) = (2.0f32, -0.4f32, 0.3f32); for _ in 0..36 { (yaw, pitch) = r.follow(yaw + 0.002, pitch, nose, Vec3::ZERO, -0.09, true, DT) }
+    println!("got in: {:.3} rad off the nose after 0.6 s", wrap_angle(yaw - nose)); assert!(wrap_angle(yaw - nose).abs() < 0.06 && (pitch + 0.09).abs() < 0.03); for _ in 0..3 { r.follow(yaw, pitch, nose, Vec3::ZERO, -0.09, true, DT); } assert_eq!(r.follow(1.0, 0.0, nose, Vec3::ZERO, -0.09, true, DT), (1.0, 0.0));
+    let w = flat(); let own = Owner::Prop(7); for size in [vec3(2.24, 2.1, 5.8), vec3(1.98, 1.7, 3.5)] { let (up, back, rest) = DriveRig::view_of(size, false); let mut r = DriveRig::default(); let (mut last, mut step, mut low, mut first, mut end) = (f32::NAN, 0.0f32, 99.0f32, 0.0, 0.0);
+        for k in 0..600 { r.over = if (60..300).contains(&k) { 2.5 } else { 0.0 }; let c = r.update(&DriveInput { pos: vec3(0.0, 0.0, -(k as f32) * 0.2), vel: vec3(0.0, 0.0, -12.0), yaw: 0.0, pitch: rest, up, back, own, fov_deg: 80.0 }, &w, DT); if last.is_finite() { step = step.max((c.pos.y - last).abs()) } last = c.pos.y; if k == 59 { first = c.pos.y } if (150..300).contains(&k) { low = low.min(c.pos.y) } end = c.pos.y }
+        println!("maize 2.5 m: lens at {low:.2} m or higher, {step:.3} m per frame at most, {first:.2} m before and {end:.2} m afterwards"); assert!(low > 2.8 && step < 0.12 && (end - first).abs() < 0.05); }
+    let (a, b) = (DriveRig::view_of(vec3(2.0, 1.35, 5.3), false), DriveRig::view_of(vec3(2.0, 1.35, 5.3), true)); assert!(b.0 > a.0 + 0.5 && b.1 > a.1);
+}
+#[test] fn two_in_one_spot_part_and_the_player_stays() {
+    let w = flat(); let run = |a: Vec3, b: Vec3, player: bool, w: &PhysWorld| { let mut two = [T::new(a).s, T::new(b).s]; for s in &mut two { s.grounded = true } let mut out = vec![];
+        for _ in 0..120 { let who = [0, 1].map(|k| Some(Stander { pos: two[k].pos, vel: Vec3::ZERO, player: player && k == 0 })); let was = two[0].pos; apart(&who, DT, &mut out); for (s, by) in two.iter_mut().zip(&out) { assert!(by.length() <= 1.5 * DT + 1e-5); nudge(s, *by, w); } if player { assert_eq!(was, two[0].pos) } }
+        (two[0].pos, two[1].pos) };
+    for b in [Vec3::ZERO, vec3(0.3, 0.0, 0.1), vec3(0.0, 0.0, -0.7)] { for player in [false, true] { let (p, q) = run(Vec3::ZERO, b, player, &w); assert!((p - q).length() > 0.9 && p.y == 0.0 && q.y == 0.0, "{b}: {p} {q}"); assert_eq!((p, q), run(Vec3::ZERO, b, player, &w)) } }
+    // one floor above the other: left alone
+    let mut out = vec![]; apart(&[Some(Stander { pos: Vec3::ZERO, vel: Vec3::ZERO, player: false }), Some(Stander { pos: Vec3::Y * 4.0, vel: Vec3::ZERO, player: false })], DT, &mut out); assert_eq!(out, [Vec2::ZERO; 2]);
+}
+#[test] fn a_push_ends_at_a_wall_and_at_an_edge() {
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(0.2, 4.0, 10.0)), vec3(1.0, 2.0, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0)); let far = |w: &PhysWorld, by: Vec2, at: Vec3| { let mut s = T::new(at).s; s.grounded = true; for _ in 0..200 { nudge(&mut s, by, w); } s.pos };
+    let p = far(&w, vec2(0.02, 0.0), Vec3::ZERO); assert!((0.45..0.54).contains(&p.x) && p.y == 0.0, "wall: {p}");
+    let mut w = flat(); w.add(&Shape::boxy(Vec3::ZERO, vec3(4.0, 2.0, 4.0)), vec3(0.0, 1.0, 0.0), Quat::IDENTITY, 1.0, Owner::Object(0)); let p = far(&w, vec2(0.02, 0.0), vec3(0.0, 2.0, 0.0)); assert!(p.y == 2.0 && p.x <= 2.0 && p.x > 1.9, "edge: {p}");
+    let p = far(&w, vec2(0.02, 0.0), vec3(-4.0, 0.0, 0.0)); assert!(p.y == 0.0 && p.x < -2.3, "never up: {p}");
+    let w = hills(|x, _| x * 0.4); let p = far(&w, vec2(0.02, 0.0), Vec3::ZERO); assert!(p.x > 3.0 && (p.y - p.x * 0.4).abs() < 0.02, "slope: {p}");
+}
+/// Third animator, 24 Dec: is his body in the player's picture on a slope? Head of play: head and hips inside, never lower than the top edge of the health bar (652 of 720).
+#[test] fn sliding_down_a_slope_he_stays_in_the_picture() {
+    let bar = 1.0 - 2.0 * 652.0 / 720.0;
+    for (name, crouch, sprint) in [("slide", true, true), ("sprint", false, true), ("crouched walk", true, false)] { for pitch in [0.0f32, 0.2, -0.2] { for deg in [0.0f32, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0] {
+        let k = deg.to_radians().tan(); let mut hf = HeightField::flat(129, 4.0, 0.0); let (o, sp, n) = (hf.origin, hf.spacing, hf.n); for j in 0..n { for i in 0..n { hf.h[j * n + i] = (o.y + j as f32 * sp) * k } } let w = PhysWorld::new(hf);
+        let mut t = T::go(Vec2::Y, vec3(0.3, 60.0 * k, 60.0)); t.i.sprint = sprint; t.i.pitch = pitch; let mut hill = Downhill::default(); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true;
+        let (mut low, mut out, mut under, mut n, mut near, mut nohead) = ([9.0f32; 2], 0, 0, 0, 9.0f32, 0);
+        for f in 0..150 { if f == 60 && crouch { t.i.crouch_pressed = true } if name == "slide" && f > 62 && t.s.slide <= 0.0 { break } t.tick(&w); t.i.pitch = hill.tick(&t.s, t.i.pitch, false, DT); let mut ci = cam_in(&t.s, 0.0); ci.sprint |= t.s.slide > 0.0; rig.raised = t.s.raised; let c = rig.update(&ci, &w, DT); if f < 62 { continue }
+            let body = match name { "slide" => [Vec3::Y * 0.69 + Vec3::Z * 0.376, Vec3::Y * 0.20], "sprint" => [vec3(0.0, 1.44, -0.13), Vec3::Y * 0.90], _ => [vec3(0.0, 1.22, -0.44), Vec3::Y * 0.62] };
+            let q = if name == "slide" { Quat::from_rotation_x(-k.atan()) } else { Quat::IDENTITY };
+            let ty = (c.fov_y * 0.5).tan(); let y = body.map(|p| { let v = c.rot.inverse() * (t.s.pos + q * p - c.pos); if v.z > -0.05 { -9.0 } else { v.y / -v.z / ty } });
+            if name != "slide" || f > 62 + 20 { for i in 0..2 { low[i] = low[i].min(y[i]) } } n += 1; if y[1] < -1.0 { out += 1 } if y[0] < -1.0 { nohead += 1 } if y[0].min(y[1]) < bar { under += 1 } near = near.min(rig.reach()) }
+        let px = |y: f32| 360.0 * (1.0 - y); println!("{name:14} look {pitch:+.1} slope {deg:2.0}: head lowest {:5.0} hips {:5.0} of 720; {n} frames, under the bar {under}, hips out {out}, head out {nohead}; camera nearest {near:.2} m", px(low[0]), px(low[1])); if name == "slide" && pitch <= 0.0 { assert!(nohead == 0 && (low[0] > bar) && (deg > 25.0 || low[1] > bar), "{deg} degrees, look {pitch}: {low:?}") }
+    } } }
+}
+#[test] fn on_a_slippery_floor_one_slide_lasts() {
+    assert!(slippery("south/barrel") && !slippery("south/barrel_stopper") && !slippery("south/barrel_rim"));
+    // 90 m downhill at 6 degrees, then level
+    let w = hills(|_, z| (z + 60.0).max(0.0) * 0.105); let go = |slick: bool| { let mut s = T::new(vec3(0.0, 90.0 * 0.105, 30.0)).s; s.grounded = true; let mut i = InputFrame { mv: Vec2::Y, sprint: true, ..Default::default() }; let m = MoveMods { slick, ..Default::default() }; let mut ev = vec![];
+        for _ in 0..60 { step(&mut s, &i, &w, &m, DT, &mut ev) } i.crouch_pressed = true; step(&mut s, &i, &w, &m, DT, &mut ev); i.crouch_pressed = false; let from = s.pos; let mut top = 0.0f32; while s.slide > 0.0 && s.slide < 60.0 { step(&mut s, &i, &w, &m, DT, &mut ev); top = top.max(s.vel.with_y(0.0).length()) } (from.distance(s.pos), top, s.slide) };
+    let (long, top, _) = go(true); let (short, ..) = go(false); println!("slippery: one slide of {long:.0} m, at most {top:.1} m/s; elsewhere {short:.0} m"); assert!(long > 150.0 && top < SLIDE_KICK + 0.15 && short < 40.0);
+}
+#[test] fn a_house_wall_behind_him_opens_without_blinking_and_shows_nobody() {
+    assert!(house_wall("kit/suburb/wall_bay.b") && house_wall("kit/brick/inner_door") && !house_wall("kit/brick/floor_stairwell") && !house_wall("clutter/door_mat"));
+    let mut w = flat(); for k in 0..8 { w.add(&Shape::boxy(Vec3::ZERO, vec3(5.0, 4.0, 0.2)), vec3(k as f32 * 5.0, 2.0, 0.0), Quat::IDENTITY, 1.0, Owner::Object(k)); }
+    let mut rig = CameraRig::default(); rig.indoor = true; rig.see_through = true; let through = |o| matches!(o, Owner::Object(_)); let (mut shut, mut was, mut hidden, mut least) = (0, 0.0f32, 0, 9.0f32);
+    // he runs along the wall with his back to it, swaying between 0.5 and 0.9 m from it
+    for n in 0..600 { let t = n as f32 * DT; let mut s = T::new(vec3(1.0 + t * 3.0, 0.0, -0.8 + 0.2 * (t * 5.0).sin())).s; s.yaw = 0.0; rig.update_through(&cam_in(&s, 0.0), &w, &through, DT); let h = rig.holes(); let open = h[0].truncate().length();
+        if n > 30 { assert!(h[0].z > 0.9 * open && h[2].w > 3.0, "tick {n}: {h:?} reach {}", rig.reach()); least = least.min(rig.reach()); if open < was - 0.3 { shut += 1 } let mut foe = s.clone(); foe.pos.z = 1.2; hidden += !rig.shows(&w, &foe) as u32; foe.pos.z = s.pos.z - 4.0; assert!(rig.shows(&w, &foe)) } was = open }
+    println!("along a wall for 10 s: the wall shut {shut} times, lens never nearer than {least:.2} m, somebody behind it hidden in {hidden} of 569 frames"); assert!(shut == 0 && hidden == 569 && least > 1.2);
+}
+#[test] fn out_from_under_a_slab_the_lens_does_not_jump() {
+    let mut w = flat(); boxy(&mut w, vec3(0.0, 1.5, -9.0), vec3(8.0, 0.4, 3.0), 1); let mut t = T::new(Vec3::ZERO); let mut rig = CameraRig::default(); rig.indoor = true; rig.slim = true; let mut i = InputFrame { mv: Vec2::Y, sprint: true, ..Default::default() }; let mut ev = vec![]; let (mut was, mut drop, mut near) = (f32::MAX, 0.0f32, f32::MAX);
+    for n in 0..200 { i.crouch_pressed = n == 50; step(&mut t.s, &i, &w, &MoveMods::default(), DT, &mut ev); rig.update_with(&cam_in(&t.s, 0.0), &w, &|_| false, DT); let r = rig.reach(); if n > 20 { drop = drop.max(was - r); near = near.min(r) } was = r }
+    println!("slab: he gets to {:.1}, lens never nearer than {near:.2} m, at most {drop:.2} m nearer from one frame to the next", t.s.pos.z); assert!(t.s.pos.z < -12.0 && near > 1.2 && drop < 0.6);
+}
+
+#[test]
+fn glide_reverses_then_coasts_to_vertical() {
+    let w = flat();
+    let mut t = T::go(Vec2::Y, Vec3::Y * 500.);
+    t.s.mode = MoveMode::Glide;
+    t.run(&w, 180);
+    assert!(t.s.vel.z < -19.);
+    t.i.mv = -Vec2::Y;
+    t.run(&w, 180);
+    assert!(t.s.vel.z > 17. && t.s.vel.x.abs() < 0.2, "{:?}", t.s.vel);
+    t.i.mv = Vec2::ZERO;
+    let at = t.s.pos;
+    t.i.yaw = 1.4;
+    t.i.pitch = -1.2;
+    t.tick(&w);
+    assert!(t.s.vel.z > 16. && t.s.vel.z < 18.);
+    t.run(&w, 220);
+    assert!((6.0..10.0).contains(&(t.s.pos.z - at.z)));
+    let stop = t.s.pos;
+    t.run(&w, 120);
+    assert_eq!(stop.x, t.s.pos.x);
+    assert_eq!(stop.z, t.s.pos.z);
+    assert!(t.s.pos.y < stop.y - 8.);
+}
+
+#[test]
+fn swim_jump_boosts_and_reenters_water() {
+    let w = hills(|_, _| -8.);
+    let mut t = T::go(Vec2::Y, vec3(0., -SWIM_DEPTH, 0.));
+    t.run(&w, 90);
+    assert!(t.s.swimming);
+    let from = t.s.pos;
+    let speed = t.hs();
+    t.i.jump_pressed = true;
+    t.tick(&w);
+    assert!(!t.s.swimming && -t.s.vel.z > speed * 1.5);
+    let mut rise = 0.0f32;
+    for _ in 0..90 {
+        t.tick(&w);
+        rise = rise.max(t.s.pos.y - from.y);
+        if t.s.swimming { break }
+    }
+    assert!(t.s.swimming && (0.5*JUMP_APEX..0.90*JUMP_APEX).contains(&rise));
+    assert!(from.z - t.s.pos.z > 3.0);
 }

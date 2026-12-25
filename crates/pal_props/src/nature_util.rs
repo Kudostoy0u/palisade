@@ -103,12 +103,61 @@ pub fn wind_at(p: Vec3, top: f32, reach: f32) -> f32 { let h = saturate(p.y / to
 pub fn ico() -> MeshData { let g = 1.618034f32; let v = [(-1., g, 0.), (1., g, 0.), (-1., -g, 0.), (1., -g, 0.), (0., -1., g), (0., 1., g), (0., -1., -g), (0., 1., -g), (g, 0., -1.), (g, 0., 1.), (-g, 0., -1.), (-g, 0., 1.)]; let mut m = MeshData::new(); for (x, y, z) in v { let p = vec3(x, y, z).normalize(); m.verts.push(Vertex::new(p, p, Vec2::ZERO)) } m.idx = vec![0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]; m }
 pub fn octa() -> MeshData { let mut m = MeshData::new(); for p in [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z, Vec3::Y, -Vec3::Y] { m.verts.push(Vertex::new(p, p, Vec2::ZERO)) } for i in 0..4u32 { let j = (i + 1) % 4; m.idx.extend([i, 4, j, j, 5, i]) } m }
 
+/// Small rocks and the log collide with upright boxes only. `false` gives back the tilted ones, which fit a little closer but let feet sink in (QA-019).
+pub const UPRIGHT: bool = true;
+
+// ---------------------------------------------------------------- cards without empty corners
+/// Cards are cut close round what is painted on them: the GPU shades every pixel of a card, also those it then throws away (BASICS: forest frame time).
+/// `false` gives back the full squares. `nature_cut -- outline` prints new outlines when a texture changes; the test below says when that is needed.
+pub const TIGHT_CARDS: bool = false;
+/// Outline of `Mat::Leaves` in (u, v): encloses all paint down to mip 4 with a texel to spare. For cards seen near.
+const LEAVES_NEAR: [[f32; 2]; 7] = [[0.1484, 0.0078], [0.6988, 0.0078], [0.9995, 0.4060], [0.9850, 0.8243], [0.6083, 0.9613], [0.1210, 0.9223], [0.0023, 0.6652]];
+/// The same down to mip 5, for the second level of detail.
+const LEAVES_MID: [[f32; 2]; 7] = [[0.0156, 0.5469], [0.1504, 0.0078], [0.7094, 0.0078], [1.0000, 0.3711], [1.0000, 0.8047], [0.6647, 0.9724], [0.0156, 0.9134]];
+/// Outline of `Mat::Needles`, down to mip 5: boughs keep it at every level of detail.
+const NEEDLES: [[f32; 2]; 9] = [[0.1106, 0.3360], [0.4844, 0.0156], [0.5469, 0.0156], [0.9460, 0.3577], [0.9948, 0.7967], [0.5234, 1.0000], [0.4141, 1.0000], [0.0912, 0.8709], [0.0237, 0.6234]];
+
+/// Vertex on the straight way from `a` to `b`: everything a card interpolates, so a cut card shows what the whole one showed.
+fn between(a: &Vertex, b: &Vertex, t: f32) -> Vertex {
+    let mut v = *a; let byte = |x: u8, y: u8| lerp(x as f32, y as f32, t).round() as u8; v.pos = a.p().lerp(b.p(), t).into(); v.set_n(a.n().lerp(b.n(), t).normalize_or(a.n()));
+    v.uv = Vec2::from(a.uv).lerp(Vec2::from(b.uv), t).into(); for c in 0..4 { v.col[c] = byte(a.col[c], b.col[c]) } v.wind = byte(a.wind, b.wind); v
+}
+/// Cut leaf cards (four vertices each, corners in the order (0,0) (1,0) (1,1) (0,1), folded along the first diagonal) to the outline of level `lod` (0 or 1).
+/// The fold stays an edge, so the surface that is left lies exactly where it was. 7 triangles for a card instead of 2.
+pub fn tight(m: MeshData, lod: usize) -> MeshData { if TIGHT_CARDS && lod < 2 { cut(m, lod) } else { m } }
+fn cut(m: MeshData, lod: usize) -> MeshData {
+    let o = if lod == 0 { &LEAVES_NEAR } else { &LEAVES_MID }; let n = o.len(); let mut out = MeshData::new();
+    // the two halves of the outline: on the side of corner 1 (u > v) and of corner 3, each from fold to fold
+    let side = |i: usize| o[i % n][0] - o[i % n][1]; let cross = |i: usize| { let (p, q) = (Vec2::from(o[i % n]), Vec2::from(o[(i + 1) % n])); p.lerp(q, side(i) / (side(i) - side(i + 1))) };
+    let Some(up) = (0..n).find(|i| side(*i) <= 0.0 && side(i + 1) > 0.0) else { return m }; let Some(down) = (up + 1..up + n).find(|i| side(*i) > 0.0 && side(i + 1) <= 0.0) else { return m };
+    let mut ring = vec![cross(up)]; ring.extend((up + 1..=down).map(|i| Vec2::from(o[i % n]))); let far = ring.len() as u32; ring.push(cross(down)); ring.extend((down + 1..=up + n).map(|i| Vec2::from(o[i % n])));
+    for q in m.verts.chunks_exact(4) { let id = out.verts.len() as u32; let k = ring.len() as u32;
+        // weights inside a half: u >= v lies on corners 0, 1, 2 and u < v on 0, 2, 3
+        for p in &ring { let (a, b) = (p.x.max(p.y), p.x.min(p.y)); let foot = between(&q[0], &q[if p.x >= p.y { 1 } else { 3 }], a); let top = between(&q[0], &q[2], a); out.verts.push(if a > 0.0 { between(&foot, &top, b / a) } else { q[0] }) }
+        for i in 1..far { out.idx.extend([id, id + i, id + i + 1]) } for i in far..k - 1 { out.idx.extend([id, id + i, id + i + 1]) } }
+    out
+}
+/// How far the needles reach from the midrib of a strip, left and right (0..1), at each of `n` even steps from root (v = 1) to tip (v = 0): straight between the steps, never inside the outline.
+fn needle_reach(n: usize) -> Vec<[f32; 2]> {
+    let at = |v: f32| { let (mut lo, mut hi) = (0.5f32, 0.5f32); for i in 0..NEEDLES.len() { let (p, q) = (NEEDLES[i], NEEDLES[(i + 1) % NEEDLES.len()]); let (a, b) = (p[1].min(q[1]), p[1].max(q[1])); if b - a < 1e-6 { if (v - a).abs() < 1e-3 { lo = lo.min(p[0].min(q[0])); hi = hi.max(p[0].max(q[0])) } } else if v >= a && v <= b { let u = lerp(p[0], q[0], (v - p[1]) / (q[1] - p[1])); lo = lo.min(u); hi = hi.max(u) } } [1.0 - 2.0 * lo, 2.0 * hi - 1.0] };
+    let step = |i: usize| 1.0 - i as f32 / (n - 1) as f32; let mut w: Vec<[f32; 2]> = (0..n).map(|i| at(step(i))).collect();
+    // shortfall of the straight line between the two ends of step `i` against the outline, on side `s`
+    let miss = |w: &[[f32; 2]], i: usize, s: usize| (0..=32).map(|k| { let t = k as f32 / 32.0; at(lerp(step(i), step(i + 1), t))[s] - lerp(w[i][s], w[i + 1][s], t) }).fold(0.0, f32::max);
+    // widen both ends of a step until it clears; an end at the edge of the card stays there and the other one goes on
+    for i in 0..n - 1 { for s in 0..2 { for _ in 0..200 { let m = miss(&w, i, s); if m < 1e-4 { break } for q in [i, i + 1] { w[q][s] = (w[q][s] + m + 0.002).min(1.0) } } } }
+    // then take back what was too much, the inner rows first: they count on both sides
+    for q in (1..n - 1).chain([0, n - 1]) { for s in 0..2 { while w[q][s] >= 0.01 { let was = w[q][s]; w[q][s] -= 0.01; if (q.saturating_sub(1)..(q + 1).min(n - 1)).any(|i| miss(&w, i, s) > 1e-4) { w[q][s] = was; break } } } }
+    w
+}
+
 /// Bent card strip following `path` (uv v = 1 at path[0], 0 at the end), half-width `w(t)`, edges pushed along `-normal` by `droop(t)` (inverted V when > 0).
 /// `side` is the lateral direction at the root. `cols` = 1 flat or 2 with a centre ridge. `attr(t, s in -1..1, pos, strip normal, vertex)` fills colour, normal, wind.
 pub fn strip(path: &[Vec3], side: Vec3, cols: u32, w: impl Fn(f32) -> f32, droop: impl Fn(f32) -> f32, mat: Mat, attr: impl Fn(f32, f32, Vec3, Vec3, &mut Vertex)) -> MeshData {
     let n = path.len(); let mut m = MeshData::new(); let mut sd = side;
     for i in 0..n { let t = (path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)]).normalize_or(Vec3::Y); sd = (sd - t * sd.dot(t)).normalize_or(t.any_orthonormal_vector()); let nn = { let c = sd.cross(t); if c.y < 0.0 { -c } else { c } }; let f = i as f32 / (n - 1) as f32;
         for c in 0..=cols { let s = c as f32 / cols as f32 * 2.0 - 1.0; let e = if cols == 1 { 0.0 } else { s.abs() }; let p = path[i] + sd * s * w(f) - nn * droop(f) * e; let mut v = Vertex::new(p, nn, vec2(s * 0.5 + 0.5, 1.0 - f)); v.mat = mat as u8; attr(f, s, p, (nn + sd * s * 0.5).normalize(), &mut v); m.verts.push(v); } }
+    // needles: draw both edges in to where the paint ends. Same triangles, less empty area
+    if TIGHT_CARDS && mat == Mat::Needles && n > 1 { static REACH: std::sync::OnceLock<Vec<Vec<[f32; 2]>>> = std::sync::OnceLock::new(); let known = REACH.get_or_init(|| (0..=12).map(|n| if n > 1 { needle_reach(n) } else { vec![] }).collect()); let reach = known.get(n).cloned().unwrap_or_else(|| needle_reach(n)); let k = cols as usize + 1; for (i, w) in reach.iter().enumerate() { let row = &mut m.verts[i * k..][..k]; let (l, r) = (row[0], row[k - 1]); let mid = if cols == 2 { row[1] } else { between(&l, &r, 0.5) }; row[0] = between(&mid, &l, w[0]); row[k - 1] = between(&mid, &r, w[1]) } }
     let k = cols + 1; for i in 0..n as u32 - 1 { for c in 0..cols { let a = i * k + c; m.idx.extend([a, a + 1, a + k, a + 1, a + k + 1, a + k]) } } m
 }
 /// Per-triangle box projection (duplicates vertices at projection seams) for tiling materials; writes final uv = metres / tile. Call last, not before `paint`.
@@ -126,3 +175,21 @@ pub fn hdir(a: f32) -> Vec3 { vec3(a.cos(), 0.0, a.sin()) }
 #[allow(dead_code)]
 pub fn trunk_shape(r: f32, h: f32) -> Shape { Shape::Cyl { c: vec3(0.0, -0.3, 0.0), r, h: h + 0.3 } }
 #[allow(dead_code)] pub const HALF_PI: f32 = PI * 0.5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Every texel of `m` that is drawn (alpha 0.5, mips 0..=`mip`) as (u, v).
+    fn paint(m: Mat, mip: usize) -> Vec<Vec2> { pal_textures::mip_chain(pal_textures::paint(m)).0.iter().take(mip + 1).flat_map(|l| { let n = l.len().isqrt(); l.iter().enumerate().filter(|(_, p)| p[3] >= 128).map(move |(i, _)| vec2((i % n) as f32 + 0.5, (i / n) as f32 + 0.5) / n as f32) }).collect() }
+    #[test]
+    fn no_painted_leaf_is_cut_off() {
+        for (m, mip, o) in [(Mat::Leaves, 4, &LEAVES_NEAR[..]), (Mat::Leaves, 5, &LEAVES_MID[..]), (Mat::Needles, 5, &NEEDLES[..])] { for p in paint(m, mip) { for i in 0..o.len() { let (a, b) = (Vec2::from(o[i]), Vec2::from(o[(i + 1) % o.len()])); assert!((b - a).perp_dot(p - a) >= -1e-4, "{m:?} paints at {p}, outside its outline: run nature_cut -- outline") } } }
+        for n in [2, 3, 4, 5, 7] { let w = needle_reach(n); for p in paint(Mat::Needles, 5) { let t = (1.0 - p.y) * (n - 1) as f32; let i = (t as usize).min(n - 2); let f = t - i as f32; let s = p.x * 2.0 - 1.0; assert!(s >= -lerp(w[i][0], w[i + 1][0], f) - 1e-4 && s <= lerp(w[i][1], w[i + 1][1], f) + 1e-4, "{n} steps: needles at {p} stand outside the strip") } }
+    }
+    #[test]
+    fn a_cut_card_lies_in_the_whole_one() {
+        let mut m = MeshData::new(); for (u, v, z) in [(0.0f32, 0.0f32, -0.1f32), (1.0, 0.0, 0.03), (1.0, 1.0, -0.1), (0.0, 1.0, 0.03)] { m.verts.push(Vertex::new(vec3(u, v, z), Vec3::Z, vec2(u, v))) } m.idx = vec![0, 1, 2, 0, 2, 3];
+        for lod in 0..2 { let c = cut(m.clone(), lod); assert_eq!(c.tris(), 7); let mut area = 0.0; for v in &c.verts { let (u, w) = (v.uv[0], v.uv[1]); assert!((v.pos[0] - u).abs() < 1e-4 && (v.pos[1] - w).abs() < 1e-4 && (v.pos[2] - lerp(-0.1, 0.03, (u - w).abs())).abs() < 1e-4, "{:?} {:?}", v.pos, v.uv) }
+            for t in c.idx.chunks(3) { let p = [0, 1, 2].map(|k| Vec2::from(c.verts[t[k] as usize].uv)); let a = (p[1] - p[0]).perp_dot(p[2] - p[0]) * 0.5; assert!(a >= -1e-6, "turned over"); area += a } assert!(area > 0.75 && area < 0.83, "level {lod} covers {area}") }
+    }
+}

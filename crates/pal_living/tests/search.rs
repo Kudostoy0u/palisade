@@ -47,3 +47,8 @@ fn crowd(seed: u64, ticks: usize, mut check: impl FnMut(&Set)) -> (Set, u64) {
 }
 #[test] fn the_same_inputs_give_the_same_match() { for s in [7, 8] { assert_eq!(crowd(s, 1800, |_| {}).1, crowd(s, 1800, |_| {}).1) } assert_ne!(crowd(7, 900, |_| {}).1, crowd(8, 900, |_| {}).1); }
 #[test] fn a_dead_searcher_gets_nothing() { let mut t = thing("clutter/fridge", &[FRONT, vec3(20.0, 0.0, 20.0), vec3(24.0, 0.0, 20.0)]); hold(&mut t, &[0], 40); t.s.actors[0].alive = false; hold(&mut t, &[0], 60); assert_eq!(t.count(|e| matches!(e, L::SearchDone { .. })), 0); }
+
+#[test] fn the_bag_in_the_boat_can_be_searched() {
+    let mut boat = obj("clutter/boat_small", Vec3::ZERO, 0.3); boat.solid = true; let mut bag = obj("living/tool_bag", Vec3::Y * 0.32, 0.9); bag.solid = true;
+    for spot in [vec3(1.5, 0.0, 0.2), vec3(-1.5, 0.0, -0.2)] { let mut t = set(world(vec![bag, boat]), &[spot]); hold(&mut t, &[0], 80); assert_eq!(t.count(|e| matches!(e, L::SearchDone { .. })), 1, "from {spot}, reached {}", t.s.actors[0].mv.pos) }
+}

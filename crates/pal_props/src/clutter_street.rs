@@ -6,6 +6,7 @@ use pal_core::math::*;
 use pal_core::mesh::*;
 use pal_core::*;
 use std::f32::consts::{PI, TAU};
+use std::collections::HashMap;
 
 // ---------- shared by street and yard ----------
 pub const CREAM_W: S = s(Mat::WoodPainted, 0xEFE4CB);
@@ -53,15 +54,22 @@ pub fn slab(poly: &[Vec2], d: f32, bev: f32, back: bool) -> MeshData {
 }
 /// Chamfered box whose eight corners are each nudged by up to `amt` metres: stones, sacks, hewn timber.
 pub fn rough(size: Vec3, bev: f32, amt: f32, seed: i32) -> MeshData {
-    let mut m = cbox(size, bev, false); for (i, v) in m.verts.iter_mut().enumerate() { let c = (i % 8) as i32; v.pos = (v.p() + vec3(j2(seed, c), j2(seed, c + 8), j2(seed, c + 16)) * amt).into() } let n = m.idx.len(); let u: Vec<Vertex> = m.idx.iter().map(|i| m.verts[*i as usize]).collect(); m.verts = u; m.idx = (0..n as u32).collect(); m.smooth_normals(50.0)
+    let mut m = cbox(size, bev, false); for (i, v) in m.verts.iter_mut().enumerate() { let c = (i % 8) as i32; v.pos = (v.p() + vec3(j2(seed, c), j2(seed, c + 8), j2(seed, c + 16)) * amt).into() } let n = m.idx.len(); let u: Vec<Vertex> = m.idx.iter().map(|i| m.verts[*i as usize]).collect(); m.verts = u; m.idx = (0..n as u32).collect(); m.smooth_normals(58.0)
 }
 /// Flat ribbons (thin wires, straw, stitching) between point pairs, visible from both sides, facing +-`n`.
 pub fn wires(l: &[(Vec3, Vec3)], w: f32, n: Vec3) -> MeshData {
     let mut m = MeshData::new(); for (a, b) in l { let sd = (*b - *a).cross(n).normalize_or(Vec3::X) * w * 0.5; for s in [1.0f32, -1.0] { let o = m.verts.len() as u32; for (p, u) in [(*a - sd, vec2(0.0, 0.0)), (*a + sd, vec2(w, 0.0)), (*b + sd, vec2(w, a.distance(*b))), (*b - sd, vec2(0.0, a.distance(*b)))] { m.verts.push(Vertex::new(p + n * s * 0.0012, (n * s + sd / w * 0.4).normalize(), u)) }
         let q = [o, o + 1, o + 2, o, o + 2, o + 3]; let nn = (sd * 2.0).cross(*b - *a); if (nn.dot(n) > 0.0) == (s > 0.0) { m.idx.extend(q) } else { m.idx.extend([q[0], q[2], q[1], q[3], q[5], q[4]]) } } } m
 }
-/// Sheet with real thickness: the sheet plus a reversed copy pushed `d` behind it.
-pub fn thick(m: MeshData, d: f32) -> MeshData { let mut o = m.clone(); for v in &mut o.verts { let n = v.n(); v.pos = (v.p() - n * d).into(); v.set_n(-n) } for c in o.idx.chunks_mut(3) { c.swap(1, 2) } m.with(o) }
+/// Sheet with real thickness: the sheet plus a reversed copy `d` behind it. At a hard bend the vertices of both faces move to one common corner,
+/// otherwise the strips of the copy come apart there and daylight shows through.
+pub fn thick(m: MeshData, d: f32) -> MeshData {
+    let at = |v: &Vertex| v.pos.map(|x| (x * 2000.0).round() as i32);
+    let mut sum: HashMap<[i32; 3], Vec3> = HashMap::new(); for v in &m.verts { *sum.entry(at(v)).or_insert(Vec3::ZERO) += v.n() }
+    let mut o = m.clone();
+    for v in &mut o.verts { let n = v.n(); let mean = sum[&at(v)].normalize_or(n); v.pos = (v.p() - mean * (d / mean.dot(n).max(0.4))).into(); v.set_n(-n) }
+    for c in o.idx.chunks_mut(3) { c.swap(1, 2) } m.with(o)
+}
 /// `n` helical rope turns round a vertical post, rising from `c`.
 pub fn turns(k: &mut K, c: Vec3, r: f32, n: f32, rope: f32) { if k.lod == 2 { return } let q = if k.hi() { 9.0 } else { 6.0 }; let m = (n * q).ceil() as i32; let p: Vec<Vec3> = (0..=m).map(|i| { let u = i as f32 / m as f32; let a = u * n * TAU; c + vec3(a.cos() * (r + rope * 0.55), u * n * rope * 2.05, a.sin() * (r + rope * 0.55)) }).collect(); k.tube(&p, &[rope], 5, ROPE) }
 /// Flat nail head (4 tris), LOD0 only.
@@ -136,22 +144,40 @@ fn hedge(k: &mut K) {
     if k.lod < 2 { for i in 0..if k.hi() { 16 } else { 5 } { id += 1; let x = -2.2 + 4.4 * h2(id, 1); let sz = 0.26 + 0.2 * h2(id, 2); let b = vec3(x, 1.2 + sz * 0.3, j2(id, 3) * 0.2); leaf(&mut m, b, vec3(j2(id, 4), 0.35, if i % 2 == 0 { 1.0 } else { -1.0 }).normalize(), h2(id, 5) * TAU, sz, tone(id, 1.15), 110, 245) } }
     k.raw(m); k.sb(vec3(0.0, 0.45, 0.0), vec3(5.0, 1.5, 0.8));
 }
-/// Convex polygon clipped to the half plane dot(p, n) <= d.
-pub fn cut(p: &[Vec2], n: Vec2, d: f32) -> Vec<Vec2> { let mut o = vec![]; for i in 0..p.len() { let (a, b) = (p[i], p[(i + 1) % p.len()]); let (x, y) = (a.dot(n) - d, b.dot(n) - d); if x <= 0.0 { o.push(a) } if (x < 0.0 && y > 0.0) || (x > 0.0 && y < 0.0) { o.push(a.lerp(b, x / (x - y))) } } o }
-fn wall_stone(k: &mut K) {
-    k.jit = 0.12; let tone = |i: i32| { let c = [0xF2ECEA, 0xE4DCE6, 0xFFF4E2, 0xDAD6DE, 0xF6E6D2]; s(Mat::Rock, c[(h2(i, 31) * 4.99) as usize]) };
-    if k.lod < 2 { k.b(vec3(0.0, 0.2, 0.0), vec3(4.98, 1.36, 0.3), 0.0, s(Mat::Rock, 0x8E8688)) }
-    if k.lod == 2 { for (y, h) in [(-0.25f32, 0.5f32), (0.47, 0.94)] { k.b(vec3(0.0, y, 0.0), vec3(5.0, h, 0.5), 0.0, s(Mat::Rock, 0xD8CDCB)) } for i in 0..4 { k.put(rough(vec3(1.25, 0.16, 0.5), 0.0, 0.004, i + 60).at(vec3(-1.875 + 1.25 * i as f32, 1.02, 0.0)), tone(i + 9)) } return }
-    // jittered courses -> Voronoi cells: every stone gets its own outline
-    let sy = 1.75f32; let mut pts = vec![]; for r in 0..4 { let n = [6, 8, 9, 9][r as usize]; for i in 0..n { let id = r * 20 + i; let y = [-0.2f32, 0.2, 0.52, 0.8][r as usize]; pts.push(vec2(-2.5 + (i as f32 + 0.5 + j2(id, 1) * 0.3 + (r % 2) as f32 * 0.4 - 0.2) * 5.0 / n as f32, (y + j2(id, 2) * 0.07) * sy)) } }
-    for (i, a) in pts.iter().enumerate() { let mut c = vec![vec2(-2.5, -0.5 * sy), vec2(2.5, -0.5 * sy), vec2(2.5, 0.96 * sy), vec2(-2.5, 0.96 * sy)]; for (j, b) in pts.iter().enumerate() { if i != j { let n = *b - *a; c = cut(&c, n, (*a + *b).dot(n) * 0.5) } }
-        let mut c: Vec<Vec2> = c.iter().map(|v| vec2(v.x, v.y / sy)).collect(); let n = c.len(); if n < 3 { continue } let e = c.clone(); let mut o = vec![]; for q in 0..n { if e[q].distance(e[(q + 1) % n]) > 0.07 { o.push(e[q]) } } if o.len() >= 3 { c = o }
-        let m = c.iter().sum::<Vec2>() / c.len() as f32; let r = c.iter().map(|v| v.distance(m)).fold(9.0, f32::min).max(0.05); let g: Vec<Vec2> = c.iter().map(|v| { let q = m + (*v - m) * (1.0 - 0.014 / r); vec2(if v.x.abs() > 2.49 { v.x } else { q.x }, q.y) }).collect();
-        let id = i as i32; let d = 0.45 + h2(id, 5) * 0.07 + 0.06 * (1.0 - saturate(m.y)); if m.y < -0.32 && !k.hi() { continue } k.put(slab(&g, d, k.bev(0.032), true).at(vec3(0.0, 0.0, j2(id, 6) * 0.012)), tone(id)) }
-    // cap stones: thick, uneven, slightly proud
-    let ws = [0.62f32, 0.5, 0.74, 0.56, 0.68, 0.52, 0.72, 0.66]; let mut x = -2.5; for (i, w) in ws.iter().enumerate() { let id = i as i32 + 80; let h = 0.15 + 0.035 * h2(id, 1); let q = rough(vec3(w - 0.018, h, 0.55 + 0.04 * h2(id, 2)), k.bev(0.03), 0.016, id).rz(j2(id, 3) * 0.02).map(|v| v.pos[0] = v.pos[0].clamp(-2.5 - x - w * 0.5, 2.5 - x - w * 0.5)); k.put(q.at(vec3(x + w * 0.5, 0.945 + h * 0.5, j2(id, 4) * 0.012)), tone(id).k(1.04)); x += w }
-    k.sb(vec3(0.0, 0.3, 0.0), vec3(5.0, 1.6, 0.5));
+/// Stones out of the fields, bleached by the sun. Neutral `Concrete`, because `Rock` brings the violet of the cliffs along and a wall then looks like crystal.
+const FIELD_STONE: [S; 6] = [s(Mat::Concrete, 0xC9BCA2), s(Mat::Concrete, 0xB6A88F), s(Mat::Concrete, 0xD6CBB4), s(Mat::Concrete, 0xA39884), s(Mat::Concrete, 0xBFB5A3), s(Mat::Concrete, 0xAEA583)];
+pub fn field_stone(id: i32) -> S { FIELD_STONE[(h2(id, 31) * 5.99) as usize] }
+/// How far the courses of a wall reach past its 5 m, by turns left and right: neighbours lock into each other instead of meeting in a straight joint.
+pub const TOOTH: f32 = 0.07;
+/// Dry stone field wall, top at 1.25 m: hides a crouching player and gives cover from the shoulders down to a standing one; a jump clears it.
+/// Flat stones in courses, big ones below, each wall (`seed`) laid differently; all share size, teeth and collider.
+fn field_wall(k: &mut K, seed: i32) {
+    k.jit = 0.07;
+    if k.lod == 2 { for (y, h) in [(-0.25f32, 0.5f32), (0.545, 1.09)] { k.b(vec3(0.0, y, 0.0), vec3(5.0, h, 0.5), 0.0, s(Mat::Concrete, 0xA99D87)) } for i in 0..4 { k.put(rough(vec3(1.25, 0.16, 0.5), 0.0, 0.004, i + 60).at(vec3(-1.875 + 1.25 * i as f32, 1.17, 0.0)), field_stone(i + 9 + seed)) } return }
+    k.b(vec3(0.0, 0.29, 0.0), vec3(4.84, 1.56, 0.30), 0.0, FIELD_CORE); field_courses(k, seed, |_| true);
+    k.sb(vec3(0.0, 0.375, 0.0), vec3(5.0, 1.75, 0.5));
 }
+/// Behind the joints of a field wall: earth and small stones in shadow.
+pub const FIELD_CORE: S = s(Mat::Concrete, 0x665D4F);
+/// The stones of a field wall, course by course and then the caps, for a panel from x -2.5 to 2.5. `stands` says by its middle which stone is still there, so that
+/// a broken wall is the same wall with stones missing (region_farm.rs, `wall_stone_end`).
+pub fn field_courses(k: &mut K, seed: i32, stands: impl Fn(Vec2) -> bool) {
+    let mut id = seed * 400;
+    // one course: (bottom, height, depth, shift, mean length of a stone)
+    let mut course = |k: &mut K, y0: f32, h: f32, depth: f32, shift: f32, mean: f32| { let (mut x, end) = (-2.5 + shift, 2.5 + shift);
+        while x < end - 1e-3 { id += 1; let mut l = mean * (0.62 + 0.80 * h2(id, 1)); if end - x - l < mean * 0.5 { l = end - x } if !stands(vec2(x + l * 0.5, y0 + h * 0.5)) { x += l; continue }
+            let two = h > 0.19 && h2(id, 2) > 0.80; let parts: &[(f32, f32)] = if two { &[(0.0, 0.54), (0.54, 0.46)] } else { &[(0.0, 1.0)] };
+            for (i, (a, part)) in parts.iter().enumerate() { let q = id * 3 + i as i32; let size = vec3(l - 0.012, h * part - 0.010, depth + 0.035 * j2(q, 3));
+                let (lo, hi) = (-2.5 + shift - x - l * 0.5, end - x - l * 0.5); let m = rough(size, k.bev(0.030), 0.016, q).rz(j2(q, 4) * 0.022).map(|v| v.pos[0] = v.pos[0].clamp(lo, hi));
+                k.put(m.at(vec3(x + l * 0.5, y0 + h * (a + part * 0.5), j2(q, 5) * 0.018)), field_stone(q).k(if y0 > 1.0 { 0.86 } else { 0.95 })) }
+            x += l } };
+    for (r, (y0, h, depth, mean)) in [(-0.50f32, 0.42f32, 0.56f32, 0.72f32), (-0.08, 0.31, 0.55, 0.60), (0.23, 0.26, 0.53, 0.52), (0.49, 0.22, 0.51, 0.46), (0.71, 0.20, 0.49, 0.44), (0.91, 0.18, 0.47, 0.40)].into_iter().enumerate() {
+        if r == 0 && !k.hi() { continue } course(k, y0, h, depth, if r % 2 == 0 { TOOTH } else { -TOOTH }, mean) }
+    course(k, 1.09, 0.16, 0.57, 0.0, 0.58); // cap stones, slightly proud
+}
+fn wall_stone(k: &mut K) { field_wall(k, 0) }
+fn wall_stone_b(k: &mut K) { field_wall(k, 1) }
+fn wall_stone_c(k: &mut K) { field_wall(k, 2) }
 
 // ---------- posts and signs ----------
 fn lamp_post(k: &mut K) {
@@ -376,7 +402,7 @@ fn swing_set(k: &mut K) {
     k.sb(vec3(0.0, 2.36, 0.0), vec3(3.8, 0.11, 0.11));
     // one plank seat mid-sway, one tyre-rubber sling
     for (i, (x, a, tw)) in [(-0.72f32, 0.16f32, 0.05f32), (0.76, -0.05, -0.14)].into_iter().enumerate() { k.at(t(x, 2.31, 0.0) * rx(a), |k| { for e in [-0.23f32, 0.23] { let ce = |y: f32| vec3(e * (1.0 - 0.0 * y), -y, e * tw); if hi { k.b(vec3(e, 0.0, 0.0), vec3(0.05, 0.1, 0.05), 0.0, DARK) } let n = if hi { 9 } else { 1 }; let mut l0 = vec![]; let mut l1 = vec![]; for j in 0..n { let (y0, y1) = (0.03 + 1.76 * j as f32 / n as f32, 0.03 + 1.76 * (j + 1) as f32 / n as f32); if j % 2 == 0 { l0.push((ce(y0), ce(y1))) } else { l1.push((ce(y0), ce(y1))) } } let w = if hi { 0.026 } else { 0.03 }; k.put(wires(&l0, w, Vec3::X), GALV); if !l1.is_empty() { k.put(wires(&l1, w, Vec3::Z), GALV) } else if !lo { k.put(wires(&l0, w, Vec3::Z), GALV) } if hi { k.put(wires(&[(ce(0.03), ce(1.79))], 0.01, vec3(0.7, 0.0, 0.7)), GALV) } }
-        if i == 0 { k.at(t(0.0, -1.81, 0.0) * ry(tw), |k| { k.b(Vec3::ZERO, vec3(0.56, 0.045, 0.24), 0.012, CORAL_W); if hi { for e in [-0.22f32, 0.22] { k.b(vec3(e, -0.032, 0.0), vec3(0.04, 0.025, 0.2), 0.0, DARK) } } }) } else { let m = grid(&lin(-1.0, 1.0, if hi { 8 } else { 3 }), &[0.0, 1.0], 80.0, |u, v| vec3(u * 0.235, -1.79 - 0.1 * (1.0 - u * u), u * 0.235 * tw + (0.5 - v) * 0.2)); k.put(thick(m, 0.012), BLACK.k(1.3)) } k.sb(vec3(0.0, -1.83, 0.0), vec3(0.54, 0.08, 0.24)) }) }
+        if i == 0 { k.at(t(0.0, -1.81, 0.0) * ry(tw), |k| { k.b(Vec3::ZERO, vec3(0.56, 0.045, 0.24), 0.012, CORAL_W); if hi { for e in [-0.22f32, 0.22] { k.b(vec3(e, -0.032, 0.0), vec3(0.04, 0.025, 0.2), 0.0, DARK) } } }) } else { let m = grid(&lin(-1.0, 1.0, if hi { 8 } else { 3 }), &[0.0, 1.0], 80.0, |u, v| vec3(u * 0.235, -1.79 - 0.1 * (1.0 - u * u), u * 0.235 * tw + (0.5 - v) * 0.2)); k.put(thick(m, 0.012), BLACK.k(1.3)) } }) } // the seats have no collider: they hang at knee height and give way
 }
 fn basketball_hoop(k: &mut K) {
     let lo = k.lod == 2; let hi = k.hi(); k.b(vec3(0.0, 0.0, 0.66), vec3(0.72, 0.3, 0.72), 0.04, CONC); k.rod(vec3(0.0, 0.1, 0.66), vec3(0.0, 3.35, 0.66), 0.085, 10, INK); k.bands(vec3(0.0, 0.6, 0.66), vec3(0.0, 1.5, 0.66), 0.097, 10); k.pipe(&[vec3(0.0, 3.2, 0.66), vec3(0.0, 3.62, 0.62), vec3(0.0, 3.68, 0.1)], 0.25, 0.07, 9, INK);
@@ -390,7 +416,7 @@ fn basketball_hoop(k: &mut K) {
 }
 
 pub static PROPS: &[Prop] = &[
-    px("fence_wood", fence_wood, 2.6, 2.6, true, false), px("fence_picket", fence_picket, 1.4, 1.3, true, false), px("fence_chain", fence_chain, 2.8, 5.2, true, false), px("hedge", hedge, 2.7, 2.0, true, false), px("wall_stone", wall_stone, 2.6, 2.0, true, false),
+    px("fence_wood", fence_wood, 2.6, 2.6, true, false), px("fence_picket", fence_picket, 1.4, 1.3, true, false), px("fence_chain", fence_chain, 2.8, 5.2, true, false), px("hedge", hedge, 2.7, 2.0, true, false), px("wall_stone", wall_stone, 2.6, 2.0, true, false), px("wall_stone.b", wall_stone_b, 2.6, 2.0, true, false), px("wall_stone.c", wall_stone_c, 2.6, 2.0, true, false),
     px("lamp_post", lamp_post, 2.6, 1.3, true, false), px("power_pole", power_pole, 4.5, 2.6, true, false), px("sign_road", sign_road, 1.4, 1.6, true, false),
     px("mailbox", mailbox, 0.7, 0.7, true, false), px("dumpster", dumpster, 1.3, 1.0, true, false), px("trash_can", trash_can, 0.6, 0.6, true, false), px("billboard", billboard, 4.6, 4.0, true, false), px("gas_pump", gas_pump, 1.0, 0.9, true, false), px("gas_canopy", gas_canopy, 6.5, 5.0, true, false), px("gas_canopy_roof", gas_canopy_roof, 6.5, 5.0, false, false), px("gas_canopy_frame", gas_canopy_frame, 6.5, 5.0, true, false),
     px("traffic_cone", traffic_cone, 0.45, 0.5, true, false), px("barrier_road", barrier_road, 1.2, 1.3, true, false), px("planter", planter, 0.8, 0.8, true, false), px("market_stall", market_stall, 2.0, 1.5, true, false),

@@ -120,3 +120,15 @@ pub fn aim(cells: &[[Vec3; 4]], o: Vec3, d: Vec3, limit: f32) -> Option<(bool, f
     let mut best = f32::MAX; for q in cells { for a in 0..=4 { for b in 0..=4 { let (u, v) = (a as f32 * 0.25, b as f32 * 0.25); let r = q[0].lerp(q[1], u).lerp(q[3].lerp(q[2], u), v) - o; if r.dot(d) > 0.0 { best = best.min(d.cross(r).length().atan2(r.dot(d))) } } } }
     (best < f32::MAX).then_some((true, best))
 }
+/// How far beside the crosshair (radians) Edit still finds a piece when nothing lies under it. A wall may stand 45 degrees off the look that built it, seen from its
+/// end a little more; floors, ramps and roofs have to be closer to it: mostly they are the ones he stands on.
+pub fn beside(kind: PieceKind) -> f32 { if kind == PieceKind::Wall { 1.05 } else { 0.52 } }
+/// Two pieces are about as near to the crosshair within this share of `beside`: 7 degrees for walls.
+pub const EVEN: f32 = 0.12;
+/// Points all over a piece's cells, and over the closed part below a wall's foot: `legs` metres.
+pub fn marks(cells: &[[Vec3; 4]], legs: f32) -> impl Iterator<Item = Vec3> + '_ {
+    let at = |a: Vec3, b: Vec3, k: u8| a.lerp(b, k as f32 * 0.5);
+    let on = cells.iter().flat_map(move |q| (0..9).map(move |k| at(at(q[0], q[1], k % 3), at(q[3], q[2], k % 3), k / 3)));
+    let foot = cells.iter().map(|q| q[0].y.min(q[2].y)).fold(f32::MAX, f32::min);
+    let under = cells.iter().filter(move |q| legs > 0.0 && q[0].y.min(q[2].y) < foot + 0.1).flat_map(move |q| (0..9).map(move |k| at(q[0], q[1], k % 3) - Vec3::Y * legs * (k / 3) as f32 * 0.5)); on.chain(under)
+}

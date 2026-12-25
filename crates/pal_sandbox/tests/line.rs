@@ -59,7 +59,7 @@ fn shooting_down_a_post_drops_the_cable_and_the_rider_lands_safely() {
     let mut i = idle(&s); sb.before(&mut s, &mut i); s.step(&i); s.harm_solid(owner, HP + 1.0, c); sb.after(&mut s); assert!(sb.ride(0).is_none() && sb.lines.lines[0].dead); let e = play(&mut sb, &mut s, 300, |_, _, _, i| i[0].use_pressed = true); assert!(s.actors[0].mv.grounded); assert_eq!(s.actors[0].health, 100.0); assert_eq!(ev(&e, |e| matches!(e, SandboxEvent::LineAttach { .. })), 0, "nothing left to ride");
 }
 #[test]
-fn jumping_off_high_up_is_the_riders_own_risk() { let (mut s, mut sb) = rig(&[TOP_END, FAR]); s.actors[0].shield = 0.0; hop(&mut sb, &mut s, 400, |_, t, i| i.jump_pressed = t == 80); assert!(s.actors[0].health < 100.0); }
+fn jumping_off_high_up_protects_the_rider() { let (mut s, mut sb) = rig(&[TOP_END, FAR]); s.actors[0].shield = 0.0; hop(&mut sb, &mut s, 400, |_, t, i| i.jump_pressed = t == 80); assert_eq!(s.actors[0].health, 100.0); }
 #[test]
 fn death_on_the_line_lets_go() {
     let (mut s, mut sb) = rig(&[TOP_END, FAR, FAR + 9.0]); hop(&mut sb, &mut s, 150, |_, _, _| {}); assert!(sb.ride(0).is_some()); let mut i = idle(&s); sb.before(&mut s, &mut i); s.step(&i); s.harm(0, Some(1), 500.0, Vec3::ZERO, None, false); sb.after(&mut s); assert!(sb.ride(0).is_none()); let e = s.events.clone(); assert_eq!(ev(&e, |e| matches!(e, SandboxEvent::LineRelease { .. })), 1); play(&mut sb, &mut s, 60, |_, _, _, i| i[0].use_pressed = true); assert!(sb.ride(0).is_none());

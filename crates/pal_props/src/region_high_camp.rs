@@ -26,7 +26,7 @@ const IRON: S = s(Mat::MetalPainted, 0x3A3F4C);
 const PAPER: S = s(Mat::Fabric, 0xF4EEDC);
 
 pub const PROPS: &[Prop] = &[
-    px("storm_porch", storm_porch, 3.2, 1.6, false, true), px("snow_wall", snow_wall, 3.0, 1.4, false, false), px("roof_ropes", roof_ropes, 6.5, 2.4, false, true), p("fuel_sled", fuel_sled, 2.6), px("ski_rack", ski_rack, 1.8, 1.2, false, false),
+    px("storm_porch", storm_porch, 3.2, 1.6, false, true), px("snow_wall", snow_wall, 3.0, 1.4, false, false), px("snow_wall_start", snow_wall_start, 1.6, 1.4, false, false), px("roof_ropes", roof_ropes, 6.5, 2.4, false, true), p("fuel_sled", fuel_sled, 2.6), px("ski_rack", ski_rack, 1.8, 1.2, false, false),
     px("watch_desk", watch_desk, 2.8, 1.4, false, false), px("watch_bunk", watch_bunk, 1.8, 1.2, false, false), px("rescue_sled", rescue_sled, 2.8, 1.4, false, false), px("snow_den", snow_den, 4.6, 1.8, false, true), px("flag_line", flag_line, 4.8, 2.0, false, true),
 ];
 
@@ -130,6 +130,13 @@ fn snow_wall(k: &mut K) {
     k.br(vec3(-0.6, 0.17, -0.8), vec3(0.95, 0.42, 0.52), 0.07, Quat::from_rotation_y(0.5) * Quat::from_rotation_x(0.16), SNOW); mound(k, vec3(-0.2, 0.0, 0.75), 5.9, 2.0, 0.72, 29); mound(k, vec3(1.3, 0.0, -0.4), 3.0, 1.1, 0.24, 33); mound(k, vec3(-1.9, 0.0, -0.35), 1.9, 1.0, 0.3, 37);
     k.sb(vec3(0.0, 0.45, 0.03), vec3(5.3, 1.62, d)); k.sb(vec3(-1.7, 3.5 * h, 0.08), vec3(1.9, h, d)); k.sb(vec3(0.42, 3.5 * h, 0.08), vec3(0.95, h, d)); k.sb(vec3(2.14, 3.5 * h, 0.08), vec3(1.0, h, d));
 }
+/// Where the wall of cut snow is still being built: two blocks of the first course, one on top, the next one lying beside it, a shovel in the heap. 2.6 m along X, the finished wall is at +X.
+fn snow_wall_start(k: &mut K) {
+    let mut lay = |c: Vec3, w: f32, yaw: f32, tip: f32| k.br(c, vec3(w, 0.4, 0.54), 0.075, Quat::from_rotation_y(yaw) * Quat::from_rotation_x(tip), SNOW);
+    lay(vec3(0.8, 0.2, 0.0), 1.0, 0.03, 0.0); lay(vec3(-0.2, 0.19, 0.03), 0.92, -0.04, 0.0); lay(vec3(0.72, 0.61, 0.02), 0.95, 0.05, 0.02); lay(vec3(-0.75, 0.17, -0.85), 0.95, 0.62, 0.1);
+    mound(k, vec3(0.5, 0.0, 0.5), 2.2, 1.1, 0.34, 71); mound(k, vec3(-1.05, 0.0, 0.25), 1.2, 1.0, 0.3, 73); k.at(t(-1.0, 0.1, 0.2) * ry(0.4) * rx(0.14), |k| shovel(k, CORAL));
+    k.sb(vec3(0.3, 0.16, 0.0), vec3(2.0, 0.48, 0.54)); k.sb(vec3(0.72, 0.6, 0.0), vec3(0.95, 0.42, 0.54)); k.sb(vec3(-0.75, 0.15, -0.85), vec3(0.9, 0.44, 0.6));
+}
 /// Drum with four ribs, its axis along X, by its centre.
 fn drum(k: &mut K, c: Vec3, p: S) { k.rod(c - Vec3::X * 0.43, c + Vec3::X * 0.43, 0.285, 14, p); for x in [-0.42f32, -0.14, 0.14, 0.42] { k.rod(c + Vec3::X * (x - 0.018), c + Vec3::X * (x + 0.018), 0.3, 14, p.k(0.88)) } if k.hi() { for s in [-1.0f32, 1.0] { k.rod(c + vec3(s * 0.43, 0.17, 0.05), c + vec3(s * 0.455, 0.17, 0.05), 0.035, 7, DARK) } } }
 /// Haul of heating oil: five drums strapped down, cans at the stern, a hand pump with its hose. Bow to -Z.
@@ -206,7 +213,7 @@ fn snow_den(k: &mut K) {
     let inner = |q: f32, s: f32| { let a = q * PI; let n = 1.0 + 0.05 * fbm2(vec2(a.cos() * 3.0, s * 3.0), 2, 73); vec3(sg(a.cos(), 0.6) * 1.35 * n, 2.32 * a.sin().max(0.0).powf(0.5) * n - 0.05, s * hl) };
     k.put(grid(&qs, &ss, 180.0, outer), SNOW); k.put(grid(&ss, &qs, 180.0, |s, q| inner(q, s)), SNOW_B); let vs = lin(0.0, 1.0, if k.hi() { 4 } else { 2 });
     k.put(grid(&qs, &vs, 180.0, |q, v| outer(q, 1.0).lerp(inner(q, 1.0), v) + Vec3::Z * 0.45 * v * (1.0 - v)), SNOW); k.put(grid(&qs, &vs, 180.0, |q, v| inner(q, -1.0).lerp(outer(q, -1.0), v) - Vec3::Z * 0.45 * v * (1.0 - v)), SNOW); k.b(vec3(0.0, -0.13, 0.0), vec3(2.9, 0.32, hl * 2.0 + 0.7), 0.05, SNOW_B.k(0.93));
-    k.sb(vec3(0.0, 2.68, 0.0), vec3(3.0, 0.62, 4.9)); for x in [-1.0f32, 1.0] { k.sb(vec3(x * 1.95, 1.2, 0.0), vec3(1.2, 2.4, 4.9)); k.sramp(vec3(x * 3.5, -0.2, 0.0), vec3(x * 1.7, 2.6, 0.0), 4.4, 0.5) }
+    k.sb(vec3(0.0, 2.68, 0.0), vec3(3.0, 0.62, 4.9)); for x in [-1.0f32, 1.0] { k.sb(vec3(x * 1.95, 1.2, 0.0), vec3(1.2, 2.4, 4.9)); k.sb(vec3(x * 2.55, 0.35, 0.0), vec3(0.2, 1.5, 4.5)); k.sb(vec3(x * 2.8, 0.25, 0.0), vec3(0.4, 1.3, 2.6)) }
     mound(k, vec3(3.0, 0.0, 0.7), 3.6, 5.4, 1.15, 81); mound(k, vec3(-3.1, 0.0, 1.0), 3.0, 4.6, 0.85, 83); mound(k, vec3(1.9, 0.0, -2.5), 1.7, 1.5, 0.45, 85);
     for (x, a) in [(2.0f32, 0.09f32), (2.22, -0.13)] { k.at(t(x, 0.1, -2.85) * rz(a), |k| { k.beam(vec3(0.0, -0.4, 0.0), vec3(0.0, 1.75, 0.0), 0.09, 0.03, 0.006, CORAL); k.beam(vec3(0.0, 1.74, 0.0), vec3(0.0, 1.93, -0.07), 0.078, 0.022, 0.004, CORAL.k(0.9)); k.b(vec3(0.0, 0.75, -0.035), vec3(0.075, 0.24, 0.05), 0.01, DARK) }) } k.sb(vec3(2.1, 0.8, -2.85), vec3(0.4, 1.9, 0.12));
     // bench with two bags, lantern, cooker, the packs as pillows

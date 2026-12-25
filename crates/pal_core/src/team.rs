@@ -111,12 +111,8 @@ impl HomeView {
             ..Default::default()
         });
         let places: Vec<PlaceView> = std::iter::once(own).chain(others).collect();
-        let empty = places.iter().filter(|place| !place.kind.stands()).count() as u32;
         let full = mode.players(players);
-        let hint = match mode.team {
-            TeamSize::Solo => format!("{full} players, no teams"),
-            size => format!("{} players in {} teams", full - empty, full / size.people() as u32),
-        };
+        let hint = mode.goal(full);
         let play = format!("PLAY {}", mode.team.name().to_uppercase());
         HomeView { mode, build_choice: false, team_choice: true, places, play, can_play: true, hint }
     }
@@ -147,7 +143,7 @@ mod tests {
     fn the_default_is_a_solo_match_that_can_start() {
         let home = HomeView::default();
         assert_eq!((home.play.as_str(), home.can_play, home.places.len()), ("PLAY SOLO", true, 1));
-        assert_eq!(home.hint, "50 players, no teams");
+        assert_eq!(home.hint, "Be the last of 50");
     }
 
     #[test]
@@ -165,11 +161,11 @@ mod tests {
     }
 
     #[test]
-    fn the_line_counts_the_players_who_really_come() {
+    fn the_line_says_the_goal_and_the_match_has_as_many_teams() {
         let mode = MatchMode { team: TeamSize::Squad, build: true };
         let fill = [Fill::Bot, Fill::Empty, Fill::Empty];
         let home = HomeView::offline(mode, fill, 50, 0, 4);
-        assert_eq!(home.hint, "46 players in 12 teams");
+        assert_eq!(home.hint, "Be the last of 12 teams");
         let plan = TeamPlan::new(mode.team, home.own_team(), mode.players(50));
         assert_eq!((plan.actors(), plan.teams()), (46, 12));
     }

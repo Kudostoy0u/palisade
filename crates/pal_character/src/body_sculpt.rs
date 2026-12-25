@@ -285,11 +285,12 @@ fn fix_winding(mut m: MeshData, out: impl Fn(Vec3) -> Vec3, step: usize) -> Mesh
 /// `puff` adds a pillow bulge in the middle. UVs are metres.
 pub struct Plate { pub thick: f32, pub puff: f32, pub lift: f32, pub inset: f32, pub rows: usize }
 impl Default for Plate { fn default() -> Self { Plate { thick: 0.006, puff: 0.004, lift: 0.0, inset: 0.004, rows: 3 } } }
+/// Where the rim passes the end of the surface, it is laid on the nearest place instead of hanging in the air.
 pub fn plate(f: &Field, c: Vec3, n0: Vec3, up: Vec3, outline: &[Vec2], s: &Plate) -> MeshData {
     let n0 = n0.normalize(); let r = up.cross(n0).normalize(); let u = n0.cross(r);
     let cen = outline.iter().copied().sum::<Vec2>() / outline.len() as f32; let k = outline.len();
     let mut m = MeshData::new();
-    let put = |q: Vec2, h: f32, m: &mut MeshData| { let o = c + r * q.x + u * q.y + n0 * 0.06; let p = cast(f, o, -n0, 0.16, s.lift).unwrap_or(c + r * q.x + u * q.y); let g = grad(f, p, 0.006).normalize_or(n0); let g = (g + n0 * 0.6).normalize(); m.verts.push(Vertex::new(p + g * h, g, vec2(q.x, -q.y))); };
+    let put = |q: Vec2, h: f32, m: &mut MeshData| { let o = c + r * q.x + u * q.y + n0 * 0.06; let p = cast(f, o, -n0, 0.16, s.lift).unwrap_or_else(|| (0..4).fold(c + r * q.x + u * q.y, |p, _| p - grad(f, p, 0.004).normalize_or(n0) * (f(p) - s.lift))); let g = grad(f, p, 0.006).normalize_or(n0); let g = (g + n0 * 0.6).normalize(); m.verts.push(Vertex::new(p + g * h, g, vec2(q.x, -q.y))); };
     let scale = outline.iter().map(|q| q.distance(cen)).fold(0.0, f32::max).max(1e-4);
     // rings: skirt (sunk), edge, inset edge, inner rings
     let mut rings: Vec<(f32, f32)> = vec![(1.0, -0.004), (1.0, s.thick * 0.6), (1.0 - s.inset * 0.5 / scale, s.thick)];

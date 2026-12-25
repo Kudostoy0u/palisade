@@ -118,7 +118,8 @@ impl Sim {
                 continue;
             }
             let a = &mut self.actors[k];
-            if a.alive {
+            a.up_as_winner();
+            if a.stands() {
                 a.build_piece = None;
                 a.placement = None;
                 a.edit = None;

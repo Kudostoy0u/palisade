@@ -6,14 +6,15 @@ inline half3 ycc_inv(half3 c) { half3 r = max(half3(c.x + c.y - c.z, c.x + c.z, 
 // colours seen this frame. A pixel takes more of the new frame when a sample landed close to it, when it moves, and where the reactive mask asks.
 kernel void taa_cs(uint2 id [[thread_position_in_grid]], constant Frame& F [[buffer(0)]], constant TaaU& U [[buffer(1)]], texture2d<half> col [[texture(0)]], texture2d<float> mot [[texture(1)]], texture2d<float> dt [[texture(2)]], texture2d<half> hist [[texture(3)]], texture2d<half, access::write> out [[texture(4)]], texture2d<half> react [[texture(5)]]) {
     if (any(float2(id) >= F.out_size.xy)) return; float2 uv = (float2(id) + 0.5) * F.out_size.zw; float2 px = uv * F.size.xy + float2(F.jit.x, -F.jit.y) * 0.5 * F.size.xy; int2 b = int2(floor(px)), mx = int2(F.size.xy) - 1; half3 s = 0, m1 = 0, m2 = 0; half w = 0, mw = 0; float bd = -1; int2 bi = b;
+    half3 mid = tm_ycc(col.read(uint2(clamp(b, 0, mx))).rgb); // spread measured from here: as a difference of large numbers half is too coarse for it, and on even walls old pictures of a runner stayed
     float sharp = 1.5 + 1.4 * F.out_size.x * F.size.z; // narrower kernel the more output pixels share one sample
-    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { int2 q = clamp(b + int2(x, y), 0, mx); half3 c = tm_ycc(col.read(uint2(q)).rgb); float2 d = float2(b + int2(x, y)) + 0.5 - px; half k = half(exp(-dot(d, d) * sharp)); s += c * k; w += k; mw = max(mw, k); m1 += c; m2 += c * c; float z = dt.read(uint2(q)).r; if (z > bd) { bd = z; bi = q; } }
-    s /= w; m1 /= 9; m2 /= 9; float2 mv = mot.read(uint2(bi)).rg; float2 hu = uv + mv; half3 o = s;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { int2 q = clamp(b + int2(x, y), 0, mx); half3 c = tm_ycc(col.read(uint2(q)).rgb); float2 d = float2(b + int2(x, y)) + 0.5 - px; half k = half(exp(-dot(d, d) * sharp)); s += c * k; w += k; mw = max(mw, k); c -= mid; m1 += c; m2 += c * c; float z = dt.read(uint2(q)).r; if (z > bd) { bd = z; bi = q; } }
+    s /= w; m1 /= 9; m2 = m2 / 9 - m1 * m1; m1 += mid; float2 mv = mot.read(uint2(bi)).rg; float2 hu = uv + mv; half3 o = s;
     if (U.a.x < 0.5 && all(hu > 0) && all(hu < 1)) {
         float2 P = hu * F.out_size.xy, c0 = floor(P - 0.5) + 0.5, f = P - c0; float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2; float2 k = F.out_size.zw, p0 = (c0 - 1) * k, p3 = (c0 + 2) * k, p12 = (c0 + w2 / w12) * k;
         half a0 = half(w12.x * w0.y), a1 = half(w0.x * w12.y), a2 = half(w12.x * w12.y), a3 = half(w3.x * w12.y), a4 = half(w12.x * w3.y);
         half3 h = tm_ycc(hist.sample(s_lin, float2(p12.x, p0.y)).rgb) * a0 + tm_ycc(hist.sample(s_lin, float2(p0.x, p12.y)).rgb) * a1 + tm_ycc(hist.sample(s_lin, p12).rgb) * a2 + tm_ycc(hist.sample(s_lin, float2(p3.x, p12.y)).rgb) * a3 + tm_ycc(hist.sample(s_lin, float2(p12.x, p3.y)).rgb) * a4; h /= a0 + a1 + a2 + a3 + a4;
-        half sp = half(length(mv * F.size.xy)); half3 sd = sqrt(max(m2 - m1 * m1, 0.0h)) * mix(1.6h, 1.05h, saturate(sp * 0.25h)) + 0.002h; half3 dl = h - m1, u = abs(dl / sd); h = m1 + dl / max(1.0h, max3(u.x, u.y, u.z)); // clip along the line to the mean: keeps hue
+        half sp = half(length(mv * F.size.xy)); half3 sd = sqrt(max(m2, 0.0h)) * mix(1.6h, 1.05h, saturate(sp * 0.25h)) + 0.002h; half3 dl = h - m1, u = abs(dl / sd); h = m1 + dl / max(1.0h, max3(u.x, u.y, u.z)); // clip along the line to the mean: keeps hue
         half al = mix(0.035h, 0.13h, mw) + saturate(sp * 0.02h) * 0.08h; al = max(al, react.read(uint2(bi)).r * 0.6h); o = mix(h, s, al); }
     out.write(half4(ycc_inv(o), 1), id);
 }
@@ -39,9 +40,12 @@ inline float3 tonemap(float3 c) { float p = max(max3(c.r, c.g, c.b), 1e-5); floa
 inline float3 to_srgb(float3 c) { return select(1.055 * pow(max(c, 1e-6), 1 / 2.4) - 0.055, c * 12.92, c < 0.0031308); }
 // Glass of a scope: towards its edge the picture gets softer and red and blue part. Radius as `GLASS` in pal_ui/src/scope.rs.
 constant float SCOPE_R = 0.40;
+// Red and blue part by this share of the picture's height at the very rim, and only outside FRINGE_FROM (share of the radius): the marks for
+// 100 to 300 m lie inside it. Three times as much from 0.60 on turned white road lines into rainbows (24 Dec).
+constant float FRINGE = 0.0009, FRINGE_FROM = 0.80;
 inline float3 lens(texture2d<float> col, float3 c, float2 uv, float2 sz, float on) {
     float2 d = uv * sz - sz * 0.5; float r = length(d) / (sz.y * SCOPE_R), k = smoothstep(0.60, 1.0, r) * on; if (k <= 0 || r > 1.05) return c;
-    float2 part = d / max(length(d), 1.0) * k * 0.0028 * sz.y / sz, blur = k * 0.0040 * sz.y / sz; float3 s = 0;
+    float2 part = d / max(length(d), 1.0) * (smoothstep(FRINGE_FROM, 1.0, r) * on * FRINGE) * sz.y / sz, blur = k * 0.0040 * sz.y / sz; float3 s = 0;
     for (int i = 0; i < 8; i++) { float a = i * 2.39996; float2 q = uv + float2(cos(a), sin(a)) * sqrt((i + 0.5) / 8) * blur; s += float3(col.sample(s_lin, q + part).r, col.sample(s_lin, q).g, col.sample(s_lin, q - part).b); }
     return mix(c, s / 8, saturate(k * 4));
 }

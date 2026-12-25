@@ -33,12 +33,22 @@ const LITE_N: [u8; 3] = [242, 186, 78];
 /// Opaque middle of the leaf card, for solid far crowns.
 const SOLID: Vec2 = Vec2::new(0.49, 0.45);
 
+/// Larches with small twigs. `false` brings back the boughs that were one big needle card each.
+const TWIGS: bool = true;
+/// Spacing of the needles or small twigs in a comb against their length, and how much longer the hanging ones are.
+const PITCH: f32 = 0.28;
+const HANG: f32 = 2.1;
+/// Length of a needle bundle on the young trees, for a tree of 1 m; grows with the root of the height.
+const NEEDLE: f32 = 0.066;
+
 /// A golden larch: straight stem, level airy boughs with hanging twigs, tips lifting. `y0` = lowest living bough, `snag` = dead limbs below it.
 struct Larch { seed: i32, h: f32, r: f32, y0: f32, tiers: usize, n: usize, reach: f32, snag: usize, flare: f32 }
 struct Bough { o: Vec3, d: Vec3, len: f32, up: f32, sag: f32, t: f32, j: f32 }
 impl Bough {
     fn at(&self, s: f32) -> Vec3 { self.o + self.d * self.len * s + Vec3::Y * self.len * (self.up * s - self.sag * s * s + 0.75 * self.sag * s.powi(4)) }
     fn side(&self) -> Vec3 { self.d.cross(Vec3::Y) }
+    /// Side branch leaving at `s`, turned by `a`, as long as `k` of what is left of the bough.
+    fn child(&self, s: f32, a: f32, k: f32) -> Bough { Bough { o: self.at(s), d: Quat::from_rotation_y(a) * self.d, len: self.len * (1.0 - s) * k, up: self.up * 0.3 - 0.02, sag: self.sag * 0.9, t: self.t, j: (self.j * 7.3 + a).fract() * 0.5 } }
 }
 fn hd(a: f32) -> Vec3 { vec3(a.cos(), 0.0, a.sin()) }
 impl Larch {
@@ -58,12 +68,55 @@ impl Larch {
             for c in 0..=cols { let e = c as f32 / cols as f32 * 2.0 - 1.0; let q = if cols > 1 { e.abs() } else { 0.0 }; let w = hw * (0.75 + 0.35 * (f * PI).sin() - 0.35 * f); let p = path[i] + sd * e * w - nn * w * 0.42 * q; let x = saturate(lerp(lit.0, lit.1, f) + 0.14 * b.t + 0.26 * b.j);
                 let col = self.col(x); let mut v = Vertex::new(p, b.d * 0.5 + Vec3::Y * 0.66 + nn * 0.6 + sd * e * 0.3, vec2(e * 0.5 + 0.5, 1.0 - f)); v.mat = Mat::Needles as u8; v.col = [col[0], col[1], col[2], 255]; v.wind = self.wind(p.y, 0.3 + 0.7 * f); v.flags = 1; m.verts.push(v) } }
         let w = cols + 1; for i in 0..n as u32 - 1 { for c in 0..cols { let a = k0 + i * w + c; m.idx.extend([a, a + 1, a + w, a + 1, a + w + 1, a + w]) } } }
+    /// A comb of small twigs along one side of `path`: the needle card stands across the path and repeats once per `pitch` metres, so the size of a needle does not depend on the size of the bough.
+    /// `out(f)` = from the path to the twig tips at `f` of its length, `lean` = how far the tips point ahead. Two triangles per step of the path, however many twigs there are.
+    fn comb(&self, m: &mut MeshData, b: &Bough, path: &[Vec3], out: impl Fn(f32) -> Vec3, lean: f32, pitch: f32, lit: (f32, f32)) {
+        let n = path.len(); let k0 = m.verts.len() as u32; let whole: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum(); let reps = (whole / pitch).round().max(1.0); let u0 = (b.j * 7.0 + path[0].y).fract(); let mut run = 0.0;
+        for i in 0..n { if i > 0 { run += path[i].distance(path[i - 1]) } let f = run / whole.max(1e-3); let along = (path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)]).normalize_or(b.d); let o = out(f); let nn = { let c = along.cross(o).normalize_or(Vec3::Y); if c.y < 0.0 { -c } else { c } };
+            for e in [0.0f32, 1.0] { let p = path[i] + (o + along * o.length() * lean) * e; let c = self.col(saturate(lerp(lit.0, lit.1, 0.45 * f + 0.55 * e) + 0.14 * b.t + 0.26 * b.j)); let mut v = Vertex::new(p, b.d * 0.35 + Vec3::Y * 0.66 + nn * 0.45 + o.normalize_or(Vec3::Y) * 0.45 * e, vec2(u0 + (f + 0.05 * (f * 8.0 + b.j * 9.0).sin()) * reps, 1.0 - e));
+                v.mat = Mat::Needles as u8; v.col = [c[0], c[1], c[2], (255.0 * lerp(0.62, 1.0, (0.3 + 0.7 * f) * (0.4 + 0.6 * e))) as u8]; v.wind = self.wind(p.y, 0.25 + 0.55 * f + 0.2 * e); v.flags = 1; m.verts.push(v) } }
+        for i in 0..n as u32 - 1 { let a = k0 + i * 2; m.idx.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]) } }
+    /// One bough with its twigs: a comb to the left and to the right, falling a little, and a curtain of long hanging twigs below. `n` = points along the bough, `hang` - 1 = pieces of the curtain, `w` = length of the twigs, `pitch` = their spacing.
+    fn bough(&self, m: &mut MeshData, b: &Bough, n: usize, hang: usize, w: f32, pitch: f32) {
+        let pts = |n: usize, a: f32, z: f32| -> Vec<Vec3> { (0..n).map(|i| b.at(lerp(a, z, i as f32 / (n - 1) as f32))).collect() }; let sd = b.side(); let shape = |f: f32| w * (0.55 + 1.6 * f).min(1.0) * (1.0 - f * f * 0.55);
+        for sg in [-1.0f32, 1.0] { let tilt = 0.30 + 0.5 * sg * b.j; self.comb(m, b, &pts(n, 0.05, 1.0), |f| (sd * sg - Vec3::Y * tilt) * shape(f) * (1.0 + 0.28 * (f * 9.0 + sg + b.j * 20.0).sin()), 0.80, pitch, (0.24, 1.0)) }
+        // every piece of the curtain hangs at its own angle and gets shorter or longer on its way out: no straight hem
+        for q in 0..hang - 1 { let h = |c: i32| hash2((b.j * 9973.0) as i32 + q as i32 * 17, c, self.seed as u32); let step = 0.80 / (hang - 1) as f32; let s0 = 0.12 + step * q as f32; let tail = 1.0 - 0.45 * (s0 + step); let l = [w * HANG * lerp(0.45, 1.25, h(1)), w * HANG * lerp(0.40, 1.15, h(2)) * tail]; let sway = [(h(3) - 0.5) * 1.5, (h(4) - 0.5) * 1.5]; let fwd = [lerp(-0.35, 0.25, h(5)), lerp(0.05, 0.75, h(6))];
+            let o = [0, 1].map(|e| (b.d * fwd[e] + sd * sway[e] - Vec3::Y).normalize_or(Vec3::NEG_Y) * l[e]); self.comb(m, b, &[b.at(s0), b.at((s0 + step * 1.2).min(1.0))], |f| o[0].lerp(o[1], f), 0.0, pitch, (0.20 + 0.10 * h(7), 0.66 + 0.24 * h(8))) } }
+    /// A twig set with needles of length `nl` on two sides, in a flat V.
+    fn brush(&self, m: &mut MeshData, b: &Bough, path: &[Vec3], sd: Vec3, nl: f32) { for sg in [-1.0f32, 1.0] { self.comb(m, b, path, |f| (sd * sg - Vec3::Y * (0.35 + 0.4 * sg * b.j)) * nl * (0.75 + 0.9 * f).min(1.0) * (1.0 - 0.45 * f * f), 0.85, nl * PITCH, (0.26, 0.98)) } }
+    /// Thin wood of a young bough, three sides, running out to a point. 9 triangles.
+    fn stick(&self, m: &mut MeshData, b: &Bough, r: f32) {
+        let k0 = m.verts.len() as u32; let sd = b.side(); for (i, (s, r)) in [(0.0f32, r), (0.45, r * 0.6), (0.95, 0.0)].into_iter().enumerate() { let c = b.at(s); for q in 0..if i < 2 { 3 } else { 1 } { let a = q as f32 * TAU / 3.0 + 0.5; let n = sd * a.cos() + Vec3::Y * a.sin(); let mut v = Vertex::new(c + n * r, n, vec2(q as f32 * 0.1, s * b.len)); v.mat = Mat::Bark as u8; v.col = [128, 84, 50, 255]; v.wind = self.wind(c.y, 0.25 + 0.55 * s); m.verts.push(v) } }
+        for q in 0..3u32 { let (a, b) = (k0 + q, k0 + (q + 1) % 3); m.idx.extend([a, b, a + 3, b, b + 3, a + 3, a + 3, b + 3, k0 + 6]) } }
+    /// Crown of small twigs, drawn with the same budget for the big trees as the old one; a tree under 10 m gets its own layout.
+    fn twigs(&self, k: &mut K, m: &mut MeshData) {
+        let hi = k.lod == 0; let young = self.h < 10.0;
+        for b in if young { self.boughs(self.tiers + 1, if self.h > 5.0 { self.n - 1 } else { self.n }) } else { self.boughs(self.tiers, if hi { self.n } else { self.n * 3 / 4 }) } {
+            if !young { let w = b.len * 0.17 + 0.16; let p = w * PITCH; let n = if hi { 5 } else { 2 }; self.bough(m, &b, n, if hi { 5 } else { 4 }, w * if hi { 1.0 } else { 1.12 }, p);
+                if hi { for (i, sg) in [(0, 1.0f32), (1, -1.0), (2, 1.0)] { if b.len < 0.7 { break } let q = b.child(0.24 + 0.2 * i as f32 + 0.06 * b.j, sg * (0.75 + b.j * 0.4), 0.74); let sd = q.side(); let w = q.len * 0.2 + 0.12; for sg in [-1.0f32, 1.0] { self.comb(m, &q, &[q.at(0.0), q.at(0.5), q.at(1.0)], |f| (sd * sg - Vec3::Y * 0.4) * w * (0.6 + 0.9 * f).min(1.0) * (1.0 - 0.6 * f * f), 0.75, w * PITCH, (0.26, 0.96)) } }
+                    if b.t < 0.5 { k.cone(b.at(0.0), b.at(0.5), self.r * 0.10, self.r * 0.03, 4, BARK.k(0.85)) } }
+                continue }
+            let w = 0.105 * b.len + 0.030 * self.h.sqrt() * (0.5 + 0.5 * b.len / self.reach); let pitch = w * 0.19;
+            if hi { self.stick(m, &b, self.r * 0.13); let sd = b.side(); let nl = NEEDLE * self.h.sqrt() * lerp(1.0, 0.8, b.t); let h = |i: usize, c: i32| hash2((b.j * 9973.0) as i32 + i as i32 * 17, c, self.seed as u32);
+                self.bough(m, &b, 3, 3, w * 0.92, pitch); let side = if b.t > 0.75 { 2 } else { 3 };
+                for i in 0..side { let q = b.child(0.20 + 0.19 * i as f32 + 0.08 * h(i, 1), if i % 2 == 0 { 1.0 } else { -1.0 } * lerp(0.60, 1.05, h(i, 2)), lerp(0.62, 0.86, h(i, 3))); self.brush(m, &q, &[q.at(0.0), q.at(1.0)], q.side(), nl) }
+                // hanging twigs, each at its own angle: what makes a larch airy
+                for i in 0..side { let o = b.at(0.30 + 0.27 * i as f32 + 0.12 * h(i, 4)) + sd * (h(i, 5) - 0.5) * b.len * 0.16; let l = (0.20 * b.len + 0.06 * self.h.sqrt()) * lerp(0.75, 1.40, h(i, 6)); let e = o - Vec3::Y * l + (b.d * lerp(-0.1, 0.55, h(i, 7)) + sd * (h(i, 8) - 0.5) * 0.8) * l; self.brush(m, &b, &[o, e], hd(h(i, 9) * TAU), nl * 0.92) } }
+            else { self.bough(m, &b, 2, 3, w * 1.35, pitch) } }
+        // leader: the same twigs around the top of the stem, pointing up; a young stem has some all the way down
+        let l = self.h * 0.055 + 0.35; let y = self.h * 0.93; let b = Bough { o: self.axis(y), d: Vec3::Y, len: 1.0, up: 0.0, sag: 0.0, t: 1.0, j: 0.2 }; let w = if young { 0.055 * self.h.sqrt() } else { l * 0.3 };
+        let at = |t: f32| self.axis(y) + Vec3::Y * (l - w * 0.66) * t; for i in 0..4 { let d = hd(i as f32 * 1.57 + 0.4); self.comb(m, &b, &if hi && young { vec![at(-0.2), at(0.4), at(1.0)] } else { vec![at(0.0), at(1.0)] }, |f| d * w * (1.15 - 0.70 * f) * (1.0 + 0.3 * (i as f32 * 2.0 + f * 5.0).sin()), 1.2, w * PITCH, (0.4, 1.0)) }
+        if young { let n = if hi { 20 } else { 8 }; for i in 0..n { let t = (i as f32 + 0.5) / n as f32; let y = lerp(self.y0 * 0.55, self.h * 0.90, t); let d = hd(i as f32 * 2.4 + 0.9); let w = 0.075 * self.h.sqrt() * (1.0 - 0.4 * t) * if hi { 1.0 } else { 1.5 }; let q = Bough { o: self.axis(y), d, len: w, up: 0.5, sag: 0.2, t, j: hash2(i, 5, self.seed as u32) - 0.5 };
+            let p = [self.axis(y), self.axis(y + w * 0.9)]; self.comb(m, &q, &p, |_| d * w * 1.8, 0.35, w * 0.22, (0.2, 0.85)) } }
+    }
     fn draw(&self, k: &mut K) {
-        let hi = k.lod == 0; let segs = [14usize, 8, 5][k.lod as usize]; let rows = [16usize, 7, 3][k.lod as usize]; let us = lin(0.0, TAU, segs); let vs: Vec<f32> = lin(0.0, 1.0, rows).iter().map(|t| lerp(-0.5, self.h * 0.99, t.powf(1.7))).collect(); let fl = self.flare;
+        let hi = k.lod == 0; let slim = TWIGS && self.h < 10.0; let segs = [if slim { 9usize } else { 14 }, if slim { 6 } else { 8 }, 5][k.lod as usize]; let rows = [if slim { 12usize } else { 16 }, 7, 3][k.lod as usize]; let us = lin(0.0, TAU, segs); let vs: Vec<f32> = lin(0.0, 1.0, rows).iter().map(|t| lerp(-0.5, self.h * 0.99, t.powf(1.7))).collect(); let fl = self.flare;
         let trunk = grid(&us, &vs, 70.0, |u, y| { let a = -u; let e = (-(y.max(-0.3)) / (self.r * 1.9)).exp() * fl; let rr = self.rad(y) * (1.0 + e * (0.35 + 0.65 * (0.5 + 0.5 * (a * 5.0 + self.seed as f32).cos()).powf(1.4)) + 0.03 * (a * 7.0 + y).sin()); self.axis(y) * vec3(1.0, 0.0, 1.0) + vec3(a.cos() * rr, y, a.sin() * rr) }); k.put(trunk, BARK);
         if k.lod < 2 { for i in 0..self.snag { let y = lerp(self.y0 * 0.62, self.y0 * 1.02, i as f32 / self.snag as f32); if self.h > 20.0 && y < 11.9 { continue } /* a room may hang there */ let d = hd(i as f32 * 2.4 + 1.0); let o = self.axis(y); let l = self.r * (1.0 + 1.6 * hash2(i as i32, 9, self.seed as u32)); k.cone(o + d * self.rad(y) * 0.7, o + d * (self.rad(y) + l) - Vec3::Y * l * 0.22, self.r * 0.085, self.r * 0.03, 5, BARK.k(0.92)) } }
         let mut m = MeshData::new();
-        if k.lod < 2 { for b in self.boughs(self.tiers, if hi { self.n } else { self.n * 3 / 4 }) { let sd = b.side(); let hw = b.len * 0.20 + 0.16;
+        if TWIGS && (k.lod < 2 || self.h < 20.0) { if k.lod < 2 { self.twigs(k, &mut m) } else { let tiers = (self.tiers * 7 / 10).max(5); for b in self.boughs(tiers, if self.h < 10.0 { 5 } else { 4 }) { let w = b.len * 0.24 + 0.095 * self.h.sqrt(); let sd = b.side(); let p = [b.at(0.02), b.at(1.0)]; for sg in [-1.0f32, 1.0] { self.comb(&mut m, &b, &p, |f| (sd * sg * 0.75 - Vec3::Y) * w * (1.25 - 0.5 * f), 0.35, w * PITCH, (0.22, 0.86)) } } } }
+        else if k.lod < 2 { for b in self.boughs(self.tiers, if hi { self.n } else { self.n * 3 / 4 }) { let sd = b.side(); let hw = b.len * 0.20 + 0.16;
             if hi { let p: Vec<Vec3> = (0..5).map(|i| b.at(0.06 + 0.94 * i as f32 / 4.0)).collect(); self.strip(&mut m, &b, &p, sd, hw, (0.05, 0.86), 2);
                 for (i, sg) in [(0, 1.0f32), (1, -1.0), (2, 1.0)] { if b.len < 0.7 { break } let s0 = 0.24 + 0.2 * i as f32 + 0.06 * b.j; let o = b.at(s0); let d = Quat::from_rotation_y(sg * (0.75 + b.j * 0.4)) * b.d; let l = b.len * (1.0 - s0) * 0.74; let q = Bough { o, d, len: l, up: b.up * 0.3 - 0.02, sag: b.sag * 0.9, t: b.t, j: b.j }; let p = [q.at(0.0), q.at(0.5), q.at(1.0)]; self.strip(&mut m, &q, &p, q.side(), l * 0.24 + 0.12, (0.2, 0.92), 2) }
                 // twigs hang from the bough: what makes a larch airy instead of solid
@@ -75,7 +128,7 @@ impl Larch {
                 for (p, c) in [(top, c(0.45)), (nt(-1.0), c(0.16)), (b.at(1.02), c(0.78)), (nt(1.0), c(0.16))] { let mut v = Vertex::new(p, b.d * 0.9 + Vec3::Y * 0.6, SOLID); v.mat = Mat::Leaves as u8; v.col = [c[0], c[1], c[2], 255]; v.wind = self.wind(p.y, 0.6); v.flags = 1; m.verts.push(v) }
                 m.idx.extend([k0, k0 + 1, k0 + 2, k0, k0 + 2, k0 + 3, k0, k0 + 2, k0 + 1, k0, k0 + 3, k0 + 2]) } }
         // leader
-        let y = self.h * 0.93; for i in 0..2 { let b = Bough { o: self.axis(y), d: hd(i as f32 * 1.57), len: 1.0, up: 1.0, sag: 0.0, t: 1.0, j: 0.2 }; let l = self.h * 0.055 + 0.35; self.strip(&mut m, &b, &[self.axis(y), self.axis(y) + Vec3::Y * l * 0.5, self.axis(y) + Vec3::Y * l], b.side(), l * 0.3, (0.6, 1.0), 1) }
+        let y = self.h * 0.93; for i in 0..if TWIGS && k.lod < 2 { 0 } else { 2 } { let b = Bough { o: self.axis(y), d: hd(i as f32 * 1.57), len: 1.0, up: 1.0, sag: 0.0, t: 1.0, j: 0.2 }; let l = self.h * 0.055 + 0.35; self.strip(&mut m, &b, &[self.axis(y), self.axis(y) + Vec3::Y * l * 0.5, self.axis(y) + Vec3::Y * l], b.side(), l * 0.3, (0.6, 1.0), 1) }
         k.raw(m);
         let top = self.h * 0.55; let mut y = -0.3; while y < top { let h = (self.h * 0.11).min(top - y).max(0.4); let a = self.axis(y + h * 0.5); k.sc(vec3(a.x, y, a.z), self.rad(y.max(0.0)) * 1.06, h); y += h } }
 }
@@ -158,7 +211,9 @@ fn gangway(k: &mut K) { let (run, drop) = (14.0f32, 4.6f32); let sl = drop / run
     if k.lod < 2 { let n = 24; for i in 1..n { k.br(at(run * i as f32 / n as f32) + Vec3::Y * 0.025, vec3(0.07, 0.05, 1.5), 0.0, tilt, SAWN_D) } } for z in [-0.72f32, 0.72] { k.beam(vec3(0.2, -0.16, z), at(run + 0.2) + vec3(0.0, -0.16, z), 0.12, 0.26, 0.015, HONEY_D) }
     for q in [0.02f32, 0.34, 0.67, 0.98] { let p = at(q * run); for sz in [-1.0f32, 1.0] { let foot = if q < 0.1 { p.y - 0.5 } else { -7.4 }; k.b(vec3(p.x, (p.y + 1.1 + foot) * 0.5, sz * 0.88), vec3(0.16, p.y + 1.1 - foot, 0.16), 0.015, HONEY_D); k.b(vec3(p.x, p.y + 1.13, sz * 0.88), vec3(0.21, 0.07, 0.21), 0.01, CORAL) } }
     if k.lod < 2 { for sz in [-1.0f32, 1.0] { for (a, b) in [(0.02f32, 0.34f32), (0.34, 0.67), (0.67, 0.98)] { let (p, q) = (at(a * run) + vec3(0.0, 0.98, sz * 0.88), at(b * run) + vec3(0.0, 0.98, sz * 0.88)); k.tube(&[p, (p + q) * 0.5 - Vec3::Y * 0.16, q], &[0.035], 5, ROPE) } } }
-    k.sramp(vec3(0.4, 0.0, 0.0), Vec3::ZERO, 1.7, 0.16); k.sramp(Vec3::ZERO, at(run + 0.5), 1.7, 0.16) }
+    k.sramp(vec3(0.4, 0.0, 0.0), Vec3::ZERO, 1.7, 0.16); k.sramp(Vec3::ZERO, at(run + 0.5), 1.7, 0.16);
+    // the last 5.5 m are filled down to the slope: nobody gets wedged where the planks meet the ground
+    let len = 5.5 * (1.0 + sl * sl).sqrt(); k.sbr(at(11.75) + tilt * vec3(0.0, -1.10, 0.0), vec3(len, 2.0, 1.7), tilt) }
 fn bridge_10(k: &mut K) { bridge(k, 10.0); if k.lod < 2 { for sx in [-1.0f32, 1.0] { k.ring(vec3(sx * 5.0, 1.12, 0.84), 0.13, 0.03, 10, AMBER) } } }
 fn bridge_15(k: &mut K) { bridge(k, 15.0) }
 
@@ -300,7 +355,7 @@ fn trunks(k: &mut K) {
         let p: Vec<Vec3> = (0..n).map(|j| { let x = lerp(x0, x1, j as f32 / (n - 1) as f32); vec3(x, ys(x), z + 0.05 * (x * 0.7 + i as f32).sin()) }).collect(); let rr: Vec<f32> = (0..n).map(|j| lerp(r0, r1, j as f32 / (n - 1) as f32)).collect(); k.tube(&p, &rr, 12, BARK.k(0.88 + 0.07 * i as f32));
         k.rod(p[0] - Vec3::X * 0.02, p[0] + Vec3::X * 0.03, r0 * 0.93, 12, CUT); let e = p[n - 1]; k.rod(e - Vec3::X * 0.03, e + Vec3::X * 0.02, r1 * 0.93, 12, CUT_D); if k.lod == 0 { k.rod(p[0] - Vec3::X * 0.03, p[0], r0 * 0.4, 9, CUT_D); for j in 0..5 { let q = hash2(i as i32 * 9 + j, 2, 41); let x = lerp(x0 + 1.5, x1 - 0.4, q); let a = 0.4 + 2.3 * hash2(j, i as i32, 42); let d = vec3(0.35, a.sin(), a.cos()); let c = vec3(x, ys(x), z); let r = lerp(r0, r1, (x - x0) / (x1 - x0)); k.cone(c + d * r * 0.7, c + d * (r + 0.22), 0.06, 0.045, 6, BARK.k(0.8)) } } }
     k.at(t(-5.43, 0.78, 0.0) * ry(PI * 0.5), |k| k.text(Vec3::ZERO, "23", 0.34, 0.01, CORAL));
-    k.sb(vec3(-0.1, 0.6, 0.0), vec3(11.0, 1.2, 3.3)); k.sb(vec3(-0.2, 1.45, 0.0), vec3(10.2, 0.75, 2.0)) }
+    k.sb(vec3(-0.1, 0.6, 0.0), vec3(11.0, 2.44, 2.8)) } // one block, 0.6 m into the ground: a ledge between the layers caught the feet of walkers
 /// Yard trailer, 5.4 m along X, drawbar at -X, loaded with sawn beams under two straps.
 fn trailer(k: &mut K) {
     for sz in [-1.0f32, 1.0] { k.b(vec3(0.3, 0.78, sz * 0.6), vec3(5.0, 0.18, 0.12), 0.02, CORAL); for x in [0.1f32, 1.3] { k.rod(vec3(x, 0.44, sz * 0.86), vec3(x, 0.44, sz * 1.10), 0.44, 16, INK); k.rod(vec3(x, 0.44, sz * 1.09), vec3(x, 0.44, sz * 1.13), 0.22, 12, CREAM) } for x in [-1.9f32, 0.7, 2.6] { k.b(vec3(x, 1.42, sz * 1.02), vec3(0.09, 1.1, 0.09), 0.012, STEEL) } k.beam(vec3(-2.2, 0.76, sz * 0.6), vec3(-3.5, 0.62, 0.0), 0.10, 0.12, 0.015, CORAL) }
@@ -385,7 +440,103 @@ fn crew(k: &mut K) {
     let cx = vec3(3.0, 0.0, 1.2); k.b(vec3(cx.x, 10.2, cx.z), vec3(1.5, 7.4, 1.5), 0.08, STONE); if k.lod < 2 { for j in 0..12 { for i in 0..8 { let h = hash2(i, j, 99); let side = i / 2; let off = if i % 2 == 0 { -0.36 } else { 0.38 }; let q = [vec3(off, 0.0, -0.76), vec3(0.76, 0.0, off), vec3(off, 0.0, 0.76), vec3(-0.76, 0.0, off)][side as usize]; let y = 7.3 + 0.56 * j as f32 + 0.16 * h; if y > 13.6 { continue } let wide = 0.62 + 0.2 * h; k.b(vec3(cx.x, y, cx.z) + q, if side % 2 == 0 { vec3(wide, 0.44, 0.16) } else { vec3(0.16, 0.44, wide) }, 0.07, STONE.k(0.72 + 0.42 * hash2(j, i, 98))) } } } k.b(vec3(cx.x, 13.95, cx.z), vec3(1.95, 0.26, 1.95), 0.05, STONE.k(0.8)); k.b(vec3(cx.x, 14.2, cx.z), vec3(0.9, 0.36, 0.9), 0.03, CORAL); k.sb(vec3(cx.x, 10.2, cx.z), vec3(1.7, 7.6, 1.7)) }
 
 /// r = 14 x LOD0 distance, 40 x LOD1, 160 x cull; `far` = 8 x LOD0 and seen to the horizon.
+/// Plan of a frame laid flat: the keel end at +X, the arms run to -X. Corners of one side from the keel to the arm's end.
+fn flat_arm(sz: f32) -> [Vec3; 7] { [0.0f32, 0.4, 1.1, 2.1, 3.5, 5.2, 7.0].map(|y| vec3(3.4 - y, 0.0, sz * hull_z(y, 1.0))) }
+/// Three finished frames of the hull on top of each other on their blocks, 7 m along X and 11 m wide, open to -X: a breastwork 1.3 m high that one can kneel inside.
+fn frame_flat(k: &mut K) {
+    for sz in [-1.0f32, 1.0] { let p = flat_arm(sz);
+        for i in [2usize, 4, 6] { let q = p[i] + vec3(if i == 6 { 0.5 } else { 0.0 }, 0.10, 0.0); k.b(q, vec3(0.55, 0.30, 0.85), 0.03, HONEY_D) }
+        for l in 0..3i32 { let o = vec3(0.05 * (l % 2) as f32, 0.25 + 0.36 * l as f32, 0.04 * sz * (l - 1) as f32); for i in 0..6 { let (a, b) = (p[i] + o, p[i + 1] + o); let e = (b - a).normalize_or(Vec3::X) * 0.05; let th = lerp(0.36, 0.25, i as f32 / 5.0);
+                for j in 0..2 { if k.lod == 2 && j == 1 { continue } let (y, h) = if k.lod == 2 { (0.17, 0.34) } else { (0.085 + 0.175 * j as f32, 0.165) }; k.beam(a - e + Vec3::Y * y, b + e + Vec3::Y * y, th, h, 0.012, [SAWN_D, HONEY.k(1.12), SAWN_D.k(0.93)][l as usize].k(0.95 + 0.1 * hash2(i as i32 + 7 * l, j, 57))) } }
+            let t = p[6] + o + vec3(-0.05, 0.17, 0.0); k.b(t, vec3(0.08, 0.36, 0.31), 0.01, CORAL) }
+        for i in 0..6 { let d = p[i + 1] - p[i]; k.sbr((p[i] + p[i + 1]) * 0.5 + Vec3::Y * 0.67, vec3(d.length() + 0.1, 1.34, 0.36), Quat::from_rotation_y((-d.z).atan2(d.x))) } }
+    // floor timbers across the turn of the bilge, and the numbers in chalk
+    let w = hull_z(1.1, 1.0); for l in 0..3 { k.b(vec3(2.55, 0.42 + 0.36 * l as f32, 0.0), vec3(0.30, 0.30, w * 1.74), 0.02, if l == 1 { SAWN_D } else { SAWN }) } k.sb(vec3(2.55, 0.67, 0.0), vec3(0.34, 1.34, w * 1.74));
+    k.at(t(2.39, 1.14, 0.0) * ry(PI * 0.5), |k| k.text(Vec3::ZERO, "10 11 12", 0.20, 0.01, CORAL));
+}
+/// Steam box, 9 m along X: fire and boiler at -X, planks cook in the long chest, three of them already look out of the open end at +X.
+fn steam_box(k: &mut K) {
+    k.b(vec3(-3.45, 0.48, 0.0), vec3(1.5, 0.96, 1.25), 0.03, STONE); k.b(vec3(-3.45, 0.36, -0.63), vec3(0.52, 0.44, 0.05), 0.02, IRON); k.b(vec3(-3.45, 0.36, -0.665), vec3(0.34, 0.10, 0.02), 0.0, AMBER);
+    k.rod(vec3(-4.25, 1.36, 0.0), vec3(-2.62, 1.36, 0.0), 0.47, 20, CORAL); for x in [-4.0f32, -2.9] { k.at(t(x, 1.36, 0.0) * rz(PI * 0.5), |k| k.ring(Vec3::ZERO, 0.475, 0.03, 20, IRON)) }
+    k.rod(vec3(-3.9, 1.7, 0.0), vec3(-3.9, 3.7, 0.0), 0.12, 12, IRON); k.cone(vec3(-3.9, 3.70, 0.0), vec3(-3.9, 3.94, 0.0), 0.24, 0.03, 12, IRON); k.tube(&[vec3(-3.0, 1.75, 0.0), vec3(-3.0, 2.12, 0.0), vec3(-2.75, 2.22, 0.0), vec3(-1.9, 2.22, 0.0), vec3(-1.7, 2.1, 0.0), vec3(-1.7, 1.6, 0.0)], &[0.07], 9, STEEL);
+    if k.lod < 2 { k.ring(vec3(-2.35, 2.36, 0.0), 0.14, 0.022, 14, AMBER); k.rod(vec3(-2.35, 2.2, 0.0), vec3(-2.35, 2.38, 0.0), 0.022, 6, IRON); k.rod(vec3(-3.4, 1.62, -0.42), vec3(-3.4, 1.72, -0.52), 0.12, 14, CREAM) }
+    // the chest: four boards a side, hoops, trestles
+    let (x0, x1) = (-2.45f32, 3.3f32); let (c, l) = ((x0 + x1) * 0.5, x1 - x0); for i in 0..4 { let a = i as f32; let col = if i % 2 == 0 { HONEY } else { HONEY.k(0.9) }; for sz in [-1.0f32, 1.0] { k.b(vec3(c, 0.99 + 0.175 * a, sz * 0.44), vec3(l, 0.17, 0.07), 0.008, col) } k.b(vec3(c + 0.02 * a, 1.68, -0.36 + 0.24 * a), vec3(l + 0.1, 0.07, 0.235), 0.008, col.k(1.05)) } k.b(vec3(c, 0.88, 0.0), vec3(l, 0.07, 0.92), 0.0, HONEY_D); k.b(vec3(x0 + 0.04, 1.27, 0.0), vec3(0.08, 0.76, 0.86), 0.0, HONEY_D);
+    for x in [-1.9f32, -0.35, 1.2, 2.75] { for sz in [-1.0f32, 1.0] { k.b(vec3(x, 1.27, sz * 0.49), vec3(0.11, 0.98, 0.05), 0.01, IRON); k.beam(vec3(x, 0.0, sz * 0.62), vec3(x, 0.86, sz * 0.40), 0.12, 0.12, 0.015, HONEY_D) } k.b(vec3(x, 1.735, 0.0), vec3(0.11, 0.05, 1.03), 0.01, IRON) }
+    // lid thrown up, the next three planks on their way out; cold ones wait below
+    k.at(t(x1 + 0.02, 1.72, 0.0) * rz(0.95), |k| { k.b(vec3(0.36, 0.0, 0.0), vec3(0.72, 0.06, 0.92), 0.01, HONEY); k.b(vec3(0.36, 0.045, 0.0), vec3(0.08, 0.04, 0.9), 0.0, IRON) });
+    for (i, (z, out)) in [(-0.25f32, 1.25f32), (0.03, 0.85), (0.29, 1.5)].into_iter().enumerate() { let y = 1.02 + 0.07 * i as f32; k.beam(vec3(2.2, y, z), vec3(x1 + out * 0.5, y, z), 0.23, 0.055, 0.006, SAWN); k.beam(vec3(x1 + out * 0.5 - 0.02, y, z), vec3(x1 + out, y - 0.09, z), 0.23, 0.055, 0.006, SAWN) }
+    for i in 0..9 { let h = hash2(i, 5, 23); k.b(vec3(0.45 + 0.25 * (h - 0.5), 0.09 + 0.13 * (i / 3) as f32, -0.3 + 0.3 * (i % 3) as f32), vec3(5.2, 0.11, 0.27), 0.01, if h > 0.6 { SAWN_D } else { SAWN }) } k.b(vec3(0.45, 0.63, 0.0), vec3(5.0, 0.28, 0.78), 0.02, CANVAS);
+    k.sb(vec3(0.42, 0.87, 0.0), vec3(5.8, 1.74, 1.0)); k.sb(vec3(-3.4, 0.91, 0.0), vec3(1.75, 1.82, 1.25)); k.sb(vec3(3.95, 1.05, 0.0), vec3(1.3, 0.25, 0.8)); k.sc(vec3(-3.9, 1.7, 0.0), 0.13, 2.2);
+}
+/// Bending posts: four hot planks on edge, wedged between two rows of posts until they have taken the turn of the hull. 7 m along X, 1.35 m high, hollow towards -Z.
+fn bend_form(k: &mut K) {
+    let z = |x: f32| 0.6 - 0.105 * x * x; let n = if k.lod == 0 { 12 } else if k.lod == 1 { 8 } else { 4 }; let at = |i: usize| { let x = lerp(-3.5, 3.5, i as f32 / n as f32); vec3(x, 0.0, z(x)) };
+    for r in 0..4 { let y = Vec3::Y * (0.27 + 0.30 * r as f32); let col = [SAWN, SAWN_D, SAWN, HONEY][r]; for i in 0..n { let (a, b) = (at(i) + y, at(i + 1) + y); let e = (b - a) * 0.004; k.beam(a - e, b + e, 0.07, 0.294, 0.0, col) } }
+    for i in 0..5 { let x = -3.1 + 1.55 * i as f32; let s = -0.21 * x; let nrm = vec3(-s, 0.0, 1.0).normalize(); let q = Quat::from_rotation_y((nrm.x).atan2(nrm.z)); let c = vec3(x, 0.0, z(x)); k.br(c + Vec3::Y * 0.06, vec3(0.22, 0.13, 1.5), 0.02, q, HONEY_D);
+        for sg in [-1.0f32, 1.0] { let p = c + nrm * 0.24 * sg; k.br(p + Vec3::Y * 0.74, vec3(0.16, 1.45 - 0.12 * (i % 2) as f32, 0.16), 0.02, q, HONEY_D); if k.lod < 2 { k.br(c + nrm * 0.10 * sg + Vec3::Y * (0.6 + 0.35 * (i % 2) as f32), vec3(0.24, 0.11, 0.12), 0.015, q, CORAL) } } }
+    for i in 0..5 { let (a, b) = (-3.5 + 1.4 * i as f32, -2.1 + 1.4 * i as f32); let (p, q) = (vec3(a, 0.0, z(a)), vec3(b, 0.0, z(b))); let d = q - p; k.sbr((p + q) * 0.5 + Vec3::Y * 0.7, vec3(d.length() + 0.05, 1.4, 0.42), Quat::from_rotation_y((-d.z).atan2(d.x))) }
+}
+/// The first four planks on the hull, 8 m along X on the +Z side. Origin on top of the keel; the last one is still held by two cramps and two shores.
+fn strake(k: &mut K) {
+    let p = |y: f32| vec3(0.0, y + 0.16, hull_z(y, 1.0)); for i in 0..4 { let y = 1.16 + 0.275 * i as f32; let (a, b) = (p(y), p(y + 0.27)); let d = (b - a).normalize(); let out = vec3(0.0, -d.z, d.y); let c = (a + b) * 0.5 + out * 0.20; let q = Quat::from_rotation_arc(Vec3::Y, d); let (x0, x1) = ([-4.0f32, -3.0, -4.0, -2.2][i], [4.0f32, 4.0, 3.0, 4.0][i]);
+        let off = if i == 3 { 0.05 } else { 0.0 }; k.br(c + vec3((x0 + x1) * 0.5, 0.0, 0.0) + out * off, vec3(x1 - x0, (b - a).length(), 0.06), 0.006, q * Quat::from_rotation_y(-off * 0.35), [SAWN, SAWN_D, SAWN, HONEY][i]);
+        if i == 3 && k.lod < 2 { for x in [-1.0f32, 2.9] { let e = c + Vec3::X * x + out * 0.12; k.br(e, vec3(0.09, 0.42, 0.07), 0.01, q, IRON); k.rod(e, e + out * 0.24, 0.022, 6, STEEL); k.rod(e + out * 0.2 - Vec3::X * 0.11, e + out * 0.2 + Vec3::X * 0.11, 0.016, 6, IRON) } }
+        if k.lod == 0 { for x in [-3.0f32, -1.0, 1.0, 3.0] { if x > x0 && x < x1 { for h in [-0.07f32, 0.07] { let e = c + d * h + Vec3::X * x + out * (0.028 + off); k.rod(e, e + out * 0.012, 0.022, 7, HONEY_D) } } } } }
+    // raking shores from the yard (0.6 m under the top of the keel) hold it until the bolts are in
+    for x in [-1.7f32, 2.2] { let (foot, head) = (vec3(x, -0.66, 5.95), p(2.12) + vec3(x * 0.92, -0.10, 0.36)); k.beam(foot, head, 0.15, 0.15, 0.02, HONEY_D); k.b(foot + vec3(0.0, 0.07, 0.02), vec3(0.42, 0.10, 0.42), 0.01, CORAL); let d = head - foot; k.sbr((foot + head) * 0.5, vec3(0.15, d.length(), 0.15), Quat::from_rotation_arc(Vec3::Y, d.normalize())) }
+    let (a, b) = (p(1.16), p(2.26)); let d = (b - a).normalize(); k.sbr((a + b) * 0.5 + vec3(0.0, -d.z, d.y) * 0.20, vec3(8.0, 1.1, 0.10), Quat::from_rotation_arc(Vec3::Y, d));
+}
+/// Body colour of the car an overlay lies on: the instance's tint.
+const BODY: S = s(Mat::MetalPainted, 0xF2F0EA).tint();
+/// Front door of `clutter/car_sedan`, open by `a` radians, and the dark gap it left. `sx`: 1 right, -1 left.
+fn open_door(k: &mut K, sx: f32, a: f32) {
+    k.b(vec3(sx * 0.882, 0.66, -0.25), vec3(0.024, 0.54, 0.86), 0.0, INK);
+    k.at(t(sx * 0.90, 0.0, -0.70) * ry(sx * a), |k| {
+        k.b(vec3(0.0, 0.64, 0.46), vec3(0.065, 0.58, 0.90), 0.02, BODY); k.sb(vec3(0.0, 0.88, 0.46), vec3(0.08, 1.06, 0.90)); if k.lod == 2 { return }
+        k.b(vec3(-sx * 0.04, 0.64, 0.46), vec3(0.02, 0.44, 0.74), 0.01, HONEY_D); k.b(vec3(sx * 0.04, 0.80, 0.80), vec3(0.03, 0.035, 0.13), 0.0, IRON);
+        let f = [vec3(0.0, 0.93, 0.04), vec3(0.0, 1.40, 0.38), vec3(0.0, 1.43, 0.88), vec3(0.0, 0.93, 0.89)]; for w in f.windows(2) { k.beam(w[0], w[1], 0.035, 0.04, 0.0, BODY) }
+    })
+}
+/// One suitcase lying flat: centre of its underside, size, turn.
+fn suitcase(k: &mut K, c: Vec3, size: Vec3, yaw: f32, p: S) {
+    k.at(t(c.x, c.y, c.z) * ry(yaw), |k| { k.b(vec3(0.0, size.y * 0.5, 0.0), size, 0.03, p); if k.lod > 0 { return } for x in [-0.28f32, 0.28] { k.b(vec3(x * size.x, size.y * 0.5, 0.0), vec3(0.05, size.y + 0.014, size.z + 0.014), 0.0, HONEY_D) } k.b(vec3(0.0, size.y * 0.5, -size.z * 0.5 - 0.03), vec3(0.16, 0.035, 0.05), 0.01, IRON) })
+}
+/// Rack on the raised roof of the sedan.
+fn roof_rack(k: &mut K) { if k.lod == 2 { return } for x in [-0.6f32, 0.6] { for z in [-0.22f32, 0.92] { k.rod(vec3(x, 1.46, z), vec3(x, 1.69, z), 0.018, 6, IRON) } k.rod(vec3(x, 1.68, -0.42), vec3(x, 1.68, 1.12), 0.018, 6, IRON) } for z in [-0.22f32, 0.35, 0.92] { k.rod(vec3(-0.62, 1.68, z), vec3(0.62, 1.68, z), 0.018, 6, IRON) } }
+/// Lies on `clutter/car_sedan`: a family has got out. Both front doors open, holiday luggage on the roof, lunch on the bonnet, a bag on the road.
+fn jam_family(k: &mut K) {
+    open_door(k, 1.0, 1.05); open_door(k, -1.0, 0.85); roof_rack(k);
+    for (x, y, z, w, h, d, a, p) in [(-0.28f32, 1.70f32, 0.02f32, 0.62f32, 0.20f32, 0.44f32, 0.05f32, CORAL), (0.34, 1.70, 0.04, 0.54, 0.24, 0.46, -0.08, TEAL), (-0.22, 1.70, 0.62, 0.70, 0.26, 0.48, -0.04, HONEY), (0.40, 1.70, 0.64, 0.42, 0.34, 0.44, 0.1, AMBER), (-0.18, 1.90, 0.04, 0.56, 0.18, 0.38, 0.22, AMBER), (0.02, 1.965, 0.60, 0.60, 0.20, 0.42, 0.4, CORAL), (0.22, 1.94, 0.08, 0.40, 0.14, 0.30, -0.3, HONEY_D)] { suitcase(k, vec3(x, y, z), vec3(w, h, d), a, p) }
+    k.sb(vec3(0.0, 1.90, 0.32), vec3(1.2, 0.50, 1.1));
+    k.at(t(0.0, 0.985, -1.38) * rx(-0.065), |k| { k.b(vec3(0.0, 0.0, 0.0), vec3(1.16, 0.014, 0.86), 0.0, CREAM); if k.lod == 2 { return } for x in [-0.39f32, 0.0, 0.39] { k.b(vec3(x, 0.004, 0.0), vec3(0.14, 0.014, 0.862), 0.0, CORAL) }
+        k.b(vec3(-0.30, 0.12, 0.10), vec3(0.42, 0.22, 0.30), 0.03, HONEY); k.b(vec3(-0.30, 0.25, 0.14), vec3(0.44, 0.03, 0.24), 0.01, HONEY_D); for (x, z, p) in [(0.10f32, -0.20f32, TEAL), (0.30, 0.02, CREAM), (0.08, 0.22, AMBER)] { k.rod(vec3(x, 0.01, z), vec3(x, 0.11, z), 0.042, 10, p) } k.b(vec3(0.38, 0.045, -0.24), vec3(0.24, 0.08, 0.12), 0.03, SAWN_D) });
+    suitcase(k, vec3(1.55, 0.0, 0.75), vec3(0.62, 0.22, 0.42), 0.5, TEAL)
+}
+/// Lies on `clutter/car_sedan`: someone who moves house with what fits on a car. A rolled carpet and a chair on the roof, the driver's door open.
+fn jam_lone(k: &mut K) {
+    open_door(k, -1.0, 1.15); roof_rack(k); k.rod(vec3(-0.36, 1.86, -0.75), vec3(-0.36, 1.86, 1.35), 0.165, 14, CORAL); if k.lod < 2 { for z in [-0.76f32, 1.35] { k.rod(vec3(-0.36, 1.86, z), vec3(-0.36, 1.86, z + 0.01), 0.10, 10, CREAM) } }
+    // the chair lies on its seat, legs in the air
+    k.b(vec3(0.26, 1.73, 0.30), vec3(0.46, 0.06, 0.46), 0.01, HONEY); for x in [0.06f32, 0.46] { for z in [0.10f32, 0.50] { k.b(vec3(x, 1.97, z), vec3(0.045, 0.44, 0.045), 0.008, HONEY_D) } }
+    suitcase(k, vec3(0.24, 1.70, 0.86), vec3(0.62, 0.24, 0.40), 0.0, TEAL); k.sb(vec3(0.0, 1.86, 0.30), vec3(1.1, 0.40, 1.7)); suitcase(k, vec3(-1.62, 0.0, 0.62), vec3(0.50, 0.30, 0.36), -0.4, HONEY)
+}
+/// Lies on `clutter/van`: rear doors open, a ramp down to the road, removal boxes and folded blankets on the edge of the floor.
+fn jam_ramp(k: &mut K) {
+    k.b(vec3(0.0, 1.42, 2.36), vec3(1.46, 1.30, 0.03), 0.0, INK); for sx in [-1.0f32, 1.0] { k.at(t(sx * 0.80, 0.0, 2.36) * ry(sx * 0.35), |k| { k.b(vec3(0.0, 1.42, 0.38), vec3(0.05, 1.30, 0.74), 0.015, BODY); k.sb(vec3(0.0, 1.42, 0.38), vec3(0.06, 1.30, 0.74)) }) }
+    let (a, b) = (vec3(0.0, 0.74, 2.38), vec3(0.0, 0.03, 4.75)); for x in [-0.36f32, 0.0, 0.36] { k.beam(a + Vec3::X * x, b + Vec3::X * x, 0.33, 0.05, 0.008, SAWN) } if k.lod == 0 { for i in 1..8 { let q = a.lerp(b, i as f32 / 8.0); k.b(q + Vec3::Y * 0.035, vec3(1.02, 0.025, 0.05), 0.0, HONEY_D) } } k.sramp(a + Vec3::Y * 0.03, b + Vec3::Y * 0.01, 1.08, 0.1);
+    for (x, y, w, h, p) in [(-0.44f32, 0.80f32, 0.50f32, 0.46f32, HONEY), (0.12, 0.80, 0.54, 0.38, SAWN_D), (-0.36, 1.26, 0.44, 0.34, SAWN_D), (0.52, 0.80, 0.24, 0.30, TEAL), (0.14, 1.18, 0.46, 0.16, CORAL)] { k.b(vec3(x, y + h * 0.5, 2.44), vec3(w, h, 0.16), 0.015, p) }
+}
+
+
+/// Picnic hamper with the lid ajar, a cloth over the rim and two bottles.
+fn hamper(k: &mut K) {
+    k.b(vec3(0.0, 0.20, 0.0), vec3(0.62, 0.40, 0.42), 0.03, HONEY); k.br(vec3(0.0, 0.47, 0.15), vec3(0.64, 0.04, 0.44), 0.012, Quat::from_rotation_x(-0.62), HONEY_D); k.sb(vec3(0.0, 0.25, 0.0), vec3(0.62, 0.50, 0.42)); if k.lod == 2 { return }
+    k.b(vec3(-0.12, 0.33, -0.215), vec3(0.30, 0.18, 0.012), 0.0, CORAL); k.b(vec3(-0.12, 0.415, -0.12), vec3(0.30, 0.012, 0.20), 0.0, CORAL); for (x, p) in [(0.14f32, TEAL), (0.23, AMBER)] { k.rod(vec3(x, 0.38, -0.08), vec3(x, 0.52, -0.08), 0.035, 9, p); k.rod(vec3(x, 0.52, -0.08), vec3(x, 0.60, -0.08), 0.014, 7, p) } for x in [-0.2f32, 0.2] { k.b(vec3(x, 0.20, 0.0), vec3(0.045, 0.405, 0.43), 0.0, HONEY_D) }
+}
+
 pub const PROPS: &[Prop] = &[
+    px("frame_flat", frame_flat, 3.0, 40.0, true, false), px("steam_box", steam_box, 3.0, 40.0, true, false), px("bend_form", bend_form, 2.4, 40.0, true, false), px("strake", strake, 2.4, 40.0, true, false),
+    px("jam_family", jam_family, 2.6, 40.0, true, false), px("jam_lone", jam_lone, 2.6, 40.0, true, false), px("jam_ramp", jam_ramp, 3.0, 40.0, true, false), px("hamper", hamper, 0.7, 40.0, true, false),
     px("elder", elder, 4.6, 40.0, true, true), px("larch_a", larch_a, 3.0, 40.0, true, false), px("larch_b", larch_b, 2.2, 40.0, true, false), px("larch_c", larch_c, 0.9, 40.0, true, false),
     px("deck", deck, 3.2, 40.0, false, true), px("deck_gate", deck_gate, 3.2, 40.0, false, true), px("guard", guard, 1.6, 40.0, false, false), px("gangway", gangway, 2.6, 40.0, false, false), px("house", house, 3.2, 40.0, false, true), px("bridge_10", bridge_10, 2.4, 40.0, false, false), px("bridge_15", bridge_15, 2.4, 40.0, false, false),
     px("crew", crew, 6.0, 40.0, true, true), px("rib", rib, 5.0, 40.0, true, false), px("keel", keel, 3.0, 40.0, false, false), px("hull_end", hull_end, 6.0, 40.0, true, false), px("staging", staging, 4.0, 40.0, false, false), px("stair", stair, 2.6, 40.0, false, false), px("shed_bay", shed_bay, 3.2, 40.0, true, true), px("shed_end", shed_end, 3.2, 40.0, true, true), px("shed_face", shed_face, 3.2, 40.0, true, true), px("dust_riser", dust_riser, 3.0, 40.0, true, true), px("saw_line", saw_line, 2.6, 40.0, true, false),

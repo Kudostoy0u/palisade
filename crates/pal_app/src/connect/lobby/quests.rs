@@ -43,6 +43,18 @@ mod tests {
         crate::assets::load(&Default::default(), &crate::paths::Paths::resolve(), &Default::default()).expect("assets").0
     }
 
+    /// What the level road promises lies on the Locker's shelves under the same name and with the same picture.
+    #[test]
+    fn earned_pieces_are_the_same_in_profile_and_locker() {
+        use crate::connect::lobby::goods;
+        let shelves = [goods::backs(), goods::pickaxes(), goods::gliders()].concat();
+        for piece in &pal_profile::PIECES {
+            let found = shelves.iter().find(|(_, item)| goods::saved_as(item.id) == piece.key);
+            assert_eq!(found.map(|(_, item)| (item.id, item.name)), Some((piece.picture, piece.name)));
+            assert!(ware_atlas::place(piece.picture).is_some(), "{} has no picture", piece.key);
+        }
+    }
+
     /// Every chapter can be done on the island as it is: enough lockers and named places inside the region.
     #[test]
     #[ignore] // builds the whole island
@@ -87,7 +99,7 @@ mod tests {
         let mode = MatchMode { team: TeamSize::Solo, build: true };
         let plan = TeamPlan::new(mode.team, 1, 50);
         let lineup = crate::connect::teams::Lineup { plan, outfits: vec![] };
-        let cfg = MatchCfg { seed, lineup, mode, skill: 0.9, start, autoplay: true, outfit: 0, time_scale: 1.0, realtime: false };
+        let cfg = MatchCfg { seed, lineup, mode, skill: 0.9, start, autoplay: true, outfit: 0, time_scale: 1.0, realtime: false, join: None };
         let mut game = Match::new(&crate::play::Assets2::from(assets), cfg);
         let (mut input, settings) = (pal_input::Input::new(), Settings::default());
         let (mut steps, mut by, mut with) = (vec![], String::new(), "");
@@ -128,6 +140,7 @@ mod tests {
         profile.set_places(&assets.world.pois);
         profile.set_regions(region_of);
         profile.turn_quests(NOW);
+        let mut best: Option<pal_profile::Ledger> = None;
         for game in &all {
             profile.begin_mode(game.info, game.mode);
             for step in &game.steps {
@@ -138,7 +151,10 @@ mod tests {
             }
             let end = MatchEnd { place: game.place, shots: game.stats[0], hits: game.stats[1], by: &game.by, with: game.with };
             let ledger = profile.finish(&end).expect("a counted match");
-            println!("{} {} marks, {} chits", ledger.result.line(), ledger.earned, ledger.chits);
+            println!("{} {} marks, {} chits, {} quests moved", ledger.result.line(), ledger.earned, ledger.chits, ledger.moved.len());
+            if best.as_ref().is_none_or(|best| ledger.moved.len() > best.moved.len()) {
+                best = Some(ledger);
+            }
         }
         let quests = view(&profile, NOW);
         for row in quests.day.iter().chain(&quests.week) {
@@ -150,36 +166,55 @@ mod tests {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shots/pal_app/played");
         let mut opened = pal_profile::Store::open(&folder, NOW);
         opened.store.save(&profile).expect("the log is written");
-        draw(&profile, &assets.reg);
+        draw(&profile, &assets, best.as_ref());
     }
 
-    fn draw(profile: &Profile, reg: &MeshRegistry) {
+    fn draw(profile: &Profile, assets: &crate::assets::Assets, ledger: Option<&pal_profile::Ledger>) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (_, atlas) = Ui::new();
-        let items = crate::item_icons::atlas(reg, None);
+        let items = crate::item_icons::atlas(&assets.reg, None);
         pal_ui::draw::measure_items(&items.px, items.w);
         let font = Some((atlas.font.0, atlas.font.1, atlas.font.2.as_slice()));
-        let textures = SoftTex { font, icons: Some(&atlas.icons), items: Some(&items), map: None };
+        let textures = SoftTex { font, icons: Some(&atlas.icons), items: Some(&items), map: Some(&assets.world.map) };
         let _ = std::fs::create_dir_all(root.join("shots/pal_app"));
         let rank = profile.rank();
-        for (shape, size) in [("3x2", vec2(2560.0, 1664.0)), ("16x9", vec2(2560.0, 1440.0))] {
-            for (name, page) in [("quests", LobbyPage::Quests), ("profile", LobbyPage::Profile), ("claim", LobbyPage::Quests)] {
-                let mut state = HudState { screen: Screen::Menu, size, scale: 2.0, time: 1.7, dt: 1.0 / 60.0, ..Default::default() };
+        for (shape, size, scale) in [("3x2", vec2(2560.0, 1664.0), 2.0), ("16x9", vec2(2560.0, 1440.0), 2.0), ("small", vec2(1280.0, 832.0), 1.0)] {
+            for (name, page) in [("quests", LobbyPage::Quests), ("profile", LobbyPage::Profile), ("claim", LobbyPage::Quests), ("after", LobbyPage::Play), ("line", LobbyPage::Play)] {
+                let mut state = HudState { screen: Screen::Menu, size, scale, time: 1.7, dt: 1.0 / 60.0, ..Default::default() };
                 state.lobby = LobbyView {
                     on: true,
                     page,
                     chits: Some(profile.chits()),
                     level: rank.rank,
                     level_done: rank.into as f32 / rank.need.max(1) as f32,
+                    level_marks: [rank.into, rank.need],
                     quests: view(profile, NOW),
                     profile: super::super::profile::view(profile, "Ada"),
                     ..Default::default()
                 };
                 let (mut ui, _) = Ui::new();
                 ui.new_items = true;
+                ui.set_pois(&assets.world.pois);
                 let mut list = UiDrawList::default();
-                let unit = Ui::unit(size, 2.0);
+                let unit = Ui::unit(size, scale);
                 state.mouse = vec2(-90.0, -90.0);
+                if name == "line" {
+                    // in the match, a moment after a quest was finished
+                    state.lobby = LobbyView::default();
+                    state.screen = Screen::Playing;
+                    state.health = 74.0;
+                    state.shield = 50.0;
+                    state.log.quest_done = Some(QuestDone { title: "Walk one kilometre in Lanternmouth".into(), chits: 75, age: 0.9 });
+                }
+                if name == "after" {
+                    // the page after a match, open at its quests
+                    state.lobby = LobbyView::default();
+                    state.screen = Screen::Defeat;
+                    state.place = ledger.map_or(0, |ledger| ledger.result.place);
+                    profile.fill_log(ledger, &mut state.log);
+                    ui.frame(&state, &mut list);
+                    ui.turn_recap(3);
+                }
                 for _ in 0..90 {
                     ui.frame(&state, &mut list);
                 }

@@ -33,14 +33,14 @@ impl Datum {
     pub fn kit(&self, high: bool, skirt: bool) -> Kit {
         let mut k = Kit::default(); let hd = &self.head; let fine = high; let s = if high { 0.42 } else { 1.0 }; let n = |lo: usize, hi: usize| if high { hi } else { lo }; let rub = rgb(0xFFF8E8);
         let mk = |lo: Vec3, hi: Vec3, cell: f32, tris: usize, imp: f32, f: &Field| { let m = nets(lo, hi, cell * s, cell * 0.5 * s, f); if high { m } else { reduce(&m, tris, &|_| imp) } };
-        let hf = self.hair_at(fine); let mut m = hd.mesh(1.47, n(2250, 60000)); if !high { m.idx = deep_cut(&m, &hf, 0.0035); m = m.compact() } // no scalp deep under the hair
+        let hf = self.hair_at(fine); let mut m = hd.mesh(1.47, n(2040, 60000)); if !high { m.idx = deep_cut(&m, &hf, 0.0035); m = m.compact() } // no scalp deep under the hair
          m.idx = m.idx.chunks_exact(3).filter(|t| !t.iter().all(|&i| m.verts[i as usize].pos[1] < 1.4725)).flatten().copied().collect(); k.cloth(m, Mask::Neck, 2.2, 3); hd.features(&mut k);
-        let (lo, hi) = head_box(); wear(&mut k, hair_mesh_on(hd, &hf, lo, hi, 0.0026 * s, n(1780, 110000), rgb(0x9C9792)).map(|v| { let c = Self::hair_tone(v.p(), [v.col[0], v.col[1], v.col[2]]); v.col[..3].copy_from_slice(&c) }), 1.0, 3); wear(&mut k, self.locks(rgb(0xA6A29F)), 1.0, 3);
+        let flow = self.hair_flow(); let (lo, hi) = head_box(); wear(&mut k, hair_mesh_on(hd, &hf, lo, hi, 0.0026 * s, n(1780, 110000), rgb(0x9C9792)).map(|v| { let c = Self::hair_tone(v.p(), [v.col[0], v.col[1], v.col[2]]); let c = mix_rgb(c, mul_rgb(rgb(0xD8D2C8), v.col[0] as f32 / 156.0), 0.55 * smoothstep(0.45, 1.0, flow(v.p()).1)); v.col[..3].copy_from_slice(&c) }), 1.0, 3); wear(&mut k, self.locks(rgb(0xA6A29F)), 1.0, 3);
         k.cloth(set_paint(mk(vec3(-0.14, 1.42, -0.13), vec3(0.14, 1.59, 0.15), 0.0052, 640, 0.3, &|p| self.knit(p, fine)), Mat::Knit, rgb(0xD8B27A)), Mask::Collar, 1.0, 3);
         // ---- coat
-        let coat = |p: Vec3| self.coat(p, fine); let m = nets(vec3(-0.68, 0.98, -0.26), vec3(0.68, 1.58, 0.28), 0.0066 * s, 0.0033 * s, &coat); let m = if high { m } else { cull_inside(m, &|p| self.cape_yoke(p), 0.008) }; // nothing under the shoulder piece, it never comes off
+        let coat = |p: Vec3| self.coat(p, fine); let m = nets(vec3(-0.68, 0.98, -0.26), vec3(0.68, 1.58, 0.28), 0.0066 * s, 0.0033 * s, &coat); let m = if high { m } else { cull_inside(m, &|p| self.cape_yoke(p).min(under_leaf(p)), 0.008) }; // nothing under the shoulder piece and the pad, they never come off
         // triangles go where cloth bends or is looked at (elbows, sleeves, breast yoke); the back under the cape gets next to none
-        let m = if high { m } else { reduce(&m, 1890, &|p| { let c = arm_co(ax(p)); if c.x > 0.06 && c.y > -0.14 { 0.34 - 0.04 * smoothstep(0.10, 0.16, c.x) + 0.45 * bump(c.x - ELBOW, 0.065) + 0.18 * smoothstep(0.390, 0.410, c.x) } else if p.z > 0.02 && p.x < 0.05 && p.y < 1.36 { 0.05 } else if p.z < 0.0 && p.y > 1.33 { 0.34 } else { 0.20 } }) };
+        let m = if high { m } else { reduce(&m, 1840, &|p| { let c = arm_co(ax(p)); if c.x > 0.06 && c.y > -0.14 { 0.34 - 0.04 * smoothstep(0.10, 0.16, c.x) + 0.45 * bump(c.x - ELBOW, 0.065) + 0.18 * smoothstep(0.390, 0.410, c.x) } else if p.z > 0.02 && p.x < 0.05 && p.y < 1.36 { 0.05 } else if p.z < 0.0 && p.y > 1.33 { 0.34 } else { 0.20 } }) };
         let m = paint_zones(m, Mat::Fabric, INK, &[zone(Mat::Fabric, DEEP, |p| self.yoke(p)), zone(Mat::Fabric, IVORY, |p| self.cuff(p))]); k.cloth(worn(m, &coat, 5, 0.14, rgb(0x8FA0C6)), Mask::Coat2, 1.1, 3);
         let yf = |p: Vec3| self.cape_yoke(p); let m = nets(vec3(-0.44, 1.24, -0.24), vec3(0.19, 1.64, 0.29), 0.0052 * s, 0.0026 * s, &yf); let m = cull_inside(m, &|p| self.coat(p, false), 0.004); let m = if high { m } else { reduce(&m, 700, &|_| 0.35) }; k.cloth(worn(set_paint(m, Mat::Fabric, CORAL), &yf, 8, 0.12, rgb(0xFFB49C)), Mask::Body, 1.0, 3);
         // out on the shoulder the whole ring turns with the arm; with its underside left on the chest the rolled edge crumples as soon as the arm hangs
@@ -85,19 +85,21 @@ impl Datum {
         let cf = |p: Vec3| self.coat(p, false); let up = AP + vec3(0.0, 0.25, 0.0); let cork = rgb(0xC79A63);
         // three thin layers that saddle the shoulder: the leaf 2 mm off the padded coat, hide and cork on it and nowhere past its edge; each moves exactly like the cloth right below it
         let fl = |p: Vec3| self.coat_folds(p, false, 0.12) - 0.002; let below = |p: Vec3| weigh(foot(&fl, p), Mask::Coat2);
-        let fo = densify(&[vec2(-0.066, 0.084), vec2(0.066, 0.084), vec2(0.078, 0.040), vec2(0.078, -0.048), vec2(0.046, -0.084), vec2(-0.078, -0.084), vec2(-0.078, 0.040)], 0.018);
-        k.custom(dye(plate(&fl, SH + AD * 0.050 + AP * 0.08, up, -AD, &fo, &Plate { thick: 0.0070, puff: 0.0030, inset: 0.006, rows: 2, lift: 0.0 }), Mat::Fabric, CORAL), false, below, 1.0, 2);
-        let pf = |p: Vec3| fl(p) - 0.0080; let po = densify(&[vec2(-0.056, 0.048), vec2(0.056, 0.048), vec2(0.064, 0.010), vec2(0.056, -0.040), vec2(0.028, -0.062), vec2(-0.028, -0.062), vec2(-0.056, -0.040), vec2(-0.064, 0.010)], 0.030);
-        // hide and cork are one stiff saddle: they turn as a whole, only the hide's rim gives way to the cloth
         let mid = SH + AD * 0.022 + AP * 0.09; let core = below(mid); let r = up.cross(-AD).normalize(); let u = (-AD).cross(r);
-        let saddle = |p: Vec3| { let mut w = core; let t = smoothstep(0.046, 0.074, vec2((p - mid).dot(r), (p - mid).dot(u)).length()); for (a, b) in w.iter_mut().zip(below(p)) { *a = lerp(*a, b, t) } w };
+        let saddle = |p: Vec3| { let mut w = core; let q = p - mid; let t = smoothstep(0.52, 0.96, (q.dot(r).abs() / 0.078).max(q.dot(u).max(q.dot(u) * -0.80) / 0.074)); for (a, b) in w.iter_mut().zip(below(p)) { *a = lerp(*a, b, t) } w };
+        let fo = densify(&[vec2(-0.034, 0.082), vec2(0.034, 0.082), vec2(0.060, 0.068), vec2(0.076, 0.036), vec2(0.078, -0.048), vec2(0.046, -0.084), vec2(-0.078, -0.084), vec2(-0.076, 0.036), vec2(-0.060, 0.068)], 0.018);
+        // the edge towards the neck is tucked in: the coat bends in larger steps than the thin leaf
+        let tucked = |p: Vec3| { let q = p - mid; fl(p) + 0.0060 * smoothstep(0.022, 0.056, q.dot(u)) + 0.0025 * smoothstep(0.055, 0.078, q.dot(r).abs()) };
+        k.custom(dye(plate(&tucked, SH + AD * 0.050 + AP * 0.08, up, -AD, &fo, &Plate { thick: 0.0070, puff: 0.0030, inset: 0.006, rows: 2, lift: 0.0 }), Mat::Fabric, CORAL), false, saddle, 1.0, 2);
+        let pf = |p: Vec3| fl(p) - 0.0080; let po = densify(&[vec2(-0.046, 0.044), vec2(0.046, 0.044), vec2(0.062, 0.010), vec2(0.056, -0.040), vec2(0.028, -0.062), vec2(-0.028, -0.062), vec2(-0.056, -0.040), vec2(-0.062, 0.010)], 0.030);
+        // leaf, hide and cork share one stiff middle and one soft rim, so no layer can sink into the next
         k.custom(dye(plate(&pf, SH + AD * 0.024 + AP * 0.08, up, -AD, &po, &Plate { thick: 0.0085, puff: 0.0025, inset: 0.009, rows: 2, lift: 0.0 }), Mat::Leather, HIDE), false, saddle, 1.0, 2);
         // cork block with a straight edge; grooves inside it keep a carried pole from rolling
         let cp = |p: Vec3| { let q = p - mid; let rim = (0.042 - q.dot(r).abs()).min(0.038 - q.dot(u).abs()); pf(p) - 0.0085 + 0.0022 * bump((arm_co(p).x + 0.012).rem_euclid(0.021) - 0.0105, 0.0032) * smoothstep(0.003, 0.010, rim) };
         k.custom(dye(plate(&cp, mid, up, -AD, &densify(&rrect(0.084, 0.076, 0.012, 2), 0.012), &Plate { thick: 0.0070, puff: 0.0010, inset: 0.003, rows: 4, lift: 0.0 }), Mat::Leather, cork), false, |_| core, 0.6, 2);
         // the arm strap runs over the leaf's lower end and holds it down
-        let across = up.cross(-AD).normalize(); let over_leaf = |p: Vec3| { let side = ((p - SH).dot(across).abs() - 0.074).max(0.0); self.sleeve(p).min(fl(p) - 0.0085 + 0.5 * side + 2.0 * (0.012 - arm_co(p).y).max(0.0)) };
-        let c = arm_pt(0.120, 0.0, 0.0); let g = girdle(&over_leaf, c, AD, 0.14, 22); k.custom(dye(strap(&over_leaf, &g, &Strap { width: 0.026, thick: 0.0060, lift: 0.0030, closed: true, taut: 0.6 }), Mat::Leather, mul_rgb(HIDE, 0.78)), false, below, 0.7, 1);
+        let across = up.cross(-AD).normalize(); let over_leaf = |p: Vec3| { let side = ((p - SH).dot(across).abs() - 0.074).max(0.0); self.sleeve(p).min(fl(p) - 0.0085 + 1.0 * side + 2.0 * (0.012 - arm_co(p).y).max(0.0)) };
+        let c = arm_pt(0.120, 0.0, 0.0); let g = girdle(&over_leaf, c, AD, 0.14, 22); k.custom(dye(strap(&over_leaf, &g, &Strap { width: 0.026, thick: 0.0060, lift: 0.0015, closed: true, taut: 0.25 }), Mat::Leather, mul_rgb(HIDE, 0.78)), false, below, 0.7, 1);
         let h = |p: Vec3| over_leaf(p) - 0.006; stick(k, &h, buckle(0.030, BRASS), arm_pt(0.120, 0.05, -0.07), vec3(0.35, 0.35, 1.0), AP, Mask::Body, 1);
         // level gauge on the left forearm: painted wood case with a glass vial on a hide bed. It sits where the forearm no longer bends (6 cm past the elbow), or its straps hang off the bent arm as rings
         let mx = |v: Vec3| vec3(-v.x, v.y, v.z); let (ad, ap) = (mx(AD), mx(AP)); let (p, n) = touch(&cf, mx(arm_pt(0.366, 0.08, 0.020)), ap + vec3(0.0, 0.0, -0.35)); let x = ad.reject_from(n).normalize_or(Vec3::X); let q = Quat::from_mat3(&Mat3::from_cols(x, n.cross(x), n));
@@ -148,6 +150,8 @@ impl Datum {
         k.stiff(m, vec3(0.0, 1.33, 0.14), Mask::Torso, 5.0, 3);
     }
 }
+/// Negative on the coat below the middle of the right shoulder leaf, about 2 cm in from its edge.
+fn under_leaf(p: Vec3) -> f32 { let r = (AP + vec3(0.0, 0.25, 0.0)).cross(-AD).normalize(); let u = (-AD).cross(r); let q = p - (SH + AD * 0.050 + AP * 0.08); (q.dot(r).abs() - 0.056).max(q.dot(u).abs() - 0.060).max(0.020 - arm_co(p).y).max(0.012 - arm_co(p).x).max(arm_co(p).x - 0.110) }
 fn face_y(n: Vec3) -> Quat { super::sculpt::face(n, Vec3::Y) }
 /// Dense sculpt: no reduction, fine relief on, no LODs.
 pub fn high() -> Kit { Datum::new().kit(true, true) }

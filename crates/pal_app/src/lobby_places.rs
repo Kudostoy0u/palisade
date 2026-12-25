@@ -85,7 +85,8 @@ impl Places {
             let face = yaw + turn;
             let root = Mat4::from_translation(self.feet[index]) * Mat4::from_rotation_y(face);
             pose(assets, figure, outfit, root, face, dt);
-            let pickaxe = assets.ids.items[ItemKind::Pickaxe as usize];
+            let pickaxe = assets.ids.racks.pickaxe(outfit, &figure.wear);
+            crate::connect::hair::comb_at_home(figure, assets, outfit, root, dt);
             submit_actor(figure, outfit, pickaxe, assets, root, root, vec4(1.0, 0.0, 0.0, 0.0), out);
             figure.after_draw(root);
         }

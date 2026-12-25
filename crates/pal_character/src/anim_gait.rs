@@ -7,8 +7,8 @@ use pal_core::*;
 use std::f32::consts::{PI, TAU};
 
 /// Ankle relative to the ball of the foot in bind pose: 6 cm above it, 13 cm behind.
-const ANKLE_BACK: f32 = 0.13;
-const ANKLE_UP: f32 = 0.06;
+pub(super) const ANKLE_BACK: f32 = 0.13;
+pub(super) const ANKLE_UP: f32 = 0.06;
 const BALL_Y: f32 = 0.03;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,7 +50,8 @@ pub struct Stride { pub mv: f32, pub run: f32, pub sprint: f32, pub crouch: f32,
 
 /// Seconds per full cycle against speed. Shared with `cycle_length` so audio can match.
 fn period(v: f32, crouch: f32) -> f32 { let w = curve(&[(0.4, 1.06), (1.5, 0.98), (3.0, 0.83), (4.2, 0.73), (5.6, 0.667), (7.8, 0.597), (10.0, 0.54)], v); lerp(w, curve(&[(0.4, 1.20), (1.5, 1.05), (3.0, 0.80), (5.0, 0.64)], v), crouch) }
-fn duty(v: f32, crouch: f32) -> f32 { let w = curve(&[(0.4, 0.66), (1.5, 0.58), (3.0, 0.39), (4.2, 0.323), (5.6, 0.266), (7.8, 0.190), (10.0, 0.175)], v); lerp(w, curve(&[(0.4, 0.66), (1.5, 0.60), (3.0, 0.53), (5.0, 0.34)], v), crouch) }
+/// Ground contact as a fraction of the full cycle. Both feet are free for 0.5 - duty per step.
+fn duty(v: f32, crouch: f32) -> f32 { let w = curve(&[(0.4, 0.66), (1.5, 0.58), (3.0, 0.39), (4.2, 0.323), (5.6, 0.266), (7.8, 0.190), (10.0, 0.175)], v) - smoothstep(4.8, 5.6, v) * lerp(0.035, 0.009, smoothstep(5.6, 7.8, v)); lerp(w, curve(&[(0.4, 0.66), (1.5, 0.60), (3.0, 0.53), (5.0, 0.34)], v), crouch) }
 /// Metres travelled per full two-step cycle at a given speed (footsteps land every half of this).
 pub fn cycle_length(speed: f32, crouch: bool) -> f32 { let c = crouch as u8 as f32; (period(speed, c) * speed).max(0.45) }
 
@@ -68,9 +69,9 @@ const SW_BACK: &[(f32, f32)] = &[(0.0, -0.10), (0.3, 0.45), (0.65, 0.65), (1.0, 
 const ST_SIDE: &[(f32, f32)] = &[(0.0, 0.08), (0.2, 0.0), (0.6, 0.0), (1.0, 0.55)];
 const SW_SIDE: &[(f32, f32)] = &[(0.0, 0.55), (0.25, 0.65), (0.65, 0.2), (1.0, 0.08)];
 /// Ball-of-foot clearance.
-const LIFT_FWD: &[(f32, f32)] = &[(0.0, 0.0), (0.14, 0.09), (0.36, 0.25), (0.56, 0.21), (0.8, 0.075), (0.93, 0.03), (1.0, 0.0)];
-/// Sprinting: heel up to the seat, knee through high, and the leading foot still well off the ground while he flies.
-const LIFT_SPRINT: &[(f32, f32)] = &[(0.0, 0.0), (0.10, 0.13), (0.34, 0.40), (0.56, 0.36), (0.8, 0.17), (0.93, 0.055), (1.0, 0.0)];
+const LIFT_FWD: &[(f32, f32)] = &[(0.0, 0.0), (0.14, 0.10), (0.34, 0.215), (0.56, 0.16), (0.8, 0.085), (0.93, 0.036), (1.0, 0.0)];
+/// Sprinting: recover the heel early, then unfold the knee through the forward swing.
+const LIFT_SPRINT: &[(f32, f32)] = &[(0.0, 0.0), (0.10, 0.13), (0.32, 0.32), (0.56, 0.265), (0.8, 0.15), (0.93, 0.055), (1.0, 0.0)];
 const LIFT_LOW: &[(f32, f32)] = &[(0.0, 0.0), (0.2, 0.07), (0.5, 0.12), (0.8, 0.06), (1.0, 0.0)];
 
 impl Gait {
@@ -191,6 +192,22 @@ impl Gait {
         let slope = (self.feet[L].gp + self.feet[R].gp) * 0.5; self.grade = damp(self.grade, slope.clamp(-0.7, 0.7).tan() * self.way, 7.0, dt);
     }
     /// Ankle target for a grounded foot; `extra` rolls it further onto the ball when the leg runs out of length.
+    /// Somebody else decides where this foot is (a gesture): ball (x, z), yaw, metres off the ground, heel up (+) or toes up (-), whether it stands, and whether it came down just now.
+    /// Standing about afterwards goes on from there, so nothing slides when the gesture ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place(&mut self, s: usize, ball: Vec2, yaw: f32, lift: f32, heel: f32, planted: bool, strike: bool) {
+        let old = self.feet[s];
+        self.feet[s] = Foot { ball, yaw, planted, from: ball, from_yaw: yaw, s: 0.0, s0: 0.0, h: lift, pitch: heel, dh: 0.0, dp: 0.0, toe: heel.clamp(0.0, 1.0), roll: 0.0, strike, ..old };
+        self.moving = false; self.still = 1.0; self.hip_yaw = 0.0; self.speed = 0.0; self.pose = 0.0;
+    }
+    /// The gesture is over: a foot in the air steps to where it rests, from exactly where it is; one that stands comes down on its sole.
+    pub fn release(&mut self) {
+        for f in &mut self.feet {
+            (f.dh, f.dp) = (f.h, f.pitch);
+            if !f.planted { f.s = 0.0; f.from = f.ball; f.from_yaw = f.yaw; }
+            (f.h, f.pitch) = (0.0, 0.0);
+        }
+    }
     pub fn foot(&self, s: usize, extra: f32) -> FootT {
         let f = &self.feet[s]; let (h, pitch) = (f.h + f.dh, f.pitch + f.dp + extra); let heel = (-pitch).max(0.0); let base = ry(f.yaw) * rx(f.gp); let q = base * rx(-pitch);
         // pivot about the ball when the heel is up, about the heel when the toe is up

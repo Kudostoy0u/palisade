@@ -16,32 +16,54 @@ use std::f32::consts::TAU;
 pub const GLASS: f32 = 0.40;
 /// Free space between the rim and the rest of the HUD, design units.
 const RIM_ROOM: f32 = 12.0;
-/// Strength of the pale edge along the lines of the reticle.
-const EDGE: f32 = 0.40;
+/// Lines up to this width are pale with a dark edge, wider ones dark with a pale edge; design units.
+const THIN: f32 = 2.0;
+/// Strength of the edge along a thin line, and along a post.
+const THIN_EDGE: f32 = 0.80;
+const POST_EDGE: f32 = 0.40;
 /// Ranges of the marks below the centre, metres.
 pub const RANGES: [f32; 5] = [100.0, 150.0, 200.0, 250.0, 300.0];
-/// Width of a player's shoulders, metres: the marks of the heavy rifle are this wide at their range.
-pub const SHOULDERS: f32 = 0.55;
+/// Width of a standing player, metres. Every mark is open in the middle by this width at its range: whoever stands
+/// there fills the gap, and nothing covers him.
+pub const SHOULDERS: f32 = 0.60;
 
 /// Marks closer to the centre or to each other than this say nothing, design units.
 const LEAST_GAP: f32 = 2.5;
-/// Height of the range numbers and the room each needs on its side, design units.
-const NUMBER: f32 = 9.5;
-const NUMBER_ROOM: f32 = 7.5;
+/// Size of the range numbers (their digits are at least 14 pixels high on a picture of 1600 x 1040) and the
+/// way from one to the next that they need, design units.
+const NUMBER: f32 = 16.0;
+const NUMBER_ROOM: f32 = 13.0;
 /// From the middle to the numbers, so that they do not cover whoever stands on the mark.
-const NUMBER_AWAY: f32 = 20.0;
+const NUMBER_AWAY: f32 = 25.0;
+/// Length of the two strokes of the first mark, and how much shorter those of each next one are, design units.
+const FIRST_STROKE: f32 = 8.0;
+const SHORTER: f32 = 1.0;
+/// Strength of the pale edge along the strokes of a mark: they stay visible on dark ground.
+const STROKE_EDGE: f32 = 0.50;
+/// Radius of the dot in the middle of a mark, pixels.
+const DOT: f32 = 1.0;
+/// From the chest of a standing player to the ground, metres: that much stays free below the last mark at its range.
+const TO_THE_FEET: f32 = 1.35;
 const INK: u32 = 0x07090D;
+/// The shadow of the tube moves this much further with the second magnification step.
+const STEP_SWAY: f32 = 1.5;
+/// So many times the scope names the key for the second step.
+const KEY_TIMES: u32 = 3;
+/// Free height between the housing and the line with that key, design units.
+const KEY_BELOW: f32 = 46.0;
 
-/// The three reticles of the game. Drawn by us; none is a maker's.
+/// The reticles of the game. Drawn by us; none is a maker's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Reticle {
     /// thin cross with three posts, marks with numbers
     #[default]
     Bolt,
-    /// posts on all sides and marks as wide as a player at their range
+    /// posts on all sides
     Heavy,
     /// short cross and a dot
     Marksman,
+    /// Electronic sight, open centre with a fine aiming dot
+    Thermal,
 }
 
 /// What the game knows about the scoped gun in hand. Set it every frame while a scope is up.
@@ -56,11 +78,19 @@ pub struct Glass {
     pub sun: Vec3,
 }
 
+impl Glass {
+    /// The bolt-action glass for a round of this `speed` (m/s) and `gravity` (m/s²), against somebody
+    /// who crosses at 5.6 or 7.8 m/s, without sun.
+    pub fn of_round(speed: f32, gravity: f32) -> Glass {
+        let fall = RANGES.map(|metres| 0.5 * gravity * (metres / speed) * (metres / speed));
+        Glass { reticle: Reticle::Bolt, fall, lead: [5.6 / speed, 7.8 / speed], sun: Vec3::ZERO }
+    }
+}
+
 impl Default for Glass {
-    /// The bolt-action rifle at 400 m/s and 9.8 m/s², against 5.6 and 7.8 m/s, without sun.
+    /// The sniper's round, for samples and tests. The game sends the values of the gun in hand.
     fn default() -> Self {
-        let fall = RANGES.map(|metres| 0.5 * 9.8 * (metres / 400.0) * (metres / 400.0));
-        Glass { reticle: Reticle::Bolt, fall, lead: [5.6 / 400.0, 7.8 / 400.0], sun: Vec3::ZERO }
+        Glass::of_round(400.0, 26.0)
     }
 }
 
@@ -102,6 +132,26 @@ impl Sway {
     }
 }
 
+/// Counts how often the scope came up, for the line that names the key.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Raises {
+    up: bool,
+    count: u32,
+}
+
+impl Raises {
+    /// `scope` = how far it is raised, 0 to 1. True as long as the line belongs there.
+    fn step(&mut self, scope: f32) -> bool {
+        if scope > 0.9 && !self.up {
+            self.up = true;
+            self.count = self.count.saturating_add(1);
+        } else if scope < 0.1 {
+            self.up = false;
+        }
+        self.up && self.count <= KEY_TIMES
+    }
+}
+
 /// Design units on the screen for a distance across the view as a part of the range.
 fn units_per_part(half_height: f32, fov_y: f32) -> f32 {
     half_height / (fov_y * 0.5).tan().max(0.01)
@@ -114,14 +164,53 @@ impl Ui {
         let c = vec2(cx.w, cx.hh) * 0.5;
         let radius = cx.hh * GLASS * if self.still { 1.0 } else { 1.18 - 0.18 * up };
         self.sway.step(&cx.h.cam, cx.dt);
-        let shift = if self.still { Vec2::ZERO } else { self.sway.shift };
+        let closer = self.scope_step.clamp(0.0, 1.0);
+        let shift = if self.still { Vec2::ZERO } else { self.sway.shift * (1.0 + (STEP_SWAY - 1.0) * closer) };
+        let name_key = self.raises.step(cx.h.scope);
         let before = cx.p.alpha;
         cx.p.alpha = before * up;
         reticle(cx, c, radius, &self.glass);
         housing(cx, c, radius, shift);
-        reflection(cx, c, radius, self.glass.sun);
+        if self.glass.reticle == Reticle::Thermal {
+            let ice = hex(0x7EF1FF);
+            let label = T::label(14.0).col(ice).world();
+            let width = cx.p.tw(label, "THERMAL");
+            let y = c.y - radius * 0.78;
+            cx.p.textc(label, c.x - width * 0.5, y, "THERMAL");
+            for side in [-1.0, 1.0] {
+                let start = vec2(c.x + side * (width * 0.5 + 9.0), y);
+                cx.p.line(start, start + vec2(side * radius * 0.11, 0.0), 1.2, fade(ice, 0.72));
+            }
+            for quadrant in 0..4 {
+                let a = quadrant as f32 * TAU / 4.0;
+                cx.p.arc(c, radius - 7.0, 1.5, a - 0.20, a + 0.20, 16, |_| fade(ice, 0.75));
+            }
+        } else {
+            reflection(cx, c, radius, self.glass.sun);
+        }
+        // a hint, such as "Reload", has the same place and comes first
+        if name_key && !self.keys.sprint.is_empty() && self.an.hint_k < 0.01 {
+            cx.p.alpha = before * up * (1.0 - closer);
+            key_line(cx, vec2(c.x, below_glass(cx.hh)), &self.keys.sprint);
+        }
         cx.p.alpha = before;
     }
+}
+
+/// Middle of a line of words under the glass, so that nothing lies over the marks and the opponent.
+pub(crate) fn below_glass(height: f32) -> f32 {
+    height * (0.5 + GLASS) + KEY_BELOW
+}
+
+/// The key that looks closer, and what it does; `at` = middle of the line.
+fn key_line(cx: &mut Cx, at: Vec2, key: &str) {
+    const SIZE: f32 = 24.0;
+    const AWAY: f32 = 9.0;
+    let words = T::label(18.0).col(pal::CHALK).world();
+    let cap = key_w(&cx.p, SIZE, key);
+    let left = at.x - (cap + AWAY + cx.p.tw(words, "Look closer")) * 0.5;
+    cx.p.key(vec2(left + cap * 0.5, at.y), SIZE, key, 0.0);
+    cx.p.textc(words, left + cap + AWAY, at.y, "Look closer");
 }
 
 /// Black surround, edge of the tube and the soft shadow that slides over the glass.
@@ -166,16 +255,25 @@ fn reflection(cx: &mut Cx, c: Vec2, radius: f32, sun: Vec3) {
 /// The lines of a reticle: from, to and width.
 type Lines = Vec<(Vec2, Vec2, f32)>;
 
-/// Draws them with a pale edge of one pixel, so that they can be read on a dark opponent as well; on snow the edge
-/// cannot be seen. All edges come first: none may cut through a line that it crosses.
+/// Core and edge of a line of this width. A thin line is pale with a dark edge: one of the two stands out
+/// against forest, snow and sky alike. A post is wide enough to be dark.
+fn colours(width: f32) -> (Col, Col) {
+    if width <= THIN {
+        (fade(pal::WHITE, 0.95), fade(hex(INK), THIN_EDGE))
+    } else {
+        (fade(hex(INK), 0.94), fade(pal::WHITE, POST_EDGE))
+    }
+}
+
+/// Draws them with an edge of one pixel. All edges come first: none may cut through a line that it crosses.
 fn draw_lines(p: &mut Painter, lines: &Lines) {
     let pixel = 1.0 / p.u;
     for (a, b, width) in lines {
         let along = (*b - *a).normalize_or_zero() * pixel;
-        p.line(*a - along, *b + along, width + 2.0 * pixel, fade(pal::WHITE, EDGE));
+        p.line(*a - along, *b + along, width + 2.0 * pixel, colours(*width).1);
     }
     for (a, b, width) in lines {
-        p.line(*a, *b, *width, fade(hex(INK), 0.94));
+        p.line(*a, *b, *width, colours(*width).0);
     }
 }
 
@@ -210,22 +308,24 @@ fn reticle(cx: &mut Cx, c: Vec2, radius: f32, glass: &Glass) {
     let (arms, top): (&[(f32, f32, f32)], bool) = match glass.reticle {
         Reticle::Bolt => (&[(0.0, 0.24, 0.7), (0.24, 0.56, 1.3), (0.56, 0.99, 4.2)], false),
         Reticle::Heavy => (&[(0.02, 0.30, 0.8), (0.30, 0.46, 2.0), (0.46, 0.99, 7.0)], true),
+        Reticle::Thermal => (&[(0.036, 0.115, 1.0), (0.134, 0.154, 1.0)], true),
         Reticle::Marksman => (&[(0.03, 0.16, 1.0), (0.80, 0.99, 3.0)], true),
     };
+    let found = marks(glass, per_part, radius * 0.9);
+    // no line hangs through the marks: one aims at a person there, not at a line
+    let below = found.last().map_or(0.0, |(i, y)| y + TO_THE_FEET / RANGES[*i] * per_part);
     let mut lines = Lines::new();
     for dir in [right, -right, down, -down] {
         let thin = dir == -down && !top;
+        let free = if dir == down { below } else { 0.0 };
         for (from, to, width) in arms {
-            let width = if thin { width.min(1.3) } else { *width };
-            lines.push((c + dir * radius * *from, c + dir * radius * *to, width));
+            let (from, to) = ((radius * from).max(free), radius * to);
+            if from < to {
+                lines.push((c + dir * from, c + dir * to, if thin { width.min(1.3) } else { *width }));
+            }
         }
     }
-    let found: Vec<(usize, Vec2, f32)> = marks(glass, per_part, radius * 0.9)
-        .into_iter()
-        .map(|(i, y)| (i, c + down * y, mark_half(glass.reticle, i, per_part)))
-        .collect();
-    lines.extend(found.iter().map(|(_, at, half)| (*at - right * *half, *at + right * *half, 0.9)));
-    let numbered = glass.reticle != Reticle::Marksman;
+    let numbered = !matches!(glass.reticle, Reticle::Marksman | Reticle::Thermal);
     for (lead, tall) in glass.lead.iter().zip([3.5, 6.0]) {
         let x = lead * per_part;
         if numbered && x >= LEAST_GAP && x < radius * 0.9 {
@@ -233,38 +333,78 @@ fn reticle(cx: &mut Cx, c: Vec2, radius: f32, glass: &Glass) {
         }
     }
     draw_lines(&mut cx.p, &lines);
-    // full hundreds stand on the right, the halves between them on the left
-    let mut free = [f32::MIN; 2];
-    for (i, at, half) in found.into_iter().filter(|_| numbered) {
-        let side = i % 2;
-        if at.y >= free[side] + NUMBER_ROOM {
-            free[side] = at.y;
-            number(cx, at, half, side == 0, RANGES[i]);
+    for (i, y) in &found {
+        mark(&mut cx.p, c + down * *y, stroke(*i, per_part));
+    }
+    if numbered {
+        // one column, right of the widest mark
+        let widest = found.iter().map(|(i, _)| stroke(*i, per_part).1).fold(0.0, f32::max);
+        let away = (widest + 4.5).max(NUMBER_AWAY);
+        for (i, y) in with_number(&found).into_iter().filter_map(|mark| found.get(mark)) {
+            number(cx, c + vec2(away, *y), RANGES[*i]);
         }
+    }
+    if glass.reticle == Reticle::Thermal {
+        cx.p.circle(c, 2.5, hex(INK));
+        cx.p.circle(c, 1.5, hex(0x7EF1FF));
+        return;
     }
     cx.p.circle(c, 2.0, fade(pal::WHITE, 0.45));
     cx.p.circle(c, 1.4, pal::CORAL);
 }
 
-/// Half the width of a mark; on the heavy rifle it is that of a pair of shoulders at this range.
-fn mark_half(kind: Reticle, mark: usize, per_part: f32) -> f32 {
-    match kind {
-        Reticle::Heavy => SHOULDERS * 0.5 / RANGES[mark] * per_part,
-        _ if mark.is_multiple_of(2) => 7.0,
-        _ => 4.5,
+/// Which of these marks (index into [`RANGES`] and height) carry a number: the full hundreds, as far as there is
+/// room.
+fn with_number(marks: &[(usize, f32)]) -> Vec<usize> {
+    let mut last = f32::MIN;
+    let mut out = vec![];
+    for (mark, (range, y)) in marks.iter().enumerate() {
+        if range.is_multiple_of(2) && *y >= last + NUMBER_ROOM {
+            last = *y;
+            out.push(mark);
+        }
+    }
+    out
+}
+
+/// Where the strokes of a mark begin and end, left and right of its middle, design units. Between them there is
+/// room for a player at that range.
+fn stroke(mark: usize, per_part: f32) -> (f32, f32) {
+    let gap = SHOULDERS * 0.5 / RANGES[mark] * per_part;
+    (gap, gap + FIRST_STROKE - SHORTER * mark as f32)
+}
+
+/// Two dark strokes, exactly one pixel high, with a pale edge of one pixel, and a dot between them where the round
+/// lands. The gap stays free of both.
+fn mark(p: &mut Painter, at: Vec2, (from, to): (f32, f32)) {
+    let ink = fade(hex(INK), 0.94);
+    let row = vec2(at.x, ((at.y * p.u).floor() + 0.5) / p.u);
+    let pixel = 1.0 / p.u;
+    for side in [Vec2::NEG_X, Vec2::X] {
+        p.line(row + side * from, row + side * (to + pixel), 3.0 * pixel, fade(pal::WHITE, STROKE_EDGE));
+        p.line(row + side * from, row + side * to, pixel, ink);
+    }
+    p.circle(at, DOT / p.u, ink);
+}
+
+/// Moves what was drawn since vertex `first`, the number of a hit, from the target to the centre of the scope: at
+/// the target it would cover the numbers of the marks.
+pub(crate) fn hit_to_centre(cx: &mut Cx, first: usize) {
+    let newest = cx.h.numbers.iter().filter(|hit| hit.age >= 0.0).min_by(|a, b| a.age.total_cmp(&b.age));
+    let Some(target) = newest.and_then(|hit| cx.h.cam.project(hit.pos, cx.h.size)) else { return };
+    let centre = vec2(cx.w, cx.hh) * 0.5 * cx.p.u;
+    let way = (centre - vec2(target.x, target.y)) * ease(cx.h.scope.clamp(0.0, 1.0));
+    for vertex in cx.p.out.verts.iter_mut().skip(first) {
+        vertex.pos[0] += way.x;
+        vertex.pos[1] += way.y;
     }
 }
 
-/// The range beside its mark.
-fn number(cx: &mut Cx, at: Vec2, half: f32, on_right: bool, metres: f32) {
+/// The range, right of its mark.
+fn number(cx: &mut Cx, at: Vec2, metres: f32) {
     let text = format!("{metres:.0}");
-    let style = T::ui(NUMBER).col(fade(hex(INK), 0.86)).halo(fade(pal::WHITE, 0.62), 0.9, 1.0);
-    let gap = (half + 4.0).max(NUMBER_AWAY);
-    if on_right {
-        cx.p.textc(style, at.x + gap, at.y, &text);
-    } else {
-        cx.p.textc(style.right(), at.x - gap, at.y, &text);
-    }
+    let style = T::ui(NUMBER).col(fade(pal::WHITE, 0.95)).halo(fade(hex(INK), 0.85), 1.2, 1.0);
+    cx.p.textc(style, at.x, at.y, &text);
 }
 
 #[cfg(test)]
@@ -276,8 +416,8 @@ mod tests {
     #[test]
     fn a_mark_lies_where_the_round_lands() {
         // the same point, once through the camera of the game and once through the marks
-        let glass = Glass::default();
-        for fov_y in [0.13f32, 0.27, 0.40] {
+        for (fov_y, speed) in [(0.11f32, 400.0), (0.13, 400.0), (0.22, 400.0), (0.40, 260.0)] {
+            let glass = Glass::of_round(speed, 26.0);
             let cam = pal_core::scene::Camera { fov_y, ..Default::default() };
             for (i, y) in marks(&glass, units_per_part(HALF, fov_y), 1e6) {
                 let lands = cam.fwd() * RANGES[i] - Vec3::Y * glass.fall[i];
@@ -296,6 +436,50 @@ mod tests {
         for fall in [0.0, f32::NAN, f32::INFINITY, -1.0] {
             assert!(marks(&Glass { fall: [fall; 5], ..glass }, per_part, 300.0).is_empty(), "{fall}");
         }
+    }
+
+    /// At the zoom of the game the sniper's round spreads its marks; one that falls less leaves
+    /// no room for all.
+    #[test]
+    fn full_hundreds_carry_numbers_where_they_have_room() {
+        let per_part = units_per_part(HALF, 0.22);
+        let numbers = |speed, gravity| {
+            let marks = marks(&Glass::of_round(speed, gravity), per_part, 300.0);
+            with_number(&marks).into_iter().map(|mark| RANGES[marks[mark].0]).collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(400.0, 26.0), [100.0, 200.0, 300.0]);
+        assert_eq!(numbers(400.0, 9.8), [100.0, 300.0]);
+    }
+
+    #[test]
+    fn a_player_fits_between_the_strokes_of_his_range() {
+        for fov_y in [0.11, 0.22] {
+            let per_part = units_per_part(HALF, fov_y);
+            let strokes: Vec<(f32, f32)> = (0..RANGES.len()).map(|mark| stroke(mark, per_part)).collect();
+            for ((from, to), metres) in strokes.iter().zip(RANGES) {
+                let wide = 2.0 * from / per_part * metres;
+                assert!((wide - SHOULDERS).abs() < 1e-3 && *to > from + 3.0, "{metres} m: {wide} m, to {to}");
+            }
+            assert!(strokes.windows(2).all(|pair| pair[1].1 < pair[0].1), "{fov_y}: {strokes:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_under_the_glass_stays_on_the_screen() {
+        for height in [832.0, 1040.0] {
+            let middle = below_glass(height);
+            assert!(middle - 14.0 > height * (0.5 + GLASS) + 21.5 && middle + 14.0 < height, "{height}");
+        }
+    }
+
+    #[test]
+    fn the_key_is_named_three_times() {
+        let mut raises = Raises::default();
+        let mut named = 0;
+        for _ in 0..6 {
+            named += [0.0, 0.5, 1.0, 1.0].map(|scope| raises.step(scope) as u32).iter().max().unwrap_or(&0);
+        }
+        assert_eq!(named, KEY_TIMES);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Playing in a team: mates leave each other alone, stay with the person, hand over what he needs, share what they see.
 use pal_ai::*;
-use pal_core::*;
+use pal_core::{math::*, *};
 use pal_sim::*;
+use rayon::prelude::*;
 use std::sync::{Arc, OnceLock};
 
 type Island = (MeshRegistry, Arc<WorldData>);
@@ -157,6 +158,112 @@ fn mates_come_along() {
         let near = (1..4).filter(|i| game.sim.actors[*i].mv.pos.distance(person) < 25.0).count();
         assert!(near >= 2, "seed {seed}: only {near} of 3 mates came along");
     }
+}
+
+/// The person runs on; the three behind him never run inside one another, not even from one and the same place.
+#[test]
+fn mates_run_side_by_side() {
+    for seed in [2, 3, 7] {
+        let mut game = squad_alone(seed);
+        let place = game.sim.actors[1].mv.pos;
+        for id in 2..4 {
+            game.sim.actors[id].mv.pos = place;
+        }
+        let (mut close, mut all) = (0, 0);
+        for tick in 0..60 * 20 {
+            game.step(InputFrame { mv: vec2(0.0, 1.0), sprint: true, ..Default::default() });
+            if tick < 90 {
+                continue; // time to step apart
+            }
+            for (a, b) in [(1, 2), (1, 3), (2, 3)] {
+                all += 1;
+                close += u32::from(game.sim.actors[a].mv.pos.distance(game.sim.actors[b].mv.pos) < 0.8);
+            }
+        }
+        let share = close as f32 / all as f32;
+        println!("seed {seed}: two mates closer than 0.8 m for {share:.3} of the time");
+        assert!(share < 0.02, "seed {seed}: two mates closer than 0.8 m for {share:.3} of the time");
+    }
+}
+
+/// Somebody who runs, turns, stops and looks around like a player.
+struct Wanderer {
+    rng: Rng,
+    turn: f32,
+    stands: bool,
+}
+
+impl Wanderer {
+    fn input(&mut self, game: &Game, tick: u32) -> InputFrame {
+        if tick % 90 == 0 {
+            self.turn = self.rng.range(-1.6, 1.6);
+            self.stands = self.rng.chance(0.35);
+        }
+        let yaw = game.sim.actors[0].mv.yaw + self.turn / 60.0;
+        let mv = if self.stands { Vec2::ZERO } else { vec2(0.0, 1.0) };
+        InputFrame { mv, yaw, sprint: !self.stands, jump: tick % 200 < 3 && !self.stands, ..Default::default() }
+    }
+}
+
+/// How often in one match: pairs, pairs inside one another, ticks, ticks with a mate between the camera and the person.
+/// Pairs on their feet, close ones, ticks, hidden ticks; pairs with a helper and his fallen mate, close ones;
+/// pairs with a fallen mate and somebody who has nothing to do with him, close ones.
+fn crowding(seed: u64) -> [u32; 8] {
+    let mut game = squad_alone(seed);
+    let mut person = Wanderer { rng: Rng::new(seed), turn: 0.0, stands: false };
+    let mut n = [0; 8];
+    for tick in 0..60 * 120 {
+        if game.sim.actors[4].health <= 0.0 || game.sim.phase == Phase::Over || !game.sim.actors[0].alive {
+            break;
+        }
+        (game.sim.actors[0].health, game.sim.actors[0].shield) = (100.0, 100.0);
+        let input = person.input(&game, tick);
+        game.undying = None;
+        (game.sim.actors[4].health, game.sim.actors[4].shield) = (100.0, 100.0);
+        game.step(input);
+        if tick < 120 {
+            continue;
+        }
+        let mates: Vec<&Actor> = game.sim.actors[..4].iter().filter(|a| a.alive).collect();
+        let places: Vec<Vec3> = mates.iter().map(|a| a.mv.pos).collect();
+        let helps = |a: &Actor, b: &Actor| a.helps.is_some_and(|h| h.mate == b.id);
+        for (k, a) in mates.iter().enumerate() {
+            for b in &mates[k + 1..] {
+                let at = match (helps(a, b) || helps(b, a), a.down.is_some() || b.down.is_some()) {
+                    (true, _) => 4, // helping up needs the two close together
+                    (_, true) => 6,
+                    _ => 0,
+                };
+                n[at] += 1;
+                n[at + 1] += u32::from(a.mv.pos.distance(b.mv.pos) < 0.8);
+            }
+        }
+        let (here, back) = (game.sim.actors[0].mv.pos, -yaw_dir(game.sim.actors[0].mv.yaw));
+        let hides = |p: &Vec3| {
+            let gap = (*p - here).with_y(0.0);
+            (p.y - here.y).abs() < 2.0 && gap.length() < 5.0 && gap.dot(back) > gap.length() * 0.866
+        };
+        n[2] += 1;
+        n[3] += u32::from(places[1..].iter().any(hides));
+    }
+    n
+}
+
+/// Head of play, S11: nobody stands in the picture (60 degrees behind the person, up to 5 m) or inside somebody else.
+#[test]
+fn mates_keep_out_of_the_picture() {
+    island();
+    // built before the parallel part: a worker that builds it waits for the others, and they wait for the island
+    island();
+    let matches: Vec<[u32; 8]> = (1..=20u64).into_par_iter().map(crowding).collect();
+    let sum = |k: usize| matches.iter().map(|n| n[k]).sum::<u32>() as f32;
+    let (inside, hidden) = (sum(1) * 100.0 / sum(0), sum(3) * 100.0 / sum(2));
+    println!("20 matches: two closer than 0.8 m {inside:.3} % of the time, a mate in the picture {hidden:.2} %");
+    println!("on their feet {} of {}; helper with his mate {} of {}; anybody else with a fallen mate {} of {}", sum(1), sum(0), sum(5), sum(4), sum(7), sum(6));
+    assert!(inside < 0.1, "two living people closer than 0.8 m for {inside:.3} % of the time");
+    let others = (sum(1) + sum(7)) * 100.0 / (sum(0) + sum(6));
+    assert!(others < 0.1, "with those who are down, but not helped by the other: {others:.3} %");
+    assert!(hidden < 2.0, "a mate hides the person for {hidden:.2} % of the time");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! The air a tool cuts: a thin, short trace of the real path of its head, only where the head is fast. A hit stop or a slow wind-up leaves nothing.
+//! The air a tool cuts: a thin trace of at most 0.42 m of the real path of its head, only where the head is fast. A hit stop or a slow wind-up leaves nothing.
 use crate::*;
 use pal_core::math::smoothstep;
 
@@ -25,9 +25,10 @@ impl Fx {
             } else if t.pts.is_empty() { return false }
             // a curve through the points: one frame is up to half a metre of path, so it is cut finely where it comes round his side
             let fwd = self.facing.iter().find(|f| f.0 == t.actor).map(|f| math::yaw_dir(f.1)); let front = |q: Vec3| fwd.map_or(1.0, |f| smoothstep(0.66, 0.8, (q - t.feet).dot(f)));
-            let at = |i: isize| t.pts[i.clamp(0, t.pts.len() as isize - 1) as usize]; for i in 1..t.pts.len() as isize { let (a, b, c, d) = (at(i - 2), at(i - 1), at(i), at(i + 1)); if b.2.min(c.2) <= 0.0 { continue } let mut last = b.0;
-                for s in 1..=8 { let u = s as f32 / 8.0; let q = 0.5 * (2.0 * b.0 + (c.0 - a.0) * u + (2.0 * a.0 - 5.0 * b.0 + 4.0 * c.0 - d.0) * u * u + (3.0 * b.0 - a.0 - 3.0 * c.0 + d.0) * u * u * u); let v = q - last; let l = v.length(); let open = front((q + last) * 0.5); if l > 0.004 && open > 0.0 {
-                    let m = (q + last) * 0.5; let age = math::lerp(b.1, c.1, u - 0.0625) / SECS; let w = 0.05 * (1.0 - 0.6 * age); let al = 0.42 * open * math::lerp(b.2, c.2, u - 0.0625) * (1.0 - age).max(0.0) * smoothstep(0.7, 1.6, self.dist(m)); self.draw_soft(m, w, spr::VEIL, Vec3::ONE * 1.05, al, v / l * (l * 1.12)); } last = q } }
+            // he leans into the blow, so his feet do not tell where his face is: only the last piece of the way behind the tool is shown
+            let tip = t.pts.last().map_or(Vec3::ZERO, |q| q.0); let at = |i: isize| t.pts[i.clamp(0, t.pts.len() as isize - 1) as usize]; for i in 1..t.pts.len() as isize { let (a, b, c, d) = (at(i - 2), at(i - 1), at(i), at(i + 1)); if b.2.min(c.2) <= 0.0 { continue } let mut last = b.0;
+                for s in 1..=8 { let u = s as f32 / 8.0; let q = 0.5 * (2.0 * b.0 + (c.0 - a.0) * u + (2.0 * a.0 - 5.0 * b.0 + 4.0 * c.0 - d.0) * u * u + (3.0 * b.0 - a.0 - 3.0 * c.0 + d.0) * u * u * u); let v = q - last; let l = v.length(); let back = (q + last).distance(tip * 2.0) * 0.5; let open = front((q + last) * 0.5) * smoothstep(0.42, 0.24, back) * smoothstep(0.08, 0.16, back); if l > 0.004 && open > 0.0 {
+                    let m = (q + last) * 0.5; let age = math::lerp(b.1, c.1, u - 0.0625) / SECS; let w = 0.05 * (1.0 - 0.6 * age) * (0.4 + 0.6 * open); let al = 0.42 * open * math::lerp(b.2, c.2, u - 0.0625) * (1.0 - age).max(0.0) * smoothstep(0.7, 1.6, self.dist(m)); self.thread(last, q, w, Vec3::ONE * 1.05, al, 0.15, 0.6); } last = q } }
             true
         }); self.traces = ts;
     }

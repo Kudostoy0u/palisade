@@ -17,7 +17,7 @@ pub trait PadSource {
     fn poll(&mut self, out: &mut Vec<PadEvent>);
     fn rumble(&mut self, _: PadId, _: Rumble) {}
 }
-/// No controller support: other systems, automation.
+/// No controllers: systems without a source, automation.
 pub struct NoPads;
 impl PadSource for NoPads { fn poll(&mut self, _: &mut Vec<PadEvent>) {} }
 /// What the player should be told.
@@ -29,10 +29,12 @@ struct Pad { info: PadInfo, trig: [bool; 2], value: [f32; 2], l: Vec2, r: Vec2 }
 pub struct Pads { src: Box<dyn PadSource>, pads: Vec<Pad>, active: Option<PadId>, buf: Vec<PadEvent>, mix: Mixer }
 impl Default for Pads { fn default() -> Self { Self::system() } }
 impl Pads {
-    /// Apple's GameController framework on macOS, nothing elsewhere.
+    /// Apple's GameController framework on macOS, the kernel's devices on Linux, nothing elsewhere.
     pub fn system() -> Pads {
         #[cfg(target_os = "macos")] if let Some(s) = crate::mac::GcSource::new() { return Pads::with(Box::new(s)) }
-        Pads::with(Box::new(NoPads))
+        #[cfg(target_os = "linux")] let src = Box::new(crate::linux::EvdevSource::new());
+        #[cfg(not(target_os = "linux"))] let src = Box::new(NoPads);
+        Pads::with(src)
     }
     pub fn with(src: Box<dyn PadSource>) -> Pads { Pads { src, pads: vec![], active: None, buf: vec![], mix: Mixer::default() } }
     pub fn list(&self) -> impl Iterator<Item = &PadInfo> { self.pads.iter().map(|p| &p.info) }

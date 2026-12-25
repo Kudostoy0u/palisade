@@ -93,13 +93,13 @@ use crate::out::Info;
 
 /// Everything this region puts on the island.
 pub fn region(p: &mut Plan, seed: u64) {
-    let mut s = Site::new(p, "Barrowmead", -190., 520., 8., 110., true, seed);
-    yard(&mut s); supper(&mut s); green(&mut s); meadow(&mut s); pasture(&mut s); fields(&mut s); barrow_run(&mut s); launder(&mut s); shelter(&mut s);
+    let from = p.props.len(); let mut s = Site::new(p, "Barrowmead", -190., 520., 8., 110., true, seed);
+    yard(&mut s); supper(&mut s); green(&mut s); meadow(&mut s); pasture(&mut s); fields(&mut s); barrow_run(&mut s); launder(&mut s); shelter(&mut s); cover(&mut s); mend(p, from);
 }
 /// Harvest, surface and solidity of this region's own meshes (`farm/...`, name without the prefix). None = breakable wood of middling strength.
 /// Carts, stooks and ricks stand seven rifle hits, so the open fields have cover that belongs there.
-pub fn info(name: &str) -> Option<Info> { let straw = |hp, yield_, surface| Some(Info { harvest: Some(Harvest { res: Resource::Wood, hp, yield_ }), surface, solid: true }); match name { "rick" => return straw(340., 50, Surface::Grass), "stook" => return straw(210., 14, Surface::Grass), "hay_cart" => return straw(260., 40, Surface::Wood), _ => {} }
-    let i = |surface, solid| Some(Info { harvest: None, surface, solid }); match name { "patience" | "patience_reel" | "patience_front" | "patience_rear" | "launder_bay" => i(Surface::Metal, true), "launder_pier" | "dew_pond" => i(Surface::Rock, true), "great_mill" => i(Surface::Wood, true), "race_flag" | "field_lunch" | "puddle" | "ducks" | "hens" => i(Surface::Wood, false), _ => None } }
+pub fn info(name: &str) -> Option<Info> { let straw = |hp, yield_, surface| Some(Info { harvest: Some(Harvest { res: Resource::Wood, hp, yield_ }), surface, solid: true }); match name { "great_mill" => return straw(500., 80, Surface::Wood), "wall_stone_end" => return Some(Info { harvest: Some(Harvest { res: Resource::Brick, hp: 200., yield_: 20 }), surface: Surface::Rock, solid: true }), "rick" => return straw(340., 50, Surface::Grass), "hive_terrace" | "hive_mill" | "hive_tower" | "hive_light" => return straw(230., 24, Surface::Wood), "hive_cottage" => return straw(210., 16, Surface::Wood), "bee_shed" => return straw(420., 60, Surface::Wood), "stook" => return straw(210., 14, Surface::Grass), "hay_cart" => return straw(260., 40, Surface::Wood), _ => {} }
+    let i = |surface, solid| Some(Info { harvest: None, surface, solid }); match name { "patience" | "patience_reel" | "patience_front" | "patience_rear" | "launder_bay" => i(Surface::Metal, true), "wall_post" | "launder_pier" | "dew_pond" | "hive_peak" => i(Surface::Rock, true), "mast_ball" | "mast_cones" => i(Surface::Wood, true), "model_road" | "model_beach" => i(Surface::Sand, false), "model_field" | "model_hedge" => i(Surface::Grass, false), "model_bridge" => i(Surface::Wood, true), "race_flag" | "field_lunch" | "puddle" | "ducks" | "hens" => i(Surface::Wood, false), _ => None } }
 
 /// The farm village around the great barn, local metres around (-190, 520).
 fn yard(s: &mut Site) {
@@ -158,13 +158,36 @@ fn rails(s: &mut Site, a: (f32, f32), b: (f32, f32), gaps: &[f32], stile: f32) {
     let (a, b) = (vec2(a.0, a.1), vec2(b.0, b.1)); let d = (b - a).normalize_or(Vec2::X); let yaw = (-d.y).atan2(d.x); let n = (a.distance(b) / 5.0).round() as i32;
     for i in 0..n { let l = (i as f32 + 0.5) * 5.0; let gate = gaps.iter().any(|g| ((g / 5.0).floor() - i as f32).abs() < 0.5); let h = math::hash2(i, (a.x + a.y) as i32, 78); let q = a + d * l; let q = at(s, q.x, q.y); let over = (stile - l).abs() < 2.5; if over { s.put("stile", q.0, q.1, yaw, Y::Ground, 1.0, WHITE) } if gate { s.put("field_gate_wide_open", q.0, q.1, yaw, Y::Ground, 1.0, WHITE); continue } if h < 0.08 && !over { continue }
         s.put(if h < 0.24 && !over { "farm/fence_fallen" } else { "farm/fence_rail" }, q.0, q.1, yaw, Y::Span, 1.0, WHITE) } }
-/// Field wall a crouched player can shoot over and a standing one can jump: 1.25 m, the clutter wall a little larger. `gaps` in metres from `a`, each wide enough for a cart.
-/// Every third or fourth panel has come down, near the yard every second or third: whoever stands on the wrong side gets through there, without walking round the field. Here and there a bush has grown up against it.
+/// Field wall a crouched player can shoot over and a standing one can jump (1.35 m): never scaled above 1.04. The panels fill the way from `a` to `b` exactly, so corners meet. `gaps` in metres from `a`, each wide enough for a cart.
+/// It stands in runs of two, four or six panels (near the yard two or four), swings a little with the ground, and between two runs one panel has come down: whoever stands on the
+/// wrong side gets through there. In the middle of a long run people climb over a stile. `mend` gives every open end its steps, so only the ends with a gate post stay square.
 fn dyke(s: &mut Site, a: (f32, f32), b: (f32, f32), gaps: &[f32]) {
-    const BIG: f32 = 1.14; const LEN: f32 = 5.0 * BIG - 0.06; let (a, b) = (vec2(a.0, a.1), vec2(b.0, b.1)); let u = (b - a).normalize_or(Vec2::X); let yaw = (-u.y).atan2(u.x); let n = (a.distance(b) / LEN).round() as i32; let mut run = 0;
-    for i in 0..n { let l = (i as f32 + 0.5) * LEN; if gaps.iter().any(|g| (g - l).abs() < LEN * 0.5 + 0.9) { run = 0; continue } let q = a + u * l; let h = |k: i32| math::hash2(i, k + a.x as i32, 85); run += 1; let most = if q.distance(vec2(-190., 520.)) < 125. { 2 } else { 3 };
-        if n > 3 && i + 1 < n && (run > most || run == most && h(6) < 0.3) { run = 0; for k in 0..3 { let g = q + u * (k as f32 * 1.8 - 1.8) + u.perp() * (1.5 * h(7 + k) - 0.75); let g = at(s, g.x, g.y); s.put(if k % 2 == 0 { "nature/rock_s_a" } else { "nature/rock_s_b" }, g.0, g.1, h(11 + k) * 6.28, Y::Ground, 0.42, WHITE) } continue }
-        let w = at(s, q.x, q.y); s.put("wall_stone", w.0, w.1, yaw, Y::Span, BIG, WHITE); if h(1) < 0.22 { let g = q + u.perp() * if h(2) < 0.5 { 1.1 } else { -1.1 }; let g = at(s, g.x, g.y); s.put(["nature/fern_a", "nature/fern_a", "nature/flowers_b"][(h(3) * 2.99) as usize], g.0, g.1, h(4) * 6.28, Y::Ground, 0.6 + 0.3 * h(5), WHITE) } } }
+    let (a, b) = (vec2(a.0, a.1), vec2(b.0, b.1)); let u = (b - a).normalize_or(Vec2::X); let full = a.distance(b); let n = (full / 5.15).ceil().max(1.0) as i32; let len = full / n as f32; let big = (len / 4.94).max(0.97); let h = |i: i32, k: i32| math::hash2(i, k + a.x as i32, 85);
+    let sway = if n < 6 { 0.0 } else { 0.7 }; let way = |l: f32| a + u * l + u.perp() * sway * ((l * 0.13 + h(0, 40) * 6.28).sin() * (l / 9.0).min((full - l) / 9.0).clamp(0.0, 1.0)); let gate = |i: i32| gaps.iter().any(|g| (g - (i as f32 + 0.5) * len).abs() < len * 0.5 + 0.9);
+    let near = ((a + b) * 0.5).distance(vec2(-190., 520.)) < 125.; let long = |i: i32| match h(i, 6) { x if x < 0.3 => 2, x if x < 0.7 || near => 4, _ => 6 }; let (mut run, mut most) = (0, long(0));
+    for i in 0..n { let (p0, p1) = (way(i as f32 * len), way((i + 1) as f32 * len)); let q = (p0 + p1) * 0.5; let d = (p1 - p0).normalize_or(u); let yaw = (-d.y).atan2(d.x);
+        if gate(i) { for (at_end, e) in [(i > 0 && !gate(i - 1), p0 + d * 0.24), (i + 1 < n && !gate(i + 1), p1 - d * 0.24)] { if at_end { let e = at(s, e.x, e.y); s.put("farm/wall_post", e.0, e.1, yaw, Y::Ground, 1.0, WHITE) } } run = 0; most = long(i); continue }
+        if run >= most && i + 2 < n && !gate(i + 1) && !gate(i + 2) { run = 0; most = long(i); for k in 0..3 { let g = q + d * (k as f32 * 1.1 - 1.1) + d.perp() * (1.7 * h(i, 7 + k) - 0.85); let g = at(s, g.x, g.y); s.put(if k % 2 == 0 { "nature/rock_s_a" } else { "nature/rock_s_b" }, g.0, g.1, h(i, 11 + k) * 6.28, Y::Ground, 0.36, WHITE) } continue }
+        run += 1; let w = at(s, q.x, q.y); s.put("wall_stone", w.0, w.1, yaw, Y::Span, big, WHITE); if run == 3 && most == 6 { s.put("stile", w.0, w.1, yaw, Y::Ground, 1.12, WHITE) }
+        if h(i, 1) < 0.22 { let g = q + d.perp() * if h(i, 2) < 0.5 { 1.1 } else { -1.1 }; let g = at(s, g.x, g.y); s.put(["nature/fern_a", "nature/fern_a", "nature/flowers_b"][(h(i, 3) * 2.99) as usize], g.0, g.1, h(i, 4) * 6.28, Y::Ground, 0.6 + 0.3 * h(i, 5), WHITE) } } }
+/// The last panel of every wall that ends in the open steps down to the ground, with the fallen stones before it. An end is closed when another wall meets it or a gate post stands there.
+/// Looks at everything placed since `from`; a panel open on both sides stays whole on one.
+fn mend(p: &mut Plan, from: usize) {
+    let ends = |q: &Prop| { let e = vec2(q.yaw.cos(), -q.yaw.sin()) * 2.5 * q.scale; (q.p - e, q.p + e) }; let near = |a: Vec2, b: Vec2, q: Vec2| q.distance(a + (b - a) * ((q - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0));
+    let walls: Vec<(usize, Vec2, Vec2)> = p.props.iter().enumerate().skip(from).filter(|(_, q)| q.mesh == "clutter/wall_stone").map(|(i, q)| { let (a, b) = ends(q); (i, a, b) }).collect(); let posts: Vec<Vec2> = p.props.iter().skip(from).filter(|q| q.mesh == "farm/wall_post").map(|q| q.p).collect();
+    for &(i, a, b) in &walls { let open = |e: Vec2| !walls.iter().any(|w| w.0 != i && near(w.1, w.2, e) < 0.9) && !posts.iter().any(|q| q.distance(e) < 1.0); let turn = if open(b) { 0.0 } else if open(a) { std::f32::consts::PI } else { continue }; let q = &mut p.props[i]; q.mesh = "farm/wall_stone_end".into(); q.yaw += turn } }
+/// Cover between the fields: what somebody working there left behind. Never two equal pieces within 40 m; only where no rick, heap or wall of ours stands.
+fn cover(s: &mut Site) {
+    for (m, x, z, yaw, c) in [
+        // fields: straw and carts on the stubble, clamps on ploughed ground, stones where the plough turned them up
+        ("bale_rounds", -268., 383., 0.5, WHITE), ("stone_heap", -232., 441., 0.8, WHITE), ("bale_stack", -95., 470., 0.6, WHITE), ("farm_trailer", -92., 520., 1.25, mesh::rgb(TEAL)), ("root_clamp", -98., 545., 1.3, WHITE), ("stone_heap", -240., 634., 0.3, WHITE), ("farm_trailer", -196., 598., 0.25, mesh::rgb(CORAL)),
+        ("bale_rounds", -188., 481., 1.2, WHITE), ("bale_stack", -185., 543., 0.2, WHITE), ("log_stack", -210., 569., 0.1, WHITE), ("farm_trailer", -128., 630., 0.05, mesh::rgb(MUSTARD)), ("bale_rounds", -40., 612., 0.9, WHITE), ("farm_trailer", -18., 514., 0.9, mesh::rgb(CORAL)), ("log_stack", -15., 474., 0.4, WHITE),
+        // the village: what the yards, the orchard and the vegetable plots need this week
+        ("root_clamp", -88., 492., 0.4, WHITE), ("bale_stack", -138., 601., 0.2, WHITE), ("stone_heap", -158., 611., 0.7, WHITE), ("root_clamp", -157., 566., 0.0, WHITE), ("bale_rounds", -180., 617., 0.8, WHITE), ("bale_stack", -254., 507., 0.6, WHITE), ("log_stack", -242., 452., 0.1, WHITE),
+        ("log_stack", -114., 573., 1.4, WHITE), ("bale_rounds", -114., 481., 0.3, WHITE), ("farm_trailer", -168., 482., 0.3, mesh::rgb(BLUE)), ("root_clamp", -250., 573., 0.2, WHITE),
+        // the meadows and the edge of the woods
+        ("stone_heap", -380., 542., 1.1, WHITE), ("bale_stack", -426., 478., 0.4, WHITE), ("stone_heap", -424., 512., 0.2, WHITE), ("log_stack", -345., 605., 0.7, WHITE), ("log_stack", -290., 660., 1.2, WHITE), ("log_stack", -88., 655., 0.5, WHITE), ("stone_heap", -98., 700., 0.6, WHITE), ("log_stack", -343., 672., 0.2, WHITE),
+        ("stone_heap", -328., 703., 0.9, WHITE), ("log_stack", -226., 732., 1.0, WHITE), ("log_stack", -184., 767., 0.3, WHITE), ("stone_heap", -18., 716., 0.4, WHITE), ("stone_heap", -92., 846., 1.4, WHITE)] { let q = at(s, x, z); s.put(m, q.0, q.1, yaw, Y::Tilt, 1.0, c) } }
 fn rick(s: &mut Site, x: f32, z: f32, yaw: f32, c: u32) { let q = at(s, x, z); s.put("farm/rick", q.0, q.1, yaw, Y::Tilt, 1.0, mesh::rgb(c)) }
 /// Stones the plough turned up in a hundred years, carried to one heap where it cannot go anyway.
 fn cairn(s: &mut Site, x: f32, z: f32, yaw: f32) { for (m, dx, dz, k) in [("nature/rock_m_a", 0.0f32, 0.0f32, 1.12f32), ("nature/rock_s_a", 1.5, 0.7, 1.1), ("nature/rock_s_b", -1.3, 0.9, 1.0), ("nature/rock_s_a", -0.6, -1.4, 0.8)] { let q = vec2(x, z) + Vec2::from_angle(yaw).rotate(vec2(dx, dz)); let q = at(s, q.x, q.y); s.put(m, q.0, q.1, yaw + dx, Y::Ground, k, WHITE) } }
@@ -295,16 +318,34 @@ fn great_wheat(s: &mut Site) {
     let c = oval(TRACK, T * 0.25); let y = 7.82; /* low enough that all four wheels touch: the ground rises 7 cm along her */ for (m, z, h) in [("patience", 0.0f32, 0.0f32), ("patience_reel", -4.05, 1.32), ("patience_front", -0.95, 0.98), ("patience_rear", 2.75, 0.56)] { let q = at(s, c.x - z, c.y); s.put(&format!("farm/{m}"), q.0, q.1, E, Y::Abs(y + h), 1.0, WHITE) }
     dyke(s, (-219., 370.), (-91., 370.), &[62., 122.]); dyke(s, (-91., 370.), (-91., 458.), &[22., 47., 66.]); dyke(s, (-219., 458.), (-91., 458.), &[27., 72., 100.]); dyke(s, (-157.4, 396.), (-157.4, 431.), &[]); dyke(s, (-219., 370.), (-219., 458.), &[7., 43., 85.]); pay(s, LootKind::Chest, -155., 414., S); pay(s, LootKind::Floor, -99., 430., 0.);
 }
-/// Blindman's Maze: a bend every 10 to 15 m, seven clearings, five mouths. The stalks are no wall, only a blindfold.
-/// The plants stand on odd metres here, so a lane on an odd metre comes out 2 m wide and one on an even metre 4 m.
+/// Blindman's Maze: no straight longer than 36 m, eight clearings, six mouths. The stalks are no wall, only a blindfold.
+/// Its plants stand in cells of 2 m whose middles lie on odd metres, in x and in z (that is why the south-east corner lies at 481.445). A lane on an odd metre comes out 1.9 m wide, on an even
+/// one 4 m. Two lanes side by side stay at least 6 m apart, so 4 m of stalks stand between them: bots see through anything thinner than 2.5 m.
 fn maze(s: &mut Site) {
-    let paths: &[&[(f32, f32)]] = &[&[(-403., 368.), (-403., 381.), (-415., 381.), (-415., 393.), (-420., 393.), (-420., 405.), (-401., 405.), (-401., 417.), (-386., 417.), (-386., 407.), (-371., 407.), (-371., 393.), (-357., 393.), (-357., 381.), (-343., 381.), (-343., 393.), (-335., 393.), (-335., 406.), (-349., 406.), (-349., 429.), (-349., 441.), (-336., 441.), (-336., 453.), (-327., 453.), (-327., 465.), (-333., 465.), (-333., 484.)],
-        &[(-343., 381.), (-329., 381.), (-329., 377.), (-316., 377.)], &[(-349., 429.), (-364., 429.), (-364., 441.), (-377., 441.), (-377., 460.)], &[(-420., 405.), (-420., 417.), (-434., 417.)], &[(-336., 447.), (-316., 447.)], &[(-386., 417.), (-386., 429.), (-395., 429.)]];
+    let paths: &[&[(f32, f32)]] = &[&[(-403., 368.), (-403., 381.), (-415., 381.), (-415., 393.), (-421., 393.), (-421., 405.), (-401., 405.), (-401., 417.), (-385., 417.), (-385., 407.), (-371., 407.), (-371., 393.), (-357., 393.), (-357., 381.), (-343., 381.), (-343., 393.), (-335., 393.), (-335., 405.), (-349., 405.), (-349., 429.), (-349., 441.), (-335., 441.), (-335., 453.), (-327., 453.), (-327., 465.), (-333., 465.), (-333., 484.)],
+        &[(-343., 381.), (-329., 381.), (-329., 377.), (-316., 377.)], &[(-349., 429.), (-363., 429.), (-363., 441.), (-377., 441.), (-377., 460.)], &[(-421., 405.), (-421., 417.), (-434., 417.)], &[(-335., 447.), (-316., 447.)], &[(-385., 417.), (-385., 429.), (-395., 429.)]];
     let mut lanes: Vec<Lane> = paths.iter().flat_map(|q| q.windows(2)).map(|w| (w[0].0, w[0].1, w[1].0, w[1].1, 1.0)).collect();
-    for (x, z, r) in [(-401., 405., 4.), (-371., 394., 4.2), (-336., 399., 3.6), (-350., 427., 4.4), (-379., 441., 4.), (-330., 459., 4.2), (-419., 416., 3.6), (-395., 429., 3.)] { lanes.push((x, z, x + 0.1, z, r)) }
-    field(s, &[(-430., 372.), (-320., 372.), (-320., 482.), (-430., 428.)], Crop::Maize, 2.4, 0., &lanes);
-    pay(s, LootKind::Chest, -350., 428., N); pay(s, LootKind::Floor, -371., 393., 0.); pay(s, LootKind::Floor, -330., 459., 0.); pay(s, LootKind::AmmoBox, -401., 406.6, 0.); pay(s, LootKind::Floor, -395.6, 429., 0.); put(s, "crate_wood", -352.6, 425.6, 0.3); put(s, "hay_bale", -347.4, 425.4, 0.5); put(s, "hay_bale", -338., 397.6, 1.4); put(s, "bench", -381.8, 440., W);
-    for (x, z, y) in [(-413.6, 379.8, 0.4), (-369.8, 408.4, 2.), (-334.6, 442.2, 1.)] { put(s, "farm/stray_hat", x, z, y) }
+    // the plants along the slanting south side stand askew, their corners reach 0.28 m into a lane: both mouths there are cut wider
+    lanes.extend([(-333., 473., -333., 484., 1.3), (-377., 451.6, -377., 460., 1.3)]);
+    for (x, z, r) in [(-401., 405., 4.), (-371., 394., 4.2), (-331., 399., 3.6), (-350., 427., 4.4), (-379., 441., 4.), (-329., 466., 4.2), (-419., 416., 3.6), (-395., 429., 3.)] { lanes.push((x, z, x + 0.1, z, r)) }
+    let outline = [(-430., 372.), (-320., 372.), (-320., 481.445), (-430., 428.)]; field(s, &outline, if TALL_MAZE { Crop::Maze } else { Crop::Maize }, 2.4, 0., &lanes);
+    pay(s, LootKind::Chest, -350., 428., N); pay(s, LootKind::Floor, -371., 393., 0.); pay(s, LootKind::Floor, -329., 466., 0.); pay(s, LootKind::AmmoBox, -401., 406.6, 0.); pay(s, LootKind::Floor, -395.6, 429., 0.); put(s, "crate_wood", -352.6, 425.6, 0.3); put(s, "hay_bale", -347.4, 425.4, 0.5); put(s, "hay_bale", -331.6, 397.2, 1.4); put(s, "bench", -381.8, 440., W);
+    for (x, z, y) in [(-414.6, 381.4, 0.4), (-371.4, 407.4, 2.), (-334.6, 442.2, 1.)] { put(s, "farm/stray_hat", x, z, y) }
+    // two mouths, 134 m apart, show over the stalks: a coral ball in the north, teal cones in the south
+    put(s, "farm/mast_ball", -399.6, 365.8, 0.4); put(s, "farm/mast_cones", -337.2, 484.6, 2.2);
+    if TALL_MAZE { roped(s, &outline, &lanes) }
+}
+/// The edge of the maze, so that nobody takes it for a field: posts 2 m apart with a rope and pennants, half a metre outside the stalks. Open wherever a path runs out.
+fn roped(s: &mut Site, poly: &[(f32, f32)], lanes: &[Lane]) {
+    const OUT: f32 = 0.5; let v: Vec<Vec2> = poly.iter().map(|q| vec2(q.0, q.1)).collect(); let n = v.len(); if n < 3 { return } let mid = v.iter().fold(Vec2::ZERO, |a, b| a + *b) / n as f32;
+    let out = |i: usize| { let o = (v[(i + 1) % n] - v[i]).normalize_or(Vec2::X).perp(); if o.dot(v[i] - mid) > 0.0 { o } else { -o } };
+    let rim: Vec<Vec2> = (0..n).map(|i| { let (a, b) = (out((i + n - 1) % n), out(i)); v[i] + (a + b) * (OUT / (1.0 + a.dot(b)).max(0.3)) }).collect(); // corners stay corners
+    let path = |p: Vec2| lanes.iter().any(|l| { let (a, d) = (vec2(l.0, l.1), vec2(l.2 - l.0, l.3 - l.1)); let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0); (a + d * t).distance(p) < l.4 + 0.1 });
+    let mut posts: Vec<Vec2> = vec![];
+    for i in 0..n { let (a, b) = (rim[i], rim[(i + 1) % n]); let d = b - a; let yaw = (-d.y).atan2(d.x); let cnt = (d.length() / 2.0).round().max(1.0); let long = d.length() / cnt;
+        for k in 0..cnt as usize { let p = |t: f32| a + d * ((k as f32 + t) / cnt); if (0..=8).any(|j| path(p(j as f32 / 8.0))) { continue }
+            let q = p(0.5); let q = at(s, q.x, q.y); s.put("nature/maze_rope", q.0, q.1, yaw, Y::Span, long / 2.0, WHITE);
+            for e in [p(0.0), p(1.0)] { if posts.iter().all(|o| o.distance(e) > 0.3) { posts.push(e); let q = at(s, e.x, e.y); s.put("nature/maze_post", q.0, q.1, 0., Y::Ground, 1.0, WHITE) } } } }
 }
 const RACE_START: (f32, f32) = (-309., 216.);
 /// The harvest race from the mill to the sea: everyone dropped the barrow where they stood. A banded pole with pennants marks the course.
@@ -354,22 +395,22 @@ fn high_fields(s: &mut Site) {
 /// fields, straw ricks on the stubble, stones cleared from the ground, an old fold on the hill.
 fn shelter(s: &mut Site) {
     // walls: along the maze and the road, round the maize, on the balks of the high fields, across the sheep slope under them
-    dyke(s, (-434., 368.), (-434., 428.), &[14., 49.]); dyke(s, (-430., 369.), (-322., 369.), &[27., 70.]); dyke(s, (-431., 432.), (-320., 486.5), &[30., 72., 108.]);
+    dyke(s, (-434., 368.), (-434., 428.), &[14., 49.]); dyke(s, (-430., 369.), (-322., 369.), &[27., 70.]); dyke(s, (-431., 432.), (-320., 486.5), &[30., 60., 108.]);
     dyke(s, (-363., 523.), (-300., 509.), &[28.]); dyke(s, (-294., 512.), (-283., 570.), &[26.]); dyke(s, (-366., 528.), (-354., 585.), &[30.]);
     dyke(s, (-326., 228.), (-321., 326.), &[34., 74.]); dyke(s, (-266., 198.), (-262., 330.), &[42., 94.]); dyke(s, (-226., 210.), (-221., 330.), &[30., 82.]); dyke(s, (-473., 186.), (-471., 293.), &[22., 78.]);
     dyke(s, (-472., 338.), (-400., 330.), &[20., 56.]); dyke(s, (-392., 330.), (-324., 338.), &[36.]); dyke(s, (-478., 350.), (-472., 408.), &[30.]); dyke(s, (-300., 340.), (-262., 356.), &[18.]);
-    dyke(s, (-108., 462.), (-108., 510.), &[24.]); dyke(s, (-44., 460.), (-64., 486.), &[14.]); dyke(s, (-284., 523.5), (-254., 530.), &[14.]); dyke(s, (-226., 526.4), (-208., 526.4), &[]); dyke(s, (-262., 512.4), (-244., 514.), &[]); dyke(s, (-46., 534.), (-50., 594.), &[30.]);
+    dyke(s, (-108., 462.), (-108., 510.), &[24.]); dyke(s, (-44., 460.), (-64., 486.), &[14.]); dyke(s, (-284., 523.5), (-254., 530.), &[14.]); dyke(s, (-226., 526.4), (-208., 526.4), &[]); dyke(s, (-208., 526.4), (-208., 536.6), &[]); dyke(s, (-273., 505.), (-262., 512.4), &[]); dyke(s, (-262., 512.4), (-244., 514.), &[]); dyke(s, (-46., 534.), (-50., 594.), &[30.]);
     // the rickyard behind the silos; the wall before the white house; the half-cut field's own wall and the sunflowers' one along the road; the old wall between the two lanes south
     dyke(s, (-277., 461.), (-243., 461.), &[]); dyke(s, (-277., 461.5), (-277., 484.), &[]); dyke(s, (-171., 513.4), (-159.8, 513.4), &[]); dyke(s, (-152., 513.4), (-140.8, 513.4), &[]);
     dyke(s, (-106., 528.5), (-50., 531.), &[30.]); dyke(s, (-111., 532.), (-111.5, 560.), &[]); dyke(s, (-67., 485.), (-103., 506.), &[]); dyke(s, (-182., 604.), (-173., 650.), &[]); dyke(s, (-201.5, 565.), (-201.5, 582.), &[]);
-    // salt pasture on the south-west shore: one wall from the beach inland, the cart that brings the stones
-    dyke(s, (-376., 712.), (-342., 722.), &[]); hues(s, "farm/hay_cart", -356., 712., 1.9, BLUE);
+    // salt pasture on the south-west shore: its corner, one wall from the beach inland and one along the slope, the cart that brings the stones
+    dyke(s, (-376., 712.), (-342., 722.), &[]); dyke(s, (-342., 722.), (-334., 757.), &[19.]); hues(s, "farm/hay_cart", -356., 712., 1.9, BLUE);
     // the old fold: a square of wall on the sheep slope, one side open, a trough inside
     let f = (-436., 306., 14.); dyke(s, (f.0, f.1), (f.0 + f.2, f.1), &[]); dyke(s, (f.0, f.1), (f.0, f.1 + f.2), &[]); dyke(s, (f.0 + f.2, f.1), (f.0 + f.2, f.1 + f.2), &[]); put(s, "trough", f.0 + 2.6, f.1 + 6., E); pay(s, LootKind::AmmoBox, f.0 + 8., f.1 + 4., S); s.p.looks.push(Look { lo: vec2(f.0 + 1., f.1 + 1.), hi: vec2(f.0 + f.2 - 1., f.1 + f.2), fade: 2.0, tint: [0.78, 0.72, 0.62], grass: 0.25 });
     // ricks: where the machine has been, and beside the ways the carts take
     for (x, z, y, c) in [(-112., 443., 0.7, CORAL), (-199., 443., -0.7, TEAL), (-112., 385., -0.7, 0xF4EBD3), (-199., 385., 0.7, MUSTARD), (-452., 222., 0.1, TEAL), (-421., 212., 0.3, CORAL), (-436., 262., -0.2, 0xF4EBD3), (-402., 262., 0.4, MUSTARD), (-396., 224., -0.3, BLUE), (-284., 262., 1.4, CORAL), (-244., 232., 1.5, TEAL), (-240., 286., 1.5, MUSTARD), (-94., 551., 1.4, TEAL), (-95., 584., 1.6, CORAL), (-452., 408., 0.5, 0xF4EBD3), (-250., 477., 0.2, TEAL), (-128., 512.4, 0.1, MUSTARD), (-298., 474., -0.5, CORAL), (-272.5, 577., 1.4, BLUE), (-264., 469., 1.5, MUSTARD), (-272., 550., 0.8, TEAL), (-118., 550.5, 0.2, 0xF4EBD3)] { rick(s, x, z, y, c) }
     // cleared stones: in the clearings of the maze, in the standing corn, on field corners
-    for (x, z, y) in [(-403.4, 403.2, 0.4), (-373.2, 392., 1.1), (-334., 401., 2.), (-352.4, 429.2, 0.7), (-381., 443., 2.6), (-328., 457., 0.2), (-421., 414.2, 1.8), (-393.4, 430.6, 0.9), (-355., 375., 2.2), (-416., 374., 0.6), (-186., 414., 0.3), (-124., 414., 1.7), (-276., 412.5, 0.8), (-324.6, 551.6, 1.4), (-347., 540., 0.5), (-308., 560., 2.3), (-256., 615., 0.4), (-226., 624., 1.9), (-66., 407., 1.0), (-76., 474., 0.2), (-64., 548., 1.2), (-62., 580., 2.7), (-230., 575., 0.7), (-338., 300., 1.1), (-350., 270., 2.0), (-370., 350., 0.3), (-250., 426., 1.3), (-230., 605., 0.5), (-376., 690., 0.9), (-373., 752., 2.1), (-351., 790., 1.4), (-272., 838., 0.6), (-244., 838., 2.3), (-430., 638., 1.2), (-398., 655., 0.2), (-404., 684., 2.6)] { cairn(s, x, z, y) }
+    for (x, z, y) in [(-399.6, 402.9, 0.4), (-373.6, 391.6, 1.1), (-329.4, 400.8, 2.), (-346.2, 429.4, 0.7), (-381., 443., 2.6), (-329.4, 469., 0.2), (-417.2, 417.4, 1.8), (-395.4, 431.6, 0.9), (-355., 375., 2.2), (-416., 374., 0.6), (-186., 414., 0.3), (-124., 414., 1.7), (-276., 412.5, 0.8), (-324.6, 551.6, 1.4), (-347., 540., 0.5), (-308., 560., 2.3), (-256., 615., 0.4), (-226., 624., 1.9), (-66., 407., 1.0), (-76., 474., 0.2), (-64., 548., 1.2), (-62., 580., 2.7), (-230., 575., 0.7), (-338., 300., 1.1), (-350., 270., 2.0), (-370., 350., 0.3), (-250., 426., 1.3), (-230., 605., 0.5), (-376., 690., 0.9), (-373., 752., 2.1), (-351., 790., 1.4), (-272., 838., 0.6), (-244., 838., 2.3), (-430., 638., 1.2), (-398., 655., 0.2), (-404., 684., 2.6)] { cairn(s, x, z, y) }
 }
 /// Use for the lawns: whatever stands on open ground shows that somebody was busy there.
 fn chores(s: &mut Site) {
@@ -391,6 +432,114 @@ fn chores(s: &mut Site) {
     put(s, "farm/bunting", RACE_START.0, RACE_START.1 + 6., -0.05);
 }
 
+// ---------------------------------------------------------------- the beekeeper's hill, west bank of the river, across from the city
+/// Off switch: `false` leaves the slope between the Kerfwood road and the river as it was.
+pub const BEE_HILL_ON: bool = true;
+/// There is a place where you walk through the whole island as a giant: every house is a hive, its storeys are the boxes, and all water, sea, river and lagoon, is lavender.
+/// Towns stand where the real ones stand (1 : 26), the houses are 1 : 6. Called once, behind the regions, as the beaches are.
+pub fn bee_hill(p: &mut Plan, seed: u64) {
+    if !BEE_HILL_ON { return } const C: (f32, f32) = (-178.0, 60.0);
+    let mut s = Site::new(p, "The Beekeeper's Hill", C.0, C.1, 12.0, 44.0, false, seed ^ 0xBEE); s.c = Vec2::ZERO; let s = &mut s; let w = |x: f32, z: f32| (C.0 + x, C.1 + z);
+    s.p.claim("farm", vec2(C.0 - 54., C.1 - 44.), vec2(C.0 + 45., C.1 + 50.), false); s.p.no_poles.push((vec2(C.0, C.1), 46.)); s.p.looks.push(Look { lo: vec2(C.0 - 28., C.1 - 28.), hi: vec2(C.0 + 28., C.1 + 28.), fade: 9., tint: [0.80, 1.0, 0.92], grass: 0.25 });
+    // the coast, traced from the island's own map at 1 : 26 from the northern cape clockwise, bays, lagoon and delta included
+    const COAST: [(f32, f32); 58] = [(-1.7, -36.3), (1.4, -33.2), (2.7, -30.), (5.6, -27.3), (9., -28.2), (10.7, -32.4), (13.5, -32.4), (17.4, -30.1), (21.7, -29.8), (25.6, -34.6), (26.6, -33.2), (25., -28.7), (28.2, -22.5), (33.2, -20.8), (34.1, -15.8), (36.6, -8.7), (31., -3.9), (25.3, -0.6), (18.6, 0.), (16.9, 3.4), (16.3, 5.8), (17.6, 9.1), (20.3, 11.), (24.2, 9.6), (28.2, 10.7), (31.2, 7.4), (30.6, 0.2), (33., 0.), (34.4, 5.), (34.1, 14.1), (35.2, 19.2), (32.8, 21.4), (32.9, 25.9), (30.4, 29.), (25.9, 29.9), (20.3, 29.3), (16.3, 31.8), (13., 28.7), (10.7, 23.1), (8.4, 19.7), (5.7, 21.4), (3.4, 24.2), (2.3, 29.3), (-2.8, 36.9), (-6.2, 34.9), (-12.4, 31.), (-15.2, 25.3), (-18.6, 22.), (-28.2, 19.1), (-33.2, 16.3), (-36., 11.3), (-33.5, 7.3), (-32.4, 3.4), (-27.6, 2.5), (-26.6, -3.4), (-32.2, -11.3), (-36.4, -13.4), (-34., -21.)];
+    const NORTH: [(f32, f32); 9] = [(-35.6, -27.), (-26.6, -29.6), (-24.2, -27.6), (-23.4, -32.1), (-19.7, -33.2), (-16.3, -29.), (-14.1, -32.1), (-7.9, -29.), (-4.4, -33.)];
+    let shore: Vec<Vec2> = { let k: Vec<Vec2> = COAST.iter().chain(&NORTH).map(|q| vec2(q.0, q.1)).collect(); let n = k.len(); (0..n * 6).map(|i| { let (j, f) = (i / 6, (i % 6) as f32 / 6.0); let (a, b, c, d) = (k[(j + n - 1) % n], k[j], k[(j + 1) % n], k[(j + 2) % n]); (b * 2.0 + (c - a) * f + (a * 2.0 - b * 5.0 + c * 4.0 - d) * f * f + (b * 3.0 - a - c * 3.0 + d) * f * f * f) * 0.5 }).collect() };
+    let land = |q: Vec2| { let mut hit = false; for i in 0..shore.len() { let (a, b) = (shore[i], shore[(i + 1) % shore.len()]); if (a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x { hit = !hit } } hit };
+    // the sea: two rows of lavender along every bay and cape, three fords through it, and the lagoon full to its mouth
+    let mut wet: Vec<Vec2> = vec![]; let mut bed = |s: &mut Site, q: Vec2, along: Vec2, near: f32| { if [vec2(-30., 2.6), vec2(0.6, 32.6), vec2(4.2, -29.)].iter().any(|f| f.distance(q) < 3.4) || wet.iter().any(|e| e.distance(q) < near) { return } wet.push(q); let g = w(q.x, q.y); s.put("nature/crop_lavender_s", g.0, g.1, (-along.x).atan2(-along.y) + if wet.len() % 2 == 0 { 0.0 } else { S }, Y::Tilt, 1.0 + 0.12 * math::hash2(wet.len() as i32, 3, 85), WHITE) };
+    for off in [1.25f32, 3.1] { let mut left = 0.0; for i in 0..shore.len() { let (a, b) = (shore[i], shore[(i + 1) % shore.len()]); let d = b - a; let u = d.normalize_or(Vec2::X); left -= d.length(); if left > 0.0 { continue } left += 1.9; let q = a + vec2(u.y, -u.x) * off; if !land(q) && !land(q + vec2(u.y, -u.x) * 0.7) { bed(s, q, u, 1.55) } } }
+    for j in 0..6 { for i in 0..8 { let q = vec2(18.6 + i as f32 * 1.9, 1.2 + j as f32 * 1.9); if !land(q) && q.x < 31. && q.y < 10.2 { bed(s, q, Vec2::Y, 1.5) } } }
+    // the river from the dam to the delta, wider as it goes; two places to step over
+    const RIVER: [(f32, f32); 9] = [(-3.7, -10.7), (-3.8, -5.6), (-3.7, -0.6), (-2.3, 3.4), (1.1, 6.8), (3.1, 11.3), (4.5, 15.8), (6.2, 19.7), (7.6, 23.6)];
+    for (i, q) in RIVER.windows(2).enumerate() { let (a, b) = (vec2(q[0].0, q[0].1), vec2(q[1].0, q[1].1)); let u = (b - a).normalize_or(Vec2::Y); let n = (a.distance(b) / 1.8).round().max(1.0) as i32; for k in 0..n { if (i == 1 && k == 1) || (i == 5 && k == 0) { continue } let c = a.lerp(b, k as f32 / n as f32); if i < 5 { bed(s, c, u, 1.5) } else { for e in [-0.8f32, 0.8] { bed(s, c + u.perp() * e, u, 1.4) } } } }
+    for q in [vec2(-5.4, -15.8), vec2(-3.5, -15.8), vec2(-5.2, -13.9), vec2(-3.3, -13.9), vec2(-4.4, -17.6)] { bed(s, q, Vec2::Y, 1.5) }
+    // the same water on the ground and on the map: strips too narrow for a patch, so that they only paint
+    let mut paint = |a: Vec2, b: Vec2, h: f32| { let n = (b - a).normalize_or(Vec2::X).perp() * h; let k = |v: Vec2| { let g = w(v.x, v.y); vec2(g.0, g.1) }; s.p.crops.push(CropField { poly: vec![k(a - n), k(b - n), k(b + n), k(a + n)], kind: Crop::Lavender, height: 0.6, rows: 0.0, gaps: vec![] }) };
+    for i in (0..shore.len()).step_by(6) { let (a, b) = (shore[i], shore[(i + 6) % shore.len()]); let u = (b - a).normalize_or(Vec2::X); let o = vec2(u.y, -u.x) * 2.1; paint(a + o, b + o, 0.8) } for q in RIVER.windows(2) { paint(vec2(q[0].0, q[0].1), vec2(q[1].0, q[1].1), 0.8) }
+    let tint = |c: u32| mesh::rgb(c);
+    // the land is one mown lawn, cut to the coast in strips two metres wide
+    for j in -19..19 { let z = j as f32 * 2.0 + 1.0; let mut from: Option<f32> = None; for i in -78..=78 { let x = i as f32 * 0.5; let on = i < 78 && land(vec2(x, z)); match (on, from) { (true, None) => from = Some(x), (false, Some(a)) => { from = None; if x - a > 3.0 { let (lo, hi) = (w(a + 0.8, z - 1.3), w(x - 1.3, z + 1.3)); s.p.paves.push(Pave { lo: vec2(lo.0, lo.1), hi: vec2(hi.0, hi.1), cover: Cover::Lawn }) } } _ => {} } } }
+    // a beach all the way round, two strides wide, with a rope of straw where the sea begins
+    { let q: Vec<Vec2> = shore.iter().chain(shore.first()).map(|v| Vec2::from(w(v.x, v.y))).collect(); lay(s, "farm/model_beach", &q, 0.8, 1.6, -0.15) }
+    { let mut q: Vec<(f32, f32)> = shore.iter().step_by(2).map(|v| { let v = *v * 0.985; w(v.x, v.y) }).collect(); q.push(q[0]); s.p.paths.push(Road { pts: q.iter().map(|q| vec2(q.0, q.1)).collect(), half: 0.7, cover: Cover::Sand, pins: vec![], bridges: vec![], street: false, name: "trodden path".into() }) }
+    // roads of the island, a stride wide: crushed shell between boards, over worn ground so that no grass comes through; both river crossings have their bridge
+    let ways: [&[(f32, f32)]; 6] = [&[(-29., 2.6), (-17., 3.), (-12., 3.1), (-11.4, -1.6), (-8., -3.7), (-5.4, -3.93), (-0.2, -3.93), (1.6, -1.6), (4., 0.4), (9., 0.), (11., -1.4), (14.4, -1.8), (15.6, -5.4), (21., -5.6), (31., -6.4)],
+        &[(8.7, 1.2), (8.7, 4.), (9.4, 8.), (9.6, 12.6), (12.9, 13.6), (14.2, 17.), (17.6, 20.4), (21.8, 23.6)], &[(-12., 4.2), (-10.6, 8.), (-9.6, 13.), (-8., 21.), (-6.8, 24.), (-6.8, 28.), (-2.4, 30.4), (0.4, 32.)],
+        &[(3.1, -1.), (3.1, -7.6), (8., -14.), (8.4, -17.), (11.6, -21.8), (15.2, -23.2)], &[(2.6, -8.6), (0., -26.), (0.4, -29.5)], &[(-8.6, 12.9), (-4.6, 12.2), (0.9, 11.7), (3.1, 11.35), (5.4, 11.), (8.8, 9.9)]];
+    let bridges = [(Vec2::from(w(-3.8, -3.93)), 0.0f32), (Vec2::from(w(3.1, 11.35)), 0.17)];
+    for r in ways { let q: Vec<(f32, f32)> = r.iter().map(|v| w(v.0, v.1)).collect(); trod(s, &q, 0.8); model_way(s, &rounded(&q), &bridges) }
+    for (c, yaw) in bridges { s.put("farm/model_bridge", c.x, c.y, yaw, Y::Span, 1.0, WHITE) }
+    // what the real regions grow between the towns: corn, maize, vines and turned earth, a hand high, with clipped hedges along them
+    for (x, z, yaw, c) in [(-6.3f32, 16.3f32, 0.1f32, 0xE8B83Cu32), (-19.8, 17.2, 0.0, 0x5F9A3A), (-17.2, 17.2, 0.0, 0xE8B83C), (-14.6, 17.2, 0.0, 0xC9A24A), (-18.4, 14.6, 0.0, 0xE8B83C), (-15.8, 14.6, 0.0, 0x7FB04A), (-19.6, 9.6, 0.1, 0xF0C850), (-17., 9.8, 0.1, 0x8A6440), (20.4, -14.4, -0.1, 0x7FB04A), (23., -14.7, -0.1, 0xE8B83C), (25.6, -15., -0.1, 0x8A6440), (22.2, 14.4, 0.1, 0x9C4F6E), (24.8, 14.1, 0.1, 0x9C4F6E), (22.4, 16.4, 0.1, 0x7FB04A), (25., 16.1, 0.1, 0xE8B83C), (-30.6, 13.2, 0.2, 0xE8B83C), (-29.6, -20.6, 0.3, 0x7FB04A), (-27., -21.4, 0.3, 0xE8B83C)] { let q = w(x, z); s.put("farm/model_field", q.0, q.1, yaw, Y::Lie, 1.0, tint(c)) }
+    for r in [&[(-21.4f32, 15.9f32), (-13., 15.9)][..], &[(-21.4, 18.6), (-13., 18.6)], &[(-21.6, 11.1), (-15.6, 11.3)], &[(18.8, -12.9), (27.2, -13.7)], &[(20.6, 12.6), (26.4, 12.4)], &[(21., 17.8), (26.6, 17.4)], &[(-31., -18.8), (-25.6, -19.6)], &[(-8., 17.6), (-4.8, 17.4)], &[(-11., -23.6), (-7., -22.)]] { let q: Vec<Vec2> = r.iter().map(|v| Vec2::from(w(v.0, v.1))).collect(); lay(s, "farm/model_hedge", &q, 0.88, 1.76, 0.0) }
+    // towns: middle, houses as (x, z, turn, storeys?), colours of their own
+    const PAINTS: [u32; 7] = [0xF2E6CC, 0xF0C9A8, 0xBFD6D2, 0xF6DD9A, 0xE9B8A4, 0xDDE3D0, 0xF4F1EA];
+    let mut n = 0usize; let mut house = |s: &mut Site, x: f32, z: f32, turn: f32, tall: bool| { let q = w(x, z); n += 1; s.put(if tall { "farm/hive_terrace" } else { "farm/hive_cottage" }, q.0, q.1, turn, Y::Up(0.1), if tall { 1.08 } else { 1.3 }, tint(PAINTS[(n * 5 + n / 7) % 7])) };
+    // Carillon: a street grid of town houses round the bell tower
+    for (x, z, t) in [(1.6f32, -6.2f32, S), (4.6, -6.6, S), (7.6, -6.2, S), (10.6, -5.4, S), (1.4, 2.6, N), (4.2, 3., N), (7.2, 3., N), (10.2, 2.6, N), (12.6, -3.6, W), (12.8, 0.4, W)] { house(s, x, z, t, true) } let q = w(5.8, -1.8); s.put("farm/hive_tower", q.0, q.1, S, Y::Ground, 1.0, WHITE);
+    // Kerfwood among its firs, the Slipway along the harbour, Zenith below the peaks
+    for (x, z, t) in [(-19.6f32, 0.2f32, S), (-16.8, 0., S), (-14., 0.4, S), (-19., 5.8, N), (-16., 6., N), (-13.2, 5.4, N), (-25.4, -6.4, E), (-24.2, -3.2, E), (-24.4, 6., N), (-28.4, 5.8, N), (-9.6, -18.2, W), (-10., -13.4, S), (-25.6, 13., N), (-22.2, 14.4, N)] { house(s, x, z, t, false) }
+    // Barrowmead round the great mill, Stiltmere on the marsh
+    for (x, z, t) in [(-11.6f32, 19.4f32, E), (-11.4, 22.6, E), (-5.2, 19., W), (-4.8, 22.2, W), (-8.6, 25.8, N), (-5., 26., N), (-2.6, 10., E), (0., 13., N), (-3., 14.6, E)] { house(s, x, z, t, false) }
+    let q = w(-13.6, 10.6); s.p.pads.push(Pad { c: vec2(q.0, q.1), half: vec2(1.9, 1.7), y: 12.5, blend: 2.2 }); s.put("farm/hive_mill", q.0, q.1, E, Y::Abs(12.5), 1.0, WHITE);
+    // Emberside in the north, Quillhaven, Gritstone
+    for (x, z, t, h) in [(-4.2f32, -25.6f32, E, false), (-4., -28.6, E, false), (3.6, -26., W, false), (3.8, -29., W, false), (13., -25.6, S, true), (16., -26.2, S, true), (19., -25.8, S, false), (13.4, -20.6, N, false), (17.6, -20.8, N, false), (10.4, -13.4, W, false), (11.2, -10.2, W, false)] { house(s, x, z, t, h) }
+    // Lanternmouth on the north shore of the lagoon with Cape Light, Copperleaf, Port Ballast
+    for (x, z, t, h) in [(18.2f32, -2.8f32, S, true), (21.2, -3., S, true), (24.2, -3., S, false), (18., -8., S, false), (21.4, -8.6, S, false), (24.6, -8., S, false), (11.4, 11.2, S, false), (14.6, 10.8, S, false), (10.6, 15.4, E, false), (16.2, 16.4, W, false), (20.4, 20.8, S, true), (23.6, 20.2, S, true), (19., 26., N, false), (23., 26.4, N, false), (15.4, 27., N, false)] { house(s, x, z, t, h) }
+    let q = w(32.4, -8.2); s.put("farm/hive_light", q.0, q.1, E, Y::Ground, 1.0, WHITE);
+    // the mountains of the north-west, and firs, maples and hedges out of the shears
+    for (x, z, k, t) in [(-14.2f32, -22.4f32, 1.15f32, 0.3f32), (-18.6, -19.4, 1.05, 2.1), (-21., -24.2, 0.85, 4.0), (-23.6, -14.4, 0.9, 1.2), (-17.4, -13.4, 0.7, 5.1), (29.4, -15.8, 0.75, 0.8)] { let q = w(x, z); s.put("farm/hive_peak", q.0, q.1, t, Y::Ground, k, WHITE) }
+    for (i, (x, z)) in [(-22.6f32, -9.0f32), (-20.2, -7.4), (-17.8, -8.6), (-15.6, -7.), (-13.4, -8.8), (-29.8, 9.6), (-10.8, 2.4), (-23.8, 10.8), (6.8, -19.), (4.4, -16.4), (7.4, -23.2), (16.2, -15.6), (18.4, -13.2), (14.4, -13.8), (8.2, 8.4), (18.8, 13.6), (8., 13.), (13.2, 19.8), (12.8, 23.), (-14.6, 26.), (-12.4, 28.4), (28.6, 14.6), (27.8, 18.), (0.4, 24.), (-1.8, 28.6)].into_iter().enumerate() { let q = w(x, z); s.put(["nature/bush_a", "nature/bush_c", "nature/bush_b"][i % 3], q.0, q.1, i as f32 * 1.7, Y::Ground, 0.42 + 0.05 * (i % 4) as f32, if (14..=18).contains(&i) { tint(0xE08A4A) } else { WHITE }) }
+    // garden wall of field stone round the sea, open to the river and at the fords
+    let corner = |i: usize| { let a = (i as f32 + 0.5) / 8.0 * std::f32::consts::TAU; let r = [53., 53., 46., 48., 55., 53.5, 47., 48.][i % 8]; w(a.cos() * r, a.sin() * r) }; for i in [1usize, 2, 3, 4, 5, 6] { let (a, b) = (corner(i - 1), corner(i)); garden_wall(s, a, b, if i % 2 == 0 { 0.0 } else { 1.7 }) }
+    // his shed on the brow, looking over all of it; a bench for whoever comes up the track
+    s.p.pads.push(Pad { c: vec2(-234., 62.), half: vec2(2.6, 4.2), y: 22.1, blend: 3.5 }); s.put("farm/bee_shed", -234., 62., E, Y::Ground, 1.0, WHITE); s.put("hand_cart", -231.4, 55.6, 0.7, Y::Ground, 1.0, WHITE); s.put("bench", -229.6, 63.4, E, Y::Ground, 1.0, WHITE); pay(s, LootKind::Chest, -233.6, 62.4, E); pay(s, LootKind::Floor, -232.2, 58.4, 0.);
+    for (x, z, k) in [(-19.8f32, -16.4f32, LootKind::Chest), (5.8, 0.6, LootKind::Floor), (-10.8, 13.8, LootKind::AmmoBox), (22., -5.2, LootKind::Floor), (17., 23.2, LootKind::Floor)] { let q = w(x, z); pay(s, k, q.0, q.1, 0.) }
+    // his chair stands on the model where the hill itself lies on the island: he sits exactly where he is
+    let q = w(-7.4, 4.4); s.put("chair", q.0, q.1, E, Y::Ground, 1.0, WHITE); s.put("farm/stray_hat", q.0 + 0.9, q.1 + 0.5, 0.6, Y::Ground, 1.0, WHITE);
+    // out in the meadows round about: bees wintering in the lee of short walls, two panels and three straw hives each
+    for (x, z, yaw) in [(-256.0f32, 84.0f32, 0.3f32), (-244., 112., -0.5), (-216., 124., 0.2), (-186., 122., 0.9), (-158., 126., -0.3), (-132., 112., 0.6), (-124., 66., 1.4), (-128., 34., 1.2), (-150., 6., 0.2), (-262., 118., 1.1), (-206., 0., -0.4), (12., 381., 0.3), (47., 410., -0.7)] { bole(s, x, z, yaw) }
+    // beyond the marsh he has the last two, and hay for the pony
+    for (x, z, t) in [(-25., 396., 0.4), (-19., 391.6, 1.1)] { s.put("farm/rick", x, z, t, Y::Tilt, 1.0, WHITE) }
+}
+/// The same way with its corners cut twice, so that short straight pieces follow it without a kink; both ends stay.
+fn rounded(q: &[(f32, f32)]) -> Vec<Vec2> { let mut v: Vec<Vec2> = q.iter().map(|q| vec2(q.0, q.1)).collect(); for _ in 0..2 { let (Some(&a), Some(&z)) = (v.first(), v.last()) else { return v }; v = std::iter::once(a).chain(v.windows(2).flat_map(|w| [w[0].lerp(w[1], 0.25), w[0].lerp(w[1], 0.75)])).chain([z]).collect() } v }
+/// Lays pieces of `mesh` along a line, the first `start` from its beginning, then one every `step`, `aside` to its right (negative: left); every second one a finger lower so that no two tops lie in one plane.
+fn lay(s: &mut Site, mesh: &str, pts: &[Vec2], start: f32, step: f32, aside: f32) {
+    let mut left = start; let mut n = 0;
+    for q in pts.windows(2) {
+        let d = q[1] - q[0]; let l = d.length(); if l < 1e-3 { continue } let u = d / l;
+        while left < l { let c = q[0] + u * left - u.perp() * aside; left += step; n += 1; s.put(mesh, c.x, c.y, (-u.y).atan2(u.x), if mesh == "farm/model_hedge" { Y::Tilt } else { Y::Lie }, if n % 2 == 0 { 1.0 } else { 1.012 }, WHITE) }
+        left -= l;
+    }
+}
+/// A road of the model. It is cut at every bridge (centre, yaw) it crosses, and each part is filled from end to end, so that its last piece touches the bridge.
+fn model_way(s: &mut Site, pts: &[Vec2], bridges: &[(Vec2, f32)]) {
+    const BRIDGE: f32 = 1.6; const PIECE: f32 = 0.78; // half lengths; a piece is laid two centimetres over its end
+    let ends: Vec<Vec2> = bridges.iter().flat_map(|&(c, yaw)| { let u = vec2(yaw.cos(), -yaw.sin()) * BRIDGE; [c - u, c + u] }).collect();
+    let touching = |q: Vec2| ends.iter().copied().find(|e| e.distance(q) < 0.45);
+    let fine = pts.windows(2).flat_map(|q| { let n = (q[0].distance(q[1]) / 0.1).ceil().max(1.0) as i32; (0..n).map(move |i| q[0].lerp(q[1], i as f32 / n as f32)) }).chain(pts.last().copied());
+    let mut parts: Vec<Vec<Vec2>> = vec![vec![]];
+    for q in fine { if bridges.iter().any(|b| b.0.distance(q) < BRIDGE + 0.2) { if parts.last().is_some_and(|p| !p.is_empty()) { parts.push(vec![]) } } else if let Some(p) = parts.last_mut() { p.push(q) } }
+    for mut p in parts {
+        if let Some(e) = p.first().and_then(|q| touching(*q)) { p.insert(0, e) } if let Some(e) = p.last().and_then(|q| touching(*q)) { p.push(e) }
+        let long: f32 = p.windows(2).map(|q| q[0].distance(q[1])).sum(); if long < 0.4 { continue }
+        let room = long - 2.0 * PIECE; if room < 0.2 { lay(s, "farm/model_road", &p, long * 0.5, long, 0.0) } else { lay(s, "farm/model_road", &p, PIECE, room / (room / 1.4).ceil() * 0.9999, 0.0) }
+    }
+}
+/// Field-stone wall without a break from corner to corner, but for one gate of `gate` metres either side of the middle, where stones have rolled out.
+fn garden_wall(s: &mut Site, a: (f32, f32), b: (f32, f32), gate: f32) {
+    let (a, b) = (vec2(a.0, a.1), vec2(b.0, b.1)); let m = (a + b) * 0.5; let u = (b - a).normalize_or(Vec2::X); let yaw = (-u.y).atan2(u.x);
+    for (p, q) in if gate > 0.0 { vec![(a, m - u * gate), (m + u * gate, b)] } else { vec![(a, b)] } { let n = (p.distance(q) / 5.15).ceil().max(1.0); for i in 0..n as i32 { let c = p.lerp(q, (i as f32 + 0.5) / n); s.put("wall_stone", c.x, c.y, yaw, Y::Span, (p.distance(q) / n / 4.94).max(0.93), WHITE) } }
+    if gate > 0.0 { for (k, e) in [-1.0f32, 1.0].into_iter().enumerate() { let c = m + u * e * (gate - 0.35) + u.perp() * 0.7 * e; s.put(["nature/rock_s_a", "nature/rock_s_b"][k], c.x, c.y, e, Y::Ground, 0.4, WHITE) } }
+}
+/// Two panels of wall with a short return at one end and three straw hives in the lee of the corner.
+fn bole(s: &mut Site, x: f32, z: f32, yaw: f32) {
+    let u = vec2(yaw.cos(), -yaw.sin()); let f = vec2(-yaw.sin(), -yaw.cos()); let c = vec2(x, z); let (l, r) = (c - u * 5.7, c + u * 5.7); garden_wall(s, (l.x, l.y), (r.x, r.y), 0.0); let e = l + f * 4.6; garden_wall(s, (l.x, l.y), (e.x, e.y), 0.0);
+    for (i, d) in [-3.2f32, -0.4, 2.6].into_iter().enumerate() { let q = c + u * d + f * (1.15 + 0.12 * i as f32); let g = at(s, q.x, q.y); s.put(if i == 1 { "beehive" } else { "beehive_skep" }, g.0, g.1, yaw + 0.15 * (i as f32 - 1.0), Y::Ground, 1.0, WHITE) } let q = c - f * 1.3 + u * 1.5; let g = at(s, q.x, q.y); s.put("nature/flowers_b", g.0, g.1, yaw, Y::Ground, 0.8, WHITE);
+}
+
 // MOVER farm/patience: Old Patience, the driverless harvester.
 //   path: oval, centre (-155, 414), radius 48 m along x and 28 m along z, 243 m round, follows the ground. Seen from above it goes against the clock: north on the east side, wheat on its left.
 //   start: (-155, 442) looking east. Speed 1.15 m/s, one round in 3 min 31 s. The body faces -Z, origin on the ground in the middle.
@@ -403,3 +552,4 @@ fn chores(s: &mut Site) {
 //   a player on its roof: until carrying works it treats a rider like somebody in the way. It stops while anyone stands on it, silently, and drives on 1.5 s after they step off. So nobody slides off or falls through. Once carrying works: the rider rides and it keeps driving.
 //   if it never moves: it stands with its ring cut behind it and reads as stopped for lunch; there is a lunch box on the seat's right.
 }
+pub use grain::{bee_hill, BEE_HILL_ON};

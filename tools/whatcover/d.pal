@@ -1,0 +1,4 @@
+outfit 0; play ground; freeze on; storm off; god on; hud off; wait 1; spot open; face 60 0; give Launcher Legendary 1; give BattleRifle Legendary 2; ammo 300; press Slot1; wait 1; wearboard; wait 1; bot 1 21 0 1; bot 2 22 5 4; bot 3 21 -5 6; face bot 1; hold Ads 4.8; wait 0.5; film breach 4.2; wait 0.47; press Fire; wait 0.6; press Slot2; wait 0.75; face bot 1; freeze off; hold Fire 2.25; wait 0.6; face bot 2; wait 0.6; face bot 3; wait 1.6
+freeze on; outfit 1; tp -146 -305; face 90 0; give Minigun Epic 3; press Slot3; wait 1; bot 10 9 0 3; bot 11 9 10 0; bot 12 9 -10 6; face bot 10; wait 0.5; hold Ads 4; hold Fire 4; wait 0.25; freeze off; film spin 3; wait 1.05; face bot 11; wait 0.85; face bot 12; wait 2
+freeze on; outfit 6; tp 429 144; face 196 -7; give HeavyShotgun Epic 4; press Slot4; wait 1; bot 14 3 0 0; face bot 14; wait 0.3; orbit 85 0 4 1.2 1.5; hold Ads 2.8; wait 0.35; film sand 2.35; wait 0.2; press Fire; wait 1.25; press Fire; wait 1
+quit

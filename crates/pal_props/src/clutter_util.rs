@@ -140,6 +140,22 @@ pub fn lettering(txt: &str, h: f32, depth: f32, weight: f32, sides: bool) -> Mes
     m.at(vec3(-(x - 2.0 * u) * 0.5, -h * 0.5, 0.0))
 }
 
+/// Where a narrow wooden part lies on its texture: squeeze in U, then a shift, that put it on one single board, clear of the edges of that board and, if the part is
+/// shorter than the tile, of its butt joint. Without it a seam runs down the middle of pickets, handles and rims. None = wide enough to show several boards.
+/// Counts, seeds and the place of the joint are those of pal_textures wood.rs (`planks`, `rough`, `painted`; `Boards::at`).
+fn on_one_board(m: &MeshData, mat: Mat, j: f32) -> Option<(f32, Vec2)> {
+    let (n, seed) = match mat { Mat::WoodPlanks => (8, 400), Mat::WoodRough => (6, 430), Mat::WoodPainted => (8, 460), _ => return None };
+    let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN); for v in &m.verts { let q = Vec2::from(v.uv); lo = lo.min(q); hi = hi.max(q) }
+    let tile = mat.info().tile_m; let wide = tile / n as f32; let (size, mid) = (hi - lo, (lo + hi) * 0.5); if size.x > wide * 1.3 { return None }
+    let i = ((j * 97.3).fract() * n as f32) as i32; let joint = -(texture_hash(i, 1, seed) + (i & 1) as f32 * 0.5) * tile; let room = tile - 0.06 - size.y;
+    let v = if room > 0.0 { joint + tile * 0.5 + ((j * 41.9).fract() - 0.5) * room } else { (j * 91.7).fract() * 5.0 };
+    let squeeze = (0.84 * wide / size.x.max(1e-4)).min(1.0); Some((squeeze, vec2((i as f32 + 0.5) * wide - mid.x * squeeze, v - mid.y)))
+}
+/// `hf` of pal_textures canvas.rs, which is not a dependency of this crate.
+fn texture_hash(x: i32, y: i32, s: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6b343) ^ (y as u32).wrapping_mul(0xd8163841) ^ s.wrapping_mul(0xcb1ab31f);
+    h ^= h >> 13; h = h.wrapping_mul(0x5bd1e995); h ^= h >> 15; h = h.wrapping_mul(0x27d4eb2d); ((h ^ (h >> 16)) >> 8) as f32 / 16777216.0
+}
 /// The pen. `lod` 0 = full detail; `m` accumulates geometry, `shapes` colliders (only LOD0's are kept).
 pub struct K { pub lod: u8, pub m: MeshData, pub shapes: Vec<Shape>, r: f32, xf: Vec<Mat4>, n: u32, /// per-part brightness jitter
     pub jit: f32, /// longest edge wanted on broad parts (0 = leave alone); slender beams and rods get 5x that, they gain nothing from it
@@ -159,14 +175,12 @@ impl K {
     pub fn around(&mut self, n: u32, f: impl Fn(&mut K, u32)) { for i in 0..n { self.at(ry(i as f32 / n as f32 * TAU), |k| f(k, i)) } }
     /// Deterministic 0..1 value, advances each call.
     pub fn hash(&mut self) -> f32 { self.n += 1; hash2(self.n as i32, 71, 5) }
-    /// The shift in U (metres) that the next `put` will give its part: subtract it to land on a chosen board of a wood texture.
-    pub fn next_u(&self) -> f32 { hash2(self.n as i32 + 1, 71, 5) * 7.3 }
     /// Paint and append a raw mesh whose UVs are in metres. Too-small parts vanish at LOD1/2.
     pub fn put(&mut self, m: MeshData, p: S) {
         let j = self.hash(); if m.idx.is_empty() { return }
         if self.lod > 0 { let (a, b) = m.bounds(); let mut e = (b - a).to_array(); e.sort_by(|x, y| y.total_cmp(x)); if (e[0] * e[1]).sqrt() < self.r * if self.lod == 1 { 0.022 } else { 0.075 } { return } }
-        let off = vec2(j * 7.3, (j * 91.7).fract() * 5.0); let kk = 1.0 + (j - 0.5) * 2.0 * self.jit * if p.f != 0 { 0.4 } else { 1.0 };
-        let m = m.map(|v| { v.uv[0] += off.x; v.uv[1] += off.y }).paint(p.m, mul_rgb(p.c, kk)).flag(p.f).emissive(p.e); let x = self.top();
+        let (squeeze, off) = on_one_board(&m, p.m, j).unwrap_or((1.0, vec2(j * 7.3, (j * 91.7).fract() * 5.0))); let kk = 1.0 + (j - 0.5) * 2.0 * self.jit * if p.f != 0 { 0.4 } else { 1.0 };
+        let m = m.map(|v| { v.uv[0] = v.uv[0] * squeeze + off.x; v.uv[1] += off.y }).paint(p.m, mul_rgb(p.c, kk)).flag(p.f).emissive(p.e); let x = self.top();
         let m = if self.tl > 0.0 && self.lod < 2 { let l = self.tl * if self.lod == 1 { 2.2 } else { 1.0 }; let (a, b) = m.bounds(); let dg = (b - a).length(); let ar: f32 = m.idx.chunks(3).map(|c| { let [p, q, r] = [0, 1, 2].map(|i| m.verts[c[i] as usize].p()); (q - p).cross(r - p).length() * 0.5 }).sum();
             // mean girth: slender beams, rods and cables gain nothing from extra rows of vertices
             tess(m, if ar / dg.max(1e-3) < l * 1.6 || p.m == Mat::Glass { (l * 5.0).max(dg * 0.35) } else { l }) } else { m };

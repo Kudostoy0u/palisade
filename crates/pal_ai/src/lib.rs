@@ -1,20 +1,35 @@
 //! Bots. They perceive through line of sight/hearing and act only by producing InputFrames.
 //!
+//! **Start with** [`AiDirector`] (all bots; [`AiDirector::think`] fills their inputs), [`Bot`] (what one of them wants), [`NavGrid`] (where one can
+//! walk).
+//!
+//! **Not here:** changes to the match: a bot has the same [`InputFrame`] as a player and nothing else. Rules are in pal_sim, driving is in
+//! pal_vehicle (`bot.rs`), doors and lockers of bots in pal_living (`bots.rs`).
+//!
 //! Call `think` once per simulation tick, before `Sim::step`. Everything is derived from the state of the sim, never from `Sim::events`, so it does not
 //! matter when the app drains those. Modules: `sense` (what a bot knows), `bot` (what it wants), `fight`/`build`/`cover`/`loot`/`travel` (how it does it),
 //! `aim` (its hand), `nav` (where one can walk).
 pub mod aim;
 pub mod bot;
+mod brawler;
 pub mod build;
 pub mod cover;
 pub mod fight;
+mod first;
+pub mod heavy;
 pub mod loot;
 pub mod mates;
 pub mod names;
 pub mod nav;
 mod nearby;
+pub mod rescue;
+pub mod nerve;
+mod lane;
+pub mod newcomer;
 pub mod sense;
+mod slope;
 pub mod travel;
+pub mod wheel;
 use bot::*;
 use mates::Squads;
 use nav::*;
@@ -32,13 +47,14 @@ pub struct AiConfig { /// 0 novice .. 1 expert; individual bots vary around it
 pub struct Tune { /// chance to pick a fight with somebody met by chance
     pub appetite: [f32; 8], /// the same face to face (within 7 m), added on top
     pub close: f32, /// confidence below which a bot breaks off when it can
-    pub caution: [f32; 8], /// hand error multiplier
-    pub sigma: f32, /// close-range tracking error as a share of the target's apparent half width
+    pub caution: [f32; 8], /// multiplier of the hand error that grows with the distance
+    pub sigma: f32, /// multiplier of the hand error in metres, which counts most up close
     pub track: f32, /// closer than this a bot that is losing still stands and shoots back instead of turning its back
     pub stand: f32, /// chance scale to join a fight between two others
     pub third: f32, /// how strongly busy landing places repel
-    pub crowd: f32 }
-impl Default for Tune { fn default() -> Self { Tune { appetite: [0.21, 0.02, 0.02, 0.03, 0.05, 0.1, 0.3, 1.0], close: 0.08, caution: [0.85, 0.85, 0.8, 0.72, 0.62, 0.5, 0.42, 0.2], sigma: 1.0, track: 1.9, stand: 14.0, third: 1.0, crowd: 1.6 } } }
+    pub crowd: f32, /// how strongly the first moments on a new target hold a bot back (first.rs): 0 = off, above 1 it also aims worse
+    pub first: f32 }
+impl Default for Tune { fn default() -> Self { Tune { appetite: [0.21, 0.02, 0.02, 0.03, 0.05, 0.1, 0.3, 1.0], close: 0.08, caution: [0.85, 0.85, 0.8, 0.72, 0.62, 0.5, 0.42, 0.2], sigma: 1.0, track: 1.0, stand: 14.0, third: 1.0, crowd: 1.6, first: 1.0 } } }
 
 /// Where something usable is and what it is good for. Feature crates list these; bots need no code per feature.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,12 +72,15 @@ const OBJ_CELL: f32 = 32.0;
 const OBJ_N: i32 = 64;
 /// Read-only helpers shared by all bots.
 pub struct Shared { objs: Vec<Vec<u32>>, /// walking distance to the next circle
-    pub way: WayField }
+    /// who is hidden from sight beyond a few metres, see `AiDirector::hide`
+    pub hidden: Vec<bool>, pub way: WayField, /// who is in the air or has just landed
+    pub arrivals: newcomer::Arrivals, /// stands in for a person who looks for fights, only for measuring
+    pub(crate) brawler: Option<ActorId> }
 impl Shared {
     fn new(sim: &Sim) -> Shared {
         let mut objs = vec![vec![]; (OBJ_N * OBJ_N) as usize];
         for (i, o) in sim.world.objects.iter().enumerate() { if o.harvest.is_some() && o.solid && !sim.objects[i].colliders.is_empty() { let (x, z) = cell(o.pos); objs[(z * OBJ_N + x) as usize].push(i as u32) } }
-        Shared { objs, way: WayField::new() }
+        Shared { objs, hidden: vec![], way: WayField::new(), arrivals: Default::default(), brawler: None }
     }
     pub fn objects_near(&self, p: Vec3, r: f32, mut f: impl FnMut(u32)) { let (a, b) = (cell(p - r), cell(p + r)); for z in a.1..=b.1 { for x in a.0..=b.0 { for &o in &self.objs[(z * OBJ_N + x) as usize] { f(o) } } } }
 }
@@ -73,13 +92,15 @@ struct Seen { shots: u32, seq: u32, step: f32 }
 pub struct AiDirector {
     bots: Vec<Option<Bot>>, nav: NavGrid, paths: PathService, shared: Shared, seen: Vec<Seen>, near: Vec<f32>, noises: Vec<Noise>, outside: Vec<Noise>,
     /// known player builds: id -> (mask, bounds)
-    pieces: BTreeMap<u32, (u16, Vec3, Vec3)>, scan: usize, gone: Vec<bool>, supplies: usize, planned: usize, claimed: Vec<Vec2>, covers: Vec<Option<Vec3>>, squads: Squads, cfg: AiConfig, seed: u64, crops: Option<CropMap>, /// lockers in a hole or cellar with only one way out
+    pieces: BTreeMap<u32, (u16, Vec3, Vec3)>, scan: usize, gone: Vec<bool>, supplies: usize, planned: usize, claimed: Vec<Vec2>, covers: Vec<Option<Vec3>>, squads: Squads, cfg: AiConfig, seed: u64, crops: Option<CropMap>, /// the walking map has not heard of these crops yet
+    replant: bool, /// lockers in a hole or cellar with only one way out
     traps: Vec<bool>, pub tune: Tune, /// usable things bots may plan with; keep only what is available now. Sorted order must not depend on a HashMap
     pub uses: Vec<UseSpot>, pub stats: AiStats,
     /// Optional clock (milliseconds) for profiling; never influences a decision.
     pub clock: Option<fn() -> f64>, /// last tick in ms: world changes, hearing, bots, paths
     pub prof: [f32; 4], /// the costliest bot of the last tick: ms, who, whether he was thinking, rays he cast
-    pub heavy: (f32, ActorId, bool, u32),
+    pub heavy: (f32, ActorId, bool, u32), /// bots with a car, once `set_roads` was called
+    crew: Option<Box<wheel::Crew>>,
 }
 impl AiDirector {
     pub fn new(sim: &Sim, cfg: AiConfig, seed: u64) -> Self {
@@ -88,14 +109,14 @@ impl AiDirector {
         // touch the search memory now rather than in the middle of a match
         let q = sim.world.lobby; paths.request(0, q, q + vec3(20.0, 0.0, 9.0)); paths.request(1, q, vec3(-q.x * 0.3 + 200.0, 10.0, -q.z * 0.3 + 200.0)); for _ in 0..40 { paths.run(&nav, &sim.phys, 4000) } paths.cancel(0); paths.cancel(1);
         let mut ai = AiDirector { bots, nav, paths, shared: Shared::new(sim), seen: vec![Seen::default(); n], near: vec![0.0; n], noises: vec![], outside: vec![], pieces: BTreeMap::new(), scan: 0, gone: vec![false; sim.objects.len()],
-            supplies: 0, planned: 0, claimed: vec![], covers: vec![None; n], squads: Squads::default(), cfg, seed, crops: None, traps: vec![], tune: Tune::default(), uses: vec![], stats: AiStats::default(), clock: None, prof: [0.0; 4], heavy: Default::default() };
+            supplies: 0, planned: 0, claimed: vec![], covers: vec![None; n], squads: Squads::default(), cfg, seed, crops: None, replant: false, traps: vec![], tune: Tune::default(), uses: vec![], stats: AiStats::default(), clock: None, prof: [0.0; 4], heavy: Default::default(), crew: None };
         ai.find_traps(sim); ai
     }
     /// Let the AI play an actor that is not a bot (`--autoplay`, soak tests), or stop doing so.
     pub fn drive(&mut self, sim: &Sim, id: ActorId, on: bool) { self.drive_skill(sim, id, on, self.cfg.skill) }
     pub fn drive_skill(&mut self, sim: &Sim, id: ActorId, on: bool, skill: f32) {
         let i = id as usize; if i >= self.bots.len() { return }
-        if !on { self.bots[i] = None; self.paths.cancel(id) } else if self.bots[i].is_none() { let mut b = Bot::new(&sim.actors[i], skill, bot_seed(self.seed, id)); b.senses.friends = self.squads.friends(id); if sim.phase != Phase::Lobby { self.choose_drop(sim, &mut b) } self.bots[i] = Some(b) }
+        if !on { self.bots[i] = None; self.paths.cancel(id) } else if self.bots[i].is_none() { let mut b = Bot::new(&sim.actors[i], skill, bot_seed(self.seed, id)); b.nerve.first = 0.0; /* stands in for a person */ b.senses.friends = self.squads.friends(id); if sim.phase != Phase::Lobby { self.choose_drop(sim, &mut b) } self.bots[i] = Some(b) }
     }
     /// Who plays together. Call right after `new`; without it everybody is alone.
     pub fn set_teams(&mut self, plan: &TeamPlan) {
@@ -121,15 +142,28 @@ impl AiDirector {
     pub fn bot(&self, id: ActorId) -> Option<&Bot> { self.bots.get(id as usize)?.as_ref() }
     pub fn nav(&self) -> &NavGrid { &self.nav }
     /// Looting, roaming, waiting: not fighting, fleeing, healing or running from the storm. False for actors the AI does not play.
-    pub fn is_calm(&self, id: ActorId) -> bool { self.bot(id).is_some_and(|b| matches!(b.act, Act::Idle | Act::Loot(_) | Act::Harvest(_) | Act::Hold | Act::Roam)) }
+    pub fn is_calm(&self, id: ActorId) -> bool { !self.has_car(id) && self.bot(id).is_some_and(|b| matches!(b.act, Act::Idle | Act::Loot(_) | Act::Harvest(_) | Act::Hold | Act::Roam)) }
     /// Object ids of door leaves: closed ones count as passable for walking (somebody opens them on the way) but still block sight and shots.
     /// Call once after `new`; takes about as long as building the grid.
     pub fn set_doors(&mut self, sim: &Sim, ids: &[u32]) {
         let mut d = vec![false; sim.objects.len()]; for &i in ids { if let Some(d) = d.get_mut(i as usize) { *d = true } }
-        self.nav = NavGrid::build_with_doors(&sim.phys, &sim.world.water, d); self.find_traps(sim);
+        self.nav = NavGrid::build_with_doors(&sim.phys, &sim.world.water, d); self.replant = self.crops.is_some(); self.find_traps(sim);
     }
     /// Standing crops (`CropMap::new(&world, &registry)`): bots lose people in them, search them and hide in them. Without this call they see straight through.
-    pub fn set_crops(&mut self, map: CropMap) { self.crops = Some(map) }
+    /// Before or after `set_doors`; the next `think` tells the walking map about those taller than a person.
+    pub fn set_crops(&mut self, map: CropMap) { self.crops = Some(map); self.replant = true }
+    /// Bots walk around crops taller than this (metres) where a lane leads the same way.
+    pub const TALL_CROP: f32 = 1.9;
+    fn plant(&mut self, sim: &Sim) {
+        if let (true, Some(map)) = (std::mem::take(&mut self.replant), &self.crops) {
+            self.nav.set_stalks(&sim.phys, |middle| map.height(middle) > Self::TALL_CROP);
+        }
+    }
+    /// Who crouches deep in leaves or the like, one entry per actor, each tick before `think`; missing entries are visible. Nobody notices
+    /// him anew from further away than `sense::RUMMAGE` unless he shoots; whoever has him in sight already keeps him.
+    pub fn hide(&mut self, hidden: &[bool]) { self.shared.hidden.clear(); self.shared.hidden.extend_from_slice(hidden) }
+    /// A cell of that map was cut down: nobody hides or is lost there any more.
+    pub fn mow(&mut self, cell: u32) { if let Some(m) = &mut self.crops { m.mow(cell) } self.nav.fell(cell) }
     /// Below the ground around it and with a single way out: bots stay away from lockers in such places.
     pub fn is_trap(&self, chest: u32) -> bool { self.traps.get(chest as usize).copied().unwrap_or(false) }
     fn find_traps(&mut self, sim: &Sim) { let nav = &self.nav; self.traps = sim.chests.iter().map(|c| nav.sunken(&sim.phys, c.pos) && nav.ways_out(&sim.phys, c.pos) == 1).collect() }
@@ -145,8 +179,9 @@ impl AiDirector {
 
     /// Fill inputs for all bots (index = actor id). Budget: < 1.0 ms average for 49 bots on an M4; time-slice heavy thinking.
     pub fn think(&mut self, sim: &Sim, inputs: &mut [InputFrame]) {
+        self.plant(sim);
         self.heavy = Default::default(); let ck = self.clock; let t = || ck.map_or(0.0, |c| c()); let t0 = t(); self.watch_world(sim); let t1 = t(); self.listen(sim); let t2 = t();
-        self.squads.update(sim, &self.bots);
+        self.squads.update(sim, &self.bots); self.shared.arrivals.update(sim); self.spread_landings(sim);
         if matches!(sim.phase, Phase::Transport) { // two flight plans per tick
             for _ in 0..2 { let i = self.planned; if i >= self.bots.len() { break } self.planned += 1; if let Some(mut b) = self.bots[i].take() { self.choose_drop(sim, &mut b); self.bots[i] = Some(b) } } }
         if sim.storm.active { self.shared.way.run(&self.nav, sim.storm.next_center, sim.storm.next_radius, 260) }
@@ -185,7 +220,7 @@ impl AiDirector {
         self.noises.clear(); if !matches!(sim.phase, Phase::Transport | Phase::Playing) { for (s, a) in self.seen.iter_mut().zip(&sim.actors) { *s = Seen { shots: a.shots, seq: a.action.seq, step: 0.0 } } return }
         for (s, a) in self.seen.iter_mut().zip(&sim.actors) {
             if !a.alive || a.mv.mode == MoveMode::Transport { continue } let mut put = |kind, radius| self.noises.push(Noise { who: a.id, pos: a.mv.pos, kind, radius });
-            if a.shots != s.shots { s.shots = a.shots; use ItemKind::*; put(NoiseKind::Shot, match a.held().map(|k| k.borrows().unwrap_or(k)) { Some(Sniper) => 260.0, Some(AssaultRifle | BattleRifle | Launcher) => 180.0, Some(PumpShotgun | TacShotgun) => 150.0, _ => 130.0 }) }
+            if a.shots != s.shots { s.shots = a.shots; use ItemKind::*; put(NoiseKind::Shot, match a.held().map(|k| k.borrows().unwrap_or(k)) { Some(Sniper | HeavySniper) => 260.0, Some(Revolver | BullpupRifle | BurstRifle | Minigun | AssaultRifle | BattleRifle | Launcher) => 180.0, Some(HeavyShotgun | CombatShotgun | PumpShotgun | TacShotgun) => 150.0, _ => 130.0 }) }
             if a.action.seq != s.seq { s.seq = a.action.seq; match a.action.kind { ActionKind::PlacePiece => put(NoiseKind::Build, 45.0), ActionKind::Swing => put(NoiseKind::Work, 38.0), ActionKind::Open => put(NoiseKind::Work, 22.0), ActionKind::Consume | ActionKind::Reload => put(NoiseKind::Work, 13.0), _ => {} } }
             let sp = bot::xz(a.mv.vel).length(); if sp > 0.6 && (!a.mv.grounded || a.mv.crouch || sp <= 2.5) && self.crops.as_ref().is_some_and(|m| m.height(bot::xz(a.mv.pos)) > 0.7) { s.step += sp * DT; if s.step > 3.0 { s.step = 0.0; put(NoiseKind::Step, 9.0) } } // stalks rustle even for somebody sneaking
             if a.mv.grounded && !a.mv.crouch && sp > 2.5 { s.step += sp * DT; if s.step > 5.0 { s.step = 0.0; put(NoiseKind::Step, if a.mv.sprinting { 27.0 } else { 18.0 }) } }

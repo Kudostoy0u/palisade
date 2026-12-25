@@ -148,6 +148,11 @@ fn count(v: &[Sfx], s: Sfx) -> usize { v.iter().filter(|x| **x == s).count() }
     let hand = vec3(0.4, 1.4, 0.0); for (kind, fam) in [(Trolley, 0x6000_0000u32), (Reel, 0x7100_0000), (Winch, 0x7200_0000)] { let (me, you) = (lev(&one(fam, kind, hand, 0.9)), lev(&one(fam + 7, kind, hand, 0.9))); println!("lasting: {kind:?}, own {me:.1}, somebody else's at the same place {you:.1}"); assert!(me > -2.0 && if kind == Reel { me > you } else { you - me > 5.0 }) }
     let far = |d: f32| ear + vec3(d * 0.6, 0.5, -d * 0.8); let w: Vec<f32> = [10.0f32, 25.0, 50.0, 90.0].iter().map(|d| lev(&one(0x7200_0007, Winch, far(*d), 1.0))).collect(); println!("winch at 10, 25, 50, 90 m: {w:.1?}"); assert!(w[1] > 2.0 && w[2] < w[1] - 3.0 && w[3] < 0.0);
     let c: Vec<f32> = [4.0f32, 12.0, 30.0, 70.0].iter().map(|d| lev(&one(0x7300_0001, Campfire, far(*d), 1.0))).collect(); println!("camp fire at 4, 12, 30, 70 m: {c:.1?}"); assert!(c[0] > 1.0 && c[0] < 14.0 && c[2] < c[0] - 3.0 && c[3] < 0.0);
+    // a barrel is smaller than a camp fire: heard beside it, gone where a camp fire still crackles
+    let drum = |d: f32| [Ambience { key: 0x7300_0002, kind: Campfire, pos: far(d), dir: Vec3::Y, size: 0.24, k: 1.0 }];
+    let b: Vec<f32> = [4.0f32, 12.0, 30.0].iter().map(|d| lev(&drum(*d))).collect();
+    println!("camp fire in a barrel at 4, 12, 30 m: {b:.1?}");
+    assert!(b[0] > -2.0 && b[0] < c[0] && b[2] < b[0] - 5.0);
     // faster pull, higher motor (its ground tone); let go, and it is over
     let hi = |a: &mut Audio, go: &mut dyn FnMut(&mut Audio, f32, &Ambient, &[Ambience]) -> Vec<f32>, k: f32| { go(a, 0.8, &still(), &one(0x7200_0000, Winch, hand, k)); let o = dsp::S(go(a, 1.5, &still(), &one(0x7200_0000, Winch, hand, k))); let e = |f: f32| rms(&dsp::S(o.0.clone()).bp(f, 8.0).0); e(118.0 * 1.12) / e(118.0 * 0.72) }; let (slow, fast) = (hi(&mut a, &mut go, 0.2), hi(&mut a, &mut go, 1.0)); println!("winch: pitch balance {slow:.2} slow, {fast:.2} fast"); assert!(fast > slow * 2.0);
     let on = rms(&go(&mut a, 0.5, &still(), &one(0x7200_0000, Winch, hand, 1.0))); go(&mut a, 0.5, &still(), &[]); let off = rms(&go(&mut a, 0.5, &still(), &[])); println!("winch: {:.1} dB while pulling, {:.1} dB half a second after", dsp::to_db(on), dsp::to_db(off)); assert!(off < on * 0.03);

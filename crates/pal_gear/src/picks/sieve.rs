@@ -10,7 +10,7 @@ const TIN: u32 = 0xA3AAAB; const KNUCKLE: u32 = 0x4B4440; const CLAW: u32 = 0x5A
 /// Longest tooth of the lower lip, and the lip's height relative to the head.
 const REACH: f32 = 0.302; const LIP: f32 = -0.0665;
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_sieve", parts, sockets: sockets(HEAD + LIP, 0.299) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_sieve", title: "Sieve", line: "Finds coins on the beach. Finds everything else as well.", parts, sockets: sockets(HEAD + LIP, 0.299) };
 
 /// Radius of the basket at `f` ahead of the handle.
 fn wide(f: f32) -> f32 { lerp(0.0540, 0.0675, ((f - 0.090) / 0.200).clamp(0.0, 1.0)) }

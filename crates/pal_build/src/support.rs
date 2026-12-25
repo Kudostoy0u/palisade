@@ -56,6 +56,16 @@ struct Node { kind: u8, live: bool, doomed: bool, anchored: bool, /// 0 = hangs 
 pub struct Graph { nodes: Vec<Node>, at: HashMap<IVec3, Vec<u32>, BuildHasherDefault<Mix>>, by_object: HashMap<u32, Vec<u32>>, epoch: u32 }
 
 impl Graph {
+    /// Does this piece share corners with `other` and nothing else?
+    pub fn touches_only(&self, id: u32, other: u32) -> bool { self.nodes.get(id as usize).is_some_and(|n| n.adj.iter().all(|o| *o == other)) }
+    pub fn touching(&self, id: u32) -> impl Iterator<Item = u32> + '_ { self.nodes.get(id as usize).into_iter().flat_map(|n| n.adj.iter().copied()) }
+    pub fn depth(&self, id: u32) -> u32 { self.nodes.get(id as usize).map_or(0, |n| n.depth) }
+    /// Go through all groups of touching pieces: `begin_groups`, then `next_group` for every piece; false for one whose group has been told already.
+    pub fn begin_groups(&mut self) { self.epoch += 1 }
+    pub fn next_group(&mut self, id: u32, out: &mut Vec<u32>) -> bool {
+        let ep = self.epoch; out.clear(); match self.nodes.get_mut(id as usize) { Some(n) if n.live && n.seen != ep => n.seen = ep, _ => return false } out.push(id); let mut i = 0;
+        while i < out.len() { for k in 0..self.nodes[out[i] as usize].adj.len() { let y = self.nodes[out[i] as usize].adj[k]; let n = self.n(y); if n.live && n.seen != ep { n.seen = ep; out.push(y) } } i += 1 } true
+    }
     pub fn doomed(&self, id: u32) -> bool { self.nodes.get(id as usize).is_some_and(|n| n.live && n.doomed) }
     fn n(&mut self, id: u32) -> &mut Node { &mut self.nodes[id as usize] }
     /// Pieces joined to a set of corners: a shared edge, or a single shared corner where a ramp meets another ramp or a floor (side jumps).

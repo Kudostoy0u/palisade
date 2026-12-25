@@ -1,6 +1,6 @@
 //! Props that only region `farm` uses (Barrowmead, the grain country). Registered as `farm/<name>`. This file belongs to the region's designer.
 //! Same kit as the clutter: `fn name(k: &mut K)`, then one line in PROPS, e.g. `p("name", name, 1.2)`. Contract: origin at ground centre, metres, front = -Z.
-use crate::clutter::{p, px, util::*, Prop};
+use crate::clutter::{field_courses, field_stone, p, px, util::*, Prop, FIELD_CORE};
 use pal_core::math::*;
 use pal_core::mesh::*;
 use pal_core::*;
@@ -17,6 +17,11 @@ pub const PROPS: &[Prop] = &[
     px("lean_to", lean_to, 4.4, 1.6, true, false), p("loft_hoist", loft_hoist, 2.4), p("wall_ladder", wall_ladder, 1.0), p("stray_hat", stray_hat, 0.5), p("gear_sign", gear_sign, 1.6),
     px("puddle", puddle, 2.6, 0.8, false, false), px("ducks", ducks, 0.9, 0.5, false, false), px("hens", hens, 1.0, 0.5, false, false), p("hen_run", hen_run, 2.8), p("millstone", millstone, 1.4),
     px("race_flag", race_flag, 1.7, 0.8, true, true),
+    px("mast_ball", mast_ball, 2.4, 0.8, true, true), px("mast_cones", mast_cones, 2.4, 0.8, true, true),
+    px("wall_stone_end", wall_stone_end, 3.0, 1.04, true, false), p("wall_post", wall_post, 0.6),
+    // the beekeeper's hill
+    p("hive_cottage", hive_cottage, 0.9), p("hive_terrace", hive_terrace, 1.2), px("hive_tower", hive_tower, 1.4, 0.6, true, true), px("hive_mill", hive_mill, 3.4, 0.9, true, true), px("hive_light", hive_light, 1.5, 0.6, true, true), px("hive_peak", hive_peak, 2.6, 1.0, true, true), px("bee_shed", bee_shed, 3.9, 1.4, true, true),
+    px("model_road", model_road, 0.95, 0.6, false, false), px("model_beach", model_beach, 1.0, 0.6, false, false), px("model_field", model_field, 1.5, 0.9, false, false), px("model_hedge", model_hedge, 1.0, 0.5, false, false), px("model_bridge", model_bridge, 1.8, 0.8, true, false),
 ];
 
 const OX: S = s(Mat::WoodPainted, 0xA8443A);
@@ -333,6 +338,19 @@ fn race_flag(k: &mut K) {
     k.sb(vec3(0., 1.6, 0.), vec3(0.12, 3.2, 0.12));
 }
 
+/// Signal mast beside a mouth of the maze, 16.5 m: a ship's spar in a ring of field stones, a topmast strapped to it, a streamer under the signal. What hangs at the top is a day signal
+/// of the salvage boats, a body that looks the same from every side: from the farthest clearings only what is above 14 m shows over the stalks.
+fn signal_mast(k: &mut K, cloth: u32) {
+    k.c(vec3(0., -0.4, 0.), 0.58, 0.44, 0.62, 10, 0.04, STONE); k.c(vec3(0., -0.5, 0.), 0.17, 0.13, 9.3, 12, 0.02, TIMBER_D); k.around(3, |k, _| k.rod(vec3(0., 2.2, 0.), vec3(0., -0.2, 0.95), 0.06, 7, TIMBER));
+    k.c(vec3(0., 7.4, -0.24), 0.10, 0.07, 9.1, 10, 0.02, BONE); for y in [7.75f32, 8.55] { k.b(vec3(0., y, -0.11), vec3(0.36, 0.10, 0.54), 0.015, IRONY) }
+    let n = [8, 4, 2][k.lod.min(2) as usize]; let m = grid(&lin(0., 1., n), &[0., 1.], 60., |u, v| vec3(0.06 + u * 2.6, 13.5 - 0.25 * u * u + (0.5 - v) * 0.8 * (1. - 0.8 * u), -0.24 + 0.2 * u * (u * 7.).sin())); k.put(two_sided(m), s(Mat::Fabric, cloth));
+    k.sc(Vec3::ZERO, 0.3, 16.0);
+}
+/// The north mouth: a coral ball with a cream belt.
+fn mast_ball(k: &mut K) { signal_mast(k, 0xEE6345); k.ball(vec3(0., 15.2, -0.24), 0.95, 28, CORAL); k.c(vec3(0., 15.06, -0.24), 0.97, 0.97, 0.28, 28, 0., CREAM) }
+/// The south mouth: two teal cones, point to point, with cream rims.
+fn mast_cones(k: &mut K) { signal_mast(k, 0x2B9A98); for e in [-1.0f32, 1.0] { k.cone(vec3(0., 15.2, -0.24), vec3(0., 15.2 + e * 1.1, -0.24), 0.09, 0.95, 24, TEAL); k.c(vec3(0., 15.15 + e * 1.1, -0.24), 0.98, 0.98, 0.10, 24, 0., CREAM) } }
+
 /// Two split rails on leaning posts, 5 m to a panel, posts at +-1.25 like the plank fence.
 fn fence_rail(k: &mut K) { rail_posts(k); let n = if k.lod == 2 { 4 } else { 6 };
     for (i, y) in [0.52f32, 0.98].into_iter().enumerate() { let h = |q: i32| hash2(q + i as i32 * 9, 31, 5) * 0.09 - 0.045; k.tube(&[vec3(-2.5, y, 0.02), vec3(-1.25, y + h(1), -0.03), vec3(0., y + h(2) - 0.03, 0.02), vec3(1.25, y + h(3), -0.03), vec3(2.5, y, 0.02)], &[0.055, 0.07, 0.06, 0.07, 0.055], n, if i == 0 { TIMBER_G } else { TIMBER }) }
@@ -403,15 +421,15 @@ fn fowl(k: &mut K, at: Vec3, yaw: f32, size: f32, coat: S, cap: S, comb: bool, p
         for (z, h) in [(-0.045f32, 0.045f32), (-0.01, 0.062), (0.026, 0.045)] { k.b(head + vec3(0., 0.055 + h * 0.5, z), vec3(0.016, h, 0.03), 0., red) } for x in [-0.018f32, 0.018] { k.ball(head + vec3(x, -0.062, -0.05), 0.02, 6, red) }
     } else { k.cone(vec3(0., 0.38, 0.2), vec3(0., 0.47, 0.36), 0.05, 0.012, 7, coat.k(0.8)) }
     for x in [-0.055f32, 0.055] { k.rod(vec3(x, 0.01, 0.0), vec3(x, 0.18, 0.03), 0.011, 5, YOLK); for a in [-0.45f32, 0., 0.45] { k.beam(vec3(x, 0.012, 0.), vec3(x + a.sin() * 0.075, 0.008, -a.cos() * 0.075), 0.014, 0.012, 0., YOLK) } } }) }
-/// Rain water that stands where the carts turn: wet mud with its own brown pools (no glass: that mirrors the sky and reads as a blue pond), and a ragged skirt of soil that ends in the grass.
+/// Rain water that stands where the carts turn: wet mud with its own brown pools (no glass: that mirrors the sky and reads as a blue pond). The edge is torn into
+/// tongues and bays and lies flat in the ground; a skirt of soil around it read as a leather hem.
 fn puddle(k: &mut K) {
-    let edge = |a: f32, g: f32| { let q = g * (1. + 0.2 * (a * 2. + 0.7).sin() + 0.09 * (a * 5.).cos()); vec2(a.cos() * 1.9 * q, a.sin() * 1.1 * q) };
-    let rim: Vec<Vec2> = (0..24).map(|i| edge(i as f32 / 24. * TAU, 1.0)).collect();
+    let n = [72, 40, 18][k.lod.min(2) as usize];
+    let edge = |i: usize| { let a = i as f32 / n as f32 * TAU; let torn = 0.10 * (a * 5.0).cos() + 0.07 * (a * 9.0 + 1.1).sin() + if n > 18 { 0.05 * (a * 17.0 + 0.4).sin() + 0.03 * (a * 31.0).cos() } else { 0.0 }; vec2(a.cos() * 2.05, a.sin() * 1.2) * (1.0 + 0.2 * (a * 2.0 + 0.7).sin() + torn) };
+    let rim: Vec<Vec2> = (0..n).map(edge).collect();
     k.ex(&rim, 0.012, 0., t(0., 0.01, 0.) * rx(-FRAC_PI_2), s(Mat::WetMud, 0xFFFFFF));
-    let mut skirt = MeshData::new(); let n = if k.lod == 0 { 30u32 } else { 12 };
-    for i in 0..=n { let u = i as f32 / n as f32; for v in [0.0f32, 1.0] { let q = edge(u * TAU, 0.88 + 0.36 * v); skirt.verts.push(Vertex::new(vec3(q.x, 0.03 - 0.012 * v, -q.y), Vec3::Y, vec2(u * 6., v))) } }
-    for i in 0..n { let a = i * 2; skirt.idx.extend([a, a + 2, a + 3, a, a + 3, a + 1]) }
-    k.raw(skirt.card_paint(Mat::EdgeSoil, [255, 238, 210], 0));
+    // splashes that the wheels threw out
+    if k.lod < 2 { for (x, z, r) in [(2.55f32, 0.35f32, 0.16f32), (2.3, -0.75, 0.10), (-2.45, 0.55, 0.13), (-1.7, -1.35, 0.17), (0.6, 1.55, 0.12)] { let q: Vec<Vec2> = (0..12).map(|i| { let a = i as f32 / 12.0 * TAU; vec2(a.cos() * 1.3, a.sin()) * r * (1.0 + 0.22 * (a * 3.0 + x).sin()) }).collect(); k.ex(&q, 0.010, 0., t(x, 0.008, z) * rx(-FRAC_PI_2), s(Mat::WetMud, 0xFFFFFF)); } }
 }
 /// Three ducks that found the puddle.
 fn ducks(k: &mut K) { let (white, tan, green) = (s(Mat::Flat, 0xF2EEE2), s(Mat::Flat, 0xA98A62), s(Mat::Flat, 0x2F7D5B)); fowl(k, vec3(0., -0.05, 0.), 0.4, 1.0, white, white, false, false); fowl(k, vec3(0.62, -0.05, 0.3), 1.3, 0.95, tan, green, false, false); fowl(k, vec3(-0.5, -0.05, 0.5), -0.5, 0.9, tan, tan, false, true) }
@@ -428,3 +446,143 @@ fn hen_run(k: &mut K) {
 /// A worn millstone leaning at the wall behind it (+Z), its fellow flat on the ground.
 fn millstone(k: &mut K) { let one = |k: &mut K, m: Mat4| k.at(m, |k| { k.lathe(Vec3::ZERO, &[(0.13, 0.), (0.74, 0.), (0.76, 0.05), (0.76, 0.2), (0.72, 0.24), (0.13, 0.24), (0.13, 0.)], 24, STONE); if k.lod < 2 { for i in 0..8 { k.at(ry(i as f32 * TAU / 8.), |k| k.beam(vec3(0.18, 0.243, 0.), vec3(0.68, 0.243, 0.16), 0.035, 0.012, 0., s(Mat::Rock, 0x8C8374))) } } });
     one(k, t(-0.2, 0.74, 0.1) * rx(-1.32)); one(k, t(1.25, 0., -0.5)); k.sb(vec3(-0.2, 0.75, 0.05), vec3(1.5, 1.5, 0.5)); k.sb(vec3(1.25, 0.12, -0.5), vec3(1.3, 0.24, 1.3)) }
+
+// ---------------------------------------------------------------- the beekeeper's hill: the island at 1 : 6, every house a hive, every storey a box of combs
+const LIME: S = s(Mat::WoodPainted, 0xF4F1EA).tint();
+const CLAY: S = s(Mat::MetalPainted, 0xC2694A);
+const SLATE: S = s(Mat::MetalPainted, 0x5D6A78);
+const HONEY: S = s(Mat::Emissive, 0xF0A63A).glow(60);
+const BRASS: S = s(Mat::MetalBare, 0xE0B050);
+
+/// One hive box as a storey: walls with a shadow gap under them, corner battens, a hand-hold on each flank and `n` shuttered windows in front.
+fn storey(k: &mut K, y: f32, w: f32, d: f32, h: f32, n: i32) {
+    k.b(vec3(0., y + h * 0.5 + 0.008, 0.), vec3(w, h - 0.016, d), 0.012, LIME); if k.lod == 2 { return }
+    for x in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] { k.b(vec3(x * w * 0.5, y + h * 0.5, z * d * 0.5), vec3(0.055, h - 0.02, 0.055), 0.006, TIMBER_G) } k.b(vec3(x * (w * 0.5 + 0.004), y + h * 0.68, 0.), vec3(0.02, 0.035, 0.2), 0., TIMBER_D) }
+    for i in 0..n { let x = (i as f32 - (n - 1) as f32 * 0.5) * (w / n as f32) * 0.92; let z = -d * 0.5 - 0.004; k.b(vec3(x, y + h * 0.55, z), vec3(0.1, 0.13, 0.014), 0., HONEY); for e in [-1.0f32, 1.0] { k.b(vec3(x + e * 0.078, y + h * 0.55, z - 0.006), vec3(0.05, 0.145, 0.016), 0.003, DOOR_TEAL) } if k.hi() { k.b(vec3(x, y + h * 0.55, z - 0.008), vec3(0.012, 0.13, 0.008), 0., BONE); k.b(vec3(x, y + h * 0.55 - 0.08, z - 0.012), vec3(0.24, 0.018, 0.04), 0., BONE) } }
+}
+/// Footing down into the slope, the bees' front door and the board they land on.
+fn doorstep(k: &mut K, w: f32, d: f32) {
+    k.b(vec3(0., -0.1, 0.), vec3(w + 0.14, 0.44, d + 0.14), 0.02, STONE); k.b(vec3(0., 0.185, -d * 0.5 - 0.004), vec3(0.2, 0.09, 0.014), 0., DARK.k(0.6)); k.br(vec3(0., 0.13, -d * 0.5 - 0.12), vec3(0.4, 0.022, 0.2), 0.004, Quat::from_rotation_x(-0.12), TIMBER);
+    if k.hi() { let q = s(Mat::Flat, 0x3A2A1C); for (x, y, z, a) in [(-0.09f32, 0.155f32, -0.13f32, 0.4f32), (0.05, 0.158, -0.17, 2.2), (0.12, 0.15, -0.09, 4.0)] { k.at(t(x, y, -d * 0.5 + z) * ry(a), |k| { k.ball(vec3(0., 0.006, 0.), 0.011, 6, YOLK); k.ball(vec3(0., 0.006, 0.014), 0.009, 6, q); k.b(vec3(0., 0.016, 0.004), vec3(0.034, 0.002, 0.012), 0., BONE) }) } }
+}
+/// Cottage: two boxes under a pitched lid with a smoker for a chimney. 1.0 x 0.9 m, 1.15 m high.
+fn hive_cottage(k: &mut K) {
+    let (w, d) = (0.92f32, 0.8f32); doorstep(k, w, d); storey(k, 0.12, w, d, 0.32, 0); storey(k, 0.44, w - 0.03, d - 0.03, 0.27, 2);
+    k.ex(&[vec2(-d * 0.5, 0.), vec2(d * 0.5, 0.), vec2(0., 0.32)], w - 0.05, 0., t(0., 0.71, 0.) * ry(FRAC_PI_2), LIME);
+    for e in [-1.0f32, 1.0] { k.beam(vec3(0., 1.055, e * 0.012), vec3(0., 0.665, e * (d * 0.5 + 0.09)), w + 0.18, 0.035, 0.008, CLAY); if k.lod < 2 { for i in 1..5 { let f = i as f32 / 5.; k.beam(vec3(-w * 0.5 - 0.092, 1.078 - 0.39 * f, e * (0.012 + (d * 0.5 + 0.078) * f)), vec3(w * 0.5 + 0.092, 1.078 - 0.39 * f, e * (0.012 + (d * 0.5 + 0.078) * f)), 0.022, 0.014, 0., CLAY.k(0.84)) } } }
+    k.rod(vec3(-w * 0.5 - 0.1, 1.075, 0.), vec3(w * 0.5 + 0.1, 1.075, 0.), 0.028, 8, CLAY.k(0.9)); k.c(vec3(0.24, 0.9, 0.16), 0.05, 0.05, 0.24, 10, 0.006, ZINC); if k.lod < 2 { k.cone(vec3(0.24, 1.14, 0.16), vec3(0.24, 1.21, 0.16), 0.066, 0.012, 10, ZINC) }
+    k.sb(vec3(0., 0.3, 0.), vec3(w + 0.04, 0.84, d + 0.04)); k.sb(vec3(0., 0.88, 0.), vec3(w, 0.34, 0.4));
+}
+/// Town house: four boxes, a flat lid with a parapet, a tank and a line of washing the size of a handkerchief. 1.2 x 1.1 m, 1.72 m high: enough to crouch behind.
+fn hive_terrace(k: &mut K) {
+    let (w, d) = (1.14f32, 1.02f32); doorstep(k, w, d); let mut y = 0.12; for (i, h) in [0.4f32, 0.36, 0.34, 0.3].into_iter().enumerate() { storey(k, y, w - 0.02 * (i % 2) as f32, d - 0.02 * (i % 2) as f32, h, if i == 0 { 0 } else { 3 }); y += h; if i == 0 { k.b(vec3(0., y, -d * 0.5 - 0.09), vec3(w * 0.9, 0.024, 0.2), 0.005, CLOTH_CORAL) } }
+    k.b(vec3(0., y + 0.02, 0.), vec3(w + 0.1, 0.05, d + 0.1), 0.01, SLATE); for e in [-1.0f32, 1.0] { k.b(vec3(e * (w * 0.5 + 0.02), y + 0.09, 0.), vec3(0.05, 0.11, d + 0.09), 0.008, BONE); k.b(vec3(0., y + 0.09, e * (d * 0.5 + 0.02)), vec3(w + 0.09, 0.11, 0.05), 0.008, BONE) }
+    k.c(vec3(0.3, y + 0.05, 0.22), 0.13, 0.13, 0.2, 12, 0.008, TIMBER); if k.lod < 2 { k.cone(vec3(0.3, y + 0.25, 0.22), vec3(0.3, y + 0.33, 0.22), 0.15, 0.01, 12, ZINC); for x in [-0.42f32, 0.08] { k.rod(vec3(x, y + 0.04, -0.2), vec3(x, y + 0.27, -0.2), 0.009, 6, TIMBER_D) } k.rod(vec3(-0.42, y + 0.26, -0.2), vec3(0.08, y + 0.26, -0.2), 0.004, 4, BONE); for (x, c) in [(-0.32f32, CLOTH_CORAL), (-0.17, CLOTH_CREAM), (-0.03, DOOR_TEAL)] { k.b(vec3(x, y + 0.2, -0.2), vec3(0.1, 0.11, 0.006), 0., c) } }
+    k.sb(vec3(0., 0.76, 0.), vec3(w + 0.06, 1.76, d + 0.06));
+}
+/// The bell tower of the city: a comb frame of eleven boxes, open on top, its bell at the height of your chest.
+fn hive_tower(k: &mut K) {
+    let w = 0.72f32; k.b(vec3(0., -0.08, 0.), vec3(1.1, 0.46, 1.1), 0.02, STONE); k.b(vec3(0., 0.185, -0.556), vec3(0.2, 0.08, 0.014), 0., DARK.k(0.6)); let mut y = 0.15; for _ in 0..3 { storey(k, y, w, w, 0.32, 1); y += 0.32; k.b(vec3(0., y, 0.), vec3(w + 0.07, 0.03, w + 0.07), 0.005, CLAY) }
+    for x in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] { k.b(vec3(x * 0.31, y + 0.29, z * 0.31), vec3(0.085, 0.58, 0.085), 0.01, TIMBER_G) } }
+    k.b(vec3(0., y + 0.6, 0.), vec3(w + 0.14, 0.06, w + 0.14), 0.012, SLATE); k.rod(vec3(-0.31, y + 0.52, 0.), vec3(0.31, y + 0.52, 0.), 0.022, 8, IRONY);
+    k.lathe(vec3(0., y + 0.14, 0.), &[(0.17, 0.), (0.182, 0.012), (0.15, 0.06), (0.115, 0.16), (0.1, 0.26), (0.06, 0.32), (0., 0.335)], 18, BRASS); k.rod(vec3(0., y + 0.46, 0.), vec3(0., y + 0.53, 0.), 0.02, 6, IRONY); k.ball(vec3(0., y + 0.13, 0.), 0.035, 8, IRONY);
+    let e = 0.4f32; for q in 0..4 { k.at(t(0., y + 0.63, 0.) * ry(q as f32 * FRAC_PI_2), |k| k.beam(vec3(0., 0.45, 0.), vec3(0., 0.0, -e), 0.02, 0.02, 0., CLAY.k(0.85))) } let base: Vec<Vec3> = (0..=4).map(|i| { let q = i as f32 * -FRAC_PI_2 + FRAC_PI_2 * 0.5; vec3(q.cos() * e * 1.414, 0., q.sin() * e * 1.414) }).collect(); k.at(t(0., y + 0.63, 0.), |k| k.put(grid(&[0., 1., 2., 3., 4.], &[0., 1.], 10., |i, f| base[(i as usize).min(4)] * (1.0 - f) + Vec3::Y * 0.45 * f), CLAY)); k.rod(vec3(0., y + 1.05, 0.), vec3(0., y + 1.34, 0.), 0.012, 6, BRASS); k.ball(vec3(0., y + 1.35, 0.), 0.035, 8, BRASS);
+    k.sb(vec3(0., 0.5, 0.), vec3(0.78, 1.3, 0.78)); k.sb(vec3(0., 0.0, 0.), vec3(1.1, 0.3, 1.1)); k.sb(vec3(0., 1.6, 0.), vec3(0.78, 1.0, 0.78));
+}
+/// The great mill once more, 2.2 x 1.8 m and 3.3 m to the eaves. The door is the bees'. Its sails, 4.7 m across, stand still: to let them turn, make the line that calls
+/// `mill_sails` a mesh of its own round the axle (0, 2.93, -1.38), axis Z; the test `placement` must then know it as a thing held by an axle.
+fn hive_mill(k: &mut K) {
+    let (w, d) = (2.1f32, 1.8f32); k.b(vec3(0., -0.1, 0.), vec3(w + 0.2, 0.5, d + 0.2), 0.02, STONE); let mut y = 0.15;
+    for i in 0..5 { let h = 0.63; let q = w - 0.03 * i as f32; let e = d - 0.03 * i as f32; k.b(vec3(0., y + h * 0.5 + 0.008, 0.), vec3(q, h - 0.02, e), 0.014, OX);
+        if k.lod < 2 { for x in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] { k.b(vec3(x * q * 0.5, y + h * 0.5, z * e * 0.5), vec3(0.09, h, 0.09), 0.01, BONE) } k.b(vec3(x * (q * 0.5 + 0.004), y + h * 0.66, 0.), vec3(0.022, 0.05, 0.34), 0., TIMBER_D) } if i > 0 && i != 3 { for x in [-0.55f32, 0.55] { k.b(vec3(x, y + 0.33, -e * 0.5 - 0.005), vec3(0.17, 0.22, 0.016), 0., HONEY); k.b(vec3(x, y + 0.2, -e * 0.5 - 0.02), vec3(0.27, 0.03, 0.06), 0., BONE) } } } y += h }
+    k.b(vec3(0., 0.36, -d * 0.5 - 0.006), vec3(0.5, 0.42, 0.016), 0., DOOR_TEAL); k.b(vec3(0., 0.2, -d * 0.5 - 0.014), vec3(0.22, 0.08, 0.014), 0., DARK.k(0.6)); k.br(vec3(0., 0.145, -d * 0.5 - 0.16), vec3(0.6, 0.03, 0.26), 0.005, Quat::from_rotation_x(-0.12), TIMBER);
+    // gallery at 1.15 m, a shelf for a cup of tea
+    k.b(vec3(0., 1.4, -d * 0.5 - 0.17), vec3(w + 0.6, 0.035, 0.36), 0.006, TIMBER_G); for x in [-1.0f32, 1.0] { k.b(vec3(x * (w * 0.5 + 0.15), 1.4, 0.), vec3(0.32, 0.035, d), 0.006, TIMBER_G) } if k.lod < 2 { let n = 11; for i in 0..n { let x = (i as f32 / (n - 1) as f32 - 0.5) * (w + 0.54); k.b(vec3(x, 1.49, -d * 0.5 - 0.33), vec3(0.022, 0.17, 0.022), 0., BONE) } } k.b(vec3(0., 1.58, -d * 0.5 - 0.33), vec3(w + 0.6, 0.024, 0.03), 0., BONE);
+    k.ex(&[vec2(-w * 0.5 - 0.13, y), vec2(w * 0.5 + 0.13, y), vec2(w * 0.24, y + 0.77), vec2(-w * 0.24, y + 0.77)], d + 0.26, 0.012, Mat4::IDENTITY, SLATE); k.b(vec3(0., y + 0.77, 0.), vec3(w * 0.5, 0.03, d + 0.3), 0.006, BONE); k.rod(vec3(0., y + 0.7, 0.), vec3(0., y + 1.4, 0.), 0.018, 6, BONE); k.b(vec3(0.17, y + 1.28, 0.), vec3(0.3, 0.14, 0.01), 0., CLOTH_CORAL);
+    k.at(t(0., 2.93, -1.38) * Mat4::from_scale(Vec3::splat(1.0 / 6.0)), mill_sails);
+    k.sb(vec3(0., 1.65, 0.), vec3(w + 0.04, 3.4, d + 0.04)); k.sb(vec3(0., y + 0.36, 0.), vec3(w * 0.72, 0.74, d));
+}
+/// Cape Light, 2.6 m: round boxes of straw rope, limewashed and banded, and for a lantern a jar of honey with the sun in it.
+fn hive_light(k: &mut K) {
+    k.c(vec3(0., -0.3, 0.), 0.62, 0.58, 0.45, 16, 0.02, STONE); let r = |y: f32| 0.46 - 0.075 * y; let n = 6; for i in 0..n { let (a, b) = (0.14 + i as f32 * 0.28, 0.14 + (i + 1) as f32 * 0.28); k.c(vec3(0., a, 0.), r(a), r(b) + 0.012, 0.27, 20, 0.012, if i % 2 == 0 { BONE } else { CLAY }) }
+    let y = 0.14 + 0.28 * n as f32; k.c(vec3(0., y, 0.), 0.46, 0.46, 0.045, 18, 0.008, SLATE); if k.lod < 2 { for i in 0..10 { let a = i as f32 / 10. * TAU; k.rod(vec3(a.cos() * 0.42, y + 0.04, a.sin() * 0.42), vec3(a.cos() * 0.42, y + 0.18, a.sin() * 0.42), 0.009, 5, BONE) } k.ring(vec3(0., y + 0.18, 0.), 0.42, 0.011, 20, BONE) }
+    k.lathe(vec3(0., y + 0.045, 0.), &[(0., 0.), (0.2, 0.), (0.225, 0.03), (0.225, 0.3), (0.19, 0.37), (0.16, 0.39)], 18, HONEY); k.c(vec3(0., y + 0.43, 0.), 0.185, 0.185, 0.09, 18, 0.01, CLOTH_CORAL); k.dome(vec3(0., y + 0.52, 0.), 0.18, 0.06, 14, CLOTH_CREAM);
+    k.b(vec3(0., 0.235, -0.455), vec3(0.17, 0.09, 0.02), 0., DARK.k(0.6)); k.br(vec3(0., 0.17, -0.55), vec3(0.34, 0.022, 0.2), 0.004, Quat::from_rotation_x(-0.12), TIMBER);
+    k.sc(vec3(0., -0.2, 0.), 0.46, 2.1); k.sc(vec3(0., 1.8, 0.), 0.24, 0.6);
+}
+/// A mountain of the island, 2.5 m of rock with a limewashed cap: the one thing here that a grown person can stand up behind.
+fn hive_peak(k: &mut K) {
+    let (nu, nv) = [(18usize, 7usize), (12, 5), (8, 3)][k.lod.min(2) as usize]; let hh = 2.6f32; let h = |a: f32, v: i32| { let q = (a / TAU * 8.0).rem_euclid(8.0); let i = q.floor() as i32; let u = q - q.floor(); hash2(i.rem_euclid(8), v, 23) * (1.0 - u) + hash2((i + 1).rem_euclid(8), v, 23) * u };
+    // four buttresses and hollows between them, steeper towards a blunt top that leans a little; facets stay hard
+    let p = |a: f32, f: f32| { let row = (f * 6.0).round() as i32; let rib = 0.13 * (4.0 * a + 0.7).cos() * (1.0 - f) + 0.34 * (h(a, row) - 0.5) * (1.1 - f); let r = 2.0 * (0.09 + 0.91 * (1.0 - f).powf(1.15)) * (0.92 + rib); vec3(a.cos() * r * 1.12 + 0.28 * f * f, -0.35 + (hh + 0.35) * f - 0.1 * h(a, 9) * f, a.sin() * r * 0.9 - 0.12 * f) };
+    k.put(grid(&lin(0., -TAU, nu), &lin(0., 1., nv), 8., p), STONE.k(0.86)); let top = p(0.4, 1.0);
+    // limewash slopped over the summit: it ran down the gullies
+    let edge = |a: f32| 0.70 - 0.22 * h(a, 31) + 0.05 * (4.0 * a + 0.7).cos(); let cap = |a: f32, f: f32| { let e = edge(a); if f > 0.99 { return vec3(0.28, top.y + 0.12, -0.12) } let q = p(a, e + (1.0 - e) * f / 0.75 * 0.999); vec3(0.28 + (q.x - 0.28) * 1.06, q.y + 0.03, -0.12 + (q.z + 0.12) * 1.06) };
+    k.put(grid(&lin(0., -TAU, nu * 2), &[0., 0.4, 0.75, 1.0], 14., cap), s(Mat::Flat, 0xF3F2EC));
+    k.sb(vec3(0., 0.35, 0.), vec3(2.7, 1.3, 2.2)); k.sb(vec3(0.1, 1.35, 0.), vec3(1.5, 0.9, 1.3)); k.sb(vec3(0.24, 2.1, -0.1), vec3(0.7, 0.8, 0.6));
+}
+/// One length of the model's roads, along X, 1.6 m long and 1.0 m wide: crushed shell between two dark boards, 5 cm high, so that the edge stays sharp where the painted ground is soft.
+/// Lie them with `Y::Lie`, 1.4 m apart; the boards reach down into the slope.
+fn model_road(k: &mut K) {
+    k.b(vec3(0., -0.04, 0.), vec3(1.6, 0.2, 0.92), 0., s(Mat::ShellPavement, 0xFFFFFF)); for e in [-1.0f32, 1.0] { k.b(vec3(0., -0.035, e * 0.485), vec3(1.6, 0.23, 0.06), if k.lod == 0 { 0.008 } else { 0. }, TIMBER_D) }
+}
+/// The same length of beach: warm sand, darker than the roads, raked flat, held by a rope of straw on the side of the sea (-Z).
+fn model_beach(k: &mut K) {
+    k.b(vec3(0., -0.06, 0.06), vec3(1.7, 0.2, 1.24), 0., s(Mat::Sand, 0xE6BE8C)); if k.lod < 2 { k.rod(vec3(-0.85, 0.03, -0.56), vec3(0.85, 0.03, -0.56), 0.055, if k.hi() { 8 } else { 5 }, HAY) }
+}
+/// A field of the model, 2.4 x 1.6 m: seven rows a hand high in dark soil behind a low board. Takes the colour of its crop.
+fn model_field(k: &mut K) {
+    k.b(vec3(0., -0.06, 0.), vec3(2.4, 0.2, 1.6), 0., s(Mat::Farmland, 0xFFFFFF)); for e in [-1.0f32, 1.0] { k.b(vec3(0., -0.04, e * 0.82), vec3(2.48, 0.25, 0.04), 0., TIMBER_D); k.b(vec3(e * 1.22, -0.04, 0.), vec3(0.04, 0.25, 1.6), 0., TIMBER_D) }
+    let crop = s(Mat::Flat, 0xFFFFFF).tint(); let n = if k.hi() { 12 } else { 1 };
+    for r in 0..7 { let z = (r as f32 - 3.0) * 0.215; for i in 0..n { let l = 2.24 / n as f32; let x = -1.12 + (i as f32 + 0.5) * l; let q = hash2(i, r, 61); let h = if n > 1 { 0.13 + 0.05 * q } else { 0.155 }; k.ex(&[vec2(-0.075, 0.), vec2(0.075, 0.), vec2(0.045, h * 0.8), vec2(0., h), vec2(-0.045, h * 0.8)], l * 1.02, 0., t(x, 0.035, z + 0.012 * (q - 0.5)) * ry(FRAC_PI_2), crop.k(0.86 + 0.2 * q)) } }
+}
+/// A hedge row of the model, 1.8 m long, 0.36 m high, clipped with the kitchen scissors; two standards left to grow through it.
+fn model_hedge(k: &mut K) {
+    let g = s(Mat::Flat, 0x4E7F36); let n = if k.hi() { 9 } else { 3 }; for i in 0..n { let l = 1.8 / n as f32; let q = hash2(i, 3, 67); k.b(vec3(-0.9 + (i as f32 + 0.5) * l, 0.09 + 0.015 * q, 0.012 * (q - 0.5)), vec3(l * 1.04, 0.5 + 0.03 * q, 0.27 + 0.03 * q), 0.03, g.k(0.88 + 0.22 * q)) }
+    for (x, r) in [(-0.52f32, 0.15f32), (0.4, 0.17)] { k.ball(vec3(x, 0.42, 0.), r, if k.hi() { 10 } else { 6 }, g.k(1.12)) }
+}
+/// Bridge over the lavender river, 3.2 m along X: two flat slopes of planks that meet 0.4 m up, low rails. Everybody walks over it without a jump.
+fn model_bridge(k: &mut K) {
+    let (l, h, w) = (1.6f32, 0.4f32, 1.0f32); let a = h.atan2(l);
+    for e in [-1.0f32, 1.0] { let m = vec3(e * l * 0.5, h * 0.5 - 0.02, 0.); let q = Quat::from_rotation_z(-e * a); let long = (l * l + h * h).sqrt();
+        for z in [-1.0f32, 1.0] { k.br(m + vec3(0., -0.07, z * (w * 0.5 - 0.06)), vec3(long, 0.12, 0.08), 0., q, TIMBER_D); k.br(m + vec3(0., 0.27, z * (w * 0.5 - 0.03)), vec3(long, 0.045, 0.045), 0., q, BONE); if k.lod < 2 { for i in 0..4 { let f = i as f32 / 3.; k.b(vec3(e * (0.08 + f * (l - 0.16)), h * (1.0 - f * 0.9) + 0.12, z * (w * 0.5 - 0.03)), vec3(0.05, 0.3, 0.05), 0., BONE) } } }
+        let n = if k.hi() { 8 } else { 1 }; for i in 0..n { let f = (i as f32 + 0.5) / n as f32 - 0.5; k.br(m + q * vec3(f * long, 0., 0.), vec3(long / n as f32 - if n > 1 { 0.014 } else { 0. }, 0.04, w), 0., q, TIMBER.k(0.92 + 0.16 * hash2(i, 5, 71))) }
+        k.sbr(m, vec3(long, 0.06, w), q) }
+}
+/// The beekeeper's cart shed, 6.4 x 3.4 m, open towards the hill (-Z): bench, honey press, shelves of jars, spare storeys, his veil on a nail.
+fn bee_shed(k: &mut K) {
+    let (w, d, hf, hb) = (6.4f32, 3.4f32, 2.75f32, 2.25f32); let (hw, hd) = (w * 0.5, d * 0.5); k.b(vec3(0., -0.12, 0.), vec3(w + 0.1, 0.32, d + 0.1), 0.02, STONE); k.sb(vec3(0., -0.12, 0.), vec3(w + 0.1, 0.32, d + 0.1));
+    solid(k, vec3(0., hb * 0.5 + 0.02, hd - 0.05), vec3(w, hb, 0.1), OX); for x in [-1.0f32, 1.0] { k.sb(vec3(x * (hw - 0.05), 1.2, 0.05), vec3(0.1, 2.4, d - 0.1)); k.at(t(x * (hw - 0.05), 0.02, 0.) * ry(FRAC_PI_2), |k| k.ex(&[vec2(-hd, 0.), vec2(hd, 0.), vec2(hd, hf - 0.02), vec2(-hd, hb)], 0.1, 0., Mat4::IDENTITY, OX)) }
+    if k.lod < 2 { for i in 0..13 { let x = (i as f32 / 12. - 0.5) * (w - 0.2); k.b(vec3(x, hb * 0.5, hd + 0.012), vec3(0.06, hb - 0.05, 0.03), 0., OX_D); if i % 2 == 0 { k.b(vec3(x, hb * 0.5, hd - 0.115), vec3(0.07, hb - 0.05, 0.03), 0., TIMBER_D) } } }
+    for x in [-hw + 0.08, -1.0, 1.2, hw - 0.08] { k.b(vec3(x, hf * 0.5, -hd + 0.08), vec3(0.15, hf, 0.15), 0.015, TIMBER_D); k.sb(vec3(x, hf * 0.5, -hd + 0.08), vec3(0.15, hf, 0.15)) } k.b(vec3(0., hf - 0.08, -hd + 0.08), vec3(w, 0.18, 0.13), 0.012, TIMBER_D);
+    k.beam(vec3(0., hf + 0.12, -hd - 0.4), vec3(0., hb + 0.0, hd + 0.25), w + 0.5, 0.07, 0.01, ZINC); k.sbr(vec3(0., (hf + hb) * 0.5 + 0.06, -0.07), vec3(w + 0.5, 0.1, d + 0.65), Quat::from_rotation_x((hf + 0.12 - hb) / (d + 0.65))); if k.lod < 2 { for i in 0..15 { let x = (i as f32 / 14. - 0.5) * (w + 0.4); k.beam(vec3(x, hf + 0.165, -hd - 0.4), vec3(x, hb + 0.045, hd + 0.25), 0.035, 0.03, 0., ZINC.k(0.86)) } }
+    k.board(vec3(0.1, hf + 0.42, -hd - 0.34), 3.0, 0.56, 0.05, BONE, Some(OX_D)); k.text(vec3(0.1, hf + 0.42, -hd - 0.375), "THE ISLAND 1 TO 6", 0.185, 0.015, INK); if k.lod < 2 { for x in [-1.1f32, 1.3] { k.beam(vec3(x, hf + 0.05, -hd - 0.3), vec3(x, hf + 0.6, -hd - 0.3), 0.06, 0.06, 0., TIMBER_D) } }
+    // bench along the back with jars, shelf of jars over it
+    k.b(vec3(-1.3, 0.92, hd - 0.42), vec3(3.4, 0.07, 0.6), 0.012, TIMBER); for x in [-2.9f32, -1.3, 0.3] { k.b(vec3(x, 0.45, hd - 0.42), vec3(0.09, 0.9, 0.5), 0.01, TIMBER_D) } k.sb(vec3(-1.3, 0.48, hd - 0.42), vec3(3.4, 0.95, 0.6)); for y in [1.45f32, 1.85] { k.b(vec3(-1.3, y, hd - 0.23), vec3(3.4, 0.04, 0.24), 0.006, TIMBER) }
+    if k.lod < 2 { for (y, z, n) in [(0.955f32, hd - 0.5, 7), (1.47, hd - 0.23, 15), (1.87, hd - 0.23, 14)] { for i in 0..n { let q = hash2(i, (y * 10.) as i32, 7); if q > 0.82 { continue } let x = -2.9 + (i as f32 + 0.5) * 3.2 / n as f32; let c = if q < 0.3 { s(Mat::Emissive, 0xC9701E).glow(24) } else { HONEY }; k.c(vec3(x, y, z), 0.062, 0.062, 0.13, 10, 0.008, c); k.c(vec3(x, y + 0.13, z), 0.055, 0.055, 0.028, 10, 0.004, if q < 0.5 { CLOTH_CORAL } else { BONE }) } } }
+    // honey press, spare storeys, veil and coat
+    k.c(vec3(1.35, 0.42, hd - 0.75), 0.36, 0.36, 0.85, 18, 0.015, ZINC); for y in [0.5f32, 1.15] { k.ring(vec3(1.35, y, hd - 0.75), 0.365, 0.014, 18, OX_D) } for i in 0..3 { let a = i as f32 / 3. * TAU; k.beam(vec3(1.35 + a.cos() * 0.28, 0.44, hd - 0.75 + a.sin() * 0.28), vec3(1.35 + a.cos() * 0.4, 0.03, hd - 0.75 + a.sin() * 0.4), 0.07, 0.07, 0., TIMBER_D) } k.rod(vec3(1.0, 1.32, hd - 0.75), vec3(1.7, 1.32, hd - 0.75), 0.02, 6, IRONY); k.rod(vec3(1.7, 1.32, hd - 0.75), vec3(1.7, 1.55, hd - 0.75), 0.02, 6, IRONY); k.sc(vec3(1.35, 0.02, hd - 0.75), 0.4, 1.3);
+    k.at(t(2.55, 0.04, hd - 0.75), |k| { let mut y = 0.; for (i, h) in [0.34f32, 0.3, 0.3, 0.26].into_iter().enumerate() { k.at(ry(0.12 * (i as f32 - 1.4)), |k| k.b(vec3(0., y + h * 0.5, 0.), vec3(0.86, h - 0.015, 0.76), 0.012, [BONE, YOLK, BONE, CLAY][i])); y += h } k.sb(vec3(0., 0.6, 0.), vec3(0.88, 1.2, 0.8)) });
+    if k.lod < 2 { k.at(t(-hw + 0.17, 1.55, 0.2) * ry(FRAC_PI_2), |k| { k.dome(vec3(0., 0.12, 0.), 0.11, 0.09, 12, HAY); k.c(vec3(0., 0.11, 0.), 0.22, 0.22, 0.015, 16, 0., HAY); k.c(vec3(0., -0.2, 0.), 0.17, 0.14, 0.31, 12, 0., s(Mat::Fabric, 0x59606C)); k.b(vec3(0., -0.62, 0.), vec3(0.46, 0.8, 0.09), 0.03, CLOTH_CREAM) }) }
+}
+
+// ---------------------------------------------------------------- field walls
+/// Fixed scatter for stone number `i`, trait `m`: 0..1.
+fn h2(i: i32, m: i32) -> f32 { hash2(i, m, 77) }
+/// Last panel of a field wall: the stones of `clutter/wall_stone` one by one, whole at -X; over the last metre and a half at +X the upper ones are gone and lie before it.
+fn wall_stone_end(k: &mut K) {
+    k.jit = 0.07; let stands = |m: Vec2| m.x < 0.9 || m.y < 0.95 - (m.x - 0.9) * 0.66;
+    if k.lod == 2 { for (x0, x1, h) in [(-2.5f32, 0.9f32, 1.2f32), (0.9, 1.6, 0.85), (1.6, 2.3, 0.4)] { k.b(vec3((x0 + x1) * 0.5, h * 0.5 - 0.25, 0.0), vec3(x1 - x0, h + 0.5, 0.5), 0.0, s(Mat::Concrete, 0xA99D87)) } } else {
+        for (x1, h) in [(0.7f32, 1.0f32), (1.2, 0.62), (1.7, 0.36)] { k.b(vec3((x1 - 2.42) * 0.5, h * 0.5 - 0.25, 0.0), vec3(x1 + 2.42, h + 0.5, 0.3), 0.0, FIELD_CORE) }
+        field_courses(k, 3, stands);
+    }
+    // what fell: biggest close to the wall, a few further out, half sunk
+    for i in 0..if k.lod == 0 { 13 } else { 7 } { let v = |m: i32| h2(i + 40, m); let far = i as f32 / 13.0; let side = if i % 2 == 0 { 1.0 } else { -1.0 }; let z = side * (0.34 + 0.85 * v(2) * (1.0 - far * 0.4)); let sz = vec3(0.34 + 0.2 * v(3), 0.17 + 0.1 * v(4), 0.26 + 0.14 * v(5)) * (1.1 - 0.35 * far);
+        k.br(vec3(1.0 + 1.75 * v(1), sz.y * 0.32, if i % 5 == 4 { z * 0.3 } else { z }), sz, 0.035, Quat::from_euler(EulerRot::YXZ, v(6) * TAU, (v(7) - 0.5) * 0.7, (v(8) - 0.5) * 0.7), field_stone(i + 140)) }
+    for (x0, x1, h) in [(-2.5f32, 1.0f32, 1.25f32), (1.0, 1.65, 0.86), (1.65, 2.3, 0.42)] { k.sb(vec3((x0 + x1) * 0.5, (h - 0.5) * 0.5, 0.0), vec3(x1 - x0, h + 0.5, 0.5)) }
+}
+/// Gate post of a field wall: one hewn stone with a worn cap and the two iron hooks the gate used to hang on.
+fn wall_post(k: &mut K) {
+    k.br(vec3(0.0, 0.47, 0.0), vec3(0.44, 1.94, 0.56), 0.05, Quat::from_rotation_z(0.012), s(Mat::Concrete, 0xBFB29A)); k.br(vec3(0.01, 1.49, 0.0), vec3(0.54, 0.14, 0.66), 0.04, Quat::from_rotation_y(0.03), s(Mat::Concrete, 0xD0C4AB)); if k.lod < 2 { for y in [0.45, 1.1f32] { k.rod(vec3(0.0, y, -0.26), vec3(0.0, y, -0.36), 0.018, 7, s(Mat::MetalBare, 0x6B5A50)); k.rod(vec3(0.0, y - 0.02, -0.36), vec3(0.0, y + 0.09, -0.36), 0.018, 7, s(Mat::MetalBare, 0x6B5A50)) } }
+    k.sb(vec3(0.0, 0.53, 0.0), vec3(0.46, 2.06, 0.58));
+}

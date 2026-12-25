@@ -14,6 +14,8 @@ const STONE: S = s(Mat::Rock, 0xD3CBD8);
 const ICE: S = s(Mat::Plastic, 0x9FD2EC);
 const ICE_L: S = s(Mat::Plastic, 0xD8EEF6);
 const ICE_D: S = s(Mat::Plastic, 0x5E9FC4);
+/// Ice that was sawn out of the tarn: cracks, bubbles and a veil of snow.
+const SAWN: S = s(Mat::Ice, 0xF2FCFF);
 const LOG: S = s(Mat::WoodRough, 0x46527C);
 const LOG_D: S = s(Mat::WoodRough, 0x33406A);
 const PLANK: S = s(Mat::WoodPlanks, 0xC6A27A);
@@ -29,8 +31,9 @@ const DROP: f32 = 6.6;
 pub const PROPS: &[Prop] = &[
     px("tarn_ice", tarn_ice, 36.0, 9.0, false, true), px("ice_block", ice_block, 1.1, 1.2, true, false), px("ice_wall", ice_wall, 3.0, 2.0, true, false), px("ice_stack", ice_stack, 2.4, 2.0, true, false), p("ice_saw", ice_saw, 2.6), p("ice_sled", ice_sled, 2.4), p("haul_slide", haul_slide, 7.0),
     px("cable_cabin", cable_cabin, 4.5, 2.0, false, true), px("cable_cabin_steep", cable_cabin_steep, 4.5, 2.0, false, true), px("cable_tower", cable_tower, 9.0, 4.0, false, true), px("cable_dock", cable_dock, 12.0, 4.0, false, true), px("rope_w", rope_w, 55.0, 60.0, false, true), px("rope_e", rope_e, 40.0, 60.0, false, true),
-    px("storm_house", storm_house, 7.5, 2.4, false, true), px("storm_window", storm_window, 7.5, 2.4, false, true), px("storm_blind", storm_blind, 7.5, 2.4, false, true), px("squall_hut", squall_hut, 5.5, 2.0, false, true), px("marker_pole", marker_pole, 2.0, 2.0, false, false), px("drift_a", drift_a, 4.5, 2.0, false, false), px("snow_berm", snow_berm, 5.0, 2.0, false, false), px("snow_fence", snow_fence, 4.6, 2.0, false, true), px("trail", trail, 3.0, 2.0, false, true), px("sled_track", sled_track, 3.0, 2.0, false, true),
+    px("storm_house", storm_house, 7.5, 2.4, false, true), px("storm_window", storm_window, 7.5, 2.4, false, true), px("storm_blind", storm_blind, 7.5, 2.4, false, true), px("squall_needle", squall_needle, 1.0, 2.4, false, true), px("squall_hut", squall_hut, 5.5, 2.0, false, true), px("marker_pole", marker_pole, 2.0, 2.0, false, false), px("drift_a", drift_a, 4.5, 2.0, false, false), px("snow_berm", snow_berm, 5.0, 2.0, false, false), px("snow_fence", snow_fence, 4.6, 2.0, false, true), px("trail", trail, 3.0, 2.0, false, true), px("sled_track", sled_track, 3.0, 2.0, false, true),
     px("crag_a", crag_a, 7.0, 3.0, false, true), px("crag_b", crag_b, 4.0, 2.5, false, true), p("sunk_sled", sunk_sled, 3.4), px("crew_beach", crew_beach, 6.5, 1.0, false, true),
+    px("snow_barrier", snow_barrier, 4.2, 2.4, false, true), px("snow_barrier_torn", snow_barrier_torn, 4.4, 2.4, false, true), px("slide_snow", slide_snow, 5.5, 2.0, false, true), px("probe_line", probe_line, 3.4, 2.0, false, true),
 ];
 
 // ---------- snow ----------
@@ -128,10 +131,10 @@ fn tarn_ice(k: &mut K) {
     let (cx, cz) = ((O[0] + O[1]) * 0.5, (O[2] + O[3]) * 0.5); let (lx, lz) = (O[1] - O[0], O[3] - O[2]);
     for (z, q) in [(O[2] - 0.2, 1.0f32), (O[3] + 0.2, 1.0)] { k.b(vec3(cx, -0.46, z), vec3(lx + 0.8, 0.9 * q, 0.42), 0.0, ICE_D) } for x in [O[0] - 0.2, O[1] + 0.2] { k.b(vec3(x, -0.46, cz), vec3(0.42, 0.9, lz), 0.0, ICE_D) }
     // sawn bars, the last one already shortened, and what is left of the fifth
-    for (i, (x0, x1)) in [(-19.9f32, 7.9f32), (-19.9, 7.9), (-19.9, 2.8), (-19.9, -7.6)].into_iter().enumerate() { let z = 5.05 + i as f32 * 1.75; k.b(vec3((x0 + x1) * 0.5, -0.4, z), vec3(x1 - x0, 0.86, 1.2), 0.05, ICE); k.b(vec3((x0 + x1) * 0.5, 0.045, z), vec3(x1 - x0 - 0.16, 0.05, 1.04), 0.02, ICE_L); k.sb(vec3((x0 + x1) * 0.5, -0.4, z), vec3(x1 - x0, 0.86, 1.25));
+    for (i, (x0, x1)) in [(-19.9f32, 7.9f32), (-19.9, 7.9), (-19.9, 2.8), (-19.9, -7.6)].into_iter().enumerate() { let z = 5.05 + i as f32 * 1.75; k.b(vec3((x0 + x1) * 0.5, -0.4, z), vec3(x1 - x0, 0.86, 1.2), 0.05, SAWN); k.b(vec3((x0 + x1) * 0.5, 0.045, z), vec3(x1 - x0 - 0.16, 0.05, 1.04), 0.02, ICE_L); k.sb(vec3((x0 + x1) * 0.5, -0.4, z), vec3(x1 - x0, 0.86, 1.25));
         if k.hi() { let mut x = x0 + 1.7; while x < x1 - 0.8 { k.b(vec3(x, 0.066, z), vec3(0.07, 0.02, 1.06), 0.0, ICE_D); x += 1.7 } } }
     // loose blocks on the water, drifting towards the slide
-    for (i, (x, z, a)) in [(-5.2f32, 11.4f32, 0.12f32), (-2.4, 12.9, -0.35), (-6.6, 13.6, 0.5), (-10.6, 13.4, 0.08), (-13.6, 12.8, -0.2), (5.4, 9.6, 0.9), (-16.6, 13.6, 0.3), (2.2, 11.6, 1.3)].into_iter().enumerate() { let s = 1.0 + 0.1 * hash2(i as i32, 3, 8); k.at(t(x, -0.32, z) * ry(a) * rz(0.03 * (i as f32 - 3.0)), |k| { k.b(Vec3::ZERO, vec3(1.6 * s, 0.62, 1.15 * s), 0.07, ICE); k.b(vec3(0.0, 0.31, 0.0), vec3(1.44 * s, 0.05, 1.0 * s), 0.02, ICE_L); k.sb(vec3(0.0, 0.0, 0.0), vec3(1.6 * s, 0.66, 1.15 * s)) }) }
+    for (i, (x, z, a)) in [(-5.2f32, 11.4f32, 0.12f32), (-2.4, 12.9, -0.35), (-6.6, 13.6, 0.5), (-10.6, 13.4, 0.08), (-13.6, 12.8, -0.2), (5.4, 9.6, 0.9), (-16.6, 13.6, 0.3), (2.2, 11.6, 1.3)].into_iter().enumerate() { let s = 1.0 + 0.1 * hash2(i as i32, 3, 8); k.at(t(x, -0.32, z) * ry(a) * rz(0.03 * (i as f32 - 3.0)), |k| { k.b(Vec3::ZERO, vec3(1.6 * s, 0.62, 1.15 * s), 0.07, SAWN); k.b(vec3(0.0, 0.31, 0.0), vec3(1.44 * s, 0.05, 1.0 * s), 0.02, ICE_L); k.sb(vec3(0.0, 0.0, 0.0), vec3(1.6 * s, 0.66, 1.15 * s)) }) }
     // the scored grid, next to be cut
     if k.lod < 2 { for i in 0..6 { k.b(vec3(-8.0, 0.0, 2.6 - i as f32 * 1.75), vec3(33.0, 0.07, 0.16), 0.0, ICE_D) } if k.hi() { for i in 0..12 { k.b(vec3(-24.0 + i as f32 * 2.9, 0.0, -1.8), vec3(0.12, 0.06, 8.8), 0.0, ICE_D) } } }
     // the rounded ends, east and west
@@ -140,7 +143,7 @@ fn tarn_ice(k: &mut K) {
 }
 /// One block as it leaves the water, 1.7 x 1.1 x 1.15 m: clear below, white frost on top, saw marks round the sides.
 fn block(k: &mut K, i: i32) {
-    let q = hash2(i, 9, 31); let (l, h, w) = (1.68, 1.08, 1.14); let c = ICE.k(0.94 + 0.12 * q); k.b(vec3(0.0, h * 0.5, 0.0), vec3(l, h, w), 0.075, c); k.b(vec3(0.0, h - 0.06, 0.0), vec3(l + 0.02, 0.15, w + 0.02), 0.06, ICE_L);
+    let q = hash2(i, 9, 31); let (l, h, w) = (1.68, 1.08, 1.14); let c = SAWN.k(0.90 + 0.10 * q); k.b(vec3(0.0, h * 0.5, 0.0), vec3(l, h, w), 0.075, c); k.b(vec3(0.0, h - 0.06, 0.0), vec3(l + 0.02, 0.15, w + 0.02), 0.06, ICE_L);
     if k.hi() { for (y, e) in [(0.24f32, 0.9f32), (0.47, 0.8), (0.72, 0.94)] { k.b(vec3(0.03 * q, y + 0.05 * q, 0.0), vec3((l + 0.012) * 1.0, 0.03, (w - 0.15) * e), 0.0, c.k(1.12)); k.b(vec3(0.0, y + 0.03 * q, 0.0), vec3((l - 0.15) * e, 0.03, w + 0.012), 0.0, c.k(1.12)) } }
 }
 fn ice_block(k: &mut K) { block(k, 1); k.sb(vec3(0.0, 0.54, 0.0), vec3(1.68, 1.08, 1.14)) }
@@ -272,6 +275,14 @@ fn storm_house(k: &mut K) { house(k, 0) }
 fn storm_window(k: &mut K) { house(k, 1) }
 /// Its upper door is snowed in; the crew dug a way out to the side, over duckboards.
 fn storm_blind(k: &mut K) { house(k, 2) }
+/// Two rows of a skirt of snow, metres outside the sheet. It bends down like a drift, 0.7 m and then 3.6 m, so a falling slope shows a round shoulder and no cut edge.
+const SKIRT: [f32; 2] = [0.7, 1.6];
+/// Outer rows of a sheet of snow on the sides that are open (start, end): there the slope may fall away, and one would look in under the edge.
+fn skirted(mut rows: Vec<f32>, open: (bool, bool)) -> Vec<f32> {
+    if open.0 { let r = rows[0]; for d in SKIRT { rows.insert(0, r - d) } }
+    if open.1 { let r = rows[rows.len() - 1]; for d in SKIRT { rows.push(r + d) } }
+    rows
+}
 /// Bunker of the storm houses, 9.6 x 10.6 m, door to -Z, floor at y = 0, landing at 4.15. `kind`: 0 straight, 1 with the slit, 2 snowed in above.
 fn house(k: &mut K, kind: u8) {
     let (hw, dp, h) = (4.8f32, 10.6f32, 3.35f32); const RT: f32 = 4.15; const TOP: f32 = 4.7; k.jit = 0.03;
@@ -286,15 +297,19 @@ fn house(k: &mut K, kind: u8) {
     k.at(t(-1.85, 0.0, -1.98) * ry(2.45), |k| leaf(k, false)); k.at(t(1.6, 0.0, -1.98) * Mat4::from_scale(vec3(-1.0, 1.0, 1.0)) * ry(0.34), |k| leaf(k, false));
     // the name plate is fixed to the jamb, readable whatever the leaves do
     for x in [-3.35f32, 3.35] { k.at(t(x, 3.45, face(3.45) - 0.02) * rx(0.264), |k| { k.b(Vec3::ZERO, vec3(1.3, 0.56, 0.1), 0.03, INK); k.b(vec3(0.0, 0.0, -0.04), vec3(1.08, 0.34, 0.06), 0.0, WARM); for x in [-0.27f32, 0.27] { k.b(vec3(x, 0.0, -0.07), vec3(0.07, 0.36, 0.05), 0.0, INK) } }) }
-    if kind != 1 { k.at(t(3.2, 1.85, face(1.85) - 0.03) * rx(0.264), |k| { k.board(Vec3::ZERO, 1.42, 0.56, 0.07, CREAM, Some(INK)); k.text(vec3(0.0, 0.0, -0.045), "SHUT IT", 0.25, 0.025, INK) }) }
+    if kind == 0 { k.at(t(3.2, 1.85, face(1.85) - 0.03) * rx(0.264), |k| { k.board(Vec3::ZERO, 1.42, 0.56, 0.07, CREAM, Some(INK)); k.text(vec3(0.0, 0.0, -0.045), "SHUT IT", 0.25, 0.025, INK) }) }
+    // at the blind a yard fence hides that wall: the plate hangs on the leaf that nobody ever shut
+    if kind == 2 { k.at(t(1.6, 0.0, -1.98) * ry(-0.34), |k| { k.board(vec3(-0.76, 1.72, -0.29), 1.36, 0.5, 0.06, CREAM, Some(INK)); k.text(vec3(-0.76, 1.72, -0.33), "SHUT IT", 0.24, 0.025, INK) }) }
     for x in [-2.06f32, 1.86] { k.at(t(x, 0.0, face(0.0) - 0.24) * rx(0.264), |k| k.bands(vec3(0.0, 0.0, 0.0), vec3(0.0, 2.8, 0.0), 0.12, 8)) } k.c(vec3(-0.1, 2.52, -0.95), 0.2, 0.26, 0.26, 10, 0.03, LAMP);
     // walls, floor, back, roof with the stairwell left open (x 2.2..4.2, z 4.6..10.6)
     for sd in [-1.0f32, 1.0] { k.b(vec3(sd * (hw - 0.3), 1.5, dp * 0.5 + 0.3), vec3(0.6, 5.0, dp - 0.6), 0.0, CONC_D); k.sb(vec3(sd * (hw - 0.3), 1.5, dp * 0.5 + 0.3), vec3(0.6, 5.0, dp - 0.6)) } k.b(vec3(0.0, 1.5, dp - 0.3), vec3(hw * 2.0, 5.0, 0.6), 0.0, CONC_D); k.sb(vec3(0.0, 1.4, dp - 0.3), vec3(hw * 2.0, 5.2, 0.6)); k.b(vec3(0.0, -0.06, dp * 0.5 - 0.9), vec3(hw * 2.0, 0.2, dp + 1.8), 0.0, s(Mat::WoodPlanks, 0xA88C6C)); k.sb(vec3(0.0, -0.1, dp * 0.5 - 0.9), vec3(hw * 2.0, 0.24, dp + 1.8));
     for (x0, x1, z0, z1) in [(-hw, 2.2f32, 0.6f32, dp), (4.2, hw, 0.6, dp), (2.2, 4.2, 0.6, 4.6)] { let (c, s) = (vec3((x0 + x1) * 0.5, (h + RT) * 0.5, (z0 + z1) * 0.5), vec3(x1 - x0, RT - h, z1 - z0)); k.b(c, s, 0.0, CONC); k.sb(c, s) }
     // one body of snow over everything: deep on the roof, a cornice over the portal, long shoulders to both sides
     let hgt = |x: f32, z: f32, mid: bool| { let n = fbm2(vec2(x * 0.22, z * 0.25), 3, 15); let a = 1.0 - smoothstep(hw - 0.7, hw + 5.6, x.abs()); let back = 1.0 - 0.25 * smoothstep(dp - 1.0, dp + 2.5, z); let front = if mid { 1.0 } else { smoothstep(-2.9, 1.0, z) }; -1.4 + (TOP + 1.95 + 0.7 * n) * a.powf(1.15) * back * (0.12 + 0.88 * front) };
-    let st = if k.hi() { 0.62 } else if k.lod == 1 { 1.2 } else { 2.4 }; for (x0, x1, z0, z1) in [(-hw - 5.6, -hw + 0.1, -3.2f32, dp + 2.4), (-hw, 2.05, -1.0, dp + 2.4), (2.05, 4.35, -1.0, 4.4), (4.35, hw, -1.0, if kind == 2 { 8.9 } else { dp + 2.4 }), (hw - 0.1, hw + 5.6, -3.2, if kind == 2 { 8.9 } else { dp + 2.4 })] { let (nx, nz) = ((((x1 - x0) / st).ceil() as usize).max(1), ((z1 - z0) / st).ceil() as usize); let edge = x0.abs().max(x1.abs()) <= hw + 0.01; k.put(grid(&lin(z0, z1, nz), &lin(x0, x1, nx), 180.0, |z, x| { let y = hgt(x, z, edge); let q = if edge { ((z + 1.0) / 1.1).clamp(0.0, 1.0) } else { 1.0 }; vec3(x, if edge { TOP - 0.06 + (y - TOP + 0.06) * (1.0 - (1.0 - q) * (1.0 - q)).sqrt() } else { y }, z) }), SNOW) }
-    for sd in [-1.0f32, 1.0] { let (z, d) = if kind == 2 && sd > 0.0 { (4.4, 9.0) } else { (5.4, dp + 0.6) }; k.sramp(vec3(sd * (hw + 4.4), -0.7, z), vec3(sd * (hw - 0.2), TOP + 0.35, z), d, 1.0) } k.sb(vec3(-1.3, TOP + 0.1, 5.4), vec3(7.0, 0.9, dp - 0.4)); k.sb(vec3(3.2, TOP + 0.1, 2.4), vec3(2.0, 0.9, 4.2));
+    let st = if k.hi() { 0.62 } else if k.lod == 1 { 1.2 } else { 2.4 }; for (x0, x1, z0, z1) in [(-hw - 5.6, -hw + 0.1, -3.2f32, dp + 2.4), (-hw, 2.05, -1.0, dp + 2.4), (2.05, 4.35, -1.0, 4.4), (4.35, hw, -1.0, if kind == 2 { 8.9 } else { dp + 2.4 }), (hw - 0.1, hw + 5.6, -3.2, if kind == 2 { 8.9 } else { dp + 2.4 })] { let (nx, nz) = ((((x1 - x0) / st).ceil() as usize).max(1), ((z1 - z0) / st).ceil() as usize); let edge = x0.abs().max(x1.abs()) <= hw + 0.01; let (open_z, open_x) = ((!edge, z1 > dp), (x0 < -hw - 1.0, x1 > hw + 1.0));
+        k.put(grid(&skirted(lin(z0, z1, nz), open_z), &skirted(lin(x0, x1, nx), open_x), 180.0, |z, x| { let (iz, ix) = (z.clamp(z0, z1), x.clamp(x0, x1)); let y = hgt(ix, iz, edge) - vec2(x - ix, z - iz).length_squared() * 1.4; let q = if edge { ((z + 1.0) / 1.1).clamp(0.0, 1.0) } else { 1.0 }; vec3(x, if edge { TOP - 0.06 + (y - TOP + 0.06) * (1.0 - (1.0 - q) * (1.0 - q)).sqrt() } else { y }, z) }), SNOW) }
+    // the banks beside the walls are solid as steps: on a plate as steep as the snow people sank in
+    for sd in [-1.0f32, 1.0] { let (z, d) = if kind == 2 && sd > 0.0 { (4.4, 9.0) } else { (5.4, dp + 0.6) }; for (x, top) in [(5.0f32, 4.6f32), (5.8, 3.75), (6.6, 2.6), (7.4, 1.35), (8.2, 0.2)] { k.sb(vec3(sd * x, (top - 0.9) * 0.5, z), vec3(0.8, top + 0.9, d)) } } k.sb(vec3(-1.3, TOP + 0.1, 5.4), vec3(7.0, 0.9, dp - 0.4)); k.sb(vec3(3.2, TOP + 0.1, 2.4), vec3(2.0, 0.9, 4.2));
     // the drift against the open leaf, blown round it into the doorway
     k.at(t(-3.7, -0.25, -3.0) * ry(PI * 0.5 + 0.25), |k| { heap(k, 5.6, 4.6, 1.75, 21, 0.0); k.sramp(vec3(-1.9, 0.0, 0.0), vec3(0.5, 1.3, 0.0), 3.2, 0.9) }); k.at(t(3.9, -0.3, -2.7) * ry(PI * 0.5 - 0.2), |k| heap(k, 4.8, 3.4, 1.0, 5, 0.0));
     // stair to the hood
@@ -320,29 +335,273 @@ fn house(k: &mut K, kind: u8) {
 }
 
 // ---------- High Camp ----------
-/// The island as the table shows it: rows from north to south, 50 m a letter, 5 m a step in base 36, `.` = sea. Printed from the fixed map.
-const RELIEF: &[&str] = &["........................................", "..................12..............1.....", ".........1.......1441...........13.1....", "........354.11...3432....121...141.1....", ".......155414411333331...35321344.......", ".11..321466444213322211..34444444.......", ".13445866db58a33442222222434444441......", "..1569c99fb8ce66653334334444444431......", "...45bfdfibbhje9754445555554444432531...", "...346bhnkehiiie8555677776544444456561..", "...144afnonoiihg6445667776666666667663..", ".34445bgklongecc6334566534678987666631..", ".44456cfeejogb99533455642367897776662...", ".234449cadimga76544554553578887666653...", "...2347bcdejea7653355444467887656555421.", "...445688agfa77651365544567886444555544.", "...3444568aca8766134444566665322234431..", "....12234679986662133334776431111221....", "......11345898653113333466531111111...1.", "......112347875321233334554211111.......", "......11234666541113333465321.......1...", ".....1123555555421.1123465311.......11..", "...2112345555443211.112354311.......11..", "..12323455555543211..12344311.......11..", "..134444555665321111..1244321.......11..", ".122233344555432111.1.12343221.111.121..", "..2322222343443211....1133333211111121..", "..13222222333332111111.123333322222221..", "...2332222222322222221.113333433222122..", "....111122222222222321..113445542221231.", ".....111112222222223321..1235555312111..", "......1..11123222233211..113444\
-    422111...", "......11...12333334421....1234322221....", ".......11..11234444321....11221111221...", "............1235554321....12221111122...", "....121.....114455542.....12221.........", ".....11......1224554.......11...........", "................2451....................", ".................341....................", "........................................"];
+/// The island as the table shows it: rows from north to south, 50 m a letter, `.` = sea, a = 5 m, b = 10 m and so on, after z = 130 m comes A = 135 m. Printed from the fixed map.
+const RELIEF: &[&str] = &[
+    "........................................",
+    "..................ab..............a.....",
+    ".........a.......adda...........ac.a....",
+    "........ced.aa...cdcb....aba...ada.a....",
+    ".......aeedaddaaccccca...cecbacdd.......",
+    ".aa..cbadffdddbaccbbbaa..cddddddd.......",
+    ".acddehffmkehjccddbbbbbbbdcdddddda......",
+    "..aefiliiokhmnfffecccdccddddddddca......",
+    "...dekomorkkqsnigedddeeeeeedddddcbeca...",
+    "...cdfkqwtnqrrrnheeefggggfeddddddefefa..",
+    "...addjoxxwyrrrpfddeffgggfffffffffgffc..",
+    ".cdddekptuxxpnmlfccdeffecdfghihgffffca..",
+    ".dddeflonntxpkijeccdeefdbcfghigggfffb...",
+    ".bcdddiljmrvpjgfeddeedeeceghhhgffffec...",
+    "...bcdgklmnsnjgfecceeddddfghhgfefeeedba.",
+    "...ddefhhjpojggfeacfeeddefghhfdddeeeedd.",
+    "...cddddfhjlihgffacddddeffffecbbbccdca..",
+    "....abbcdfgiihfffbaccccdggfdcaaaabba....",
+    "......aacdehihfecaaccccdffecaaaaaaa...a.",
+    "......aabcdghgecbabccccdeedbaaaaa.......",
+    "......aabcdfffedaaaccccdfecba.......a...",
+    ".....aabceeeeeedba.aabcdfecaa.......aa..",
+    "...baabcdeeeeddcbaa.aabcedcaa.......aa..",
+    "..abcbcdeeeeeedcbaa..abcddcaa.......aa..",
+    "..acddddeeeffedbaaaa..abddcba.......aa..",
+    ".abbbcccddeeedcbaaa.a.abcdcbba.aaa.aba..",
+    "..bcbbbbbcdcddcbaa....aacccccbaaaaaaba..",
+    "..acbbbbbbcccccbaaaaaa.abcccccbbbbbbba..",
+    "...bccbbbbbbbcbbbbbbba.aaccccdccbbbabb..",
+    "....aaaabbbbbbbbbbbcba..aacddeedbbbabca.",
+    ".....aaaaabbbbbbbbbccba..abceeeecabaaa..",
+    "......a..aaabcbbbbbcbaa..aacddddbbaaa...",
+    "......aa...abbccbbccba....abcdcbbbba....",
+    ".......aa..aabcdddccba....aabbaaaabba...",
+    "............aaceeedcba....abbbaaaaabb...",
+    "....aba.....aaddeeedb.....abbba.........",
+    ".....aa......abbdeed.......aa...........",
+    "................bdea....................",
+    ".................cda....................",
+    "........................................",
+];
 /// The squall hut: 8.4 x 8.4 m, floor at y = 0, open window bands on all four sides, doorways north and south. In the middle the island cut in ice, a needle at rest over it.
+/// What is painted on the table, in world metres, printed from the fixed map. Roads (true = asphalt), river, lakes (x, z, half sizes), places (x, z, radius).
+const ROADS: &[(bool, &[(i16, i16)])] = &[(true, &[(476, -90), (403, -101), (259, -42), (165, -30)]), (true, &[(-25, -30), (-174, -12), (-396, 109), (-540, 110)]), (true, &[(100, -145), (137, -261), (128, -378), (153, -460), (321, -580), (390, -600)]), (false, &[(140, -290), (234, -301), (235, -375)]), (true, &[(550, -600), (613, -562), (690, -455)]), (true, &[(700, -345), (713, -289), (700, -243), (672, -196), (620, -163)]), (true, &[(125, -210), (53, -236), (-19, -303), (-165, -305)]), (false, &[(-165, -305), (-264, -284), (-343, -313), (-343, -342), (-239, -377), (-214, -410), (-258, -441), (-364, -442), (-377, -459), (-345, -485)]), (false, &[(128, -380), (-10, -650)]), (false, &[(35, -700), (106, -696), (168, -659), (224, -598), (250, -530)]), (true, &[(-540, 110), (-606, 76), (-601, 34)]), (true, &[(-470, 110), (-482, 221), (-545, 330)]), (true, &[(-545, 330), (-506, 402), (-296, 512), (-110, 520)]), (true, &[(-110, 520), (49, 387), (285, 370)]), (false, &[(-90, 240), (-180, 158), (-260, 40)]), (true, &[(445, 370), (640, 430)]), (true, &[(700, 430), (694, 516), (638, 573), (625, 633)]), (true, &[(100, 25), (220, 204), (365, 310)]), (false, &[(480, -40), (428, 1), (389, 73), (386, 145), (413, 246), (365, 310)]), (false, &[(645, -90), (825, -215)]), (false, &[(-190, 590), (-175, 675), (-85, 780)]), (false, &[(-620, -65), (-748, -270), (-752, -402), (-720, -520)]), (false, &[(-309, 216), (-299, 302), (-226, 367), (-224, 457), (-200, 470), (-171, 630), (-118, 720)])];
+const RIVER: &[(i16, i16)] = &[(-95, -292), (-110, -20), (-70, 90), (20, 170), (75, 270), (110, 385), (165, 470), (200, 560), (210, 800)];
+const LAKES: &[(f32, f32, f32, f32)] = &[(-95.0, -403.0, 55.0, 85.0), (325.0, -665.0, 45.0, 35.0), (-585.0, -335.0, 40.0, 32.0)];
+const TOWNS: &[(f32, f32, f32)] = &[(-330.0, -520.0, 80.0), (-625.0, -10.0, 95.0), (-470.0, 110.0, 90.0), (470.0, -600.0, 110.0), (235.0, -380.0, 95.0), (560.0, -75.0, 110.0), (70.0, -60.0, 110.0), (-20.0, -700.0, 90.0), (-95.0, -290.0, 95.0), (-190.0, 520.0, 110.0), (610.0, 705.0, 110.0), (700.0, 430.0, 90.0), (365.0, 370.0, 100.0), (-660.0, 345.0, 135.0), (700.0, -400.0, 95.0), (-30.0, 270.0, 90.0)];
+/// Side of the land on the table in metres, the level of its sea, and where the squall hut stands on the island.
+const LAND: f32 = 2.98;
+const SEA: f32 = 0.982;
+const HERE: Vec2 = vec2(-553.0, -477.0);
+
+/// Height of the model in steps of 5 m at a cell position, smoothed over three cells, so that the coast is a curve.
+fn relief(i: f32, j: f32) -> f32 {
+    let g = |i: i32, j: i32| if i < 0 || j < 0 { 0.0 } else { RELIEF.get(j as usize).and_then(|r| r.as_bytes().get(i as usize)).map_or(0.0, |c| match c { b'a'..=b'z' => (c - b'a' + 1) as f32, b'A'..=b'Z' => (c - b'A' + 27) as f32, _ => 0.0 }) };
+    let w = |f: f32| [0.5 * (0.5 - f) * (0.5 - f), 0.75 - f * f, 0.5 * (0.5 + f) * (0.5 + f)]; let (a, b) = (i.round(), j.round()); let (u, v) = (w(i - a), w(j - b));
+    (0..3).map(|y| (0..3).map(|x| g(a as i32 + x - 1, b as i32 + y - 1) * u[x as usize] * v[y as usize]).sum::<f32>()).sum()
+}
+/// The island on the squall table: white land that rises out of the dark sea along a smooth shore, roads, river and towns painted on, and a flag where the reader stands.
+fn model_island(k: &mut K) {
+    let n = match k.lod { 0 => 46, 1 => 26, _ => 14 }; let cells = RELIEF.len() as f32 - 1.0;
+    let y = |x: f32, z: f32| { let h = relief(x * cells, z * cells) - 0.42; if h < 0.0 { SEA + 0.07 * h } else { SEA + 0.018 * (h * 2.5).min(1.0) + 0.0145 * h } };
+    k.put(grid(&lin(0.0, 1.0, n), &lin(0.0, 1.0, n), 34.0, |z, x| vec3((x - 0.5) * LAND, y(x, z), (z - 0.5) * LAND)), ICE_L); if k.lod > 1 { return }
+    // paint lies on the triangles of the land, not on the curve they stand for
+    let m = n as f32; let top = |p: Vec2, up: f32| { let q = (p / LAND + 0.5).clamp(Vec2::ZERO, Vec2::splat(0.9999)) * m; let c = q.floor(); let (x, z) = (q.x - c.x, q.y - c.y); let e = |a: f32, b: f32| y((c.x + a) / m, (c.y + b) / m); let (o, d) = (e(0.0, 0.0), e(1.0, 1.0)); let h = if z >= x { let b = e(0.0, 1.0); o + z * (b - o) + x * (d - b) } else { let b = e(1.0, 0.0); o + x * (b - o) + z * (d - b) }; vec3(p.x, h.max(SEA) + up, p.y) };
+    let at = |x: f32, z: f32| (vec2(x, z) + 1000.0 - 25.0) / (50.0 * cells) * LAND - LAND * 0.5;
+    let line = |k: &mut K, pts: &[(i16, i16)], w: f32, up: f32, c: S| { let step = if k.hi() { 0.03 } else { 0.08 }; let mut l: Vec<Vec2> = vec![]; for s in pts.windows(2) { let (a, b) = (at(s[0].0 as f32, s[0].1 as f32), at(s[1].0 as f32, s[1].1 as f32)); let c = (a.distance(b) / step).ceil().max(1.0) as i32; for i in 0..c { l.push(a.lerp(b, i as f32 / c as f32)) } } if let Some(e) = pts.last() { l.push(at(e.0 as f32, e.1 as f32)) } if l.len() < 2 { return }
+        let last = l.len() - 1; k.put(grid(&lin(0.0, last as f32, last), &[-0.5, 0.5], 60.0, |u, v| { let i = u.round() as usize; let d = (l[(i + 1).min(last)] - l[i.saturating_sub(1)]).normalize_or_zero(); top(l[i] + vec2(d.y, -d.x) * v * w, up) }), c) };
+    let spot = |k: &mut K, c: Vec2, r: Vec2, up: f32, p: S| { let n = if k.hi() { 16 } else { 8 }; k.put(grid(&lin(0.0, PI * 2.0, n), &[0.0, 0.5, 1.0], 60.0, |a, q| top(c + vec2(a.cos(), a.sin()) * r * q, up)), p) };
+    let scale = LAND / (50.0 * cells);
+    line(k, RIVER, 0.03, 0.003, ICE_D); for &(x, z, a, b) in LAKES { spot(k, at(x, z), vec2(a, b) * scale, 0.004, ICE_D) }
+    for &(x, z, r) in TOWNS { spot(k, at(x, z), Vec2::splat(r * 0.55 * scale), 0.004, CORAL) } for &(asphalt, l) in ROADS { line(k, l, if asphalt { 0.013 } else { 0.009 }, 0.006, if asphalt { INK } else { BOARD }) }
+    if k.hi() { for (i, &(x, z, r)) in TOWNS.iter().enumerate() { for j in 0..4 { let a = j as f32 * 1.57 + hash2(i as i32, j, 71); let p = top(at(x, z) + vec2(a.sin(), a.cos()) * r * 0.34 * scale, 0.012); k.b(p, vec3(0.034, 0.03, 0.026), 0.0, CREAM) } } }
+    let f = top(at(HERE.x, HERE.y), 0.0); k.rod(f, f + Vec3::Y * 0.36, 0.007, 5, INK); k.b(f + vec3(0.082, 0.31, 0.0), vec3(0.15, 0.09, 0.006), 0.0, CORAL); k.c(f + Vec3::Y * 0.365, 0.012, 0.011, 0.02, 6, 0.0, AMBER);
+}
+/// Boards of the watch room, three lengths with staggered joints, worn pale where everybody walks round the table, and a mat at each door.
+fn floor(k: &mut K, r: f32) {
+    if !k.hi() { k.b(vec3(0.0, -0.05, 0.0), vec3(r * 2.0, 0.1, r * 2.0), 0.0, PLANK); return }
+    k.b(vec3(0.0, -0.075, 0.0), vec3(r * 2.0, 0.09, r * 2.0), 0.0, PLANK.k(0.3)); let n = 20; let w = r * 2.0 / n as f32;
+    for i in 0..n { let x = -r + (i as f32 + 0.5) * w; let j = 0.9 * (hash2(i, 3, 141) - 0.5); let cuts = [-r, -r * 0.36 + j, r * 0.34 - j * 0.7, r]; for q in 0..3 { let (a, b) = (cuts[q], cuts[q + 1]); let worn = 0.2 * (1.0 - smoothstep(0.5, 1.1, (vec2(x, (a + b) * 0.5).abs().max_element() - 2.3).abs())); k.b(vec3(x, -0.05 + 0.006 * hash2(i, q as i32, 142), (a + b) * 0.5), vec3(w - 0.022, 0.09, b - a - 0.02), 0.0, PLANK.k(0.78 + 0.2 * hash2(i, q as i32, 143) + worn)) } }
+    for z in [-1.0f32, 1.0] { k.b(vec3(0.0, 0.012, z * 3.3), vec3(1.9, 0.024, 0.95), 0.0, INK.mat(Mat::Fabric)); for x in [-0.62f32, -0.31, 0.0, 0.31, 0.62] { k.b(vec3(x, 0.016, z * 3.3), vec3(0.13, 0.024, 0.93), 0.0, (if x == 0.0 { CREAM } else { CORAL.k(0.85) }).mat(Mat::Fabric)) } }
+}
+/// The needle over the table, a mesh of its own so that it can be turned. Origin = its hinge, at (0, 2.6, 0) of `squall_hut`; -Y is the way it points, at rest straight down; the point is 1.10 m from the hinge. Only what swings: the fixed rod above belongs to the hut.
+fn squall_needle(k: &mut K) {
+    k.ball(Vec3::ZERO, 0.035, 8, AMBER); k.rod(Vec3::ZERO, vec3(0.0, -0.67, 0.0), 0.014, 6, CHROME); k.c(vec3(0.0, -0.69, 0.0), 0.05, 0.05, 0.06, 10, 0.0, AMBER); k.lathe(vec3(0.0, -1.10, 0.0), &[(0.0, 0.0), (0.035, 0.2), (0.11, 0.33), (0.05, 0.41), (0.0, 0.43)], 12, CORAL);
+}
 fn squall_hut(k: &mut K) {
     let (r, sill, head, eave) = (4.2f32, 0.95f32, 2.5f32, 3.1f32); k.jit = 0.02;
-    k.b(vec3(0.0, -0.95, 0.0), vec3(r * 2.0 + 0.5, 1.7, r * 2.0 + 0.5), 0.12, CONC_D); k.b(vec3(0.0, -0.05, 0.0), vec3(r * 2.0 + 0.2, 0.1, r * 2.0 + 0.2), 0.0, PLANK); k.sb(vec3(0.0, -0.9, 0.0), vec3(r * 2.0 + 0.5, 1.8, r * 2.0 + 0.5));
+    k.b(vec3(0.0, -0.95, 0.0), vec3(r * 2.0 + 0.5, 1.7, r * 2.0 + 0.5), 0.12, CONC_D); floor(k, r + 0.1); k.sb(vec3(0.0, -0.9, 0.0), vec3(r * 2.0 + 0.5, 1.8, r * 2.0 + 0.5));
     for i in 0..4 { let door = i % 2 == 0; k.at(ry(i as f32 * PI * 0.5), |k| {
         let z = -r + 0.12; let spans: &[(f32, f32)] = if door { &[(-r, -1.15), (1.15, r)] } else { &[(-r, r)] };
         for &(a, b) in spans { let (c, w) = ((a + b) * 0.5, b - a); k.b(vec3(c, sill * 0.5, z), vec3(w, sill, 0.24), 0.03, CORAL); k.b(vec3(c, sill + 0.05, z - 0.06), vec3(w, 0.12, 0.46), 0.03, CREAM); k.sb(vec3(c, sill * 0.5 + 0.05, z), vec3(w, sill + 0.1, 0.26)); k.b(vec3(c, 0.3, z + 0.15), vec3(w - 0.1, 0.5, 0.05), 0.0, BOARD);
-            let n = if door { 1 } else { 3 }; for j in 1..n { let x = a + w * j as f32 / n as f32; k.b(vec3(x, (sill + head) * 0.5, z), vec3(0.14, head - sill, 0.16), 0.02, INK); k.sb(vec3(x, (sill + head) * 0.5, z), vec3(0.14, head - sill, 0.16)) } }
+            let n = if door { 1 } else { 3 }; for j in 1..n { let x = a + w * j as f32 / n as f32; k.b(vec3(x, (sill + head) * 0.5, z), vec3(0.14, head - sill, 0.16), 0.02, INK); k.sb(vec3(x, (sill + eave) * 0.5, z), vec3(0.14, eave - sill, 0.16)) } }
         if door { for x in [-1.15f32, 1.15] { k.b(vec3(x, head * 0.5, z), vec3(0.2, head, 0.3), 0.03, INK); k.sb(vec3(x, head * 0.5, z), vec3(0.2, head, 0.3)) } k.at(t(0.0, 2.82, z - 0.16), |k| { k.board(Vec3::ZERO, 3.5, 0.48, 0.06, INK, None); k.text(vec3(0.0, 0.0, -0.04), "SQUALL TABLE", 0.25, 0.025, CREAM) }); k.b(vec3(0.0, -0.3, -r - 0.7), vec3(2.4, 0.3, 1.1), 0.04, PLANK); k.sb(vec3(0.0, -0.32, -r - 0.7), vec3(2.4, 0.3, 1.1)); k.sramp(vec3(0.0, -0.95, -r - 2.6), vec3(0.0, -0.17, -r - 1.2), 2.4, 0.4); k.b(vec3(0.0, -0.62, -r - 1.7), vec3(2.4, 0.3, 0.9), 0.04, PLANK) }
-        k.b(vec3(0.0, (head + eave) * 0.5, z), vec3(r * 2.0, eave - head, 0.26), 0.03, CORAL); k.sb(vec3(0.0, (head + eave) * 0.5, z), vec3(r * 2.0, eave - head, 0.26)); k.b(vec3(r - 0.14, eave * 0.5, -r + 0.14), vec3(0.42, eave, 0.42), 0.05, INK); k.sb(vec3(r - 0.14, eave * 0.5, -r + 0.14), vec3(0.42, eave, 0.42));
+        k.b(vec3(0.0, (head + eave) * 0.5, z), vec3(r * 2.0, eave - head, 0.26), 0.03, CORAL); // over a window the beam is solid only above 2.87 m: whoever stands on the sill has the 1.8 m he needs and is not pressed into the wall
+        k.sb(vec3(0.0, 2.985, z), vec3(r * 2.0, 0.23, 0.26)); if door { k.sb(vec3(0.0, (head + eave) * 0.5, z), vec3(2.5, eave - head, 0.26)) } k.b(vec3(r - 0.14, eave * 0.5, -r + 0.14), vec3(0.42, eave, 0.42), 0.05, INK); k.sb(vec3(r - 0.14, eave * 0.5, -r + 0.14), vec3(0.42, eave, 0.42));
         // one slope of the roof with its snow, thinner towards the ridge where the wind takes it
         let e = r + 0.75; for (dy, m, s) in [(0.0f32, INK, 1.0f32), (0.34, SNOW, 0.97)] { let n = if k.hi() { 10 } else { 4 }; k.put(grid(&lin(-1.0, 1.0, n), &lin(0.0, 1.0, n), 60.0, |u, v| { let q = 1.0 - v * 0.9; let sag = if dy > 0.0 { 0.16 * fbm2(vec2(u * 2.0 + i as f32 * 7.0, v * 2.0), 2, 77) - 0.34 * (1.0 - smoothstep(0.0, 0.12, v)) } else { 0.0 }; vec3(-u * e * q * s, eave + 0.1 + v * 2.05 + dy + sag, -e * q * s) }), m) } k.b(vec3(0.0, eave + 0.05, -e + 0.06), vec3(e * 2.0, 0.26, 0.14), 0.03, CORAL)
     }) }
     k.b(vec3(0.0, eave - 0.02, 0.0), vec3(r * 2.0, 0.1, r * 2.0), 0.0, BOARD); k.sb(vec3(0.0, eave + 0.3, 0.0), vec3(r * 2.0 + 1.3, 0.6, r * 2.0 + 1.3)); k.sb(vec3(0.0, eave + 1.2, 0.0), vec3(4.6, 1.4, 4.6)); k.b(vec3(0.0, eave + 2.25, 0.0), vec3(1.15, 0.5, 1.15), 0.06, INK); k.b(vec3(0.0, eave + 2.62, 0.0), vec3(1.5, 0.24, 1.5), 0.08, SNOW); k.rod(vec3(0.0, eave + 2.5, 0.0), vec3(0.0, eave + 4.6, 0.0), 0.05, 7, GALV); k.b(vec3(0.42, eave + 4.35, 0.0), vec3(1.0, 0.34, 0.04), 0.01, CORAL); k.c(vec3(0.0, eave + 4.6, 0.0), 0.16, 0.16, 0.22, 9, 0.03, LAMP);
-    // the table: a block of tarn ice on trestles, sea dark and level, land cut out of clear ice to scale, heights doubled
+    // the table: a block of tarn ice on trestles, sea dark and level, land cut out of clear ice to scale, heights nearly tripled
     for x in [-1.25f32, 1.25] { k.beam(vec3(x, 0.0, -1.2), vec3(x, 0.7, -0.75), 0.14, 0.14, 0.02, LOG); k.beam(vec3(x, 0.0, 1.2), vec3(x, 0.7, 0.75), 0.14, 0.14, 0.02, LOG) } k.b(vec3(0.0, 0.74, 0.0), vec3(3.3, 0.12, 3.3), 0.03, LOG); k.b(vec3(0.0, 0.88, 0.0), vec3(3.12, 0.2, 3.12), 0.03, ICE_D); for i in 0..4 { k.at(ry(i as f32 * PI * 0.5), |k| k.b(vec3(0.0, 0.92, -1.62), vec3(3.4, 0.3, 0.12), 0.03, AMBER)) } k.sb(vec3(0.0, 0.55, 0.0), vec3(3.4, 1.1, 3.4));
-    let n = RELIEF.len().min(RELIEF.first().map_or(0, |r| r.len())); let at = |i: f32, j: f32| { let g = |i: i32, j: i32| if i < 0 || j < 0 { 0.0 } else { RELIEF.get(j as usize).and_then(|r| r.as_bytes().get(i as usize)).and_then(|c| (*c as char).to_digit(36)).map_or(-0.0, |d| d as f32) }; let (a, b) = (i.floor(), j.floor()); let (u, v) = (i - a, j - b); let (a, b) = (a as i32, b as i32); (g(a, b) * (1.0 - u) + g(a + 1, b) * u) * (1.0 - v) + (g(a, b + 1) * (1.0 - u) + g(a + 1, b + 1) * u) * v };
-    if n > 1 { let c = if k.hi() { n * 3 / 2 } else { 14 }; let m = (n - 1) as f32; k.put(grid(&lin(0.0, 1.0, c), &lin(0.0, 1.0, c), 34.0, |z, x| { let h = at(x * m, z * m); vec3((x - 0.5) * 2.98, 0.955 + 0.013 * h + if h > 0.35 { 0.022 } else { 0.0 }, (z - 0.5) * 2.98) }), ICE_L) }
-    // the needle hangs from a brass ring under the roof and points straight down: at rest
-    k.at(t(0.0, eave - 0.12, 0.0), |k| k.ring(Vec3::ZERO, 0.42, 0.035, 14, AMBER)); for a in 0..3 { let a = a as f32 * PI * 2.0 / 3.0; k.rod(vec3(0.42 * a.cos(), eave - 0.12, 0.42 * a.sin()), vec3(0.0, eave - 0.55, 0.0), 0.012, 4, AMBER) } k.rod(vec3(0.0, eave - 0.5, 0.0), vec3(0.0, 1.95, 0.0), 0.014, 5, CHROME); k.lathe(vec3(0.0, 1.5, 0.0), &[(0.0, 0.0), (0.035, 0.2), (0.11, 0.38), (0.05, 0.47), (0.0, 0.5)], 10, CORAL); k.c(vec3(-1.9, eave - 0.5, 1.9), 0.16, 0.12, 0.26, 9, 0.02, LAMP); k.c(vec3(1.9, eave - 0.5, -1.9), 0.16, 0.12, 0.26, 9, 0.02, LAMP);
+    model_island(k);
+    // the fixed rod down to the needle's hinge at eave - 0.5 (`squall_needle`), a brass ring round it, and the lamp over the table: its light sits at (0, 2.5, -1.1)
+    k.c(vec3(0.0, eave - 0.17, 0.0), 0.07, 0.12, 0.14, 12, 0.01, AMBER); k.rod(vec3(0.0, eave - 0.1, 0.0), vec3(0.0, eave - 0.5, 0.0), 0.018, 6, CHROME); k.sb(vec3(0.0, eave - 0.27, 0.0), vec3(0.06, 0.46, 0.06)); k.rod(vec3(0.0, eave - 0.05, -1.1), vec3(0.0, eave - 0.4, -1.1), 0.012, 5, INK); k.cone(vec3(0.0, eave - 0.38, -1.1), vec3(0.0, eave - 0.58, -1.1), 0.05, 0.24, 14, CORAL); k.c(vec3(0.0, eave - 0.6, -1.1), 0.075, 0.06, 0.11, 10, 0.02, LAMP);
+    k.at(t(0.0, eave - 0.1, 0.0), |k| k.ring(Vec3::ZERO, 0.42, 0.035, 14, AMBER)); k.c(vec3(-1.9, eave - 0.5, 1.9), 0.16, 0.12, 0.26, 9, 0.02, LAMP); k.c(vec3(1.9, eave - 0.5, -1.9), 0.16, 0.12, 0.26, 9, 0.02, LAMP);
     // bench, log book on the sill, and the joke: one mug has melted its own ring into the sea
-    k.b(vec3(-3.55, 0.46, 0.0), vec3(0.5, 0.09, 3.6), 0.02, PLANK); for z in [-1.5f32, 1.5] { k.b(vec3(-3.55, 0.21, z), vec3(0.42, 0.42, 0.1), 0.02, LOG) } k.sb(vec3(-3.55, 0.25, 0.0), vec3(0.5, 0.5, 3.6)); k.c(vec3(-1.2, 0.97, 1.2), 0.075, 0.085, 0.19, 10, 0.01, CORAL); k.c(vec3(-0.85, 0.972, 1.28), 0.1, 0.1, 0.012, 12, 0.0, INK); k.at(t(3.98, sill + 0.13, 0.9) * ry(0.3), |k| { k.b(Vec3::ZERO, vec3(0.34, 0.05, 0.46), 0.01, INK); k.b(vec3(0.0, 0.03, 0.0), vec3(0.3, 0.02, 0.42), 0.0, CREAM) });
+    k.b(vec3(-3.55, 0.46, 0.0), vec3(0.5, 0.09, 3.6), 0.02, PLANK); for z in [-1.5f32, 1.5] { k.b(vec3(-3.55, 0.21, z), vec3(0.42, 0.42, 0.1), 0.02, LOG) } k.sb(vec3(-3.65, 0.25, 0.0), vec3(0.7, 0.5, 3.6)); k.c(vec3(-1.2, 0.97, 1.2), 0.075, 0.085, 0.19, 10, 0.01, CORAL); k.c(vec3(-0.85, 0.972, 1.28), 0.1, 0.1, 0.012, 12, 0.0, INK); k.at(t(3.98, sill + 0.13, 0.9) * ry(0.3), |k| { k.b(Vec3::ZERO, vec3(0.34, 0.05, 0.46), 0.01, INK); k.b(vec3(0.0, 0.03, 0.0), vec3(0.3, 0.02, 0.42), 0.0, CREAM) });
+}
+
+// ---- The tile hill over Lanternmouth (`r_high::tile_hill`): where the sea-green roofs come from ----
+const GLAZE: S = s(Mat::RoofTile, 0x3F8F7C);
+const BISCUIT: S = s(Mat::Plaster, 0xC98A62);
+const CLAY: S = s(Mat::Plaster, 0x9C8F84);
+const KILN: S = s(Mat::Brick, 0xE2B79A);
+const OAK: S = s(Mat::WoodRough, 0x8C6240);
+const OAK_L: S = s(Mat::WoodPlanks, 0xB9946A);
+
+/// Meshes of the tile hill, registered as `high/<name>`. A list of its own, because the hill is a place of its own with its own switch.
+pub const TILE_HILL: &[Prop] = &[
+    px("tile_row", tile_row, 2.6, 1.6, false, false), px("tile_row_down", tile_row_down, 2.6, 1.6, false, false), px("tile_row_part", tile_row_part, 2.6, 1.6, false, false), px("tile_stack", tile_stack, 1.2, 1.0, false, true), px("tile_kiln", tile_kiln, 4.4, 1.3, true, true),
+    px("tile_shed", tile_shed, 6.5, 2.4, false, true), px("tile_cart", tile_cart, 1.7, 1.2, false, true), px("tile_bench", tile_bench, 1.4, 1.0, false, false),
+];
+
+/// One curved roof tile, 0.42 m long up Y and 0.3 m wide along Z, its back to +X, standing on the origin.
+fn pan(k: &mut K, m: Mat4, c: S) {
+    let (n, r, d) = (if k.hi() { 4 } else { 2 }, 0.19f32, 0.024f32); let a = |i: usize| (i as f32 / n as f32 - 0.5) * 1.82;
+    let mut o: Vec<Vec2> = (0..=n).map(|i| vec2(a(i).cos() * r - r * 0.8, a(i).sin() * r)).collect(); o.extend((0..=n).rev().map(|i| vec2(a(i).cos() * (r - d) - r * 0.8, a(i).sin() * (r - d))));
+    // the outline lies in the ground plane (x, z) and is drawn up; turned over, so it runs the other way round
+    k.ex(&o.iter().rev().map(|p| vec2(p.x, -p.y)).collect::<Vec<_>>(), 0.42, 0.0, m * t(0.0, 0.21, 0.0) * rx(-PI * 0.5), c)
+}
+/// Colour of the i-th tile: sea-green out of two firings, now and then one that has not been in the kiln yet.
+fn fired(i: i32, seed: i32) -> S { let q = hash2(i, seed, 91); if q > 0.93 { BISCUIT } else { GLAZE.k(0.86 + 0.34 * hash2(i, seed, 92)) } }
+
+/// Five metres of glazed tiles set out to dry in two lines: on end, one leaning on the next, along +X, on laths. Rows go end to end.
+fn tile_row(k: &mut K) { k.sb(vec3(0.0, 0.18, 0.0), vec3(4.96, 0.5, 1.12)); k.sb(vec3(0.0, -0.05, 0.0), vec3(4.96, 0.46, SILL)); for z in [-LINE, LINE] { k.at(t(0.0, 0.0, z), |k| tile_line(k, (z > 0.0) as i32)) } }
+/// Half the distance between the two lines of a row. One collider covers both: nobody gets a foot stuck between them.
+const LINE: f32 = 0.4;
+/// Depth of the low step along both sides. On a slope the row alone is 0.5 to 0.6 m high from below: too high to step on, too low to hold a player off, he sank in.
+const SILL: f32 = 1.84;
+fn tile_line(k: &mut K, sd: i32) { tile_line_to(k, sd, 1.0) }
+/// `full` = the part of the line, from -X, that still carries tiles.
+fn tile_line_to(k: &mut K, sd: i32, full: f32) {
+    k.jit = 0.02; for z in [-0.1f32, 0.1] { k.b(vec3(0.0, -0.03, z), vec3(5.0, 0.1, 0.05), 0.0, OAK) } for x in [-1.9f32, 0.0, 1.9] { k.b(vec3(x, -0.12, 0.0), vec3(0.09, 0.22, 0.5), 0.0, OAK.k(0.8)) }
+    let n = match k.lod { 0 => 26, 1 => 18, _ => 9 }; for i in 0..n { if i as f32 >= full * n as f32 { break } let x = -2.5 + (i as f32 + 0.35) * 5.0 / n as f32; let w = hash2(i, 3 + sd * 20, 93) - 0.5; if k.lod > 1 { k.br(vec3(x + 0.05, 0.22, 0.0), vec3(0.05, 0.41, 0.3), 0.0, Quat::from_rotation_z(-0.27), fired(i, 1 + sd * 20)) } else { pan(k, t(x, 0.02, 0.02 * w) * ry(0.09 * w) * rz(-0.27 - 0.06 * w), fired(i, 1 + sd * 20)) } }
+}
+/// A row somebody is clearing: the dry tiles are off one end of the rack, a few lie stacked flat beside it, ready to be carried.
+fn tile_row_part(k: &mut K) {
+    k.sb(vec3(-1.36, 0.18, 0.0), vec3(2.24, 0.5, 1.12)); k.sb(vec3(0.0, -0.05, 0.0), vec3(4.96, 0.46, SILL)); k.at(t(0.0, 0.0, -LINE), |k| tile_line_to(k, 0, 0.35)); k.at(t(0.0, 0.0, LINE), |k| tile_line_to(k, 1, 0.55));
+    for (x, z, n) in [(1.15f32, -0.36f32, 7), (1.75, 0.3, 4)] { if k.lod > 1 { k.b(vec3(x, 0.06 + 0.03 * n as f32, z), vec3(0.42, 0.06 * n as f32, 0.3), 0.0, fired(3, 1)); continue } for i in 0..n { let q = hash2(i, n, 97) - 0.5; pan(k, t(x - 0.2, 0.1 + 0.06 * i as f32, z + 0.03 * q) * ry(0.16 * q) * rz(-PI * 0.5), fired(i, 1 + n)) } }
+}
+/// The same five metres after somebody touched the first one.
+fn tile_row_down(k: &mut K) { k.sb(vec3(0.0, 0.05, 0.0), vec3(4.96, 0.22, 1.2)); for z in [-LINE, LINE] { k.at(t(0.0, 0.0, z), |k| tile_line_down(k, (z > 0.0) as i32)) } }
+fn tile_line_down(k: &mut K, sd: i32) {
+    k.jit = 0.02; for z in [-0.1f32, 0.1] { k.b(vec3(0.0, -0.03, z), vec3(5.0, 0.1, 0.05), 0.0, OAK) } for x in [-1.9f32, 0.0, 1.9] { k.b(vec3(x, -0.12, 0.0), vec3(0.09, 0.22, 0.5), 0.0, OAK.k(0.8)) }
+    let n = match k.lod { 0 => 26, 1 => 18, _ => 9 }; for i in 0..n { let x = -2.56 + (i as f32 + 0.35) * 5.0 / n as f32; let w = hash2(i, 5 + sd * 20, 93) - 0.5; let off = if hash2(i, 9 + sd * 20, 93) > 0.8 { 0.14 } else { 0.0 }; if k.lod > 1 { k.br(vec3(x + 0.2, 0.09, off), vec3(0.05, 0.42, 0.3), 0.0, Quat::from_rotation_z(-1.3), fired(i, 1 + sd * 20)) } else { pan(k, t(x, 0.05, 0.06 * w + off) * ry(0.3 * w + off) * rz(-1.32 - 0.05 * w), fired(i, 1 + sd * 20)) } }
+}
+/// Finished tiles bundled for the carter: three tiers on a sledge pallet with straw between, 1.42 m high. Full crouching cover.
+fn tile_stack(k: &mut K) {
+    k.jit = 0.03; for z in [-0.42f32, 0.42] { k.b(vec3(0.0, 0.0, z), vec3(1.8, 0.24, 0.12), 0.02, OAK) } k.b(vec3(0.0, 0.14, 0.0), vec3(1.76, 0.05, 1.04), 0.0, OAK_L); k.b(vec3(0.0, 0.78, 0.0), vec3(1.5, 1.2, 0.72), 0.0, GLAZE.k(0.4));
+    for r in 0..3 { let y = 0.17 + 0.43 * r as f32; for (j, z) in [-0.34f32, 0.0, 0.34].into_iter().enumerate() { let n = if k.hi() { 13 } else { 8 }; if k.lod > 1 { k.b(vec3(0.0, y + 0.2, z), vec3(1.66, 0.38, 0.3), 0.0, fired(r * 5 + j as i32, 2)); continue } for i in 0..n { if j == 1 && r < 2 && i > 0 && i < n - 1 { continue } let id = i + r * 40 + j as i32 * 17; pan(k, t(-0.78 + 1.56 * i as f32 / (n - 1) as f32, y, z) * ry(0.05 * (hash2(id, 1, 94) - 0.5)) * if j == 2 { ry(PI) } else { Mat4::IDENTITY }, fired(id, 2)) } }
+        if r < 2 { k.b(vec3(0.0, y + 0.425, 0.0), vec3(1.76, 0.03, 1.1), 0.0, s(Mat::Hay, 0xE6C878)) } }
+    for x in [-0.45f32, 0.5] { k.pipe(&[vec3(x, 0.1, -0.56), vec3(x, 1.48, -0.54), vec3(x, 1.48, 0.54), vec3(x, 0.1, 0.56)], 0.06, 0.014, 5, s(Mat::Fabric, 0xD9C79C)) }
+    k.sb(vec3(0.0, 0.66, 0.0), vec3(1.74, 1.56, 1.08));
+}
+/// Beehive kiln, 7.4 m across and 4.9 m high, a doorway to -Z and one to +Z, so that it is a way through and not a trap. Inside: the last firing on both sides, 1.9 m of passage. Four fire mouths, two still warm.
+fn tile_kiln(k: &mut K) {
+    k.jit = 0.02; let (ro, ri) = (3.7f32, 3.1f32); const DOOR: f32 = 0.24; const HEAD: f32 = 2.3; let n = match k.lod { 0 => 12, 1 => 7, _ => 4 };
+    // wall below the door heads in two halves, the dome above it whole; angle 0 looks along +X
+    for a in [0.0f32, PI] { let us = lin(a - PI * 0.5 + DOOR, a + PI * 0.5 - DOOR, n); for (r, y0, p) in [(ro, -0.5f32, KILN), (ri, -0.1, KILN.k(0.62))] { let vs: Vec<f32> = if r == ro { vec![HEAD, y0] } else { vec![y0, HEAD] }; k.put(grid(&us, &vs, 50.0, |u, y| vec3(u.cos() * r, y, u.sin() * r)), p) } }
+    let full = lin(0.0, PI * 2.0, n * 2 + 4); let rows = if k.lod == 0 { 7 } else { 4 };
+    let shell = |r: f32, h: f32, cut: f32| move |u: f32, v: f32| { let e = v * cut; vec3(u.cos() * e.cos() * r, HEAD + e.sin() * h, u.sin() * e.cos() * r) };
+    k.put(grid(&full, &lin(1.0, 0.0, rows), 50.0, shell(ro, 2.35, 1.38)), KILN); k.put(grid(&full, &lin(0.0, 1.0, rows), 50.0, shell(ri, 1.85, 1.38)), KILN.k(0.55));
+    k.c(vec3(0.0, HEAD + 1.7, 0.0), 0.78, 0.7, 0.95, 12, 0.05, KILN.k(0.8)); k.c(vec3(0.0, HEAD + 2.6, 0.0), 0.9, 0.9, 0.12, 12, 0.03, CONC_D); k.c(vec3(0.0, HEAD + 2.71, 0.0), 0.62, 0.62, 0.02, 12, 0.0, BLACK);
+    for y in [0.75f32, 1.65] { for a in [0.0f32, PI] { let us = lin(a - PI * 0.5 + DOOR + 0.06, a + PI * 0.5 - DOOR - 0.06, n); let p: Vec<Vec3> = us.iter().map(|u| vec3(u.cos() * (ro + 0.02), y, u.sin() * (ro + 0.02))).collect(); k.tube(&p, &[0.055], 5, DARK) } } k.ring(vec3(0.0, HEAD + 0.12, 0.0), ro + 0.02, 0.06, 26, DARK); k.ring(vec3(0.0, HEAD + 1.2, 0.0), 3.24, 0.05, 24, DARK);
+    for a in [0.0f32, PI] { k.at(ry(a), |k| { for x in [-0.98f32, 0.98] { k.b(vec3(x, 0.95, -3.42), vec3(0.36, 2.9, 0.92), 0.04, KILN.k(0.82)) } let m = if k.hi() { 9 } else { 5 }; for i in 0..m { let e = (i as f32 + 0.5) / m as f32 * PI; k.br(vec3(e.cos() * 0.98, HEAD + e.sin() * 0.42 - 0.02, -3.46), vec3(0.34, 0.36, 0.96), 0.03, Quat::from_rotation_z(e), KILN.k(0.78 + 0.1 * hash2(i, 4, 95))) } k.b(vec3(0.0, HEAD + 0.28, -3.2), vec3(1.9, 0.62, 0.4), 0.0, KILN.k(0.5)); k.b(vec3(0.0, -0.06, -3.4), vec3(1.7, 0.16, 1.1), 0.02, CONC_D) }) }
+    for (i, a) in [0.75f32, PI - 0.75, PI + 0.75, -0.75].into_iter().enumerate() { k.at(ry(-a) * t(ro + 0.18, 0.0, 0.0), |k| { k.b(vec3(0.0, 0.42, 0.0), vec3(0.75, 1.3, 1.15), 0.05, KILN.k(0.74)); k.b(vec3(0.34, 0.45, 0.0), vec3(0.1, 0.62, 0.6), 0.02, BLACK); if i % 2 == 0 { k.b(vec3(0.385, 0.26, 0.0), vec3(0.03, 0.2, 0.48), 0.0, WARM) } k.b(vec3(0.42, 1.0, 0.0), vec3(0.16, 0.14, 0.95), 0.02, DARK); k.sb(vec3(0.0, 0.4, 0.0), vec3(0.85, 1.4, 1.2)) }) }
+    // a floor of worn brick, black in the middle where the ash lay
+    k.c(vec3(0.0, -0.3, 0.0), 3.3, 3.3, 0.3, 20, 0.0, KILN.k(0.5)); k.c(vec3(0.0, -0.1, 0.0), 1.05, 1.05, 0.11, 14, 0.0, KILN.k(0.26)); k.sb(vec3(0.0, -0.15, 0.0), vec3(4.4, 0.3, 5.2)); k.sb(vec3(0.0, -0.15, 0.0), vec3(1.8, 0.3, 7.4));
+    // the last firing, stacked against the wall on both sides
+    for sx in [-1.0f32, 1.0] { for (z, w, h) in [(-1.05f32, 0.95f32, 1.3f32), (0.0, 1.05, 1.75), (1.05, 0.95, 0.88)] { k.b(vec3(sx * 1.95, h * 0.5 - 0.05, z), vec3(1.3, h, w), 0.0, GLAZE.k(0.42)); if k.lod < 2 { let rows = (h / 0.43).round() as i32; for r in 0..rows { let m = if k.hi() { 6 } else { 4 }; for i in 0..m { pan(k, t(sx * 1.24, 0.01 + 0.43 * r as f32, z - w * 0.42 + w * 0.84 * i as f32 / (m - 1) as f32) * ry(PI * 0.5), fired(i + r * 9, z as i32 + 7)) } } } k.sb(vec3(sx * 1.95, h * 0.5 - 0.1, z), vec3(1.5, h + 0.1, w)) } }
+    k.b(vec3(0.0, 2.95, 0.0), vec3(0.05, 0.7, 0.05), 0.0, DARK); k.c(vec3(0.0, 2.45, 0.0), 0.15, 0.1, 0.2, 9, 0.02, LAMP);
+    let m = 7; for a in [0.0f32, PI] { for i in 0..m { let w = (PI - 2.0 * DOOR) / m as f32; let u = a - PI * 0.5 + DOOR + w * (i as f32 + 0.5); let r = (ro + ri) * 0.5; k.at(ry(-u) * t(r, 0.0, 0.0), |k| k.sb(vec3(0.0, 0.95, 0.0), vec3(0.62, 2.9, 2.0 * ro * (w * 0.5).tan()))) } }
+    for i in 0..10 { let u = i as f32 / 10.0 * PI * 2.0; k.at(ry(-u), |k| { k.sb(vec3(3.1, 2.95, 0.0), vec3(1.05, 1.3, 2.3)); k.sb(vec3(2.1, 3.85, 0.0), vec3(1.6, 0.9, 1.75)) }) } k.sb(vec3(0.0, 4.4, 0.0), vec3(2.6, 0.9, 2.6)); k.sb(vec3(0.0, 5.0, 0.0), vec3(1.5, 0.5, 1.5));
+}
+/// Drying shed, 12 x 5.2 m along X, open on both long sides: a glazed roof on oak posts, slatted ends, two racks of laid tiles down the middle with a gap between them.
+fn tile_shed(k: &mut K) {
+    k.jit = 0.04; let (hx, hz, e, r) = (6.0f32, 2.3f32, 2.75f32, 4.35f32);
+    for x in [-5.7f32, -1.9, 1.9, 5.7] { for z in [-hz, hz] { k.b(vec3(x, 0.95, z), vec3(0.2, 3.6, 0.2), 0.02, OAK); k.b(vec3(x, 0.0, z), vec3(0.42, 0.5, 0.42), 0.04, STONE); k.sb(vec3(x, 0.95, z), vec3(0.24, 3.6, 0.24)); if k.lod < 2 { let s = z.signum(); k.beam(vec3(x, 2.1, z), vec3(x, 2.72, z - s * 0.65), 0.1, 0.1, 0.0, OAK); for d in [-0.7f32, 0.7] { if (x + d).abs() < 5.8 { k.beam(vec3(x, 2.05, z), vec3(x + d, 2.66, z), 0.1, 0.1, 0.0, OAK) } } } } k.b(vec3(x, 2.76, 0.0), vec3(0.16, 0.2, 5.0), 0.02, OAK); k.b(vec3(x, 3.5, 0.0), vec3(0.14, 1.5, 0.14), 0.0, OAK) }
+    for z in [-hz, hz] { k.b(vec3(0.0, 2.74, z), vec3(12.0, 0.2, 0.18), 0.02, OAK) } k.b(vec3(0.0, r - 0.16, 0.0), vec3(12.3, 0.2, 0.16), 0.02, OAK);
+    // roof: a gentle sweep, ribs of cover tiles, ridge
+    let xs = lin(-hx - 0.4, hx + 0.4, if k.hi() { 8 } else { 2 }); let f = |x: f32, v: f32| { let z = lerp(0.0, -hz - 0.75, v); vec3(x, lerp(r, e - 0.3, v) - 0.26 * (v * PI).sin() + 0.12 * (x / hx).powi(4), z) };
+    for a in [0.0f32, PI] { k.at(ry(a), |k| { k.put(two_sided(grid(&xs, &[0.0, 0.35, 0.7, 1.0], 50.0, f)), GLAZE); if k.lod < 2 { let m = if k.hi() { 42 } else { 16 }; for i in 0..=m { let x = lerp(-hx - 0.38, hx + 0.38, i as f32 / m as f32); let p: Vec<Vec3> = [0.0f32, 0.35, 0.7, 1.02].iter().map(|v| f(x, *v) + Vec3::Y * 0.025).collect(); k.tube(&p, &[0.05], 5, GLAZE.k(0.92 + 0.22 * hash2(i, 8, 95))) } } k.sramp(vec3(0.0, r - 0.05, 0.0), vec3(0.0, e - 0.35, -hz - 0.75), 12.8, 0.18) }) }
+    k.rod(vec3(-hx - 0.45, r + 0.06, 0.0), vec3(hx + 0.45, r + 0.06, 0.0), 0.13, 8, GLAZE.k(0.8)); for x in [-hx - 0.45, hx + 0.45] { k.ball(vec3(x, r + 0.1, 0.0), 0.2, 9, GLAZE.k(0.75)) }
+    // slatted ends: boards with air between them
+    for x in [-5.72f32, 5.72] { let m = if k.lod < 2 { 13 } else { 5 }; for i in 0..m { let z = lerp(-2.1, 2.1, i as f32 / (m - 1) as f32); let top = lerp(r - 0.35, e - 0.02, z.abs() / hz); k.b(vec3(x, (top + 0.12) * 0.5, z), vec3(0.05, top - 0.12, if k.lod < 2 { 0.24 } else { 0.7 }), 0.0, OAK_L.k(0.84 + 0.3 * hash2(i, 6, 95))) } k.b(vec3(x, 1.3, 0.0), vec3(0.12, 0.14, 4.6), 0.0, OAK); k.sb(vec3(x, 1.4, 0.0), vec3(0.14, 3.2, 4.6)) }
+    for sx in [-1.0f32, 1.0] { k.at(t(sx * 3.15, 0.0, 0.0), |k| { for x in [-1.95f32, 0.0, 1.95] { for z in [-0.42f32, 0.42] { k.b(vec3(x, 0.8, z), vec3(0.09, 2.2, 0.09), 0.0, OAK) } } for (j, y) in [0.42f32, 0.98, 1.54].into_iter().enumerate() { k.b(vec3(0.0, y, 0.0), vec3(4.1, 0.05, 0.94), 0.0, OAK_L); let n = match k.lod { 0 => 12, 1 => 7, _ => 0 }; let wet = sx > 0.0 && j == 2; for i in 0..n { if hash2(i, j as i32, 96) > 0.94 { continue } for z in [-0.23f32, 0.23] { pan(k, t(-1.88 + 3.76 * i as f32 / (n - 1).max(1) as f32, y + 0.06, z - 0.21) * ry(PI * 0.5) * rz(-PI * 0.5) * ry(PI), if wet { CLAY } else { fired(i + j as i32 * 30, 4) }) } } if n == 0 { k.b(vec3(0.0, y + 0.08, 0.0), vec3(3.9, 0.12, 0.88), 0.0, if wet { CLAY } else { GLAZE }) } } k.sb(vec3(0.0, 0.8, 0.0), vec3(4.1, 2.0, 0.96)) }) }
+    k.rod(vec3(0.0, 2.7, 0.0), vec3(0.0, 2.45, 0.0), 0.012, 4, DARK); k.c(vec3(0.0, 2.2, 0.0), 0.2, 0.08, 0.24, 9, 0.02, LAMP);
+}
+/// The carter took the bend too fast: a two-wheeled cart on its side, one wheel in the air, its tiles down the slope to -Z.
+fn tile_cart(k: &mut K) {
+    k.at(t(0.0, 0.62, 0.35) * rx(-1.22), |k| { k.b(Vec3::ZERO, vec3(2.1, 0.08, 1.16), 0.01, OAK_L); for z in [-0.58f32, 0.58] { k.b(vec3(0.0, 0.2, z), vec3(2.1, 0.4, 0.05), 0.01, OAK_L.k(0.9)) } k.b(vec3(1.04, 0.2, 0.0), vec3(0.05, 0.4, 1.16), 0.01, OAK_L.k(0.85)); for z in [-0.42f32, 0.42] { k.beam(vec3(-2.5, 0.02, z * 0.8), vec3(1.0, -0.08, z), 0.09, 0.09, 0.0, OAK) } k.rod(vec3(0.0, -0.16, -0.84), vec3(0.0, -0.16, 0.84), 0.04, 6, DARK);
+        for z in [-0.76f32, 0.76] { k.at(t(0.0, -0.16, z) * rx(PI * 0.5), |k| { k.ring(Vec3::ZERO, 0.55, 0.045, 18, OAK.k(0.85)); k.ring(Vec3::ZERO, 0.6, 0.018, 18, DARK); k.c(vec3(0.0, -0.09, 0.0), 0.09, 0.09, 0.18, 8, 0.01, OAK); if k.lod < 2 { for i in 0..8 { let a = i as f32 * PI / 4.0; k.rod(Vec3::ZERO, vec3(a.cos() * 0.54, 0.0, a.sin() * 0.54), 0.024, 5, OAK) } } }) } });
+    let n = if k.hi() { 30 } else { 12 }; if k.lod < 2 { for i in 0..n { let j = |q: i32| hash2(i, q, 98); pan(k, t(-1.0 + 2.0 * j(1), 0.1 + 0.3 * (1.0 - j(2)) * j(3), -0.25 - 1.5 * j(2)) * ry(j(4) * 6.3) * rz(-1.42 + 0.3 * j(5)), fired(i, 5)) } } else { k.b(vec3(0.0, 0.08, -0.7), vec3(1.7, 0.24, 1.2), 0.0, GLAZE) }
+    k.sb(vec3(0.0, 0.62, 0.36), vec3(2.1, 1.35, 0.7)); k.sb(vec3(0.0, 0.06, -0.7), vec3(1.7, 0.2, 1.1));
+}
+/// Where the tiles are shaped: a trestle bench, two wooden forms, wet clay under a cloth with the wire still in it, five tiles just struck, a bucket, somebody's cup.
+fn tile_bench(k: &mut K) {
+    for x in [-0.95f32, 0.95] { for z in [-0.34f32, 0.34] { k.beam(vec3(x, -0.15, z * 1.25), vec3(x, 0.8, z * 0.8), 0.09, 0.09, 0.0, OAK) } k.b(vec3(x, 0.35, 0.0), vec3(0.07, 0.08, 0.72), 0.0, OAK) } k.b(vec3(0.0, 0.83, 0.0), vec3(2.4, 0.08, 0.92), 0.015, OAK_L); k.b(vec3(0.0, 0.36, 0.0), vec3(1.9, 0.06, 0.1), 0.0, OAK);
+    k.rb(vec3(-0.82, 1.03, 0.02), vec3(0.5, 0.36, 0.44), 0.07, 2, CLAY); k.rb(vec3(-0.86, 1.19, 0.05), vec3(0.46, 0.08, 0.5), 0.035, 2, s(Mat::Fabric, 0xEFE6D2)); k.pipe(&[vec3(-0.6, 0.9, -0.3), vec3(-0.56, 1.02, 0.0), vec3(-0.62, 0.9, 0.3)], 0.05, 0.006, 4, GALV); for z in [-0.32f32, 0.32] { k.rod(vec3(-0.61, 0.9, z - 0.05), vec3(-0.61, 0.9, z + 0.05), 0.016, 5, OAK) }
+    for (x, z, a) in [(-0.2f32, -0.12f32, 0.1f32), (0.12, 0.14, -0.2)] { k.at(t(x, 0.88, z) * ry(a), |k| { for q in [-0.15f32, 0.15] { k.b(vec3(q, 0.03, 0.0), vec3(0.03, 0.07, 0.5), 0.0, OAK) } for q in [-0.24f32, 0.24] { k.b(vec3(0.0, 0.03, q), vec3(0.33, 0.07, 0.03), 0.0, OAK) } }) }
+    for i in 0..5 { pan(k, t(0.56 + 0.13 * i as f32, 0.87, 0.05) * rz(-0.2), CLAY.k(1.0 + 0.03 * i as f32)) } k.c(vec3(0.35, 0.87, 0.34), 0.045, 0.05, 0.1, 9, 0.01, CORAL); k.c(vec3(1.55, -0.1, 0.1), 0.15, 0.19, 0.42, 10, 0.01, GALV); k.c(vec3(1.55, 0.27, 0.1), 0.17, 0.17, 0.02, 10, 0.0, CLAY.k(0.8));
+    k.sb(vec3(0.0, 0.36, 0.0), vec3(2.4, 1.04, 0.92)); k.sb(vec3(1.55, 0.08, 0.1), vec3(0.34, 0.4, 0.34));
+}
+// ---------- the barriers beside the summit ----------
+/// Height of the packed snow behind a barrier over the ground at its foot, and of its rail over that: chest cover for whoever stands on the snow.
+const PACK: f32 = 1.7;
+const RAIL: f32 = 2.75;
+/// The snow that lies against the barriers, 5 m along X: level behind the grating, so that it meets every slope from 20 degrees up, and dives below the ground on a flatter one.
+fn pack(k: &mut K, h: f32, sd: u32) {
+    let (nu, nv) = match k.lod { 0 => (9, 9), 1 => (5, 5), _ => (2, 3) };
+    k.put(grid(&lin(0.0, 1.0, nv), &lin(-1.0, 1.0, nu), 180.0, |u, v| { let n = 0.16 * (fbm2(vec2(v * 1.7 + 4.0, u * 2.0), 2, sd) - 0.5) * (1.0 - v.powi(4)); vec3(v * 2.52, h + n + 0.12 * (1.0 - u) * (1.0 - u) - (h + 0.9) * smoothstep(0.62, 1.0, u), 0.02 + 5.4 * u) }), SNOW);
+    k.put(grid(&[0.0, 1.0], &[-1.0, 1.0], 20.0, |u, v| vec3(v * 2.52, -3.2 + (h + 3.3) * u, 0.02)), SNOW_B);
+    // cut sides, seen only where a row ends
+    let y = |z: f32| h + 0.1 - (h + 0.9) * smoothstep(0.62, 1.0, z / 5.4); let zs = lin(0.02, 5.4, if k.lod == 2 { 2 } else { 6 });
+    k.put(grid(&[0.0, 1.0], &zs, 20.0, |u, z| vec3(2.5, lerp(-3.2, y(z), u), z)), SNOW.k(0.95)); k.put(grid(&zs, &[0.0, 1.0], 20.0, |z, u| vec3(-2.5, lerp(-3.2, y(z), u), z)), SNOW.k(0.95));
+}
+/// One post with its two struts down the slope. The struts end deep in the ground at any slope up to 50 degrees.
+fn trestle(k: &mut K, x: f32, top: f32) {
+    k.beam(vec3(x, -1.2, -0.1), vec3(x, top, -0.22), 0.2, 0.2, 0.03, LOG); k.beam(vec3(x, top - 0.55, -0.28), vec3(x, -2.6, -2.1), 0.15, 0.15, 0.02, LOG_D);
+    if k.lod < 2 { k.beam(vec3(x, 0.75, -0.2), vec3(x, -2.3, -1.9), 0.12, 0.12, 0.02, LOG_D); k.b(vec3(x, top - 0.52, -0.2), vec3(0.3, 0.1, 0.34), 0.02, DARK) }
+}
+/// Snow barrier, 5 m along X, uphill is +Z: rails on two trestles, packed snow level behind them. Along a row the snow makes a way to run on, with the top rails as parapet.
+fn snow_barrier(k: &mut K) {
+    pack(k, PACK, 71); for x in [-1.45f32, 1.45] { trestle(k, x, RAIL) }
+    for (i, y) in [0.15f32, 0.62, 1.09, 1.56, 2.08, 2.6].into_iter().enumerate() { let q = hash2(i as i32, 4, 72) - 0.5; k.br(vec3(0.0, y, -0.02), vec3(5.02, 0.27, 0.1), 0.02, Quat::from_rotation_z(0.012 * q), if i == 5 { CORAL } else { BOARD.k(0.92 + 0.3 * q) }) }
+    if k.hi() { for (x, w) in [(-1.7f32, 0.9f32), (0.6, 1.3), (2.0, 0.6)] { cap(k, vec3(x, 2.73, -0.02), vec3(w, 0.1, 0.16)) } }
+    k.sb(vec3(0.0, 0.3, 1.6), vec3(5.0, 2.8, 3.4)); k.sb(vec3(0.0, 0.8, -0.05), vec3(5.0, 3.88, 0.22)); k.sramp(vec3(0.0, -0.6, 5.1), vec3(0.0, PACK, 3.2), 5.0, 0.8);
+}
+/// The same five metres after the slope came down: trestles pushed over, rails snapped and hanging down the hill, a tongue of snow through the gap. Can be walked through. Lies along the slope: place it with `Y::Tilt`.
+fn snow_barrier_torn(k: &mut K) {
+    k.at(t(-1.7, -0.1, -0.3) * rx(-0.95) * rz(0.14), |k| { k.beam(vec3(0.0, -1.4, 0.0), vec3(0.0, 2.5, 0.0), 0.2, 0.2, 0.03, LOG); k.b(vec3(0.0, 2.2, 0.0), vec3(0.3, 0.1, 0.34), 0.02, DARK) });
+    k.beam(vec3(1.6, -1.2, -0.1), vec3(1.72, 0.75, -0.3), 0.2, 0.2, 0.03, LOG); if k.lod < 2 { for i in 0..3 { k.beam(vec3(1.66 + 0.06 * i as f32, 0.7, -0.26), vec3(1.7 + 0.1 * (i as f32 - 1.0), 0.98 + 0.07 * i as f32, -0.36), 0.06, 0.05, 0.0, BOARD) } }
+    let n = if k.lod < 2 { 6 } else { 3 }; for i in 0..n { let q = |c: i32| hash2(i, c, 73); let l = 1.5 + 1.9 * q(1); k.at(t(-1.9 + 0.75 * i as f32, 0.16 + 0.1 * q(2), -0.7 - 1.5 * q(2)) * ry(0.5 + 1.9 * q(3)) * rz(0.22 * (q(4) - 0.5)) * rx(0.5 * (q(5) - 0.5)), |k| k.b(Vec3::ZERO, vec3(l, 0.1, 0.25), 0.02, if i == 2 { CORAL } else { BOARD.k(0.85 + 0.3 * q(6)) })) }
+    let (nu, nv) = match k.lod { 0 => (11, 12), 1 => (6, 6), _ => (3, 3) }; k.put(grid(&lin(-1.0, 1.0, nv), &lin(-1.0, 1.0, nu), 180.0, |u, v| { let e = (1.0 - v.powi(4)).max(0.0) * (1.0 - u.powi(4)).max(0.0); let n = fbm2(vec2(v * 2.2, u * 2.2 + 7.0), 2, 74); vec3(v * 2.7, -0.6 + 0.95 * e.powf(0.6) * (0.65 + 0.7 * n), u * 3.0 - 0.6) }), SNOW);
+    k.sb(vec3(1.66, -0.1, -0.2), vec3(0.3, 1.9, 0.34));
+}
+/// Where the slide came to rest: slabs and lumps the size of a chest, some on end. 10 x 7 m, up to 1.7 m high; the long side lies across the slope.
+fn slide_snow(k: &mut K) {
+    let (nu, nv) = match k.lod { 0 => (18, 13), 1 => (10, 7), _ => (4, 4) }; k.put(grid(&lin(-1.0, 1.0, nv), &lin(-1.0, 1.0, nu), 180.0, |u, v| { let e = (1.0 - v * v).max(0.0) * (1.0 - u * u).max(0.0); let n = fbm2(vec2(v * 3.1, u * 2.6 + 3.0), 3, 75); vec3(v * 4.9, -1.1 + (1.45 + 1.3 * n) * e.powf(0.4), u * 3.5) }), SNOW);
+    for (i, (x, z, w, h, d, a)) in SLABS.iter().enumerate() { if k.lod == 2 && i > 5 { break } let q = |c: i32| hash2(i as i32, c, 76) - 0.5; let big = *h > 1.2; let y = if big { 0.1 } else { h * 0.5 - 0.25 };
+        k.at(t(*x, y, *z) * ry(*a) * rx(0.4 * q(1)) * rz(0.5 * q(2)), |k| lump(k, vec3(*w, *h, *d), i as i32)); }
+    // solid as two flat domes that follow the heap: everything on it can be walked over
+    for (x, z, r, top) in [(-1.9f32, 0.0f32, 3.4f32, 0.72f32), (1.7, 0.0, 3.4, 0.72)] { k.shapes.push(Shape::Sphere { c: vec3(x, top - r, z), r }) }
+    if k.hi() { for i in 0..16 { let q = |c: i32| hash2(i, c, 77); let s = 0.2 + 0.3 * q(3); let (x, z) = (9.0 * (q(1) - 0.5), 5.8 * (q(2) - 0.5)); let e = (1.0 - (x / 4.6).powi(2)).max(0.0) * (1.0 - (z / 3.2).powi(2)).max(0.0); k.at(t(x, -0.7 + 1.6 * e.powf(0.45), z) * ry(q(4) * 6.0) * rz(q(5)), |k| lump(k, vec3(s * 1.3, s, s), i)) } }
+}
+/// A broken piece of packed snow about `size` big: neither box nor ball, with flat broken faces.
+fn lump(k: &mut K, size: Vec3, sd: i32) {
+    let small = size.y < 0.6; let (nu, nv) = match (k.lod, small) { (0, false) => (12, 7), (0, true) | (1, false) => (7, 4), _ => (5, 3) }; let o = sd as f32 * 3.7;
+    k.put(grid(&lin(-PI * 0.5, PI * 0.5, nv), &lin(0.0, PI * 2.0, nu), 32.0, |u, v| { let d = vec3(u.cos() * v.cos(), u.sin(), u.cos() * v.sin()); let r = (d.x.abs().powf(3.4) + d.y.abs().powf(3.4) + d.z.abs().powf(3.4)).powf(-1.0 / 3.4); d * size * 0.5 * r * (0.8 + 0.36 * fbm2(vec2(d.x * 1.2 + o, d.z * 1.2 + d.y * 1.5), 2, 79)) }), SNOW);
+}
+/// The slabs of `slide_snow`: x, z, width, height, depth, yaw. Those over 1.2 m lie half sunk.
+const SLABS: &[(f32, f32, f32, f32, f32, f32)] = &[(-2.3, 0.3, 2.2, 2.0, 1.4, 0.35), (0.4, -0.5, 1.8, 1.8, 1.5, -0.5), (2.5, 0.5, 1.9, 1.8, 1.2, 0.15), (-0.7, 1.4, 1.5, 1.5, 1.2, 1.0), (1.5, -1.6, 1.2, 0.95, 1.0, 0.7), (-3.4, -1.0, 1.1, 0.9, 0.9, -0.3), (3.6, -0.7, 1.0, 0.85, 0.8, 0.9), (-1.5, -1.7, 1.0, 0.8, 1.0, 0.2)];
+/// Where they searched: seven thin probes in a row with a flag on the one that struck, a shovel, the trodden line. No collider.
+fn probe_line(k: &mut K) {
+    for i in 0..7 { let q = hash2(i, 1, 78) - 0.5; let x = -2.7 + 0.9 * i as f32; let l = if i == 4 { 1.5 } else { 2.3 + 0.5 * q }; k.at(t(x, 0.0, 0.12 * q) * rz(0.12 * q) * rx(0.1 * q), |k| { k.rod(vec3(0.0, -1.6, 0.0), vec3(0.0, l, 0.0), 0.022, 6, if i % 2 == 0 { CORAL } else { CREAM }); if k.lod < 2 { k.c(vec3(0.0, l * 0.55, 0.0), 0.03, 0.03, 0.3, 6, 0.0, INK) } if i == 4 { k.b(vec3(0.24, l - 0.16, 0.0), vec3(0.46, 0.3, 0.02), 0.0, LAMP) } }) }
+    k.at(t(1.9, 0.0, 0.55) * rz(-0.16), |k| { k.rod(vec3(0.0, 0.1, 0.0), vec3(0.0, 1.15, 0.0), 0.026, 6, BOARD); k.b(vec3(0.0, 0.08, 0.0), vec3(0.28, 0.4, 0.03), 0.01, DARK); k.b(vec3(0.0, 1.17, 0.0), vec3(0.2, 0.05, 0.05), 0.02, BOARD) });
 }

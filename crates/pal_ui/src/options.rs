@@ -12,7 +12,7 @@ const QUIET: Col = hex(0x233253); const LIT: Col = hex(0x33476F); const CHOSEN: 
 
 impl Ui {
     /// Flat button of the pages: quiet, or the one main action of its row in coral.
-    fn opt_button(&mut self, cx: &mut Cx, id: u32, q: R, label: &str, main: bool) -> bool {
+    pub(crate) fn opt_button(&mut self, cx: &mut Cx, id: u32, q: R, label: &str, main: bool) -> bool {
         let (hv, ck) = self.hit(cx, id, q); let q = q.mv(0.0, if self.still { 0.0 } else { 1.5 * self.pressed(id) }); let c = if main { mix(pal::CORAL, hex(0xFF8468), hv) } else { mix(QUIET, LIT, hv) }; let cut = q.h * 0.24;
         cx.p.shape(q, Bx { cut, top: c, bot: c, ..Bx::S }); if hv > 0.01 { cx.p.rect(r(q.x, q.b(), q.w * hv, 2.0), 0.0, if main { pal::CHALK } else { pal::CORAL }) } let (t, s) = fit(&cx.p, T::label((q.h * 0.44).min(19.0)).mid().col(pal::CHALK), label, q.w - 16.0); cx.p.textc(t, q.cx(), q.cy(), &s); ck
     }

@@ -5,7 +5,7 @@
 use crate::Rarity;
 
 /// Backdrops of the lobby, in the order of docs/HOME.md.
-pub const BACKDROPS: [&str; 5] = ["Shoals field", "City across the water", "Lanternmouth", "Salvage rig", "High camp"];
+pub const BACKDROPS: [&str; 5] = ["Shoals Field", "City Across the Water", "Lanternmouth", "Salvage Rig", "High Camp"];
 /// Places on the gesture wheel, clockwise from the top.
 pub const WHEEL_PLACES: usize = 8;
 
@@ -62,6 +62,14 @@ pub struct LockerItem {
     pub colours: Option<[[u8; 3]; 2]>,
 }
 
+/// One set of colours of an outfit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LockerColour {
+    pub name: &'static str,
+    /// sRGB, large areas and second colour.
+    pub paint: [[u8; 3]; 2],
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct LockerView {
     /// The open part; the figure shows it off.
@@ -72,6 +80,10 @@ pub struct LockerView {
     pub shelf: Vec<LockerItem>,
     /// What is worn, as an index in `shelf`.
     pub chosen: Option<u8>,
+    /// The colours of the outfit he wears, those it was made in first; empty for every other part.
+    pub colours: Vec<LockerColour>,
+    /// Index in `colours`.
+    pub colour: u8,
     /// The names on the gesture wheel; None: the place is free.
     pub wheel: [Option<&'static str>; WHEEL_PLACES],
     /// Index in [`BACKDROPS`].
@@ -88,6 +100,8 @@ pub enum LockerAct {
     Choose(LockerPart, u8),
     /// Put a gesture, an index in the shelf of gestures, on this place of the wheel.
     Wheel { place: u8, gesture: u8 },
-    /// Index in [`BACKDROPS`]; one that is not ready changes nothing.
+    /// Stand in front of this one, an index in the shelf of backdrops.
     Backdrop(u8),
+    /// Wear the outfit in these colours, an index in `LockerView::colours`.
+    Colour(u8),
 }

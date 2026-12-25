@@ -1,6 +1,6 @@
 //! Pooled particle simulation (hot data split into flat arrays), tracers, transient lights, decals.
 use crate::atlas::spr;
-use pal_core::math::{lerp, saturate, smoothstep, Rng};
+use pal_core::math::{lerp, smoothstep, Rng};
 use pal_core::{scene::*, *};
 
 /// Hard particle cap, simulated and submitted.
@@ -40,14 +40,15 @@ pub struct Spawn {
     /// 1/s velocity damping (towards wind * `wind`), m/s^2 upward acceleration (negative falls), random swirl m/s
     pub drag: f32, pub accel: f32, pub wind: f32, pub swirl: f32,
     pub stretch: Stretch, pub hit: Hit, /// raise the collision floor above terrain (standing on a building)
-    pub floor: f32, pub prio: Prio,
+    pub floor: f32, pub prio: Prio, /// > 0: gone at a third of this many metres from the lens and whole beyond it, for what would stand between the player and himself
+    pub lens: f32,
 }
 impl Default for Spawn {
-    fn default() -> Self { Spawn { pos: Vec3::ZERO, vel: Vec3::ZERO, life: 1.0, delay: 0.0, size: (0.1, 0.1), ease: 1.0, col: (Vec3::ONE, Vec3::ONE), alpha: 1.0, fade: (0.0, 0.6), rot: 0.0, spin: 0.0, sprite: spr::GLOW, additive: 0.0, lit: 0.0, soft: 0.2, drag: 0.0, accel: 0.0, wind: 0.0, swirl: 0.0, stretch: Stretch::None, hit: Hit::None, floor: f32::MIN, prio: Prio::Normal } }
+    fn default() -> Self { Spawn { pos: Vec3::ZERO, vel: Vec3::ZERO, life: 1.0, delay: 0.0, size: (0.1, 0.1), ease: 1.0, col: (Vec3::ONE, Vec3::ONE), alpha: 1.0, fade: (0.0, 0.6), rot: 0.0, spin: 0.0, sprite: spr::GLOW, additive: 0.0, lit: 0.0, soft: 0.2, drag: 0.0, accel: 0.0, wind: 0.0, swirl: 0.0, stretch: Stretch::None, hit: Hit::None, floor: f32::MIN, prio: Prio::Normal, lens: 0.0 } }
 }
 
 #[derive(Clone, Copy)]
-struct Look { c0: Vec3, s0: f32, c1: Vec3, s1: f32, alpha: f32, fin: f32, fout: f32, ease: f32, st: [f32; 3], mode: u8, hit: u8, prio: u8, sprite: u8, add: f32, lit: f32, soft: f32, floor: f32, grow: [f32; 2], /// 1 when there is no fade-in: full alpha at age 0
+struct Look { lens: f32, c0: Vec3, s0: f32, c1: Vec3, s1: f32, alpha: f32, fin: f32, fout: f32, ease: f32, st: [f32; 3], mode: u8, hit: u8, prio: u8, sprite: u8, add: f32, lit: f32, soft: f32, floor: f32, grow: [f32; 2], /// 1 when there is no fade-in: full alpha at age 0
     instant: f32 }
 #[derive(Clone, Copy)]
 struct Dyn { age: f32, inv_life: f32, drag: f32, accel: f32, wind: f32, swirl: f32, bounce: f32, ground: f32 }
@@ -88,7 +89,7 @@ impl Pool {
         let n = self.pos.len(); let cap = match s.prio { Prio::Ambient => MAX_PARTICLES * 55 / 100, Prio::Normal => MAX_PARTICLES * 9 / 10, Prio::High => MAX_PARTICLES };
         let (mode, st) = match s.stretch { Stretch::None => (0, [0.0; 3]), Stretch::Vel(k, a, b) => (1, [k, a, b]), Stretch::Fixed(v) => (2, v.to_array()), Stretch::Anchored(v, ..) => (3, v.to_array()) }; let grow = if let Stretch::Anchored(_, a, b) = s.stretch { [a, b] } else { [1.0; 2] };
         let (hit, bounce) = match s.hit { Hit::None => (0, 0.0), Hit::Bounce(b) => (1, b), Hit::Die => (2, 0.0) };
-        let l = Look { c0: s.col.0, s0: s.size.0, c1: s.col.1, s1: s.size.1, alpha: s.alpha, fin: 1.0 / s.fade.0.max(1e-4), fout: 1.0 / (1.0 - s.fade.1).max(1e-4), ease: s.ease, st, mode, hit, prio: s.prio as u8, sprite: s.sprite as u8, add: s.additive, lit: s.lit, soft: s.soft, floor: s.floor, grow, instant: (s.fade.0 <= 0.0) as u8 as f32 };
+        let l = Look { lens: s.lens, c0: s.col.0, s0: s.size.0, c1: s.col.1, s1: s.size.1, alpha: s.alpha, fin: 1.0 / s.fade.0.max(1e-4), fout: 1.0 / (1.0 - s.fade.1).max(1e-4), ease: s.ease, st, mode, hit, prio: s.prio as u8, sprite: s.sprite as u8, add: s.additive, lit: s.lit, soft: s.soft, floor: s.floor, grow, instant: (s.fade.0 <= 0.0) as u8 as f32 };
         let d = Dyn { age: -s.delay, inv_life: 1.0 / s.life.max(0.01), drag: s.drag, accel: s.accel, wind: s.wind, swirl: s.swirl, bounce, ground: f32::NAN };
         let (p, v) = (s.pos.extend(s.rot), s.vel.extend(s.spin)); if !(p.is_finite() && v.is_finite()) { return }
         if n < cap { self.pos.push(p); self.vel.push(v); self.dy.push(d); self.look.push(l); return }
@@ -117,7 +118,7 @@ impl Pool {
             if a > 0.004 { if let Some(z) = v.depth(at, reach * 0.71) { if reach > z * 0.0007 {
                 // dissolve sprites that would fill the screen; keeps readability and bounds overdraw
                 // solid chips leave earlier: one that passes the lens must never look like a plank
-                let near = if l.soft == 0.0 && l.lit > 0.0 && l.mode != 2 { let z1 = 0.45 + size * 7.0; smoothstep(z1 * 0.5, z1, z) } else { smoothstep(0.12 + size * 0.12, 0.3 + size * 0.55, z) }; let a = a * near
+                let near = if l.soft == 0.0 && l.lit > 0.0 && l.mode != 2 { let z1 = 0.45 + size * 7.0; smoothstep(z1 * 0.5, z1, z) } else { smoothstep(0.12 + size * 0.12, 0.3 + size * 0.55, z) }; let a = a * near * if l.lens > 0.0 { smoothstep(l.lens * 0.34, l.lens, z) } else { 1.0 }
                     // what only drifts past stays away from the lens, and leaves the crosshair alone unless it is far behind the fight
                     * if l.prio == Prio::Ambient as u8 && l.mode == 0 && l.lit > 0.0 && l.soft == 0.0 { let d = at - v.pos; let off = (d.length_squared() - z * z).max(0.0).sqrt() / z.max(0.1); smoothstep(1.4 + size * 9.0, 2.8 + size * 18.0, z) * smoothstep(0.02, 0.055, off).max(smoothstep(14.0, 22.0, z)) } else { 1.0 }; if a > 0.004 { let c = l.c0 + (l.c1 - l.c0) * t;
                     out.push((z, Particle { pos: at.to_array(), size: wide, color: [c.x, c.y, c.z, a], stretch: stretch.to_array(), rot: p.w, sprite: l.sprite as u32, additive: l.add, lit: l.lit, soft: l.soft })) } } } }
@@ -148,22 +149,31 @@ impl Sorter {
 }
 
 #[derive(Clone, Copy)]
-pub struct Tracer { pub from: Vec3, pub dir: Vec3, pub len: f32, pub head: f32, pub speed: f32, pub tail: f32, pub width: f32, pub col: Vec3 }
+/// A bullet's streak. The hit is decided in the tick of the shot, so the streak is no flying thing: it stands over the whole way in the first picture, end and impact
+/// together, and fades within `life` seconds. (A rear end that runs after the tip shrinks into the crosshair at once for the shooter, who looks along it.)
+pub struct Tracer { pub from: Vec3, pub dir: Vec3, pub len: f32, pub age: f32, pub life: f32, pub width: f32, pub col: Vec3, /// no halo: for a piece whose end is seen from close by
+    pub bare: bool }
 #[derive(Default)]
 pub struct Tracers(pub Vec<Tracer>);
 impl Tracers {
     pub fn add(&mut self, t: Tracer) { if self.0.len() >= MAX_TRACERS { self.0.remove(0); } self.0.push(t) }
     pub fn step(&mut self, dt: f32, v: &View, out: &mut Vec<(f32, Particle)>) {
         self.0.retain_mut(|t| {
-            let h = t.head.min(t.len); let b = (t.head - t.tail).max(0.0); if b >= t.len { return false }
-            let (pa, pb) = (t.from + t.dir * b, t.from + t.dir * h); let c = (pa + pb) * 0.5; let l = (h - b).max(0.05);
-            if let Some(z) = v.depth(c, l * 0.5 + 0.2) {
-                // never thinner than ~1.5 px so distant fire stays readable; fade only when crossing the lens
-                let near = (pa + (v.pos - pa).dot(t.dir).clamp(0.0, l) * t.dir - v.pos).length(); let w = t.width.max(near * 0.0016).min(t.width * 6.0); let a = smoothstep(0.1, 0.5, near) * saturate(l / (t.tail * 0.5));
-                let q = |w: f32, l: f32, col: Vec3, a: f32| Particle { pos: c.to_array(), size: w, color: [col.x, col.y, col.z, a], stretch: (t.dir * l).to_array(), rot: 0.0, sprite: spr::STREAK, additive: 1.0, lit: 0.0, soft: 0.0 };
-                out.push((z, q(w * 3.4, l * 1.06, t.col * 0.55, a * 0.6))); out.push((z - 0.01, q(w, l, t.col * 1.6 + Vec3::splat(t.col.max_element() * 0.7), a)));
+            if t.age >= t.life { return false } let u = t.age / t.life;
+            // Laid in pieces that grow with the distance. Seen from behind the gun the first five metres fill most of the way on the screen, so one long picture with soft ends would show the shooter nothing.
+            // The rear end follows by the same measure: for the shooter it runs up to the target, evenly
+            let fade = (1.0 - u).powf(1.3); let mut a = (t.len + 1.0).powf(u * u.sqrt()) - 1.0;
+            while a < t.len - 0.02 {
+                let mut b = (a * 1.9 + 1.2).min(t.len); if t.len - b < 0.6 { b = t.len } let l = b - a; let c = t.from + t.dir * (a + b) * 0.5; let far = (a + b) * 0.5 / t.len; a = b;
+                if let Some(z) = v.depth(c, l * 0.5 + 0.2) {
+                    // never thinner than ~1.5 px so distant fire stays readable; fade only when crossing the lens
+                    let near = (c + t.dir * (v.pos - c).dot(t.dir).clamp(-l * 0.5, l * 0.5) - v.pos).length(); let w = t.width.max(near * 0.0016).min(t.width * 6.0).min(l * 0.3); let k = smoothstep(0.1, 0.5, near) * fade * (0.45 + 0.55 * far.sqrt());
+                    // the renderer adds one width to the length, and a cell keeps 1/16 empty at its ends
+                    let q = |w: f32, col: Vec3, a: f32| Particle { pos: c.to_array(), size: w, color: [col.x, col.y, col.z, a], stretch: (t.dir * (l * crate::JOIN - w).max(0.01)).to_array(), rot: 0.0, sprite: spr::VEIL, additive: 1.0, lit: 0.0, soft: 0.0 };
+                    if !t.bare { out.push((z, q(w * 3.0, t.col * 0.5, k * 0.45))) } out.push((z - 0.01, q(w, t.col * 1.6 + Vec3::splat(t.col.max_element() * 0.7), k)));
+                }
             }
-            t.head += t.speed * dt; true
+            t.age += dt; true
         })
     }
 }

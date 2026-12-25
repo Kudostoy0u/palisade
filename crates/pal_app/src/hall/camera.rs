@@ -1,12 +1,12 @@
 //! The camera of the lobby: one shot for each page, and gliding from one to the next.
-use super::{Ground, Wish};
+use super::{flight, sale, Ground, Wish};
 use pal_core::{math, scene::Camera, *};
 
 /// A long lens from far off: friends at the back stay large, and the backdrop comes near.
 const FOV: f32 = 0.2916;
 const NEAR: f32 = 0.3;
-/// The camera glides to the next page like a spring without overshoot (1/s): off softly, most of the way in the 0.18 s
-/// in which the pages change, and at rest shortly after.
+/// The camera glides to the next page like a spring without overshoot (1/s): off softly, most of the way in the
+/// 0.18 s in which the pages change, and at rest shortly after.
 const GLIDE: f32 = 20.0;
 /// The spring is worked out in steps no longer than this, seconds.
 const STEP: f32 = 1.0 / 120.0;
@@ -21,40 +21,42 @@ pub const DISTANCE: f32 = 9.6;
 
 /// How a page sees the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Shot {
+pub struct Shot {
     /// Metres from the lens to the player.
-    distance: f32,
+    pub distance: f32,
     /// Metres of the lens above the discs.
-    height: f32,
+    pub height: f32,
     /// Radians, negative looks down.
-    tilt: f32,
+    pub tilt: f32,
     /// Where the player stands across the picture: 0 left edge, 1 right edge.
-    across: f32,
+    pub across: f32,
+    /// Radians from the lower to the upper edge.
+    pub fov: f32,
 }
 
 /// The player's feet at 88 % of the picture's height, his head at 23 %. The horizon lies behind his hips, so that heads
 /// stand against the sky.
-const PLAY: Shot = Shot { distance: DISTANCE, height: EYE, tilt: 0.008, across: 0.5 };
-const LOCKER: Shot = Shot { distance: 8.7, height: EYE, tilt: -0.003, across: 0.745 };
-const SHOP: Shot = Shot { distance: 9.0, height: EYE, tilt: 0.0, across: 0.80 };
-const READING: Shot = Shot { distance: 10.0, height: EYE, tilt: 0.010, across: 0.82 };
+const PLAY: Shot = Shot { distance: DISTANCE, height: EYE, tilt: 0.008, across: 0.5, fov: FOV };
+const LOCKER: Shot = Shot { distance: 8.7, height: EYE, tilt: -0.003, across: 0.745, fov: FOV };
+const READING: Shot = Shot { distance: 10.0, height: EYE, tilt: 0.010, across: 0.80, fov: FOV };
 
-fn wanted(page: LobbyPage) -> Shot {
-    match page {
+fn wanted(wish: &Wish, wing: flight::Room) -> Shot {
+    match wish.page {
         LobbyPage::Play => PLAY,
+        LobbyPage::Locker if flight::open(wish) => flight::shot(wish.aspect, wing),
         LobbyPage::Locker => LOCKER,
-        LobbyPage::Shop => SHOP,
+        LobbyPage::Shop => sale::shot(wish),
         LobbyPage::Quests | LobbyPage::Profile => READING,
     }
 }
 
 impl Shot {
-    fn numbers(self) -> Vec4 {
-        vec4(self.distance, self.height, self.tilt, self.across)
+    fn numbers(self) -> [f32; 5] {
+        [self.distance, self.height, self.tilt, self.across, self.fov]
     }
 
-    fn of(numbers: Vec4) -> Shot {
-        Shot { distance: numbers.x, height: numbers.y, tilt: numbers.z, across: numbers.w }
+    fn of([distance, height, tilt, across, fov]: [f32; 5]) -> Shot {
+        Shot { distance, height, tilt, across, fov }
     }
 }
 
@@ -63,8 +65,10 @@ pub struct Lens {
     /// None until the first frame, which starts on its goal.
     shot: Option<Shot>,
     /// How fast its numbers change, per second.
-    speed: Vec4,
+    speed: [f32; 5],
     drift: Vec2,
+    /// What the player's glider needs in the picture while he hangs under it in the Locker.
+    pub wing: flight::Room,
 }
 
 impl Lens {
@@ -74,14 +78,16 @@ impl Lens {
         let steps = (dt / STEP).ceil().max(1.0);
         let h = dt / steps;
         for _ in 0..steps as usize {
-            self.speed += ((goal - now) * GLIDE * GLIDE - self.speed * 2.0 * GLIDE) * h;
-            now += self.speed * h;
+            for ((now, goal), speed) in now.iter_mut().zip(goal).zip(&mut self.speed) {
+                *speed += ((goal - *now) * GLIDE * GLIDE - *speed * 2.0 * GLIDE) * h;
+                *now += *speed * h;
+            }
         }
         Shot::of(now)
     }
 
     pub fn shot(&mut self, ground: &Ground, wish: &Wish, dt: f32) -> Camera {
-        let goal = wanted(wish.page);
+        let goal = wanted(wish, self.wing);
         let shot = self.shot.map_or(goal, |shot| self.glide(shot, goal, dt));
         self.shot = Some(shot);
         self.drift = self.drift.lerp(wish.pointer, 1.0 - (-DRIFT_FOLLOW * dt).exp());
@@ -89,9 +95,9 @@ impl Lens {
         let pos = ground.at(drift.x, -shot.distance, shot.height - drift.y);
         // it keeps the player where he is while it drifts; positive yaw turns left
         let sideways = (drift.x / shot.distance).atan();
-        let aside = ((2.0 * shot.across - 1.0) * wish.aspect * (FOV * 0.5).tan()).atan();
+        let aside = ((2.0 * shot.across - 1.0) * wish.aspect * (shot.fov * 0.5).tan()).atan();
         let rot = math::look_rot(ground.view() + aside + sideways, shot.tilt + drift.y / shot.distance);
-        Camera { pos, rot, fov_y: FOV, near: NEAR }
+        Camera { pos, rot, fov_y: shot.fov, near: NEAR }
     }
 }
 
@@ -113,7 +119,7 @@ mod tests {
 
     fn camera(page: LobbyPage, aspect: f32) -> Camera {
         let guests = [None, None, None];
-        let wish = Wish { page, part: LockerPart::Outfit, outfit: 0, backdrop: 0, guests: &guests, pointer: Vec2::ZERO, aspect };
+        let wish = Wish { page, sale: None, part: LockerPart::Outfit, outfit: 0, backdrop: 0, guests: &guests, pointer: Vec2::ZERO, aspect };
         Lens::default().shot(&GROUND, &wish, 0.016)
     }
 

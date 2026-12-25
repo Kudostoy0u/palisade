@@ -1,0 +1,6 @@
+outfit 0; play ground; freeze on; storm off; god on; hud off; wait 1
+tp 62 -33; face 270 4; wait 0.8; hold Forward 5; hold Sprint 4; wait 0.6; film city 3; wait 3.8
+tp -326 175; near farm/great_mill 16; give Launcher Legendary 1; ammo 200; press Slot1; wait 1; look 0 20; wait 0.6; film blast 3.5; wait 0.5; press Fire; wait 3.2
+outfit 3; tp 429 144; face 196 -7; wait 0.9; give AssaultRifle Rare 2; press Slot2; wait 1.2; orbit 155 -4 3 1.25; hold Forward 4; wait 0.6; film hero 2.8; wait 3.0; orbit off
+ui menu; until screen=Menu 10; wait 0.5; outfit 6; play transport; storm off; god on; hud off; blind on; until phase=transport 40; wait 16; look 170 -18; blind off; wait 1.2; film flyby 3; wait 3.1; press Jump; hold Forward 8; look 90 -50; wait 0.8; film dive 3; wait 3.1; press Jump; wait 0.6; film sail 3; wait 3.1
+quit

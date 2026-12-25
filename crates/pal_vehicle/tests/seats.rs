@@ -86,3 +86,45 @@ fn stands_free(s: &Sim, v: &Vehicles, i: usize, seat: Vec3, what: &str) {
     assert!(v.board(&mut s, 0, 0, Some(1))); assert!(!v.may_board(1, 0)); play(&mut v, &mut s, 1, |_, _, _, i| look(i)); assert!(s.actors[1].offer.is_some_and(|o| !o.enabled), "{:?}", s.actors[1].offer);
     let mut i = idle(&s); v.before(&mut s, &mut i); s.step(&i); s.used.push(UseDone { actor: 1, target: UseTarget { owner: UseOwner::Vehicle, id: 0 } }); v.after(&mut s); assert_eq!(v.aboard(1), None); play(&mut v, &mut s, 8, |_, _, _, i| look(i)); assert!(s.offers.iter().all(|o| o.0 != 1) && s.actors[1].offer.is_none());
 }
+
+/// Reload at the wheel goes through the stations and never reaches the gun; a passenger, a bot and a boat have no radio. Empty, burning, flooded or wrecked a car is silent, but keeps its station.
+#[test] fn the_radio() {
+    let on = |v: &Vehicles| v.radios().to_vec(); let rest = |v: &mut Vehicles, s: &mut Sim| { let mut i = idle(s); tick(v, s, &mut i) }; let out = |v: &mut Vehicles, s: &mut Sim, who: usize| { for t in 0..60 { let mut i = idle(s); i[who].use_pressed = t == 40; tick(v, s, &mut i) } assert!(v.aboard(who as u32).is_none()) }; let press = |v: &mut Vehicles, s: &mut Sim, who: usize| { let mut i = idle(s); i[who].reload_pressed = true; v.before(s, &mut i); let left = i[who].reload_pressed; s.step(&i); v.after(s); left };
+    for k in [VehicleKind::Truck, VehicleKind::Buggy] {
+        let (mut s, mut v) = driving(k); s.actors[1].bot = false; assert!(v.cars[0].radio == 0 && on(&v).is_empty()); let mut heard = vec![]; for _ in 0..4 { assert!(!press(&mut v, &mut s, 0), "the press reaches the gun"); heard.push(on(&v).first().map_or(0, |r| r.1)); } assert_eq!(heard, [1, 2, 3, 0]);
+        press(&mut v, &mut s, 0); press(&mut v, &mut s, 0); friends(&mut v); assert!(v.board(&mut s, 0, 1, Some(1))); assert!(press(&mut v, &mut s, 1)); assert_eq!(on(&v), [(0, 2)]);
+        let room = v.radios().as_ptr(); for _ in 0..30 { rest(&mut v, &mut s) } assert_eq!(room, v.radios().as_ptr(), "a new list every tick");
+        out(&mut v, &mut s, 0); assert_eq!(on(&v), [(0, 2)], "goes on for the passenger"); out(&mut v, &mut s, 1); assert!(on(&v).is_empty()); assert_eq!(v.cars[0].radio, 2); assert!(v.board(&mut s, 0, 0, Some(0))); rest(&mut v, &mut s); assert_eq!(on(&v), [(0, 2)]);
+        s.actors[0].bot = true; press(&mut v, &mut s, 0); assert_eq!(on(&v), [(0, 2)], "a bot changed it"); s.actors[0].bot = false;
+        v.cars[0].flooded = true; v.cars[0].wade = 9.0; rest(&mut v, &mut s); assert!(!v.cars[0].flooded || on(&v).is_empty(), "flooded"); v.cars[0].flooded = false; rest(&mut v, &mut s); assert_eq!(on(&v), [(0, 2)]);
+        v.cars[0].fuse = Some(3.0); rest(&mut v, &mut s); assert!(v.cars[0].fuse.is_some() && v.aboard(0).is_some() && on(&v).is_empty(), "burning"); for _ in 0..600 { rest(&mut v, &mut s); s.actors[0].health = 100.0; s.actors[0].alive = true } assert!(v.cars[0].wreck() && on(&v).is_empty(), "a wreck");
+    }
+    let (mut s, mut v) = driving(VehicleKind::Skiff); assert!(press(&mut v, &mut s, 0)); assert!(on(&v).is_empty());
+}
+/// Nose down in a gully of steep rock, nowhere flat enough to stand, the roof tilted: 1 of 1,920 drives on the island ended there and the driver could not get out, at [-339, 69, -415].
+#[test] fn out_in_a_steep_gully() {
+    let r = reg(); let mut far = 0.0f32; for k in [VehicleKind::Truck, VehicleKind::Buggy] { for fall in [0.6f32, 0.75, 0.9] { for side in [1.2f32, 1.6] { for yaw in [0.0f32, 0.4, 3.14] { for seat in 0..k.seats() {
+        let mut s = arena_in(&r, world(&r, 1.0, |x, z| Y + 700.0 + x.abs() * side + z * fall, true, &[]), &[vec3(30.0, 0.0, 0.0), vec3(80.0, 0.0, 80.0)]); let at = spot(&s, k, 0.0, 0.0, yaw); let mut v = Vehicles::new(&mut s, &[at]); assert!(v.board(&mut s, 0, 0, Some(seat as u8))); hold(&mut v, &mut s, 20, 0.0, 0.0, true);
+        let what = format!("{k:?} fall {fall} sides {side} yaw {yaw} seat {seat}"); let from = s.actors[0].center(); press(&mut v, &mut s, 0); assert_eq!(v.aboard(0), None, "{what}: no way out"); stands_free(&s, &v, 0, from, &what); far = far.max(s.actors[0].mv.pos.distance(from));
+    } } } } } println!("out of a gully, farthest {far:.1} m");
+}
+
+#[test]
+fn sprint_trades_fuel_for_speed() {
+    for kind in [VehicleKind::Truck, VehicleKind::Buggy] {
+        let run = |boost| {
+            let (mut s, mut v) = driving(kind);
+            let initial = v.cars[0].fuel;
+            play(&mut v, &mut s, 180, |_, _, _, k| {
+                k[0].mv.y = 1.0;
+                k[0].sprint = boost;
+            });
+            let car = &v.cars[0];
+            (car.speed(), initial - car.fuel)
+        };
+        let normal = run(false);
+        let fast = run(true);
+        println!("{kind:?}: {normal:?} -> {fast:?}");
+        assert!(fast.0 > normal.0 * 1.05 && fast.1 > normal.1 * 2.0);
+    }
+}

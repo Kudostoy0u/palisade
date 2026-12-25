@@ -16,7 +16,7 @@ const FALL: f32 = 14.0;
 const WIND: f32 = 0.9;
 /// Time to strike once the float has gone under.
 pub const STRIKE: f32 = 0.9;
-const LAND: f32 = 0.55; const SHOW: f32 = 1.1;
+const LAND: f32 = 0.55; const SHOW: f32 = 1.4;
 /// A lure this close to the middle of ripples is in them.
 pub const NEAR: f32 = 2.6;
 /// Catches in a spot, and how long it rests after them.
@@ -58,6 +58,8 @@ impl Cast { pub fn pulling(&self) -> bool { self.stage == FishStage::Reel && sel
             FishStage::Fly => { let (p, end) = fly(sim, self.at, self.pos, &mut self.vel); self.pos = p; if end.is_some() { self.vel = Vec3::ZERO; self.stage = FishStage::Wait; self.t = 0.0 } }
             FishStage::Land => { let t = saturate(self.t / LAND); self.pos = arc(self.at, a.mv.pos, t) } FishStage::Reel => self.pos = self.pos.lerp(self.at, 0.2), _ => {} }
     } }
+/// A hand of water at least, enough for a fish to swim in.
+fn afloat(sim: &Sim, p: Vec2) -> bool { sim.water_level(p.x, p.y).is_some_and(|l| l - sim.phys.ground(p.x, p.y) > 0.3) }
 /// The way of a catch from the water into the hand.
 fn arc(from: Vec3, feet: Vec3, t: f32) -> Vec3 { from.lerp(feet + Vec3::Y * 1.2, t) + Vec3::Y * 4.0 * 1.1 * t * (1.0 - t) }
 #[derive(Clone, Copy, Debug)]
@@ -92,7 +94,7 @@ pub fn launch(yaw: f32, pitch: f32, power: f32) -> Vec3 { let p = (pitch + 0.5).
 /// Which gear hangs on the hook.
 fn gear(rng: &mut Rng, rich: bool) -> Stack {
     let r = if rng.chance(if rich { 0.4 } else { 0.2 }) { Rarity::Rare } else { Rarity::Uncommon };
-    match rng.weighted(&[24.0, 20.0, 16.0, 14.0, 26.0]) { 0 => Stack::new(Pistol, r, 1), 1 => Stack::new(Smg, r, 1), 2 => Stack::new(TacShotgun, r, 1), 3 => Stack::new(AssaultRifle, r, 1), _ => Stack::new(ShieldSmall, Rarity::Uncommon, 2) }
+    match rng.weighted(&[24.0, 20.0, 16.0, 14.0, 26.0]) { 0 => Stack::new(Pistol, r, 1), 1 => Stack::new(Smg, r, 1), 2 => Stack::new(PumpShotgun, r, 1), 3 => Stack::new(AssaultRifle, r, 1), _ => Stack::new(ShieldSmall, Rarity::Uncommon, 2) }
 }
 /// What is drawn for a thing on the hook.
 fn caught(k: ItemKind) -> usize { SPECIES.iter().position(|q| q.item == k).map(|i| models::ROD + 1 + i).or_else(|| models::NAMES.iter().position(|n| *n == k.mesh_name())).unwrap_or(models::LURE) }
@@ -145,7 +147,9 @@ impl Sandbox {
                 if inp.fire { c.strain += (0.40 + 0.25 * pull + if hard { 0.7 + 0.4 * pull } else { 0.0 }) * DT; c.done += if hard { 0.4 } else { 1.0 } / secs * DT } else { c.strain -= if hard { 0.35 } else { 0.8 } * DT; c.done = (c.done - 0.05 * DT).max(0.0) }
                 c.slack = if c.strain <= 0.0 { c.strain = 0.0; c.slack + DT } else { 0.0 };
                 // it comes closer and darts from side to side while it pulls
-                let to = xz(feet - c.at); let s = (sim.time * 9.0 + i as f32).sin() * if hard { 0.5 } else { 0.12 } * (1.0 - c.done * 0.6); let w = xz(c.at) + to * c.done.min(1.0) * 0.82 + to.perp().normalize_or(Vec2::X) * s; c.pos = vec3(w.x, c.at.y.max(sim.phys.ground(w.x, w.y) + 0.05), w.y);
+                let to = xz(feet - c.at); let s = (sim.time * 9.0 + i as f32).sin() * if hard { 0.5 } else { 0.12 } * (1.0 - c.done * 0.6); let w = xz(c.at) + to * c.done.min(1.0) * 0.82 + to.perp().normalize_or(Vec2::X) * s;
+                // up to the water's edge and no further: from there it comes through the air
+                if afloat(sim, w) { c.pos = vec3(w.x, c.at.y, w.y) }
                 if c.strain >= 1.0 || c.slack > 0.9 || to.length() > REACH + 4.0 { Self::say(sim, SandboxEvent::FishLost { actor, pos: c.pos, snapped: c.strain >= 1.0 }); self.bodies[i].busy = Busy::Free; return }
                 if c.done >= 1.0 { c.stage = Land; c.t = 0.0; c.at = c.pos; self.fish.landed += 1; Self::say(sim, SandboxEvent::FishLanded { actor, item: c.item.map_or(FishSprat, |s| s.0), pos: c.pos }) } }
             // walking, running and jumping go on; whatever needs the hands ends it
@@ -216,6 +220,7 @@ impl Sandbox {
     }
     /// Only for the angler's own eyes: beads along the way the lure would fly while the cast is wound up, and a ring where it comes down.
     pub fn draw_own(&self, sim: &Sim, id: ActorId, yaw: f32, pitch: f32, mut f: impl FnMut(usize, Vec3, Quat, f32)) {
+        self.preview_trap(sim, id, yaw, pitch, &mut f);
         // a pad in hand: where it would stand
         if let Some(a) = sim.actors.get(id as usize) { if self.gear.pad.is_some() && a.held() == self.gear.pad && a.build_piece.is_none() && a.mv.mode == MoveMode::Ground { let (p, q, ok) = self.pad_spot(sim, a, yaw, pitch); f(if ok { models::RING } else { models::RING_NO }, p + Vec3::Y * 0.05, q, 1.4); /* the ring comes first: it tells whether the pad may stand */ f(models::PAD, p + q * Vec3::Y * crate::launch::LIFT, q, 1.0) } }
         let Some(c) = self.cast(id) else { return }; if c.stage != FishStage::Charge { return } let Some(a) = sim.actors.get(id as usize) else { return }; let mut n = 0;
@@ -234,7 +239,7 @@ impl Sandbox {
             if c.stage == FishStage::Show { if let Some(s) = c.item { let b = &self.bodies[i]; let k = smoothstep(0.0, 0.12, c.t); let (h, q) = b.hand.unwrap_or_else(|| { let y = xz(tip - b.feet); let y = dir_to_yaw_pitch(vec3(y.x, 0.0, y.y)).0; (b.feet + Vec3::Y * 1.72 + yaw_dir(y) * 0.4 - yaw_right(y) * 0.34, Quat::from_rotation_y(y + 1.35) * Quat::from_rotation_x(0.5)) }); f(caught(s.0), h, q, k.max(0.05)) } continue }
             match (c.stage, c.item) { (FishStage::Land, Some(s)) => { let m = caught(s.0); let d = (tip - p).normalize_or(Vec3::Y); f(m, p, pool::along(-d), 1.0) } _ => f(models::LURE, p, Quat::IDENTITY, 1.0) }
             let slack = match c.stage { FishStage::Reel => 0.02, FishStage::Bite => 0.04, FishStage::Land => 0.05, _ => 0.12 } * tip.distance(p); let at = |t: f32| tip.lerp(p, t) - Vec3::Y * slack * 4.0 * t * (1.0 - t);
-            for k in 0..8 { let (a, b) = (at(k as f32 / 8.0), at((k + 1) as f32 / 8.0)); f(models::STRING, a, pool::along(b - a), a.distance(b)) } }
+            for k in 0..8 { let (a, b) = (at(k as f32 / 8.0), at((k + 1) as f32 / 8.0)); crate::grapple::strand(models::STRING, 0.012..0.05, 0.0013, a, b, eye, f) } }
     }
     pub(crate) fn fish_ambience(&self, eye: Vec3, range: f32, f: &mut impl FnMut(Ambience)) {
         for (k, s) in self.fish.spots.iter().enumerate() { if s.left > 0 && s.pos.distance_squared(eye) < range * range { f(Ambience { key: 0x7000_0000 + k as u32, kind: AmbienceKind::Ripple, pos: s.pos, dir: Vec3::Y, size: NEAR * 2.0, k: s.left as f32 / STOCK as f32 }) } }

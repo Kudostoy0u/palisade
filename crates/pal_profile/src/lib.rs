@@ -1,6 +1,10 @@
 //! The Survey Log: what a player's matches add up to. Marks, ranks, commissions, unlocks, lifetime numbers and the last 20 results. Local file only; no timers.
 //! The shop is part of it (`chits.rs`, `stock.rs`, `front.rs`, and `claims.rs` for quest rewards): chits come from playing only, buy looks only, and no real money is anywhere near it. Pure logic: no clock, no system randomness, no allocation while a match runs, and nothing here panics on bad input.
 //!
+//! **Start with** [`Profile`] (what the player has), [`Store`] (its file, and the repair of a broken one), [`Unlock`] (one finish).
+//!
+//! **Not here:** how the pages are drawn (pal_ui), rules of a match (pal_sim), real money.
+//!
 //! # Wiring (app)
 //! ```no_run
 //! # use pal_profile::*; use pal_core::*; let (support, pois, events) = (std::path::Path::new("."), vec![], Vec::<GameEvent>::new()); let (dt, pos, mode, unix_now) = (0.016, Vec3::ZERO, MoveMode::Ground, 0);
@@ -32,8 +36,10 @@ mod commissions;
 mod file;
 mod front;
 mod log;
+mod pieces;
 mod quest_pool;
 mod quests;
+mod rarity;
 mod rules;
 pub mod stock;
 mod store;
@@ -44,8 +50,11 @@ pub use commissions::{Commission, POOL, SLOTS, STALE};
 pub use file::VERSION;
 pub use front::{day_number, week_number, DAILY};
 pub use log::*;
+pub use pieces::{earned_piece, Earn, Piece, PIECES};
+pub use quest_pool::{DAILY as DAY_POOL, FIRST as FIRST_QUESTS, FIRST_STAND_IN};
 pub use quest_pool::{story_canvas, Chapter, Quest, Story, CHAPTERS, STORIES, STORY, WEEKLY};
 pub use quests::{CHAPTER_REWARD, DAY_QUESTS, DAY_REWARD, WEEK_QUESTS, WEEK_REWARD};
+pub use rarity::rarity;
 pub use rules::*;
 pub use store::{Note, Opened, Store};
 pub use unlocks::*;

@@ -103,3 +103,12 @@ fn wild(seed: u64) -> (Air, f32) {
         t.run(120, Stick { pilot: true, ..Default::default() }); see(&t, true); while t.p.speed < 8.0 { t.step(go(0.0, 0.0)); see(&t, true) } while t.p.mode == Mode::Ground && t.p.speed < 18.0 { t.step(go(0.0, 0.0)); see(&t, false) }
         println!("slope {slope}: wheels off the ground by at most {worst:.3?} m"); assert!(worst[0] < 0.05 && worst[1] < 0.05 && worst[2] < 0.09, "{worst:?}") }
 }
+
+#[test]
+fn reverse_taxi_can_back_out_of_a_corner() {
+    let mut t = Test::field(Air::parked(Vec3::ZERO, 0.0));
+    t.run(90, Stick { gas: -1.0, ..go(0.0, 0.0) });
+    assert!(t.p.pos.z > 1.0 && t.p.speed < 0.0 && t.p.speed >= -4.0);
+    t.run(60, Stick { pull: true, ..go(0.0, 0.0) });
+    assert!(t.p.speed.abs() < 0.1);
+}

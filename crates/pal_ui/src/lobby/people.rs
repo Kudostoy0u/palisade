@@ -1,6 +1,6 @@
 //! The right edge of the page Play: the party with its code, friends who are here, an invitation that waits.
 //! Everything else about people (names, typing a code, the server's state) stands in the panel of party.rs.
-use super::{heading, shortened};
+use super::{heading, shortened, READ, SMALL};
 use crate::draw::*;
 use crate::icons::Icon;
 use crate::{Cx, Ui};
@@ -57,14 +57,19 @@ fn state(friend: &FriendView) -> (String, Col) {
     }
 }
 
+/// Where the party and the friends stand, at the right edge of the page.
+pub(super) fn column(cx: &Cx, area: R) -> R {
+    let width = WIDTH.min(area.r() - cx.w * BEGINS);
+    r(area.r() - width, area.y + 22.0, width, area.h)
+}
+
 impl Ui {
     pub(super) fn people(&mut self, cx: &mut Cx, area: R) {
         let social = &cx.h.social;
         if !social.on || social.open {
             return;
         }
-        let width = WIDTH.min(area.r() - cx.w * BEGINS);
-        let column = r(area.r() - width, area.y + 22.0, width, area.h);
+        let column = column(cx, area);
         let mut y = self.lobby_party_head(cx, column);
         // one question at a time; an invitation goes before a request to be friends
         let question = match (&social.asked, &social.wants) {
@@ -103,9 +108,9 @@ impl Ui {
             y += ROW;
         }
         if friends.is_empty() {
-            for line in ["Add somebody with the name", "and code on his screen."] {
-                cx.p.textc(T::ui(14.5).col(pal::CHALK).world(), area.x, y + 6.0, line);
-                y += 20.0;
+            for line in ["Find friends by username", "while they’re online."] {
+                cx.p.textc(T::ui(READ).col(pal::CHALK).world(), area.x, y + 6.0, line);
+                y += 22.0;
             }
             y += 8.0;
         }
@@ -116,7 +121,7 @@ impl Ui {
         let more = friends.len().saturating_sub(rows);
         let words = match (more, cx.h.social.party.is_some()) {
             (0, true) => "Party and code".into(),
-            (0, false) => "Invite with a code".into(),
+            (0, false) => "Manage party".into(),
             (more, _) => format!("{more} more friends"),
         };
         if self.link(cx, PANEL_ID, r(area.x, y + LINK, area.w, LINK - 4.0), Icon::ChevR, &words) {
@@ -176,7 +181,7 @@ impl Ui {
         let room = area.w - if away { 24.0 } else { 92.0 };
         let (style, name) = shortened(&cx.p, T::label(18.0).col(ink), &friend.name, room);
         cx.p.textc(style, area.x + 12.0, area.y + 14.0, &name);
-        cx.p.textc(T::ui(12.5).col(colour), area.x + 14.0, area.y + 31.0, &words);
+        cx.p.textc(T::ui(SMALL).col(colour), area.x + 14.0, area.y + 31.0, &words);
         match offer(friend, cx.h.social.party.as_ref()) {
             Some((words, act)) => {
                 if self.lobby_button(cx, id, r(area.r() - 76.0, area.y + 6.0, 68.0, 28.0), words, false) {

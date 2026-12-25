@@ -4,8 +4,9 @@ use pal_core::{phys::*, scene::*, *};
 
 /// The locker stands behind him and to the side (back, left of him), clear of his legs and whole inside the picture from 3:2 upwards.
 const LOCKER: (f32, f32) = (5.3, 2.5);
-pub struct Lobby { vis: ActorVis, spot: Vec3, yaw: f32, sway: Vec2, /// 1 = a wide sheet covers the left side
-    pub aside: f32, room: f32, /// the other places of the team
+pub struct Lobby { vis: ActorVis, /** what he wears besides the outfit */ pub wear: Wear, spot: Vec3, yaw: f32, sway: Vec2, /// 1 = a wide sheet covers the left side
+    pub aside: f32, room: f32, /// the gesture he performs, and for how many seconds
+    emote: Option<(Emote, f32)>, /// the other places of the team
     pub places: crate::lobby_places::Places }
 /// Level, dry ground near the world's lobby point where nothing stands around the character, in front of the camera or on the parked Courier.
 /// The island keeps changing, so the picture must not depend on one fixed point: it once ended up behind crates in a warehouse.
@@ -30,17 +31,19 @@ impl Lobby {
         Lobby::at(spot)
     }
     fn at(spot: Vec3) -> Lobby {
-        let mut vis = ActorVis::lobby(); vis.anim.set_menu(true); Lobby { vis, spot, yaw: 0.9, sway: Vec2::ZERO, aside: 0.0, room: 0.0, places: Default::default() }
+        let mut vis = ActorVis::lobby(); vis.anim.set_menu(true); Lobby { vis, wear: Wear::default(), spot, yaw: 0.9, sway: Vec2::ZERO, aside: 0.0, room: 0.0, emote: None, places: Default::default() }
     }
     /// Where he stands and looks.
     pub fn ground(&self) -> (Vec3, f32) { (self.spot, self.yaw) }
     /// The hull origin is its centre: rest the belly on the ground.
     fn park(&self, a: &Assets, p: Vec3, yaw: f32, out: &mut FrameScene) {
         let Some(m) = a.ids.courier else { return }; let y = a.world.terrain.hf.height(p.x, p.z) - a.reg.asset(m).min.y; let x = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), vec3(p.x, y, p.z)); out.instances.push((m, Instance::new(x)));
-        if let Some(r) = a.ids.rotor { for (i, h) in pal_gear::COURIER_HUBS.iter().enumerate() { out.instances.push((r, Instance::new(x * Mat4::from_translation(*h) * Mat4::from_rotation_y(0.4 + i as f32)))) } }
+        if let Some(r) = a.ids.rotor { for (i, h) in pal_gear::COURIER_HUBS.iter().enumerate() { out.instances.push((r, Instance::new(x * pal_gear::props::rotor_mount(*h) * Mat4::from_rotation_y(0.4 + i as f32)))) } }
     }
     /// The outfit was changed: he squares his shoulders and nods. Never raised arms: they hide the outfit.
     pub fn celebrate(&mut self) { self.vis.anim.menu_react() }
+    /// He puts the pickaxe away and performs, a repeating gesture for two rounds; the same one again starts anew. He has no room here for one that walks.
+    pub fn perform(&mut self, e: Emote) { if e.ready() && e.lacks_on_home().is_none() { self.emote = Some((e, 0.0)) } }
     /// Starts one of his idle gestures now, by name (captures). False if there is none of that name.
     pub fn gesture(&mut self, name: &str) -> bool { let g = pal_character::MenuGesture::ALL.into_iter().find(|g| g.name() == name); if let Some(g) = g { self.vis.anim.menu_play(g) } g.is_some() }
     /// Returns the menu camera. `mouse` in -1..1 gives gentle parallax.
@@ -48,9 +51,12 @@ impl Lobby {
         self.sway = self.sway.lerp(mouse.clamp(Vec2::NEG_ONE, Vec2::ONE), 1.0 - (-3.0 * dt).exp());
         let hf = &a.world.terrain.hf; let face = self.yaw; // he only breathes: no turning on the spot, the pickaxe always in his hands
          let root = Mat4::from_translation(self.spot) * Mat4::from_rotation_y(face); let inv = root.inverse();
-        let ai = AnimInput { mode: MoveMode::Ground, yaw: face, aim_pitch: 0.04, grounded: true, hold: Hold::Pickaxe, action_t: 1.0, ..Default::default() };
+        let emote = self.emote.map(|(emote, t)| EmotePose { emote, t, second: false }); let kneels = emote.is_some_and(|p| p.emote.def().crouch);
+        let ai = AnimInput { emote, crouch: kneels, mode: MoveMode::Ground, yaw: face, aim_pitch: 0.04, grounded: true, hold: Hold::Pickaxe, action_t: 1.0, ..Default::default() };
         self.vis.anim.set_menu_outfit(outfit); self.vis.anim.update(&ai, dt.min(0.1), 0, &|x, z| { let w = root.transform_point3(vec3(x, 0., z)); inv.transform_point3(vec3(w.x, hf.height(w.x, w.z), w.z)).y });
-        let item = a.ids.items[ItemKind::Pickaxe as usize];
+        let item = a.ids.racks.pickaxe(outfit, &self.wear).filter(|_| !self.vis.anim.performing()); self.vis.wear = self.wear;
+        self.emote = self.emote.map(|(e, t)| (e, t + dt.min(0.1))).filter(|(e, t)| !e.def().over(*t) && *t < e.def().enter + 2.0 * e.def().seconds);
+        crate::connect::hair::comb_at_home(&mut self.vis, a, outfit, root, dt);
         submit_actor(&mut self.vis, outfit, item, a, root, root, vec4(1., 0., 0., 0.), out); self.vis.after_draw(root);
         let f = math::yaw_dir(self.yaw); let r = math::yaw_right(self.yaw); let put = |out: &mut FrameScene, m: Option<MeshId>, p: Vec3, yaw: f32| if let Some(m) = m { let y = hf.height(p.x, p.z); out.instances.push((m, Instance::new(Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), vec3(p.x, y, p.z))))) };
         self.places.draw(a, self.spot, self.yaw, dt, out);

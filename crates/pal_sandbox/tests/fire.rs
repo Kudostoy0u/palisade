@@ -22,6 +22,14 @@ fn not_without_wood_and_not_twice_in_a_row() {
     let e = play(&mut sb, &mut s, 1700, |s, _, t, i| press(s, t % 100, &mut i[0], 5)); assert_eq!(ev(&e, |x| matches!(x, SandboxEvent::FireLit { .. })), 0); assert_eq!(s.actors[0].res[0], 80);
     let e = play(&mut sb, &mut s, 3700, |s, _, t, i| press(s, t % 100, &mut i[0], 5)); assert_eq!(ev(&e, |x| matches!(x, SandboxEvent::FireLit { .. })), 1);
 }
+/// A barrel burns from the first tick, the cold one never, and both are as solid as they look.
+#[test]
+fn barrels_burn_and_stand_firm() {
+    let mut s = arena(&[vec3(0.0, 0.0, 3.0), FAR]); let spot = |x: f32, lit| barrel::BarrelSpot { pos: vec3(x, Y, 0.0), yaw: 2.0, lit }; let mut sb = Sandbox::with_sites(&mut s, Sites { barrels: vec![spot(0.0, true), spot(12.0, false)], ..Default::default() }, 1);
+    let mut v = vec![]; sb.ambience(Vec3::Y * Y, 60.0, |a| v.push(a)); assert_eq!(v.len(), 1); assert!(v[0].kind == AmbienceKind::Campfire && v[0].pos.distance(vec3(0.0, Y + 0.86, 0.0)) < 0.01 && v[0].size < 0.35, "{:?}", v[0].pos);
+    let mut n = [0; 2]; sb.draw(Vec3::Y * Y, 60.0, |k, _, _, _| if k == models::BARREL { n[0] += 1 } else if k == models::BARREL + 1 { n[1] += 1 }); assert_eq!(n, [1, 1]);
+    for _ in 0..120 { let mut i = vec![InputFrame { mv: vec2(0.0, 1.0), ..Default::default() }, InputFrame::default()]; sb.before(&mut s, &mut i); s.step(&i); sb.after(&mut s) } let p = s.actors[0].mv.pos; assert!(vec2(p.x, p.z).length() > 0.5, "walked into the barrel: {p}");
+}
 #[test]
 fn a_hurt_bot_lights_it_and_stays() {
     let (mut s, mut sb) = rig(&[FAR, vec3(8.0, 0.0, 6.0)]); s.actors[1].bot = true; s.actors[1].health = 40.0; s.actors[1].res[0] = 60; let mut help = bots::Assist::new(&s); let mut e = vec![];

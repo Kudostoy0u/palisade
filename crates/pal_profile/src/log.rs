@@ -24,7 +24,8 @@ pub struct MatchResult { /// Unix seconds, as given to `begin`
     pub when: u64, /// 0 = unknown (interrupted)
     pub place: u32, pub players: u32, pub secs: u32, pub elims: u32, pub damage: u32, pub places: u32, pub lockers: u32, pub pieces: u32, pub shots: u32, pub hits: u32, pub marks: u32, pub outfit: u8, pub ending: Fate,
     /// in Duo, Trio and Squad `place` is the team's
-    pub team: TeamSize, /// where the player first touched ground, "" for open country
+    pub team: TeamSize, /// a match without building
+    pub no_build: bool, /// where the player first touched ground, "" for open country
     pub landed: String, pub by: String, pub with: String }
 /// Given when a match starts.
 #[derive(Clone, Copy, Debug, Default)]
@@ -69,30 +70,32 @@ pub struct Ledger { pub lines: Vec<Line>, pub earned: u32, /// for the shop, pai
     /// the three commissions as they stood when the match ended; finished ones have `done`
     pub commissions: Vec<OpenCommission>, /// what replaced the finished ones, and any that stood untouched for three matches
     pub fresh: Vec<OpenCommission>, pub new_places: Vec<Arc<str>>, /// personal bests, worded: "Best finish yet: 7th"
-    pub records: Vec<String> }
+    pub records: Vec<String>, /// quests this match counted for, the finished ones first
+    pub moved: Vec<pal_core::QuestMove> }
 
 #[derive(Clone, Debug)]
 struct Place { name: Arc<str>, pos: Vec2, radius: f32 }
 #[derive(Clone, Debug)]
-pub(crate) struct Live { pub info: MatchInfo, pub team: TeamSize, pub n: Tally, pub charted: Vec<Arc<str>>, pub landed: Option<Arc<str>>, pub reach: u32, /// left the Courier: from here on the match counts
+pub(crate) struct Live { pub info: MatchInfo, pub team: TeamSize, pub no_build: bool, pub n: Tally, pub charted: Vec<Arc<str>>, pub landed: Option<Arc<str>>, pub reach: u32, /// left the Courier: from here on the match counts
     pub counted: bool, pub secs: f32, pub metres: f32, pub damage: f32,
     started: bool, down: bool, over: bool, grounded: bool, dwell: (usize, f32), last: Option<Vec3>, head_armed: bool, bitten: bool, ending: Option<Fate>, told: [bool; SLOTS], /// the same tally for each region, see quests.rs
     pub regional: crate::quests::Regional, pub guns: [u32; ITEM_KINDS] }
 impl Live {
     pub(crate) fn new(info: MatchInfo) -> Live {
-        Live { info, team: TeamSize::Solo, n: [0; METRICS], charted: Vec::with_capacity(PLACES_MAX), landed: None, reach: 0, counted: info.ground_start, secs: 0.0, metres: 0.0, damage: 0.0, started: info.ground_start, down: false, over: false,
+        Live { info, team: TeamSize::Solo, no_build: false, n: [0; METRICS], charted: Vec::with_capacity(PLACES_MAX), landed: None, reach: 0, counted: info.ground_start, secs: 0.0, metres: 0.0, damage: 0.0, started: info.ground_start, down: false, over: false,
             grounded: false, dwell: (usize::MAX, 0.0), last: None, head_armed: false, bitten: false, ending: None, told: [false; SLOTS], regional: Default::default(), guns: [0; ITEM_KINDS] }
     }
     pub(crate) fn get(&self, m: Metric) -> u32 { self.n[m as usize] }
     /// What this match adds to a commission.
     fn gained(&self, s: &Slot) -> u32 { if s.def.metric == Metric::NamedPlace { s.place.as_ref().is_some_and(|p| self.charted.contains(p)) as u32 } else { self.get(s.def.metric) } }
     /// Whole minutes played: three seconds on the island are not a minute.
-    fn minutes(&self) -> u32 { (self.secs / 60.0).max(0.0) as u32 }
+    fn minutes(&self) -> u32 { (self.secs / 60.0).max(0.0).round() as u32 }
 }
 
 /// The player's whole Survey Log. See the crate docs for the call order.
 #[derive(Clone, Debug)]
 pub struct Profile {
+    pub(crate) beta_cosmetics: bool,
     pub(crate) seed: u64, pub(crate) marks: u64, /// highest rank reached: a retuned curve never takes a rank away
     pub(crate) rank_floor: u32, pub(crate) matches: u32, pub(crate) wins: u32, pub(crate) totals: [u64; METRICS], pub(crate) secs: u64, pub(crate) shots: u64, pub(crate) hits: u64, pub(crate) bests: Bests,
     pub(crate) charted: Vec<Arc<str>>, pub(crate) results: VecDeque<MatchResult>, pub(crate) slots: Vec<Slot>, pub(crate) draws: u32, pub(crate) recent: Vec<String>, pub(crate) swap_left: bool,
@@ -107,7 +110,7 @@ impl Profile {
     /// An empty log. `seed` decides the commissions; any number will do (the clock is fine).
     pub fn new(seed: u64) -> Profile { let mut p = Profile::blank(seed); p.refill(); p }
     pub(crate) fn blank(seed: u64) -> Profile {
-        Profile { seed, marks: 0, rank_floor: 1, matches: 0, wins: 0, totals: [0; METRICS], secs: 0, shots: 0, hits: 0, bests: Bests::default(), charted: vec![], results: VecDeque::with_capacity(HISTORY + 1), slots: vec![], draws: 0, recent: vec![],
+        Profile { beta_cosmetics: false, seed, marks: 0, rank_floor: 1, matches: 0, wins: 0, totals: [0; METRICS], secs: 0, shots: 0, hits: 0, bests: Bests::default(), charted: vec![], results: VecDeque::with_capacity(HISTORY + 1), slots: vec![], draws: 0, recent: vec![],
             swap_left: true, earned: vec![], unseen: vec![], loadout: Loadout::default(), extras: vec![], live: None, places: Arc::new([]), names: vec![], notices: Notices::default(), dirty: false, purse: Default::default(), claims: Default::default(), quests: Default::default(), guns: [0; ITEM_KINDS] }
     }
     /// Tell the log which places exist: once after loading the world. A commission for a place that is gone gets replaced.
@@ -134,7 +137,7 @@ impl Profile {
     /// Start watching a match. Do not call it for demos, benchmarks, autoplay or practice: without `begin` every other call does nothing.
     pub fn begin(&mut self, info: MatchInfo) { self.begin_mode(info, MatchMode::default()) }
     /// The same for a match in any mode. In a team mode the match ends with the team, not with the player: call `finish` then.
-    pub fn begin_mode(&mut self, info: MatchInfo, mode: MatchMode) { self.end_returns(); self.live = Some(Live { team: mode.team, ..Live::new(info) }); self.notices.reset(); }
+    pub fn begin_mode(&mut self, info: MatchInfo, mode: MatchMode) { self.end_returns(); self.live = Some(Live { team: mode.team, no_build: !mode.build, ..Live::new(info) }); self.notices.reset(); }
     /// Forget the match under way (cheats were used, for example). Nothing is earned.
     pub fn abandon(&mut self) { if self.live.take().is_some_and(|l| l.counted) { self.dirty = true } self.notices.reset(); }
     /// True between `begin` and `finish`.
@@ -171,7 +174,7 @@ impl Profile {
                 self.milestone(LineKind::Salvage, &SALVAGE, before, before + amount as u32);
             }
             E::PiecePlaced { actor, kind, res, .. } if actor == me => {
-                let n = l.get(M::Pieces); self.add(M::Pieces, 1); if kind == PieceKind::Ramp { self.add(M::Ramps, 1) }
+                let n = l.get(M::Pieces); self.add(M::Pieces, 1); match kind { PieceKind::Ramp => self.add(M::Ramps, 1), PieceKind::Wall => self.add(M::Walls, 1), _ => {} }
                 match res { Resource::Brick => self.add(M::BrickPieces, 1), Resource::Metal => self.add(M::MetalPieces, 1), Resource::Wood => {} }
                 self.milestone(LineKind::Building, &BUILDING, n, n + 1);
             }
@@ -246,7 +249,7 @@ impl Profile {
         if place > 0 { l.n[Metric::Halves as usize] = (paid * 2 <= players) as u32; l.n[Metric::Tens as usize] = (paid <= 10 && players > 10) as u32; }
         let lines = self.price(&l, Some(standing)); let earned: u32 = lines.iter().map(|x| x.marks).sum(); let before = self.rank(); let who = |s: &str| if won { String::new() } else { s.to_string() };
         let result = MatchResult { when: l.info.when, place, players, secs: l.secs as u32, elims: l.get(Metric::Elims), damage: l.get(Metric::Damage), places: l.get(Metric::Places), lockers: l.get(Metric::Lockers), pieces: l.get(Metric::Pieces),
-            shots: end.shots, hits: end.hits.min(end.shots), marks: earned, outfit: l.info.outfit, ending, team: l.team, landed: l.landed.as_deref().unwrap_or("").into(), by: who(end.by), with: who(end.with) };
+            shots: end.shots, hits: end.hits.min(end.shots), marks: earned, outfit: l.info.outfit, ending, team: l.team, no_build: l.no_build, landed: l.landed.as_deref().unwrap_or("").into(), by: who(end.by), with: who(end.with) };
         Some(self.bank(l, result, lines, before))
     }
     /// Pay out a match that the game never finished (found in the file at the next start).
@@ -259,14 +262,14 @@ impl Profile {
         self.matches += 1; self.wins += (result.ending == Fate::Won) as u32; self.secs += result.secs as u64; self.shots += result.shots as u64; self.hits += result.hits as u64; self.marks += result.marks as u64;
         for (t, n) in self.totals.iter_mut().zip(l.n) { *t += n as u64 }
         for (t, n) in self.guns.iter_mut().zip(l.guns) { *t = t.saturating_add(n) }
-        self.count_quests(&l);
+        let moved = self.count_quests(&l);
         let new_places: Vec<Arc<str>> = l.charted.iter().filter(|c| !self.charted.contains(c)).cloned().collect(); self.charted.extend(new_places.iter().cloned());
         let records = self.records(&l, &result); let unlocked = self.promote(); self.unseen.extend(unlocked.iter());
         self.results.push_front(result.clone()); self.results.truncate(HISTORY); self.swap_left = true;
         // new commissions see the updated averages and chart; a finished one keeps its row until its replacement is drawn, so it is not drawn again at once
         for i in 0..self.slots.len().min(SLOTS) { self.slots[i].age += 1; let o = &self.slots[i]; if o.progress >= o.def.target || o.progress == 0 && o.age >= STALE || !self.possible(i) { let s = self.draw(); fresh.push(view(&s)); self.slots[i] = s } }
         self.dirty = true;
-        Ledger { chits: self.chits().saturating_sub(had), earned: result.marks, lines, before, after: self.rank(), unlocked, commissions, fresh, new_places, records, result }
+        Ledger { chits: self.chits().saturating_sub(had), earned: result.marks, lines, before, after: self.rank(), unlocked, commissions, fresh, new_places, records, moved, result }
     }
     /// Raise the stored rank to what the marks say and hand out everything up to it.
     pub(crate) fn promote(&mut self) -> Vec<&'static Unlock> {
@@ -350,7 +353,7 @@ impl Profile {
     pub fn loadout(&self) -> &Loadout { &self.loadout }
     /// Wear an unlock. False if it is unknown or not earned.
     pub fn equip(&mut self, id: &str) -> bool {
-        let Some(u) = crate::stock::finish(id).filter(|u| self.has(u.id)) else { return false };
+        let Some(u) = crate::stock::finish(id).filter(|u| self.owns(u.id)) else { return false };
         if let Some(s) = self.loadout.slot(u.kind, u.outfit.unwrap_or(0)) { *s = Some(u); self.dirty = true; true } else { false }
     }
     /// Back to standard issue. `outfit` matters only for `UnlockKind::Outfit`.

@@ -1,8 +1,8 @@
-//! MATTOCK. Samphire: steel bleached by salt with a crimson line behind the edge. Clinker: a fire iron, sooty, its edge still showing heat colours.
+//! MATTOCK. Samphire: steel bleached by salt with a cream band across the blade. Clinker: a fire iron, sooty, a yellow band, its edge still showing heat colours.
 use super::*;
 pub fn recipe(p: &SculptPart) -> Option<Look<'static>> {
     Some(match p.name {
-        "blade" => painted(finish("steel", [0x858B8C, 0x4A4441]), behind_edge, 0.0440, 0.0560, [0xA2303A, 0xB4472C]).with(|s, o| {
+        "blade" => painted(finish("steel", [0x858B8C, 0x4A4441]), behind_edge, 0.0525, 0.0675, [0xE9DFC4, 0xD9A02E]).with(|s, o| {
             // salt bloom low on the steel; soot instead on the fire iron
             let n = smoothstep(0.58, 0.85, fbm3(s.p * 36.0, 4, 71) + 0.60 * (1.0 - s.ao));
             if s.way == 0 { over(o, 0.30 * n, 0xCFCCC0, 0.80, 0.1) } else { over(o, 0.55 * n, 0x2B2524, 0.90, 0.0) }

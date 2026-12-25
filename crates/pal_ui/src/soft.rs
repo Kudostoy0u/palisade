@@ -6,6 +6,9 @@ use rayon::prelude::*;
 #[derive(Default)]
 pub struct SoftTex<'a> { pub font: Option<(u32, u32, &'a [u8])>, pub icons: Option<&'a Image>, pub items: Option<&'a Image>, pub map: Option<&'a Image> }
 
+/// Pictures of what can be worn, for previews without a graphics chip: pass the sheet once (`shots/pal_icons/wares.png`), then `ware_atlas::cell` answers too.
+pub fn set_wares(sheet: Image) { pal_core::ware_atlas::set_shown(pal_core::ware_atlas::drawn(&sheet.px)); let _ = WARES.set(sheet); }
+static WARES: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
 fn sample(im: &Image, u: f32, v: f32) -> [f32; 4] {
     let (x, y) = (u * im.w as f32 - 0.5, v * im.h as f32 - 0.5); let (fx, fy) = (x - x.floor(), y - y.floor()); let g = |x: f32, y: f32| im.px[(y.clamp(0.0, im.h as f32 - 1.0) as u32 * im.w + x.clamp(0.0, im.w as f32 - 1.0) as u32) as usize];
     let (a, b, c, d) = (g(x.floor(), y.floor()), g(x.floor() + 1., y.floor()), g(x.floor(), y.floor() + 1.), g(x.floor() + 1., y.floor() + 1.)); std::array::from_fn(|i| { let l = |a: u8, b: u8, t: f32| a as f32 + (b as f32 - a as f32) * t; let (p, q) = (l(a[i], b[i], fx), l(c[i], d[i], fx)); (p + (q - p) * fy) / 255.0 })
@@ -29,7 +32,7 @@ pub fn shade(mode: u32, uv: [f32; 2], col: [f32; 4], rect: [f32; 4], ex: [f32; 4
         3 => t.font.map_or([0.; 4], |f| kind3(uv, col, rect, ex, f)),
         4 => blow(col, rect, ex),
         5 => brush(col, rect, ex),
-        _ => { let im = match tex { UiTex::Icons => t.icons, UiTex::Items => t.items, UiTex::Map => t.map, _ => None }; let Some(im) = im else { return [0.; 4] }; let c = sample(im, uv[0], uv[1]); let m = if rect[2] > 0.0 { cover(boxd(vec2(rect[0], rect[1]), vec2(rect[2], rect[3]), ex[0], ex[3]), 1.0) } else { 1.0 }; [c[0] * col[0], c[1] * col[1], c[2] * col[2], c[3] * col[3] * m] }
+        _ => { let im = match tex { UiTex::Icons => t.icons, UiTex::Items => t.items, UiTex::Map => t.map, UiTex::Wares => WARES.get(), _ => None }; let Some(im) = im else { return [0.; 4] }; let c = sample(im, uv[0], uv[1]); let m = if rect[2] > 0.0 { cover(boxd(vec2(rect[0], rect[1]), vec2(rect[2], rect[3]), ex[0], ex[3]), 1.0) } else { 1.0 }; [c[0] * col[0], c[1] * col[1], c[2] * col[2], c[3] * col[3] * m] }
     }
 }
 fn hash(x: i32, y: i32) -> f32 { let n = (x as u32).wrapping_mul(374761393).wrapping_add((y as u32).wrapping_mul(668265263)); let n = (n ^ (n >> 13)).wrapping_mul(1274126177); ((n ^ (n >> 16)) & 0xffff) as f32 / 65535.0 }

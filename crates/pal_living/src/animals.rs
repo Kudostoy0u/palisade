@@ -29,7 +29,8 @@ pub struct Flock { pub kind: BirdKind, pub at: Vec3, pub mood: Mood, /// seconds
     pub t: f32, stay: f32, off: Vec2, turn: f32, seed: u32, spread: f32, on: Option<u32>, birds: u8, /// bit k: bird k was hit and is gone for good
     lost: u8, perch: [(Vec3, f32); MOST], pub gone: bool }
 /// How near a shot must pass to the middle of a bird.
-const HIT: f32 = 0.24;
+const HIT: f32 = 0.24; /// from the bird hospital to the locker on its ledge
+const LEDGE: Vec3 = Vec3::new(16.2, -0.1, 2.0);
 const MOST: usize = 6; const FLOCKS: usize = 44; const APART: f32 = 75.0;
 /// climbing, landing, circle: seconds, metres, radians per second
 const CLIMB: f32 = 3.0; const DOWN: f32 = 4.6; const ROUND: f32 = 14.0; const HIGH: f32 = 13.0; const OMEGA: f32 = 0.5;
@@ -54,15 +55,15 @@ impl Flock {
     /// How close this body may come before they go up; 0 = it does not count. Height counts almost double: footsteps below a roof matter less.
     fn alarmed_by(&self, a: &Actor, wide: f32) -> bool { if !a.alive { return false } let r = match a.mv.mode { MoveMode::Ground if a.seat.is_some() => 20.0, MoveMode::Ground => if a.mv.crouch { 2.5 } else if a.mv.vel.xz().length() > 6.5 { 11.0 } else { 6.5 }, _ => 16.0 }; let d = a.mv.pos - self.at; vec3(d.x, d.y * 1.8, d.z).length() < (r + self.spread) * wide }
 }
-pub struct Animals { pub flocks: Vec<Flock>, /// as they sat when the match was made
+pub struct Animals { pub crabs: crate::crabs::Crabs, pub fish: crate::fish::Fish, pub flocks: Vec<Flock>, /// as they sat when the match was made
     home: Vec<Flock>, mesh: [[Option<MeshId>; 6]; 3], time: f32 }
 impl Animals {
-    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Animals { let flocks = settle(sim, reg); Animals { home: flocks.clone(), flocks, mesh: std::array::from_fn(|k| std::array::from_fn(|i| reg.get(&name_of(k, i)))), time: 0.0 } }
+    pub fn new(sim: &Sim, reg: &MeshRegistry) -> Animals { let flocks = settle(sim, reg); Animals { crabs: crate::crabs::Crabs::new(sim, reg), fish: crate::fish::Fish::new(sim, reg), home: flocks.clone(), flocks, mesh: std::array::from_fn(|k| std::array::from_fn(|i| reg.get(&name_of(k, i)))), time: 0.0 } }
     /// The Courier leaves: every bird sits where it sat, none was hit.
-    pub(crate) fn restore(&mut self) { self.flocks.clone_from(&self.home); }
+    pub(crate) fn restore(&mut self) { self.flocks.clone_from(&self.home); self.crabs.restore(); self.fish.restore() }
     /// After the sim's step.
     pub fn step(&mut self, sim: &mut Sim, from: usize, heard: &mut Vec<(ActorId, Vec3, f32)>) {
-        self.time += DT; let tick = sim.tick; self.struck(sim, from); let n = sim.events.len();
+        self.time += DT; let tick = sim.tick; self.crabs.step(sim); self.fish.step(sim); self.struck(sim, from); let n = sim.events.len();
         for i in 0..self.flocks.len() { let f = &mut self.flocks[i]; if f.gone { continue } f.t += DT;
             let calm = matches!(f.mood, Mood::Sit | Mood::Land); let mut who: Option<(Option<ActorId>, Vec3)> = None;
             if calm { // each flock looks round ten times a second, and listens always
@@ -91,7 +92,7 @@ impl Animals {
     }
     /// Birds hit in this match.
     pub fn lost(&self) -> u32 { self.flocks.iter().map(|f| f.lost.count_ones()).sum() }
-    pub fn draw(&self, eye: Vec3, range: f32, alpha: f32, mut out: impl FnMut(Beast)) { let set: [Option<[MeshId; 6]>; 3] = std::array::from_fn(|k| { let m = &self.mesh[k]; Some([m[0]?, m[1]?, m[2]?, m[3]?, m[4]?, m[5]?]) });
+    pub fn draw(&self, eye: Vec3, range: f32, alpha: f32, mut out: impl FnMut(Beast)) { self.crabs.draw(eye, range, alpha, &mut out); self.fish.draw(eye, range, alpha, &mut out); let set: [Option<[MeshId; 6]>; 3] = std::array::from_fn(|k| { let m = &self.mesh[k]; Some([m[0]?, m[1]?, m[2]?, m[3]?, m[4]?, m[5]?]) });
         for (i, f) in self.flocks.iter().enumerate() { let Some(m) = set[(f.kind as usize).min(2)] else { continue }; let big = f.k().size; if f.gone || f.at.distance_squared(eye) > (range + 22.0 + f.k().away).powi(2) { continue } let t = f.t + alpha.clamp(0.0, 1.0) * DT;
             for k in (0..(f.birds as usize).min(MOST)).filter(|k| f.lost >> k & 1 == 0) { let id = (i * MOST * 8 + k * 8) as u32; let p = f.place(k, t);
                 if f.sits(k, t) { // looks about: a new direction now and then, a small bow
@@ -104,7 +105,7 @@ impl Animals {
                 let pos = p + Vec3::Y * (0.16 * big) + bob * big; out(Beast { id, mesh: m[1], pos, rot });
                 for s in [0usize, 1] { let q = if s == 0 { -1.0 } else { 1.0 }; let r = rot * Quat::from_rotation_z(up * q); let at = pos + rot * (vec3(SHOULDER.x * q, SHOULDER.y, SHOULDER.z) * big); out(Beast { id: id + 1 + s as u32, mesh: m[2 + s], pos: at, rot: r }); out(Beast { id: id + 3 + s as u32, mesh: m[4 + s], pos: at + r * vec3(ARM * big * q, 0.0, 0.0), rot: r * Quat::from_rotation_z(hand * q) }) } } }
     }
-    pub fn hash(&self, u: &mut impl FnMut(u64)) { for f in &self.flocks { u(f.mood as u64 | (f.gone as u64) << 4 | (f.lost as u64) << 8); u(f.t.to_bits() as u64); u(f.stay.to_bits() as u64) } }
+    pub fn hash(&self, u: &mut impl FnMut(u64)) { self.crabs.hash(u); self.fish.hash(u); for f in &self.flocks { u(f.mood as u64 | (f.gone as u64) << 4 | (f.lost as u64) << 8); u(f.t.to_bits() as u64); u(f.stay.to_bits() as u64) } }
 }
 /// Has somebody built something where they want to sit?
 fn blocked(f: &Flock, phys: &PhysWorld) -> bool { f.perch.iter().take(f.birds as usize).any(|p| phys.raycast(p.0 + Vec3::Y * 2.5, Vec3::NEG_Y, 2.35, |_| false).is_some()) }
@@ -122,7 +123,15 @@ fn settle(sim: &Sim, reg: &MeshRegistry) -> Vec<Flock> {
             let Some(h) = phys.raycast(q + Vec3::Y * 6.0, Vec3::NEG_Y, 9.0, |_| false) else { continue }; let good = if let Some(i) = on { h.nrm.y > 0.3 && h.pos.y > p.y - 0.5 && matches!(h.owner, Owner::Object(o) if o == i || ridge.get(sim.world.objects[o as usize].mesh.0 as usize) == Some(&true)) } else { h.owner == Owner::Terrain && h.pos.y > 0.2 };
             if good && perch[..got].iter().all(|x| x.0.distance_squared(h.pos) > 0.2) { perch[got] = (h.pos, rng.range(-PI, PI)); got += 1 } }
         if got < 3 { continue } let at = perch[..got].iter().map(|p| p.0).sum::<Vec3>() / got as f32; let spread = perch[..got].iter().map(|p| p.0.distance(at)).fold(0.0, f32::max); all.push(Flock { kind: BirdKind::Gull, at, mood: Mood::Sit, t: 0.0, stay: 0.0, off: Vec2::X, turn: 1.0, seed: rng.below(1 << 30) as u32, spread, on, birds: got as u8, lost: 0, perch, gone: false }) } }
-    inland(sim, &ridge, &coast, &mut all); all
+    inland(sim, &ridge, &coast, &mut all); all.extend(healed(sim, reg)); all
+}
+/// One gull that the bird hospital in the cape has let go again: it still sits on the ledge outside, beside the locker, and looks over the lagoon. Last in the list, so that every other flock keeps its place and number.
+fn healed(sim: &Sim, reg: &MeshRegistry) -> Option<Flock> {
+    let cave = reg.get("east/cave")?; let c = sim.world.objects.iter().find(|o| o.mesh == cave)?.pos; let locker = c + LEDGE; let out = |k: i32| yaw_dir(-PI * 0.75 + k as f32 * 0.35);
+    // the first level place an arm's length and a half from the locker, seen from the side of the water, with air above it
+    let (at, _) = (0..18).map(|k| if k % 2 == 0 { k / 2 } else { -(k + 1) / 2 }).flat_map(|k| [1.7f32, 2.3].map(|r| locker + out(k) * r)).find_map(|q| { let h = sim.phys.raycast(q + Vec3::Y * 2.5, Vec3::NEG_Y, 4.0, |_| false)?;
+        let level = h.nrm.y > 0.95 && (h.pos.y - locker.y).abs() < 0.8 && [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| sim.phys.raycast(h.pos + *d * 0.25 + Vec3::Y, Vec3::NEG_Y, 2.0, |_| false).is_some_and(|g| (g.pos.y - h.pos.y).abs() < 0.12)); level.then_some((h.pos, h.owner)) })?;
+    Some(Flock { kind: BirdKind::Gull, at, mood: Mood::Sit, t: 0.0, stay: 0.0, off: Vec2::X, turn: 1.0, seed: 0x6EA1, spread: 0.0, on: None, birds: 1, lost: 0, perch: [(at, -PI * 0.75); MOST], gone: false })
 }
 /// Crows on open ground and sparrows on roofs, away from the shore. Their own dice, so that the gulls keep their places.
 fn inland(sim: &Sim, ridge: &[bool], coast: &impl Fn(Vec2, f32) -> bool, all: &mut Vec<Flock>) {
@@ -170,5 +179,5 @@ fn flip(m: MeshData) -> MeshData { let mut m = m.map(|v| { v.pos[0] = -v.pos[0];
 fn name_of(kind: usize, part: usize) -> String { format!("animals/{}_{}", KINDS[kind.min(2)].mesh, PARTS[part.min(5)]) }
 /// The gull's shape in the colours of the other two. Crow: ink all over with a blue shine on the back; sparrow: brown back, cream belly.
 fn dress(kind: usize, m: MeshData) -> MeshData { if kind == 0 { return m } m.map(|v| { let c = [v.col[0], v.col[1], v.col[2]]; let up = v.n().y > 0.2; let n = if kind == 1 { match c { BILL | FOOT | INK => [0x1B, 0x1D, 0x26], SLATE => [0x2B, 0x31, 0x44], _ if up => [0x2E, 0x33, 0x45], _ => [0x22, 0x25, 0x31] } } else { match c { BILL => [0x4A, 0x3A, 0x33], FOOT => [0xB0, 0x7A, 0x60], INK => [0x3E, 0x2C, 0x26], SLATE => [0x8A, 0x5E, 0x40], _ if up => [0x9A, 0x6A, 0x48], _ => [0xDD, 0xCB, 0xAC] } }; v.col[..3].copy_from_slice(&n) }) }
-pub fn register(reg: &mut MeshRegistry) { if reg.get(NAMES[0]).is_some() { return } let far = |m: &MeshData| m.simplified(0.35, 0.06);
+pub fn register(reg: &mut MeshRegistry) { crate::crabs::register(reg); crate::fish::register(reg); if reg.get(NAMES[0]).is_some() { return } let far = |m: &MeshData| m.simplified(0.35, 0.06);
     for (kind, q) in KINDS.iter().enumerate() { let k = Vec3::splat(1.18 * q.size); for (i, m) in [sitting(), body(), flip(arm()), arm(), flip(hand()), hand()].into_iter().enumerate() { let m = dress(kind, m).scaled(k); let f = far(&m); reg.add_lods(&name_of(kind, i), vec![(m, 22.0 * q.size.max(0.6)), (f, 190.0 * q.size)], vec![]); } } }

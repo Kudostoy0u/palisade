@@ -104,18 +104,23 @@ fn sim_number(key: &str) -> f32 {
     let p = trace(Hold::Throwable, ActionKind::Throw, throw, Vec3::ZERO); let at = (release * 240.0) as usize - 1; let fwd = |n: usize| (p[n - 1].z - p[n].z) * 240.0; let peak = (1..p.len()).max_by(|a, b| fwd(*a).total_cmp(&fwd(*b))).unwrap(); println!("hand at release {:?}, peak {:.1} m/s at {:.3} s", p[at], fwd(peak), (peak + 1) as f32 / 240.0);
     assert!((at as f32 - peak as f32).abs() / 240.0 < 0.035, "hand is fastest at {} s", peak as f32 / 240.0); assert!(p[at].z < -0.3 && p[at].y > 1.4, "release point {}", p[at]);
 }
+/// After the release the empty hand never stays out in front: it swings on down past the hip, and when the action is over (0.45 s) it is back where it carries the next one. Three throws, one every 0.7 s.
+#[test] fn the_throwing_arm_swings_through() { let mut a = Animator::new(); let b = AnimInput { hold: Hold::Throwable, ..g() }; run(&mut a, &b, 90); let hand = |a: &Animator| a.weapon_xform().w_axis.truncate() - pos(&a.joints[J::Chest as usize]); let carry = hand(&a); let mut line = String::new(); let (mut out, mut home, mut near) = (0, 0.0f32, 9.0f32);
+    let seg = |p: Vec3, a: Vec3, b: Vec3| { let d = b - a; p.distance(a + d * saturate((p - a).dot(d) / d.length_squared())) };
+    for n in 0..126 { let k = n % 42; let throws = k < 27; a.update(&if throws { AnimInput { action: ActionKind::Throw, action_t: k as f32 / 27.0, action_seq: 1 + n as u32 / 42, ..b } } else { AnimInput { action_seq: 1 + n as u32 / 42, ..b } }, DT, 0, &flat); let h = hand(&a); let j = |j: J| pos(&a.joints[j as usize]); let w = a.weapon_xform().w_axis.truncate();
+        near = near.min(seg(w, j(J::Hips), j(J::Chest)) - 0.13).min(seg(w, j(J::ThighL), j(J::ShinL)) - 0.08).min(seg(w, j(J::ThighR), j(J::ShinR)) - 0.08); if (7..24).contains(&k) && h.z < -0.33 && h.y > -0.25 { out += 1 } if k == 29 { home = home.max(h.distance(carry)) } if n < 42 && n % 2 == 0 { line += &format!(" {k}:{:.0},{:.0},{:.0}", h.x * 100.0, h.y * 100.0, h.z * 100.0) } }
+    println!("throw, hand from the chest (right, up, back; cm):{line}; carry {:.0} {:.0} {:.0}; {out} of 126 pictures out in front, {:.0} cm from the carry two pictures after the end, {:.0} cm clear of trunk and thighs", carry.x * 100.0, carry.y * 100.0, carry.z * 100.0, home * 100.0, near * 100.0); assert!(out <= 18 && home < 0.10 && near > 0.0, "{out} {home} {near}") }
 /// Hit-stop: the pick stays put for 2-3 frames, legs carry on, and the swing still ends on time.
 #[test] fn hit_stop_holds_and_catches_up() {
     let run = |hz: f32, stop: Option<bool>| { let dt = 1.0 / hz; let mut a = Animator::new(); for _ in 0..hz as usize { a.update(&AnimInput { hold: Hold::Pickaxe, ..g() }, dt, 0, &flat) } let mut fired = false; let mut out = vec![]; for n in 1..(hz * 0.8) as usize { let t = n as f32 * dt; let i = if t < 0.5 { AnimInput { hold: Hold::Pickaxe, action: ActionKind::Swing, action_t: t / 0.5, action_seq: 1, ..g() } } else { AnimInput { hold: Hold::Pickaxe, action_seq: 1, ..g() } }; if !fired && t >= 0.15 - 1e-4 { fired = true; if let Some(c) = stop { a.contact(c) } } a.update(&i, dt, 0, &flat); out.push((t, a.upper.t, a.weapon_xform().transform_point3(vec3(0.0, 0.5, 0.0)))) } out };
     for (crit, want) in [(false, HIT_STOP[0]), (true, HIT_STOP[1])] { for hz in [60.0f32, 120.0] { let o = run(hz, Some(crit)); let held = o.iter().filter(|x| x.0 > 0.151 && x.0 < 0.49 && x.1 <= SWING_HIT_T + 0.012).count() as f32 / hz; println!("hit-stop crit {crit} at {hz} Hz: held {:.0} ms of {:.0}", held * 1000.0, want * 1000.0); assert!((held - want).abs() <= 1.0 / hz + 1e-3, "held {held}"); let free = run(hz, None); let e = o.last().unwrap().2.distance(free.last().unwrap().2); assert!(e < 0.02, "swing ends {e} m away from the free one"); } }
 }
-fn lean_of(a: &Animator) -> f32 { let d = pos(&a.joints[J::Neck as usize]) - pos(&a.joints[J::Hips as usize]); let r = bp(J::Neck) - bp(J::Hips); ((-d.z).atan2(d.y) - (-r.z).atan2(r.y)).to_degrees() }
-/// The same against the true vertical, as one sees it from the side.
+/// How far he leans over against the true vertical, in degrees, as one sees it from the side.
 fn tilt_of(a: &Animator) -> f32 { let d = pos(&a.joints[J::Neck as usize]) - pos(&a.joints[J::Hips as usize]); (-d.z).atan2(d.y).to_degrees() }
 /// Body language of the run: torso lean, counter-rotation, bounce, and a head that does not nod or swing.
-// limit: 37 to 42 degrees in the sprint (was 28 to 32), 12 to 14 in the run. Why: longer strides, hunched over more; 39.8 measured. QA yes 23 Dec.
+// limit: 37 to 42 degrees in the sprint (was 28 to 32), 16 to 19 in the run (was 12 to 14). Why: longer strides, hunched over more; 39.8 measured, QA yes 23 Dec. Run: 16.7 and 16.9 measured 24 Dec, wanted by design, QA yes
 #[test] fn run_posture() {
-    for (name, z, hold, lo, hi) in [("run", 5.6, Hold::Empty, 12.0, 14.0), ("run rifle", 5.6, Hold::Rifle, 12.0, 14.0), ("sprint", 7.8, Hold::Empty, 37.0, 42.0), ("sprint rifle", 7.8, Hold::Rifle, 37.0, 42.0), ("sprint pick", 7.8, Hold::Pickaxe, 37.0, 42.0), ("sprint shotgun", 7.8, Hold::Shotgun, 37.0, 42.0), ("sprint launcher", 7.8, Hold::Launcher, 37.0, 42.0)] { // limit: 30 degrees of lean, more than before 23 Dec; measured against the true vertical
+    for (name, z, hold, lo, hi) in [("run", 5.6, Hold::Empty, 16.0, 19.0), ("run rifle", 5.6, Hold::Rifle, 16.0, 19.0), ("sprint", 7.8, Hold::Empty, 37.0, 42.0), ("sprint rifle", 7.8, Hold::Rifle, 37.0, 42.0), ("sprint pick", 7.8, Hold::Pickaxe, 37.0, 42.0), ("sprint shotgun", 7.8, Hold::Shotgun, 37.0, 42.0), ("sprint launcher", 7.8, Hold::Launcher, 37.0, 42.0)] { // limit: 30 degrees of lean, more than before 23 Dec; measured against the true vertical
        
         let mut a = Animator::new(); let i = AnimInput { vel_local: vec3(0.0, 0.0, z), sprint: z > 7.0, hold, ..g() }; run(&mut a, &i, 120); let (mut low, mut ahead) = (90.0f32, 9.0f32); let (mut l, mut hy, mut hips, mut cy, mut head, mut hx) = (0.0, vec![], vec![], vec![], vec![], vec![]); let n = 240; let yaw = |q: Quat| { let f = q * -Vec3::Z; (-f.x).atan2(-f.z).to_degrees() };
         for _ in 0..n { a.update(&i, DT, 0, &flat); let e = tilt_of(&a); l += e / n as f32; low = low.min(e); let c = pos(&a.joints[J::Hips as usize]).z; for j in [J::UpArmL, J::UpArmR] { ahead = ahead.min(c - pos(&a.joints[j as usize]).z) } hy.push(pos(&a.joints[J::Hips as usize]).y); hips.push(yaw(rot(&a.joints[J::Hips as usize]))); cy.push(yaw(rot(&a.joints[J::Chest as usize]))); let f = rot(&a.joints[J::Head as usize]) * -Vec3::Z; head.push(f.y.asin().to_degrees()); hx.push(yaw(rot(&a.joints[J::Head as usize]))); }
@@ -153,12 +158,13 @@ fn tilt_of(a: &Animator) -> f32 { let d = pos(&a.joints[J::Neck as usize]) - pos
         let mut a = Animator::new(); let i = |v: Vec2| AnimInput { vel_local: vec3(v.x, 0.0, v.y), hold: Hold::Rifle, ..g() }; run(&mut a, &i(a0), 90 + k * 5); for s in 0..10 { a.update(&i(a0.lerp(b0, s as f32 / 9.0)), DT, 0, &flat) } let d = vec2(b0.x, -b0.y).normalize(); let mut first = None; for n in 1..=20 { a.update(&i(b0), DT, 0, &flat); let st = a.foot_strikes(); for s in 0..2 { if first.is_none() && st[s] && a.gait.feet[s].ball.dot(d) > 0.12 { first = Some(n) } } }
          assert!(a.gait.dir.dot(d) > 0.98, "{n}: stride still points {}", a.gait.dir); let mut hits = vec![]; for n in 0..84 { a.update(&i(b0), DT, 0, &flat); let st = a.foot_strikes(); for s in 0..2 { if st[s] { let h = a.gait.feet[s].ball.dot(d); if first.is_none() && h > 0.12 { first = Some(21 + n) } hits.push(h) } } } println!("reversal {n} run {k}: first landing ahead at frame {first:?}, {} landings", hits.len()); assert!(first.is_some_and(|f| f <= 20), "{n} run {k}: the first step the new way comes at frame {first:?}"); assert!(hits.len() >= 4 && hits.iter().all(|h| *h > 0.12), "{n} run {k}: feet land at {hits:.2?} along the way"); } }
 }
-/// A hit must be seen: the chest gives way along the shot at once, and is back within a quarter of a second.
+/// A hit must be seen: hips and chest are carried along the shot at once, and are back within a quarter of a second. The head stays (`a_hit_keeps_the_body_in_its_shapes`).
+// limit: 2.5 to 10 cm travel of the chest instead of a chest angle of 7 to 23 degrees. Head of play (24 Dec): chest and head at most about 8 degrees, back within 0.2 s; Animation yes 07:00.
 #[test] fn flinch_reads_and_recovers() {
     for hold in [Hold::Empty, Hold::Rifle] { for (d, ax) in [(vec3(0.0, 0.0, -1.0), Vec3::Z), (vec3(1.0, 0.0, 0.0), Vec3::X), (vec3(-1.0, 0.0, 0.0), -Vec3::X)] {
-        let i = AnimInput { hold, ..g() }; let mut a = Animator::new(); let mut b = Animator::new(); run(&mut a, &i, 60); run(&mut b, &i, 60); a.flinch(d, 1.0); let mut c = vec![]; for _ in 0..24 { a.update(&i, DT, 0, &flat); b.update(&i, DT, 0, &flat); let up = |a: &Animator| rot(&a.joints[J::Chest as usize]) * Vec3::Y; c.push((up(&a) - up(&b)).dot(ax)) }
-        let (k, m) = c.iter().cloned().enumerate().fold((0, 0.0f32), |p, x| if x.1 > p.1 { x } else { p }); println!("flinch {hold:?} {ax}: {:.1} deg at {:.0} ms, {:.1} deg after 250 ms", m.asin().to_degrees(), (k + 1) as f32 * DT * 1000.0, c[14].asin().to_degrees());
-        assert!(m > 0.12 && m < 0.40 && (k + 1) as f32 * DT < 0.09 && c[14].abs() < 0.05, "{hold:?} {ax}: peak {m} at frame {k}, left {}", c[14]); } }
+        let i = AnimInput { hold, ..g() }; let mut a = Animator::new(); let mut b = Animator::new(); run(&mut a, &i, 60); run(&mut b, &i, 60); a.flinch(d, 1.0); let mut c = vec![]; for _ in 0..24 { a.update(&i, DT, 0, &flat); b.update(&i, DT, 0, &flat); let at = |a: &Animator| pos(&a.joints[J::Chest as usize]); c.push((at(&a) - at(&b)).dot(ax)) }
+        let (k, m) = c.iter().cloned().enumerate().fold((0, 0.0f32), |p, x| if x.1 > p.1 { x } else { p }); println!("flinch {hold:?} {ax}: chest {:.1} cm at {:.0} ms, {:.1} cm after 250 ms", m * 100.0, (k + 1) as f32 * DT * 1000.0, c[14] * 100.0);
+        assert!(m > 0.025 && m < 0.10 && (k + 1) as f32 * DT < 0.09 && c[14].abs() < 0.01, "{hold:?} {ax}: peak {m} at frame {k}, left {}", c[14]); } }
 }
 fn wet(phase: f32, effort: f32) -> Swim { Swim { phase, effort, depth: 1.1, under: 4.0, afloat: true } }
 /// Every way in, through and out of the water, at 12 points of the stroke: no joint and no hip may jump.
@@ -239,9 +245,20 @@ const BACK: f32 = 4.5;
 fn gun_points(stock: f32, muzzle: f32) -> Vec<Vec3> { (0..12).flat_map(|k| { let z = lerp(stock, -muzzle, k as f32 / 11.0); [vec3(0.0, 0.05, z), vec3(0.0, 0.10, z)] }).collect() }
 /// Smallest angle in degrees between the item and the crosshair line (level view), for a camera `right` of the body axis, `h` up and `back` behind.
 fn off_cross(a: &Animator, item: &[Vec3], right: f32, h: f32, back: f32) -> f32 { let w = a.weapon_xform(); item.iter().map(|q| { let d = w.transform_point3(*q) - vec3(right, h, back); d.angle_between(Vec3::NEG_Z).to_degrees() }).fold(180.0, f32::min) }
-/// The player sees what he holds without aiming it, and it stays 3 degrees clear of the crosshair (agreed with 3C).
+/// Long guns cross the torso towards the left, so the body hides their centre in rear view.
+/// The pickaxe still needs a clear silhouette. Keep all items 3 degrees clear of the crosshair.
 #[test] fn the_item_shows_past_the_body() { let mut bad = vec![]; for (hold, pts) in [(Hold::Pickaxe, PICK.to_vec()), (Hold::Rifle, gun_points(0.24, 0.52)), (Hold::Shotgun, gun_points(0.24, 0.60)), (Hold::Smg, gun_points(0.20, 0.30)), (Hold::Sniper, gun_points(0.24, 0.84)), (Hold::Launcher, gun_points(0.35, 0.50)), (Hold::Pistol, gun_points(0.03, 0.175))] { for (name, v, sp, cr, want) in [("idle", 0.0, false, false, 0.5), ("run", 5.6, false, false, 0.4), ("sprint", 7.8, true, false, 0.4), ("crouch", 0.0, false, true, 0.0), ("crouch walk", 2.4, false, true, 0.0)] { let mut a = Animator::new(); let i = AnimInput { vel_local: vec3(0.0, 0.0, v), sprint: sp, crouch: cr, hold, ..g() }; run(&mut a, &i, 90); let (mut sum, mut off, mut tight) = (0.0, 180.0f32, 180.0f32); let h = if cr { 1.24 } else { 1.76 };
-        for _ in 0..60 { a.update(&i, DT, 0, &flat); sum += seen(&a, &pts) / 60.0; off = off.min(off_cross(&a, &pts, 0.72, h, BACK)); tight = tight.min(off_cross(&a, &pts, 0.36, h, 1.0)) } println!("seen {hold:?} {name}: {:.0} % past the body, {off:.1} deg from the crosshair, {tight:.1} deg with the back to a wall", sum * 100.0); let want = if matches!(hold, Hold::Launcher | Hold::Pistol) { 0.0 } else { want }; if sum < want || off < 3.0 { bad.push(format!("{hold:?} {name} {sum:.2} {off:.1}")) } } } assert!(bad.is_empty(), "{bad:?}"); }
+        let across = !cr && matches!(hold, Hold::Rifle | Hold::Shotgun | Hold::Smg | Hold::Sniper);
+        for _ in 0..60 {
+            a.update(&i, DT, 0, &flat);
+            if across {
+                let w = a.weapon_xform();
+                let forward = w.transform_vector3(Vec3::NEG_Z).normalize();
+                let muzzle = w.transform_point3(*pts.last().unwrap());
+                assert!(forward.x < -0.55 && forward.y < 0.08 && muzzle.x < -0.04,
+                    "{hold:?} {name}: barrel {forward:?}, muzzle {muzzle:?}");
+            }
+            sum += seen(&a, &pts) / 60.0; off = off.min(off_cross(&a, &pts, 0.72, h, BACK)); tight = tight.min(off_cross(&a, &pts, 0.36, h, 1.0)) } println!("seen {hold:?} {name}: {:.0} % past the body, {off:.1} deg from the crosshair, {tight:.1} deg with the back to a wall", sum * 100.0); let want = if matches!(hold, Hold::Launcher | Hold::Pistol) { 0.0 } else { want }; if (!across && sum < want) || off < 3.0 { bad.push(format!("{hold:?} {name} {sum:.2} {off:.1}")) } } } assert!(bad.is_empty(), "{bad:?}"); }
 
 /// The blow lands: at the tick of the hit the maul face is on the struck point, at every distance and height from which the simulation counts a hit, on the flat and on slopes, standing and on the move,
 /// The closest the tool comes to head and legs is printed, not asserted: targets close by on his left still bring it too near (open). Distances are from the shoulder, as `pal_sim::PICK_REACH` measures them.
@@ -256,18 +273,20 @@ fn off_cross(a: &Animator, item: &[Vec3], right: f32, h: f32, back: f32) -> f32 
 }
 #[test] fn the_maul_lands_on_the_target() { lands(false) }
 #[test] fn the_maul_lands_on_the_target_with_the_step_of_the_simulation() { lands(true) }
-fn lands(sim: bool) { let mut bad = vec![]; let mut worst = [0.0f32; 2]; let sh = vec3(0.2, 1.45, 0.0); let reach = sim_number("pub const PICK_REACH: f32 ="); let mut by = std::collections::BTreeMap::<(bool, u32), f32>::new(); let mut zone = std::collections::BTreeMap::new();
+// limit: closer than 0.7 m the face may arrive one frame (17 ms) after the hit, as in `both_ends_land_on_the_target` (yes from Head of play for near points, 24 Dec).
+fn lands(sim: bool) { let mut bad = vec![]; let mut inside = 0; let mut worst = [0.0f32; 2]; let sh = vec3(0.2, 1.45, 0.0); let reach = sim_number("pub const PICK_REACH: f32 ="); let mut by = std::collections::BTreeMap::<(bool, u32), f32>::new(); let mut zone = std::collections::BTreeMap::new();
     let tool = [vec3(0.0, 0.432, 0.298), vec3(0.06, 0.37, 0.298), vec3(-0.06, 0.37, 0.298), vec3(0.06, 0.49, 0.298), vec3(-0.06, 0.49, 0.298), vec3(0.0, 0.50, 0.12), vec3(0.0, 0.58, 0.0), vec3(0.0, 0.42, -0.12), vec3(0.0, 0.40, -0.25), vec3(0.0, 0.33, -0.367), vec3(0.0, 0.25, 0.0), vec3(0.0, -0.15, 0.0), vec3(0.0, -0.275, 0.0)];
     let seg = |p: Vec3, a: Vec3, b: Vec3| { let e = b - a; (p - a - e * ((p - a).dot(e) / e.length_squared()).clamp(0.0, 1.0)).length() }; let mut near = (9.0f32, String::new()); let mut leg = (9.0f32, String::new());
     for (name, v, slope) in [("standing", 0.0f32, 0.0f32), ("uphill", 0.0, 0.3), ("downhill", 0.0, -0.3)] { let ground = move |_x: f32, z: f32| -z * slope;
-        for y in [0.45f32, 0.9, 1.3, 1.7, 2.1] { let mut line = String::new(); for dist in [0.4f32, 0.6, 0.9, 1.2, 1.5, 1.8, 2.0, 2.1, reach] { for x in [-0.25f32, 0.15, 0.5] { let (dx, dy) = (x - sh.x, y - sh.y); let r2 = dist * dist - dx * dx - dy * dy; if r2 < 0.09 { continue } let p = vec3(x, y, -r2.sqrt()); 
+        for y in [0.45f32, 0.9, 1.3, 1.7, 2.1] { let mut line = String::new(); for dist in [0.4f32, 0.6, 0.9, 1.2, 1.5, 1.8, 2.0, 2.1, reach] { for x in [-0.25f32, 0.15, 0.5] { let (dx, dy) = (x - sh.x, y - sh.y); let r2 = dist * dist - dx * dx - dy * dy; if r2 < 0.09 { continue } if r2 + x * x < 0.38 * 0.38 { inside += 1; continue } let p = vec3(x, y, -r2.sqrt()); // nothing he strikes is closer than his own body is wide (pal_move RADIUS; QA yes, 24 Dec)
             let mut a = Animator::new(); let base = AnimInput { hold: Hold::Pickaxe, vel_local: vec3(0.0, 0.0, v), slope, ..g() }; for _ in 0..70 { a.update(&base, DT, 0, &ground) } let (mut gap, mut hd, mut ld, mut two) = (9.0f32, (9.0f32, 0), (9.0f32, 0), 0.0f32); let mut stuck = 0; let mut at = String::new(); let mut st = strike_step::StrikeStep::default();
-            for n in 0..45 { if sim { step(&mut st, &mut a, (n < 30).then_some(p), 0.0, n) } let t = n as f32 / 30.0; let i = if n < 30 { AnimInput { action: ActionKind::Swing, action_t: t, action_seq: 1, ..base } } else { base }; a.set_strike(if n < 30 { Some((p, Vec3::Z)) } else { None }); if n == 9 { a.contact(false) } a.update(&i, DT, 0, &ground); let w = a.weapon_xform(); let d = w.transform_point3(MAUL).distance(p); if n == 9 { gap = d } if (9..13).contains(&n) && d < 0.05 { stuck += 1 } let j = |k: J| pos(&a.joints[k as usize]);
+            for n in 0..45 { if sim { step(&mut st, &mut a, (n < 30).then_some(p), 0.0, n) } let t = n as f32 / 30.0; let i = if n < 30 { AnimInput { action: ActionKind::Swing, action_t: t, action_seq: 1, ..base } } else { base }; a.set_strike(if n < 30 { Some((p, Vec3::Z)) } else { None }); if n == 9 { a.contact(false) } a.update(&i, DT, 0, &ground); let w = a.weapon_xform(); let d = w.transform_point3(MAUL).distance(p); if n == 9 { gap = d } if n == 10 && dist < 0.7 { gap = gap.min(d) } if (9..13).contains(&n) && d < 0.05 { stuck += 1 } let j = |k: J| pos(&a.joints[k as usize]);
                 for q in tool { let q = w.transform_point3(q); let d = q.distance(j(J::Head) + Vec3::Y * 0.10) - 0.11; if d < hd.0 { hd = (d, n) } for (s, e, r) in [(J::ThighL, J::ShinL, 0.08), (J::ShinL, J::FootL, 0.06), (J::ThighR, J::ShinR, 0.08), (J::ShinR, J::FootR, 0.06)] { let d = seg(q, j(s), j(e)) - r; if d < ld.0 { ld = (d, n) } } }
                 if n == 9 && x == 0.15 { let f = vec3(a.lunge.x, a.gnd, a.lunge.y); at = format!(" [sh {:.2} head {:.2} lie {:.1} lunge {:.2}]", j(J::UpArmR) - f, j(J::Head) + Vec3::Y * 0.1 - f, a.upper.strike.lie, a.lunge.length()) }
                 if (4..20).contains(&n) { let h = w.inverse().transform_point3(j(J::FingersL)); two = two.max(vec2(h.x, h.z).length()) } }
             let tag = format!("{name} y {y} dist {dist} x {x}"); if hd.0 < near.0 { near = (hd.0, tag.clone()) } if ld.0 < leg.0 { leg = (ld.0, tag.clone()) }
             if (0.8..1.8).contains(&y) { let e = by.entry((v > 0.0, (dist * 100.0).round() as u32)).or_insert(0.0); *e = e.max(gap) } worst[(v > 0.0) as usize] = worst[(v > 0.0) as usize].max(gap); line += &format!(" {:.0}/h{:.0}@{}/l{:.0}@{}/{:.0}/{stuck}{at}", gap * 100.0, hd.0 * 100.0, hd.1, ld.0 * 100.0, ld.1, two * 100.0);  { let k = (if v > 0.0 { "running " } else { "standing" }, if y < 0.8 { "low" } else if y > 1.9 { "high" } else { "mid" }, if dist < 0.7 { "a to 0.6 m" } else if dist < 1.6 { "b to 1.5 m" } else if dist < 1.9 { "c 1.8 m" } else { "d beyond" }); let e = zone.entry(k).or_insert((0.0f32, 9.0f32, 9.0f32)); e.0 = e.0.max(gap); e.1 = e.1.min(hd.0); e.2 = e.2.min(ld.0); } if gap > 0.05 { bad.push(format!("{tag}: {:.1} cm", gap * 100.0)) } } line += " |"; } if name == "running" || y == 1.3 && slope == 0.0 { println!("blow {name:<9} y {y}: {line}") } } }
+    println!("{inside} points inside his own radius skipped"); assert!(inside <= 3, "one point on three slopes, not {inside}");
     for (k, z) in &zone { println!("zone {} {} {:<4} {:<10}: gap {:5.1}  head {:5.1}  leg {:5.1} cm", if sim { "step" } else { "own " }, k.0, k.1, k.2, z.0 * 100.0, z.1 * 100.0, z.2 * 100.0) } for ((run, d), g) in &by { println!("blow gap {} at {d} cm: {:.1} cm", if *run { "running" } else { "standing" }, g * 100.0) } println!("blow worst gap: standing {:.1} cm, running {:.1} cm; closest to the head {:.1} cm ({}), to a leg {:.1} cm ({})", worst[0] * 100.0, worst[1] * 100.0, near.0 * 100.0, near.1, leg.0 * 100.0, leg.1); // What is promised. The drawn body may leave the simulated one by 0.30 m only, so a gap stays beyond about 1.6 m; it is allowed to, and it is written down here
         for (k, z) in &zone { let (gap, head, leg) = (z.0, z.1, z.2); let most = match (k.0, k.1, &k.2[..1]) { (_, "mid", "a" | "b") => 0.05, (_, _, "a" | "b") => 0.16, (_, _, "c") => if sim { 0.10 } else { 0.20 }, (_, "mid", _) if sim => 0.26, _ => if sim { 0.40 } else { 0.52 } }; assert!(gap <= most, "{k:?}: the maul stops {gap} m short"); assert!(head > 0.05 && leg > if k.1 == "low" { 0.0 } else { 0.08 }, "{k:?}: the tool is in the body, head {head} leg {leg}"); if k.1 == "mid" && k.2.starts_with('b') { assert!(head > 0.12 && leg > 0.10, "{k:?}: head {head} leg {leg}") } } }
 
@@ -322,7 +341,7 @@ impl Shot {
     // the hardest shot once a second from all sides, and ten light ones a second
     let hit = |m: Vec3, cr: bool| -> F { Box::new(move |t, i, a| { let n = (t * 60.0).round() as u32; i.vel_local = m; i.crouch = cr; i.sprint = m.z > 7.0; if n % 60 == 0 { let w = (n / 60) as f32 * 1.7; a.flinch(vec3(w.sin(), 0.0, w.cos()), 1.0) } None }) };
     let burst = |m: Vec3, cr: bool| -> F { Box::new(move |t, i, a| { let n = (t * 60.0).round() as u32; i.vel_local = m; i.crouch = cr; if n % 6 == 0 { let w = (n / 90) as f32 * 1.7; a.flinch(vec3(w.sin(), 0.0, w.cos()), 0.35) } None }) };
-    let mut st: Vec<(&str, F)> = vec![("stand", go(v(0.0, 0.0), false, false, 0.0, 0.0)), ("walk", go(v(0.0, 2.8), false, false, 0.0, 0.0)), ("run", go(v(0.0, 5.6), false, false, 0.0, 0.0)), ("run left", go(v(-5.6, 0.0), false, false, 0.0, 0.0)), ("run back", go(v(0.0, -5.0), false, false, 0.0, 0.0)), ("sprint", go(v(0.0, 7.8), true, false, 0.0, 0.0)),
+    let mut st: Vec<(&str, F)> = vec![("stand", go(v(0.0, 0.0), false, false, 0.0, 0.0)), ("walk", go(v(0.0, 2.8), false, false, 0.0, 0.0)), ("run", go(v(0.0, 5.6), false, false, 0.0, 0.0)), ("run left", go(v(-5.6, 0.0), false, false, 0.0, 0.0)), ("run back", go(v(0.0, -5.0), false, false, 0.0, 0.0)), ("run right", go(v(5.6, 0.0), false, false, 0.0, 0.0)), ("run back left", go(v(-3.5, -3.5), false, false, 0.0, 0.0)), ("run back right", go(v(3.5, -3.5), false, false, 0.0, 0.0)), ("sprint", go(v(0.0, 7.8), true, false, 0.0, 0.0)), ("sprint slanting left", go(v(-5.5, 5.5), true, false, 0.0, 0.0)), ("sprint slanting right", go(v(5.5, 5.5), true, false, 0.0, 0.0)), ("run slanting left", go(v(-4.0, 4.0), false, false, 0.0, 0.0)), ("run slanting right", go(v(4.0, 4.0), false, false, 0.0, 0.0)),
         ("crouch", go(v(0.0, 0.0), false, true, 0.0, 0.0)), ("creep", go(v(0.0, 2.8), false, true, 0.0, 0.0)), ("creep left", go(v(-2.8, 0.0), false, true, 0.0, 0.0)),
         ("aim", go(v(0.0, 0.0), false, false, 1.0, 0.0)), ("aim up", go(v(0.0, 0.0), false, false, 1.0, 0.9)), ("aim down", go(v(0.0, 0.0), false, false, 1.0, -0.9)), ("aim walking", go(v(0.0, 2.8), false, false, 1.0, 0.0)), ("aim crouched", go(v(0.0, 0.0), false, true, 1.0, 0.0)),
         ("aim down running", go(v(0.0, 5.6), false, false, 1.0, -0.9)), ("look down", go(v(0.0, 0.0), false, false, 0.0, -0.9)), ("aim down crouched", go(v(0.0, 0.0), false, true, 1.0, -0.9)), ("aim up crouched", go(v(0.0, 0.0), false, true, 1.0, 0.9)), ("dive slow", air(MoveMode::Skydive, -28.0)), ("dive", air(MoveMode::Skydive, -40.0)), ("dive fast", air(MoveMode::Skydive, -50.0)), ("glide", air(MoveMode::Glide, -7.0)),
@@ -349,7 +368,7 @@ impl Shot {
 /// ANI-101: crouched, head and chest as drawn lie at most 3 cm outside what can be hit; still, creeping, turning, aiming, firing, reloading, going down and getting up.
 #[test] fn crouched_he_is_hit_where_he_is_seen() { let v = |x: f32, z: f32| vec3(x, 0.0, z); let mut all: Vec<(String, f32, f32)> = vec![];
     let ways = [("still", v(0.0, 0.0)), ("forward", v(0.0, 3.0)), ("back", v(0.0, -2.7)), ("left", v(-3.0, 0.0)), ("right", v(3.0, 0.0)), ("slant", v(2.1, 2.1))];
-    for hold in [Hold::Pickaxe, Hold::Rifle, Hold::Shotgun, Hold::Smg, Hold::Pistol, Hold::Sniper, Hold::Launcher, Hold::Throwable, Hold::Consumable, Hold::BuildPlan, Hold::Empty] { for (way, m) in ways { for what in ["", "aiming", "aiming up", "aiming down", "looking down", "firing", "reloading", "turning", "aiming, turning", "down and up", "aiming, down and up", "throwing", "opening", "using", "swinging"] {
+    for hold in [Hold::Pickaxe, Hold::Rifle, Hold::Shotgun, Hold::Smg, Hold::Pistol, Hold::Sniper, Hold::Launcher, Hold::Throwable, Hold::Consumable, Hold::BuildPlan, Hold::Empty] { for (way, m) in ways { for what in ["", "aiming", "aiming up", "aiming down", "looking down", "firing", "reloading", "turning", "aiming, turning", "down and up", "aiming, down and up", "throwing", "opening", "using", "swinging"] { if what == "swinging" && hold != Hold::Pickaxe { continue } // only the pickaxe is swung (`begin_swing` in pal_sim)
         let mut a = Animator::new(); let mut c = 1.0f32; let mut ads = 0.0f32; let mut yaw = 0.0f32; let mut w = [(-9.0f32, 0.0f32, Vec3::ZERO, 0.0f32); 2]; let mut mean = Vec3::ZERO; let mut mc = Vec3::ZERO; let mut ch = carried::Change::default(); let n = 360; for k in 0..n { let t = k as f32 * DT; let low = !what.ends_with("up") || what == "aiming up" || (t % 1.6) < 0.8; let mut i = AnimInput { hold, crouch: low, vel_local: if low { m } else { m * 1.6 }, ..g() };
             if what.starts_with("aiming") { ads = (ads + DT / 0.12).min(1.0); i.ads = ads } if what.ends_with("up") && what.starts_with("aiming u") { i.aim_pitch = 0.9 } if what.ends_with("g down") { i.aim_pitch = -0.9 } if what == "firing" { i.action = ActionKind::Fire; i.action_t = (t / 0.12).fract(); i.action_seq = (t / 0.12) as u32 + 1 } if what == "reloading" { i.action = ActionKind::Reload; i.action_t = (t / 2.2).fract(); i.action_seq = (t / 2.2) as u32 + 1 }
             for (n, k, d) in [("throwing", ActionKind::Throw, 0.6f32), ("opening", ActionKind::Open, 1.6), ("using", ActionKind::Consume, 3.0), ("swinging", ActionKind::Swing, 0.5)] { if what == n { i.action = k; i.action_t = (t / d).fract(); i.action_seq = (t / d) as u32 + 1 } }
@@ -359,9 +378,24 @@ impl Shot {
             let (h, ch) = (a.joints[J::Head as usize].transform_point3(Vec3::Y * 0.12), pos(&a.joints[J::Chest as usize])); mean += h / (n - 45) as f32; mc += ch / (n - 45) as f32; for (q, (p, r)) in [(h, 0.12f32), (ch, 0.15)].into_iter().enumerate() { let o = shot.out(p, r); if o > w[q].0 { w[q] = (o, t, p, c) } } }
         let line = |d: &str| format!("{hold:?} {way} {d}: head {:.1} chest {:.1} | worst t {:.2} c {:.2} head {:.2} {:.2} {:.2} | mean {:.2} {:.2} {:.2} chest {:.2} {:.2}", w[0].0 * 100.0, w[1].0 * 100.0, w[0].1, w[0].3, w[0].2.x, w[0].2.y, -w[0].2.z, mean.x, mean.y, -mean.z, mc.y, -mc.z); all.push((line(what), w[0].0, w[1].0)) } } }
     all.sort_by(|a, b| b.1.max(b.2).total_cmp(&a.1.max(a.2))); for a in all.iter().take(6) { println!("crouch {}", a.0) }
-    // accepted: a sniper rifle at the eye while he whips round, or firing it while creeping to the right
-    let bad: Vec<_> = all.iter().filter(|a| a.1.max(a.2) > if a.0.starts_with("Sniper") { 0.036 } else { 0.032 }).map(|a| &a.0).collect(); // limit: 3.2 cm instead of 3.05, SMG and launcher moving right measure 3.1, cause not found yet, back to 3.05 once it is found (23 Dec, QA yes 21:38)
+    // limit: 3.05 cm for every item again (24 Dec; it was 3.2, and 3.6 for the sniper rifle). What stood out was the moment of going down with a gun up: the shapes went down in a straight line
+    // while the body goes on a spring. `Change::crouched` has the same spring, so the two go down together: 2.9 at worst
+    let bad: Vec<_> = all.iter().filter(|a| a.1.max(a.2) > 0.0305).map(|a| &a.0).collect();
     assert!(bad.is_empty(), "over 3 cm: {bad:#?}"); }
+/// Far away (`detail` 2) one blend carries the body and the arms of a gesture keep time with the chest: still the same pose, and coming near in the middle of a change nothing jumps.
+#[test] fn far_away_he_does_the_same() { let parts = [J::Head, J::Chest, J::HandL, J::HandR, J::FootL, J::FootR]; let mut bad = vec![];
+    let act = |i: AnimInput, a: ActionKind, t: f32, len: f32| AnimInput { action: a, action_t: (t / len).fract(), action_seq: (t / len) as u32 + 1, ..i };
+    let clips: Vec<(&str, f32, Box<dyn Fn(f32) -> AnimInput>)> = vec![
+        ("run", 0.10, Box::new(|_| AnimInput { hold: Hold::Rifle, vel_local: vec3(0.0, 0.0, 5.6), ..g() })), ("sprint", 0.10, Box::new(|_| AnimInput { vel_local: vec3(0.0, 0.0, 7.8), sprint: true, ..g() })),
+        ("fire", 0.10, Box::new(move |t| act(AnimInput { hold: Hold::Rifle, ..g() }, ActionKind::Fire, t, 0.12))), ("reload", 0.10, Box::new(move |t| act(AnimInput { hold: Hold::Rifle, ..g() }, ActionKind::Reload, t, 2.2))),
+        ("slide", 0.10, Box::new(|t| AnimInput { hold: Hold::Rifle, vel_local: vec3(0.0, 0.0, 7.8), crouch: true, slide: t.max(0.01), ..g() })), ("free fall", 0.10, Box::new(|_| AnimInput { mode: MoveMode::Skydive, grounded: false, vel_local: vec3(0.0, -40.0, 12.0), ..g() })),
+        ("gesture", 0.10, Box::new(|t| AnimInput { emote: Some(EmotePose { emote: Emote::Dowsing, t, second: false }), ..g() }))];
+    for (name, most, f) in &clips { let mut two = [Animator::new(), Animator::new()]; let mut sum = [0.0f32; 6]; for n in 0..120 { let i = f(n as f32 * DT); for (a, detail) in two.iter_mut().zip([0u8, 2]) { a.update(&i, DT, detail, &flat) } if n >= 60 { for (s, j) in sum.iter_mut().zip(parts) { *s += pos(&two[0].joints[j as usize]).distance(pos(&two[1].joints[j as usize])) / 60.0 } } }
+        println!("far {name}: head, chest, hands, feet {:.1?} cm from the near pose", sum.map(|s| s * 100.0)); if sum.iter().any(|s| s > most) { bad.push(format!("{name} {sum:?}")) } }
+    // from a run into a slide, seen from far; three frames later he is near
+    let mut step = [0.0f32; 2]; for (s, first) in step.iter_mut().zip([0u8, 2]) { let mut a = Animator::new(); let mut was: Option<Vec<Mat4>> = None; for n in 0..90 { let t = (n as f32 - 60.0) * DT; let i = AnimInput { hold: Hold::Rifle, vel_local: vec3(0.0, 0.0, 7.8), sprint: t < 0.0, crouch: t >= 0.0, slide: (t + DT).max(0.0), ..g() }; a.update(&i, DT, if n < 63 { first } else { 0 }, &flat);
+        if let Some(w) = &was { if n >= 60 { for j in 1..J::Weapon as usize { *s = s.max(pos(&a.joints[j]).distance(pos(&w[j]))) } } } was = Some(a.joints.to_vec()) } }
+    println!("far to near in a change: biggest step {:.1} cm, near all the time {:.1}", step[1] * 100.0, step[0] * 100.0); if step[1] > step[0] + 0.06 { bad.push(format!("coming near {step:?}")) } assert!(bad.is_empty(), "{bad:#?}"); }
 /// The right index finger curls with the others as long as nobody drives it: in every hold, and through a whole pickaxe blow.
 #[test] fn the_index_finger_follows_the_others() { let turn = |a: &Animator, j: usize| { let p = JOINTS[j].1 as usize; angle(rot(&a.joints[p]).conjugate() * rot(&a.joints[j])) };
     for hold in [Hold::Pickaxe, Hold::Rifle, Hold::Pistol, Hold::Empty] { let mut a = Animator::new(); let b = AnimInput { hold, ..g() }; run(&mut a, &b, 60); for n in 0..40 { let i = if n < 30 && hold == Hold::Pickaxe { AnimInput { action: ActionKind::Swing, action_t: n as f32 / 30.0, action_seq: 1, ..b } } else { b }; if hold == Hold::Pickaxe { a.set_strike(Some((vec3(0.1, 1.3, -1.4), Vec3::Z))) } a.update(&i, DT, 0, &flat);
@@ -400,12 +434,14 @@ impl Shot {
     for (n, _) in &cars { for into in [true, false] { all.push((format!("{} {n}", if into { "into" } else { "out of" }), Box::new(move |t, i| { if (t >= 0.0) == into { i.mode = MoveMode::Vehicle } None }))) } }
     all.push(("onto the line, running".into(), Box::new(move |t, i| { i.grounded = t < 0.0; i.vel_local = v(0.0, if t < 0.0 { 5.6 } else { (3.0 + 8.0 * t).min(13.0) }); None })));
     all.push(("off the line".into(), Box::new(move |t, i| { let fall = (0.0..0.4).contains(&t); i.grounded = t >= 0.4; i.time_in_air = if fall { t } else { 0.0 }; i.land_impact = if t >= 0.4 && t < 0.4 + DT { 7.0 } else { 0.0 }; i.vel_local = vec3(0.0, if fall { -18.0 * t } else { 0.0 }, if t < 0.0 { 13.0 } else { (13.0 - 12.0 * t).max(0.0) }); None })));
+    // off a high roof: arms wheel, legs pedal, brace (the crouch after a hard landing is older and is not judged here)
+    for (n, z) in [("still", 0.0f32), ("running", 5.6)] { for secs in [0.7f32, 1.0, 1.6] { all.push((format!("long fall {secs}, {n}"), Box::new(move |t, i| { let a = t >= 0.0 && t < secs; i.vel_local = vec3(0.0, if a { -24.0 * t } else { 0.0 }, z); i.grounded = !a; i.time_in_air = if a { t } else { 0.0 }; i.land_impact = if t >= secs && t < secs + DT { 24.0 * secs } else { 0.0 }; None }))) } }
     let mut bad = vec![]; let mut out: Vec<(f32, String)> = vec![]; for (name, f) in &all { for hold in [Hold::Rifle, Hold::Pistol, Hold::Pickaxe] { let mut worst = (-9.0f32, 0.0f32, ""); let mut long = (0u32, 0.0f32);
         for ph in 0..4 { let mut a = Animator::new(); let mut c = -1.0f32; let mut since = 9.0f32; let mut over = 0u32; let mut ch = carried::Change::default(); let t0 = -1.5 - ph as f32 * 0.11; for k in 0..((3.0 - t0) / DT) as i32 { let t = t0 + (k as f32 + 0.5) * DT; let mut i = AnimInput { hold, grounded: true, ..g() }; let s = f(t, &mut i); if hold == Hold::Pickaxe { i.ads = 0.0; if i.action == ActionKind::Fire { i.action = ActionKind::None } }
-            a.set_swim(s); (a.seat, a.body) = more(name, t); a.update(&i, DT, 0, &flat); let low = i.crouch as u8 as f32; c = if c < 0.0 { low } else { c + (low - c).clamp(-DT / 0.12, DT / 0.12) }; since = if i.action == ActionKind::Fire { 0.0 } else { since + DT }; 
+            a.set_swim(s); a.set_land_in(name.strip_prefix("long fall ").filter(|_| ph % 2 == 0 && !i.grounded).and_then(|n| n.split(',').next()?.parse::<f32>().ok()).map(|s| s - t)); (a.seat, a.body) = more(name, t); a.update(&i, DT, 0, &flat); let low = i.crouch as u8 as f32; c = if c < 0.0 { low } else { c + (low - c).clamp(-DT / 0.12, DT / 0.12) }; since = if i.action == ActionKind::Fire { 0.0 } else { since + DT }; 
             let way = way_of(&a, &i, s); let gun = hold != Hold::Pickaxe; let aim = if gun && since < if i.sprint { 0.35 } else { 1.8 } { 1.0 } else { i.ads };
             let vel = vec3(i.vel_local.x, i.vel_local.y, -i.vel_local.z); ch = ch.tick(way, vel, i.action, i.action_t, DT).crouched(i.crouch, DT); let shot = Shot::new(i.mode, c, Vec3::ZERO, (Vec3::ZERO, Vec3::ZERO), ch.carried(carried::Posture { way, crouch: c, vel: vec3(i.vel_local.x, i.vel_local.y, -i.vel_local.z), fwd: Vec3::NEG_Z, pitch: i.aim_pitch, aim, pistol: hold == Hold::Pistol, action: i.action, t: i.action_t, heal: carried::Heal::of(a.upper.item) }));
-            if t < -0.3 { continue } let (h, bo) = (shot.out(a.joints[J::Head as usize].transform_point3(Vec3::Y * 0.12), 0.12), shot.out(pos(&a.joints[J::Chest as usize]), 0.15)); let o = h.max(bo); if o > worst.0 { worst = (o, t, if h > bo { "head" } else { "chest" }) }
+            if t < -0.3 || name.starts_with("long fall") && i.grounded { continue } let (h, bo) = (shot.out(a.joints[J::Head as usize].transform_point3(Vec3::Y * 0.12), 0.12), shot.out(pos(&a.joints[J::Chest as usize]), 0.15)); let o = h.max(bo); if o > worst.0 { worst = (o, t, if h > bo { "head" } else { "chest" }) }
             over = if o > if c >= 1.0 { 0.0305 } else { 0.10 } { over + 1 } else { 0 }; if over > long.0 { long = (over, t) } } }
         let line = format!("{name}, {hold:?}: {:.1} cm ({} at {:.2} s), {:.0} ms over the limit (until {:.2} s)", worst.0 * 100.0, worst.2, worst.1, long.0 as f32 * DT * 1000.0, long.1); if worst.0 > 0.15 || long.0 > 6 { bad.push(line.clone()) } out.push((worst.0, line)) } }
     out.sort_by(|a, b| b.0.total_cmp(&a.0)); for o in &out { println!("change {}", o.1) } assert!(bad.is_empty(), "{} of {}: {bad:#?}", bad.len(), out.len()); }
@@ -438,6 +474,22 @@ impl Shot {
     for hold in [Hold::Rifle, Hold::Pistol, Hold::Sniper] { let mut a = Animator::new(); let i = AnimInput { hold, crouch: true, ads: 1.0, ..g() }; run(&mut a, &i, 120); let e = tilt_of(&a); println!("sneak aiming {hold:?}: back {e:.1} deg"); if !(24.0..=36.0).contains(&e) { bad.push(format!("aiming {hold:?}: back {e:.1} deg")) } }
     for hold in [Hold::Rifle, Hold::Pickaxe] { let mut a = Animator::new(); run(&mut a, &AnimInput { hold, sprint: true, vel_local: vec3(0.0, 0.0, 7.8), ..g() }, 90); let mut most = 0.0f32; for k in 0..60 { a.update(&AnimInput { hold, crouch: true, vel_local: vec3(0.0, 0.0, (7.8 - 56.0 * (k + 1) as f32 * DT).max(3.0)), ..g() }, DT, 0, &flat); most = most.max(tilt_of(&a)) } println!("sneak out of a sprint {hold:?}: back at most {most:.1} deg"); if most > 57.0 { bad.push(format!("out of a sprint {hold:?}: back {most:.1} deg")) } }
     assert!(bad.is_empty(), "{bad:#?}"); }
+/// Blows out of the sneak: he stays bent over in every frame, also with the tool at its highest and between two blows with attack held. The tool stays clear of head and legs.
+#[test] fn blows_in_the_sneak_stay_low() { let mut bad = vec![];
+    for (name, z, pitch) in [("still", 0.0, 0.0), ("ahead", 3.0, 0.0), ("still, looking down", 0.0, -0.5), ("still, looking up", 0.0, 0.4)] { let mut a = Animator::new(); let b = AnimInput { hold: Hold::Pickaxe, crouch: true, aim_pitch: pitch, vel_local: vec3(0.0, 0.0, z), ..g() }; run(&mut a, &b, 120);
+        let (mut least, mut most, mut at, mut top, mut low, mut leg, mut face) = (90.0f32, 0.0f32, 0.0f32, 0.0f32, 9.0f32, 9.0f32, 9.0f32);
+        for n in 0..180 { let i = if n < 120 { AnimInput { action: ActionKind::Swing, action_t: (n % 30) as f32 / 30.0, action_seq: 1 + n / 30, ..b } } else { AnimInput { action_seq: 4, ..b } }; a.update(&i, DT, 0, &flat);
+            let e = tilt_of(&a); if e < least { least = e; at = n as f32 * DT } most = most.max(e); let w = a.weapon_xform(); let head = pos(&a.joints[J::Head as usize]) + Vec3::Y * 0.10;
+            for q in PICK { let q = w.transform_point3(q); top = top.max(q.y); low = low.min(q.y); face = face.min(q.distance(head)); for (u, v) in [(J::ThighL, J::ShinL), (J::ShinL, J::FootL), (J::ThighR, J::ShinR), (J::ShinR, J::FootR)] { let (u, v) = (pos(&a.joints[u as usize]), pos(&a.joints[v as usize])); let d = v - u; leg = leg.min((q - u - d * ((q - u).dot(d) / d.length_squared()).clamp(0.0, 1.0)).length()) } } }
+        println!("sneaking blow {name}: back {least:.1} to {most:.1} deg (least at {at:.2} s), tool {low:.2} to {top:.2} m high, {leg:.2} m from a leg, {face:.2} m from the head");
+        if least < 40.0 && pitch <= 0.0 { bad.push(format!("{name}: back {least:.1} deg at {at:.2} s")) } if leg < 0.09 || face < 0.12 { bad.push(format!("{name}: tool {leg:.2} m from a leg, {face:.2} m from the head")) } }
+    assert!(bad.is_empty(), "{bad:#?}"); }
+/// A blow out of the sneak lands on the point he strikes, from chest height down to the foot of a wall, from the right and from the left, still and on the move.
+#[test] fn blows_in_the_sneak_land() { let mut bad = vec![];
+    for (name, z, p) in [("chest", 0.0, vec3(0.1, 1.05, -1.1)), ("knee", 0.0, vec3(0.1, 0.55, -1.0)), ("foot of the wall", 0.0, vec3(0.1, 0.25, -0.9)), ("chest, walking", 2.0, vec3(0.1, 1.05, -1.1))] { let mut a = Animator::new(); let b = AnimInput { hold: Hold::Pickaxe, crouch: true, vel_local: vec3(0.0, 0.0, z), ..g() }; run(&mut a, &b, 120); let mut off = [9.0f32; 2];
+        for n in 0..120 { let k = n % 30; let p = p - Vec3::Z * z * (9.0 - k as f32) * DT; a.set_strike(Some((p, Vec3::Z))); a.update(&AnimInput { action: ActionKind::Swing, action_t: k as f32 / 30.0, action_seq: 1 + n / 30, ..b }, DT, 0, &flat); if (8..=10).contains(&k) { let o = &mut off[(n / 30 % 2) as usize]; *o = o.min(a.weapon_xform().transform_point3(vec3(0.0, 0.432, 0.298)).distance(p)) } }
+        println!("sneaking blow at the {name}: the maul comes within {:.1} cm from the right, {:.1} from the left", off[0] * 100.0, off[1] * 100.0); if off[0].max(off[1]) > 0.05 { bad.push(format!("{name}: {:.1} / {:.1} cm beside it", off[0] * 100.0, off[1] * 100.0)) } }
+    assert!(bad.is_empty(), "{bad:#?}"); }
 /// The figures of the stride: steps per second, metres per step, air time, slide of the loaded foot, lean, and how near fists and tool come to face and ground.
 #[test] fn stride_figures() {
     for (name, v, sprint) in [("slow run", 3.6, false), ("run", 5.6, false), ("sprint", 7.8, true)] { for hold in [Hold::Pickaxe, Hold::Rifle] {
@@ -447,4 +499,83 @@ impl Shot {
             let head = a.joints[J::Head as usize].transform_point3(vec3(0.0, 0.06, -0.10)); for h in [J::HandL, J::HandR] { fist = fist.min(pos(&a.joints[h as usize]).distance(head)) } let t = a.weapon_xform(); for p in [vec3(0.0, 0.40, -0.22), vec3(0.0, 0.40, 0.18)] { low = low.min(t.transform_point3(p).y) } spike = spike.min(t.transform_point3(vec3(0.0, 0.40, 0.30)).distance(head));
             tilt += tilt_of(&a) / n as f32; let y = pos(&a.joints[J::Hips as usize]).y; lo = lo.min(y); hi = hi.max(y) }
         let per = steps as f32 / (n as f32 * DT); println!("figures {name} {hold:?}: {per:.2} steps/s, {:.2} m each, {:.0} % in the air, slide {:.2} cm per frame, {tilt:.1} deg, hips {lo:.2} to {hi:.2} m, wrist to face {:.0} cm, tool head {:.0} cm above ground, spike to face {:.0} cm", v / per, air as f32 * 100.0 / n as f32, slide * 100.0, fist * 100.0, low * 100.0, spike * 100.0); } }
+}
+/// The quick look at the middle of the tool (`in_the_way`) may only pass over what no point of it can touch.
+#[test] fn the_ball_holds_the_whole_tool() { for v in TOOL_POINTS { assert!(v.distance(TOOL_BALL.0) <= TOOL_BALL.1, "{v} is {} from the middle", v.distance(TOOL_BALL.0)) } }
+/// On the way home after a blow the left hand goes round the belly: over the front of him it stays in front of any clothes (before 24 Dec it went through them, 14 cm deep in the apron).
+#[test] fn the_left_hand_goes_home_round_the_belly() { for blows in [1i32, 2, 3] { let mut a = Animator::new(); let b = AnimInput { hold: Hold::Pickaxe, ..g() }; run(&mut a, &b, 60); let mut seen = 0;
+    for n in 0..blows * 30 + 60 { let k = n % 30; a.update(&if n < blows * 30 { AnimInput { action: ActionKind::Swing, action_t: k as f32 / 30.0, action_seq: (n / 30 + 1) as u32, ..b } } else { AnimInput { action_seq: blows as u32, ..b } }, DT, 0, &flat);
+        if n < blows * 30 + 15 { continue } let hips = a.joints[J::Hips as usize].inverse(); let w = hips.transform_point3(pos(&a.joints[J::HandL as usize])); if w.x.abs() < 0.15 { seen += 1; assert!(w.z < -0.18, "{blows} blows, picture {}: wrist {:.0} cm ahead of the hips, {:.0} to the side", n - blows * 30, -w.z * 100.0, w.x * 100.0) } }
+    assert!(seen > 3, "{blows} blows: the hand never passed the belly") } }
+/// The same way home for one who crouches: the left hand passes above his thighs, not in them (before 24 Dec up to 11 cm deep in the trousers), and is not thrown over them.
+#[test] fn crouched_the_left_hand_goes_home_over_the_thighs() {
+    let mut a = Animator::new(); let b = AnimInput { hold: Hold::Pickaxe, crouch: true, ..g() }; run(&mut a, &b, 60); let (mut seen, mut least, mut fast, mut was) = (0, (9.0f32, 0), 0.0f32, Vec3::ZERO);
+    for n in 0..90 {
+        a.update(&if n < 30 { AnimInput { action: ActionKind::Swing, action_t: n as f32 / 30.0, action_seq: 1, ..b } } else { AnimInput { action_seq: 1, ..b } }, DT, 0, &flat);
+        let at = |j: J| pos(&a.joints[j as usize]); let wrist = at(J::HandL); if n > 45 { fast = fast.max(wrist.distance(was) / DT) } was = wrist; if !(60..=70).contains(&n) { continue } // these pictures it is over the thighs
+        let ahead = a.joints[J::Hips as usize].transform_vector3(Vec3::NEG_Z);
+        for (hip, knee) in [(J::ThighL, J::ShinL), (J::ThighR, J::ShinR)] { for x in [wrist, at(J::FingersL)] {
+            let (hip, knee) = (at(hip), at(knee)); let axis = (knee - hip).normalize(); let out = (ahead - axis * ahead.dot(axis)).normalize(); let d = x - hip; let (s, l, h) = (d.dot(axis), d.dot(axis.cross(out)) / 0.17, d.dot(out));
+            // the room a leg with trousers takes: 23 cm over its middle, nothing 17 cm beside it
+            if s > 0.05 && s < hip.distance(knee) && l.abs() < 1.0 && h > 0.0 { seen += 1; let gap = h - 0.23 * (1.0 - l * l).sqrt(); if gap < least.0 { least = (gap, n - 30) } }
+        } }
+    }
+    assert!(seen > 2, "the hand never passed a thigh"); assert!(least.0 > -0.02, "{:.1} cm in the thigh, picture {} after the blow", least.0 * -100.0, least.1); assert!(fast < 7.0, "the hand flies at {fast:.1} m/s")
+}
+/// On the run the hand crosses higher than standing, because a thigh comes up under it.
+#[test] fn on_the_run_the_left_hand_goes_home_higher() {
+    let height = |z: f32| { let mut a = Animator::new(); let b = AnimInput { hold: Hold::Pickaxe, vel_local: vec3(0.0, 0.0, z), ..g() }; run(&mut a, &b, 60); let mut sum = (0.0, 0);
+        for n in 0..90 { a.update(&if n < 30 { AnimInput { action: ActionKind::Swing, action_t: n as f32 / 30.0, action_seq: 1, ..b } } else { AnimInput { action_seq: 1, ..b } }, DT, 0, &flat);
+            let w = a.joints[J::Hips as usize].inverse().transform_point3(pos(&a.joints[J::HandL as usize])); if n > 45 && w.x.abs() < 0.20 { sum = (sum.0 + w.y, sum.1 + 1) } } sum.0 / sum.1.max(1) as f32 };
+    let (stand, run) = (height(0.0), height(5.6)); assert!(run > stand + 0.05, "standing {:.0} cm above the hips, on the run {:.0}", stand * 100.0, run * 100.0)
+}
+/// Standing with the pickaxe the idle left hand hangs beside the coat, not in it (before 24 Dec 5 cm deep at the hip), and the arm does not stand off either.
+#[test] fn the_idle_hand_hangs_beside_the_coat() {
+    let mut a = Animator::new(); run(&mut a, &AnimInput { hold: Hold::Pickaxe, ..g() }, 90); let hips = a.joints[J::Hips as usize].inverse(); let at = |j: J| hips.transform_point3(pos(&a.joints[j as usize])).x;
+    assert!((-0.33..-0.285).contains(&at(J::HandL)), "wrist {:.0} mm beside the middle", -at(J::HandL) * 1000.0); assert!(at(J::ForeArmL) > -0.29, "elbow {:.0} mm beside the middle", -at(J::ForeArmL) * 1000.0)
+}
+
+#[test]
+fn rifle_stays_across_the_chest() {
+    for (menu, crouch, speed) in [(false, false, 0.0), (false, true, 0.0), (false, true, 3.0), (true, false, 0.0)] {
+        let mut a = Animator::new();
+        if menu {
+            a.menu_carry(MenuCarry::Rifle);
+            a.set_menu(true);
+        }
+        let i = AnimInput { hold: Hold::Rifle, crouch, vel_local: vec3(0.0, 0.0, speed), ..g() };
+        run(&mut a, &i, 120);
+        for _ in 0..120 {
+            a.update(&i, DT, 0, &flat);
+            let gun = a.weapon_xform();
+            let barrel = gun.transform_vector3(Vec3::NEG_Z);
+            let grip = pos(&gun) - pos(&a.joints[J::Chest as usize]);
+            assert!(barrel.x < -0.75 && barrel.y.abs() < 0.35 && grip.y.abs() < 0.18 && grip.z < -0.18,
+                "menu {menu}, crouch {crouch}, speed {speed}, barrel {barrel}, grip {grip}");
+        }
+    }
+}
+
+#[test]
+fn running_has_flight_and_knee_extension() {
+    for (speed, sprint) in [(5.6, false), (7.8, true)] {
+        let mut a = Animator::new();
+        let i = AnimInput { hold: Hold::Rifle, vel_local: vec3(0.0, 0.0, speed), sprint, ..g() };
+        run(&mut a, &i, 120);
+        let mut flight = 0;
+        let mut bend = 0.0;
+        let mut extended = 180.0f32;
+        for _ in 0..600 {
+            a.update(&i, DT, 0, &flat);
+            let at = |j: J| pos(&a.joints[j as usize]);
+            if [J::ToeL, J::ToeR].iter().all(|&j| at(j).y > 0.055) { flight += 1 }
+            let flex = (at(J::ShinL) - at(J::ThighL)).angle_between(at(J::FootL) - at(J::ShinL)).to_degrees();
+            bend += flex / 600.0;
+            extended = extended.min(flex);
+        }
+        println!("speed {speed}, flight {flight}/600, average bend {bend}, least {extended}");
+        assert!(flight > if sprint { 375 } else { 300 });
+        assert!(bend < if sprint { 79.0 } else { 56.0 });
+        assert!(extended < 25.0);
+    }
 }

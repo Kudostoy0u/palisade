@@ -69,7 +69,7 @@ impl Lines {
         for (k, l) in self.lines.iter().enumerate() { if l.dead { continue } let p = l.at(l.along(a.mv.pos, 0.8)); if xz(p).distance_squared(xz(a.mv.pos)) > 2.55 * 2.55 || !(-0.6..2.1).contains(&(p.y - HANG - a.mv.pos.y)) { continue }
             // the strap comes down to hand height where the cable is steep, and close to whoever stands beside the post
             // whoever does not look at it still gets it, after everything they do look at: within 1.35 m the direction of view does not count
-            let strap = vec3(p.x, (p.y - 1.2).min(a.mv.pos.y + 1.9), p.z); let c = a.center(); let seen = UseView::new(c, a.mv.eye(), a.mv.yaw, a.mv.pitch, pal_move::shoulder_offset(a.mv.crouch).0).score(strap, USE_REACH, 0.05).is_some();
+            let strap = vec3(p.x, (p.y - 1.2).min(a.mv.pos.y + 1.9), p.z); let c = a.center(); let seen = UseView::new(c, a.mv.eye(), a.mv.yaw, a.mv.pitch, pal_move::shoulder_of(&a.mv, 0.0).0).score(strap, USE_REACH, 0.05).is_some();
             out.push(UseOffer { target: UseTarget { owner: UseOwner::Sandbox, id: USE + k as u32 }, pos: if seen { strap } else { c + (strap - c).clamp_length_max(1.3) }, reach: USE_REACH, bias: 0.05, hold: 0.0, title: "Cargo line", verb: "Ride", rarity: None, enabled: true }) }
     }
     pub fn attach(&self, a: &Actor, k: u32) -> Option<Ride> {
@@ -119,7 +119,7 @@ impl Sandbox {
     pub(crate) fn ride_step(&mut self, sim: &mut Sim, i: usize, mut r: Ride, inp: &mut InputFrame) {
         let wish = yaw_right(inp.yaw) * inp.mv.x + yaw_dir(inp.yaw) * inp.mv.y; let drop = r.t > 0.25 && (inp.crouch_pressed || inp.use_pressed); let jump = r.t > 0.1 && inp.jump_pressed;
         inp.mv = Vec2::ZERO; inp.jump = false; inp.jump_pressed = false; inp.crouch_pressed = false; inp.sprint = false; inp.use_held = false; inp.use_pressed = false; inp.build_toggle = false; inp.build_piece = None; inp.edit_pressed = false;
-        let on = self.lines.lines.get(r.line as usize).is_some_and(|l| !l.dead) && self.lines.advance(&mut r, wish); self.bodies[i].busy = Busy::Ride(r); if !on || jump || drop { self.let_go(sim, i, if jump { 5.5 } else { 0.0 }, !on); return }
+        let on = self.lines.lines.get(r.line as usize).is_some_and(|l| !l.dead) && self.lines.advance(&mut r, wish); self.bodies[i].busy = Busy::Ride(r); if !on || jump || drop { self.let_go(sim, i, if jump { 5.5 } else { 0.0 }); return }
         let to = self.lines.place(&r); let m = &mut sim.actors[i].mv; if r.t <= r.hoist + 1e-4 { m.pos = to } let mut v = ((to - m.pos) / DT).clamp_length_max(32.0);
         // the controller takes these back within the step: air drag and gravity
         let h = xz(v); let l = h.length(); if l > 1e-3 { v.x += h.x / l * 5.0 * DT; v.z += h.y / l * 5.0 * DT } v.y += pal_move::GRAVITY * DT * 0.5;
@@ -134,13 +134,13 @@ impl Sandbox {
     /// After the step: has the body followed?
     pub(crate) fn ride_check(&mut self, sim: &mut Sim, i: usize) {
         let Some(Body { busy: Busy::Ride(r), .. }) = self.bodies.get(i).copied() else { return }; let Some(l) = self.lines.lines.get(r.line as usize) else { return }; let p = sim.actors[i].mv.pos;
-        if l.dead { self.let_go(sim, i, 0.0, true); return } if r.t <= r.hoist + DT * 1.5 { return }
-        if p.distance(self.lines.place(&r)) > LAG { sim.events.push(GameEvent::Sandbox(SandboxEvent::LineBlocked { actor: i as u32, line: r.line, pos: p })); if let Busy::Ride(r) = &mut self.bodies[i].busy { r.v = 0.0 } self.let_go(sim, i, 0.0, true); return }
+        if l.dead { self.let_go(sim, i, 0.0); return } if r.t <= r.hoist + DT * 1.5 { return }
+        if p.distance(self.lines.place(&r)) > LAG { sim.events.push(GameEvent::Sandbox(SandboxEvent::LineBlocked { actor: i as u32, line: r.line, pos: p })); if let Busy::Ride(r) = &mut self.bodies[i].busy { r.v = 0.0 } self.let_go(sim, i, 0.0); return }
         sim.actors[i].mv.vel = l.dir(r.s) * r.v;
     }
-    /// `soft`: it was not the rider's choice, so the next landing does no harm.
-    pub(crate) fn let_go(&mut self, sim: &mut Sim, i: usize, up: f32, soft: bool) {
-        let Busy::Ride(r) = std::mem::take(&mut self.bodies[i].busy) else { return }; let Some(l) = self.lines.lines.get(r.line as usize) else { return }; if soft { self.bodies[i].soft = SOFT } self.bodies[i].fling = grapple::FLING;
+    /// Voluntary jumps and drops get the same protection as a snapped cable.
+    pub(crate) fn let_go(&mut self, sim: &mut Sim, i: usize, up: f32) {
+        let Busy::Ride(r) = std::mem::take(&mut self.bodies[i].busy) else { return }; let Some(l) = self.lines.lines.get(r.line as usize) else { return }; self.bodies[i].soft = SOFT; self.bodies[i].fling = grapple::FLING;
         let a = &mut sim.actors[i]; let v = l.dir(r.s) * r.v; let v = vec3(v.x, if up > 0.0 { up + (v.y * 0.25).max(-1.0) } else { (v.y * 0.5).max(-3.0) }, v.z); if a.alive { a.mv.vel = v; a.mv.fall_from = a.mv.pos.y }
         sim.events.push(GameEvent::Sandbox(SandboxEvent::LineRelease { actor: i as u32, line: r.line, pos: a.mv.pos, vel: v }));
     }

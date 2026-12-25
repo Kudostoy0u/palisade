@@ -1,12 +1,14 @@
 //! Lobby, Courier flight, storm circles, supply drops, elimination and victory.
 use crate::*;
 
-pub const LOBBY_SECS: f32 = 8.0;
+pub const LOBBY_SECS: f32 = 15.0;
 pub(crate) const STORM_START_RADIUS: f32 = 1500.0;
 const COURIER_SPEED: f32 = 68.0;
 /// Damage from the environment still credits whoever hit the victim within this window.
 const CREDIT_SECS: f32 = 15.0;
 
+/// Seconds before the wall stops at which the sim draws the circle after the next one. Nobody sees it then, except at the Squall Table.
+pub const FORESEEN: f32 = 15.0;
 #[derive(Clone, Copy, Debug)]
 pub struct StormPhase { pub wait: f32, pub shrink: f32, pub radius: f32, pub dps: f32, pub supplies: u32 }
 const fn sp(wait: f32, shrink: f32, radius: f32, dps: f32, supplies: u32) -> StormPhase { StormPhase { wait, shrink, radius, dps, supplies } }
@@ -17,7 +19,14 @@ pub const STORM_PHASES: [StormPhase; 8] = [sp(60.0, 120.0, 620.0, 1.0, 0), sp(90
 impl Sim {
     /// Highest solid surface at x,z (terrain, objects or builds).
     pub fn surface_y(&self, x: f32, z: f32, from: f32) -> f32 { self.phys.raycast(vec3(x, from, z), -Vec3::Y, from + 200.0, |_| false).map_or_else(|| self.phys.ground(x, z), |h| h.pos.y) }
-    fn dry(&self, x: f32, z: f32) -> bool { x.abs() < WORLD_HALF - 20.0 && z.abs() < WORLD_HALF - 20.0 && self.phys.ground(x, z) > 0.3 && self.water_level(x, z).is_none() }
+    pub(crate) fn dry(&self, x: f32, z: f32) -> bool { x.abs() < WORLD_HALF - 20.0 && z.abs() < WORLD_HALF - 20.0 && self.phys.ground(x, z) > 0.3 && self.water_level(x, z).is_none() }
+    /// Can people start here on foot? A quarter of the place has to be dry: a harbour has enough land, a rig in the sea does not.
+    fn has_land(&self, place: &Poi) -> bool {
+        const LOOKS: usize = 64;
+        let reach = place.radius.max(40.0);
+        let look = |k: usize| place.pos + Vec2::from_angle(k as f32 * 2.399_96) * reach * ((k as f32 + 0.5) / LOOKS as f32).sqrt();
+        (0..LOOKS).map(look).filter(|p| self.dry(p.x, p.y)).count() * 4 >= LOOKS
+    }
     /// Random unobstructed standing spot on open ground within `r` of `c`.
     pub fn free_spot(&mut self, c: Vec2, r: f32) -> Vec3 {
         let mut buf = vec![];
@@ -30,7 +39,7 @@ impl Sim {
         }
         vec3(c.x, self.surface_y(c.x, c.y, 400.0), c.y)
     }
-    fn put(&mut self, i: usize, p: Vec3, mode: MoveMode) {
+    pub(crate) fn put(&mut self, i: usize, p: Vec3, mode: MoveMode) {
         let m = &mut self.actors[i].mv; *m = MoveState::spawn(p, m.yaw, mode); m.grounded = mode == MoveMode::Ground;
     }
     pub(crate) fn plan_match(&mut self, ground: bool) {
@@ -41,12 +50,15 @@ impl Sim {
         let ang = self.rng.f() * std::f32::consts::TAU;
         let d = vec2(ang.cos(), ang.sin()); let c = mid * 0.5 + d.perp() * self.rng.range(-300.0, 300.0);
         let top = self.phys.hf.h.iter().copied().fold(0.0f32, f32::max);
-        let y = (top + 170.0).max(280.0);
+        // 20 m/s forward at 6.5 m/s sink gives over 1.6 km across the
+        // flight line even above the highest terrain. Allow for canopy opening.
+        let y = (top + 545.0).max(585.0);
         let (b, cc) = (c.dot(d), c.length_squared() - 1050.0f32.powi(2)); let q = (b * b - cc).max(0.0).sqrt();
         let (p0, p1) = (c + d * (-b - q), c + d * (-b + q));
         self.transport = Transport { from: vec3(p0.x, y, p0.y), to: vec3(p1.x, y, p1.y), t: 0.0, dur: p0.distance(p1) / COURIER_SPEED, active: false };
         self.storm.next_center = self.pick_center(mid * 0.6, 260.0);
         if ground {
+            let named: Vec<&Poi> = named.into_iter().filter(|p| self.has_land(p)).collect();
             let poi = if named.is_empty() { None } else { Some(named[self.rng.below(named.len())]) };
             let (c, r) = poi.map_or((vec2(w.lobby.x, w.lobby.z), 60.0), |p| (p.pos, p.radius.max(40.0)));
             for i in 0..self.actors.len() {
@@ -56,6 +68,7 @@ impl Sim {
             self.phase = Phase::Playing; self.storm.active = true; self.lobby_t = 0.0;
         } else {
             for i in 0..self.actors.len() { let p = self.free_spot(vec2(w.lobby.x, w.lobby.z), 14.0); self.put(i, p, MoveMode::Ground); }
+            self.line_up(); // the spots above stay as they were: a later roll must not change, and whoever finds no better place keeps theirs
         }
     }
     fn pick_center(&mut self, c: Vec2, r: f32) -> Vec2 {
@@ -71,7 +84,7 @@ impl Sim {
                     self.end_wait();
                     let p = self.transport.pos();
                     for i in 0..self.actors.len() { self.put(i, p, MoveMode::Transport); }
-                    self.events.push(GameEvent::TransportStart);
+                    self.thanked_driver.clear(); self.events.push(GameEvent::TransportStart);
                 }
             }
             Phase::Transport => {
@@ -84,13 +97,17 @@ impl Sim {
     /// Actor aboard the Courier: follow it, leave on jump, get pushed out near the end of the line.
     pub(crate) fn ride(&mut self, i: usize) {
         let t = self.transport; let p = t.pos(); let id = i as u32;
-        let last = t.dur - 1.5 + 1.4 * i as f32 / self.actors.len() as f32;
+        if t.active && self.actors[i].input.use_pressed && !self.thanked_driver.contains(&id) {
+            self.thanked_driver.push(id);
+            self.events.push(GameEvent::DriverThanks { actor:id });
+        }
+        let turn = if i == 0 { self.net.id } else { i as u32 }; let last = t.dur - 1.5 + 1.4 * turn as f32 / self.actors.len() as f32;
         let jump = (self.actors[i].input.jump_pressed && t.can_jump()) || t.t >= last || !t.active;
         let a = &mut self.actors[i];
         a.mv.pos = p;
         a.mv.vel = (t.to - t.from).normalize_or_zero() * COURIER_SPEED;
         if jump {
-            let side = math::yaw_right(t.yaw()) * self.rng.range(-3.0, 3.0);
+            let side = math::yaw_right(t.yaw()) * if self.net.steady { net::Net::side(self.tick as u32) * 3.0 } else { self.rng.range(-3.0, 3.0) };
             let pos = p + side - Vec3::Y * 3.0; let v = a.mv.vel;
             self.put(i, pos, MoveMode::Skydive);
             self.actors[i].mv.drop_from_transport(v);
@@ -108,6 +125,7 @@ impl Sim {
             if s.shrinking {
                 let k = 1.0 - s.timer / ph.shrink;
                 s.center = s.from_center.lerp(s.next_center, k); s.radius = math::lerp(s.from_radius, s.next_radius, k);
+                if s.timer <= FORESEEN && s.coming.is_none() { self.storm.coming = self.circle_after() }
             } else { for w in [30.0, 10.0] { if before > w && s.timer <= w { self.events.push(GameEvent::StormWarning { secs: w }) } } }
             if self.storm.timer <= 0.0 { self.next_storm_state(); }
         }
@@ -118,18 +136,20 @@ impl Sim {
             self.storm_acc -= 1.0;
             // weakest first, so a simultaneous wipe ranks people by remaining health and always leaves one winner
             let mut v: Vec<usize> = (0..self.actors.len()).filter(|&i| self.actors[i].alive && self.actors[i].in_storm).collect();
-            let left = |i: usize| { let a = &self.actors[i]; a.health - s.dps * ext_mul(a.ext_storm) }; v.sort_by(|&a, &b| left(a).total_cmp(&left(b)));
+            let left = |i: usize| { let a = &self.actors[i]; /* whoever is down goes before everybody who stands */ a.down.map_or(a.health, |d| d.left - 1000.0) - s.dps * ext_mul(a.ext_storm) }; v.sort_by(|&a, &b| left(a).total_cmp(&left(b)));
             for i in v { if self.phase == Phase::Over { break } let dps = s.dps * ext_mul(self.actors[i].ext_storm); if dps <= 0.0 { continue } self.events.push(GameEvent::StormDamage { actor: i as u32 }); let p = self.actors[i].center(); self.hurt(i, None, dps, false, p, None, true); }
         }
     }
+    /// Where the circle after `next_center` will lie. None after the last one.
+    fn circle_after(&mut self) -> Option<Vec2> { let s = &self.storm; let ph = STORM_PHASES.get(s.phase as usize + 1)?; let (c, r) = (s.next_center, (s.next_radius - ph.radius).max(0.0) * 0.95); Some(self.pick_center(c, r)) }
     fn next_storm_state(&mut self) {
         let s = &mut self.storm;
         if !s.shrinking { s.shrinking = true; s.timer = STORM_PHASES[s.phase as usize].shrink; s.from_center = s.center; s.from_radius = s.radius; self.events.push(GameEvent::StormMoving); return }
+        let coming = self.storm.coming.take().or_else(|| self.circle_after()); let s = &mut self.storm;
         s.center = s.next_center; s.radius = s.next_radius; s.shrinking = false; s.phase += 1;
         let Some(ph) = STORM_PHASES.get(s.phase as usize).copied() else { s.timer = 0.0; return };
         s.timer = ph.wait; s.next_radius = ph.radius; s.dps = ph.dps;
-        let (c, r) = (s.center, (s.radius - ph.radius).max(0.0) * 0.95);
-        self.storm.next_center = self.pick_center(c, r);
+        if let Some(c) = coming { s.next_center = c }
         for _ in 0..ph.supplies { let (c, r) = (self.storm.next_center, self.storm.next_radius * 0.8); let p = self.pick_center(c, r); self.spawn_supply(p); }
     }
     pub fn spawn_supply(&mut self, at: Vec2) -> u32 {
@@ -168,10 +188,19 @@ impl Sim {
         });
         self.falling = f;
     }
+    /// A locker (or ammunition box) that was not there before, in a room that has just opened. Its number. Between steps only, and never while everybody waits for the Courier: nobody would take it away again.
+    pub fn add_chest(&mut self, pos: Vec3, yaw: f32, ammo: bool) -> u32 {
+        debug_assert!(self.phase != Phase::Lobby); let id = self.chests.len() as u32; self.chests.push(Chest { id, pos, yaw, ammo, opened: false, bonded: false }); let cols = self.phys.add_all(&self.chest_shapes[ammo as usize], pos, Quat::from_rotation_y(yaw), 1.0, Owner::Prop(id)); self.chest_cols.push(cols); id
+    }
+    /// The floor under a locker moved (a wagon, a lift): it goes along, colliders too. Between steps only.
+    pub fn shift_chest(&mut self, id: u32, by: Vec3) {
+        let i = id as usize; if i >= self.chests.len() || i >= self.chest_cols.len() || !by.is_finite() { return }
+        self.take_chest_colliders(i); self.chests[i].pos += by; let ch = self.chests[i]; self.chest_cols[i] = self.phys.add_all(&self.chest_shapes[ch.ammo as usize], ch.pos, Quat::from_rotation_y(ch.yaw), 1.0, Owner::Prop(ch.id));
+    }
     /// Something solid vanished: let loose loot and chests resting on it fall.
     pub(crate) fn wake(&mut self, c: Vec3, half: Vec3) {
         let (lo, hi) = (c - half - 1.0, c + half + vec3(1.0, 1.5, 1.0)); let inside = |p: Vec3| p.cmpge(lo).all() && p.cmple(hi).all();
-        for k in 0..self.pickups.len() { let p = self.pickups[k]; if p.resting && inside(p.pos) { self.note_pickup(p); self.pickups[k].resting = false } }
+        for k in 0..self.pickups.len() { let p = self.pickups[k]; if p.resting && inside(p.pos) { self.pickups[k].resting = false } }
         for ch in &self.chests { if inside(ch.pos) && !self.falling.iter().any(|f| f.0 == ch.id) { self.falling.push((ch.id, 0.0)) } }
     }
 
@@ -183,10 +212,11 @@ impl Sim {
         self.hurt(target as usize, by.map(|b| b as usize).filter(|b| *b < n), amount, false, pos, item, direct)
     }
     pub(crate) fn hurt(&mut self, i: usize, by: Option<usize>, amount: f32, head: bool, pos: Vec3, item: Option<ItemKind>, direct: bool) -> bool {
-        if matches!(self.phase, Phase::Lobby | Phase::Over) || amount <= 0.0 { return false }
+        if self.ghost() || matches!(self.phase, Phase::Lobby | Phase::Over) || amount <= 0.0 { return false }
         let time = self.time; let a = &mut self.actors[i];
         if !a.alive || a.mv.mode == MoveMode::Transport { return false }
         if by.is_some_and(|b| self.mates(b as u32, i as u32)) { return false }
+        if self.actors[i].down.is_some() { return self.hurt_down(i, by, amount, head, pos, item) }
         let a = &mut self.actors[i]; let id = i as u32; let by_id = by.map(|b| b as u32);
         let absorb = |amount: f32, left: f32| if direct { 0.0 } else { amount.min(left) };
         let buffer = absorb(amount, a.buffer); let amount = amount - buffer; let shield = absorb(amount, a.shield); let hp = (amount - shield).min(a.health);
@@ -199,13 +229,13 @@ impl Sim {
         if broke { let pos = self.actors[i].center(); self.events.push(GameEvent::ShieldBreak { actor: id, pos }) }
         if hp > 0.0 { self.events.push(GameEvent::Damage { target: id, by: by_id, amount: hp, head, shield: false, pos }) }
         if let Some(b) = by.filter(|b| *b != i) { self.actors[b].damage_dealt += sh + hp; }
-        if dead { self.eliminate(i, by.filter(|b| *b != i), item); }
+        if dead { self.fall(i, by.filter(|b| *b != i), item); }
         true
     }
+    /// Who gets the elimination: whoever did it, else whoever hit him a short while ago.
+    pub(crate) fn credit(&self, i: usize, by: Option<usize>) -> Option<ActorId> { let a = &self.actors[i]; by.map(|b| b as u32).or(a.last_hit_by.filter(|_| self.time - a.last_hit_time < CREDIT_SECS)) }
     pub(crate) fn eliminate(&mut self, i: usize, by: Option<usize>, item: Option<ItemKind>) {
-        let time = self.time; let teams = self.teams_left();
-        let a = &mut self.actors[i];
-        let credit = by.map(|b| b as u32).or(a.last_hit_by.filter(|_| time - a.last_hit_time < CREDIT_SECS));
+        let teams = self.teams_left(); let credit = self.credit(i, by); let a = &mut self.actors[i];
         a.alive = false; a.health = 0.0; a.shield = 0.0; a.buffer = 0.0; a.mv.mode = MoveMode::Dead; let vel = a.mv.vel; /* the body flies or slides on, see `fall_body` */ a.build_piece = None; a.placement = None; a.edit = None; a.interact = None; a.interact_t = 0.0; a.offer = None; a.use_lock = false; a.use_open = false; a.stowed = false; a.strike = None; a.line = None; a.seat = None;
         a.weak_point = None; a.ads = 0.0; a.action.kind = ActionKind::None;
         let pos = a.mv.pos;
@@ -214,7 +244,7 @@ impl Sim {
         self.actors[i].out_by = out;
         if let Some(b) = credit { self.actors[b as usize].kills += 1; }
         self.events.push(GameEvent::Eliminated { actor: i as u32, by: credit, item, pos });
-        self.drop_everything(i, vel);
+        self.lay_down(i, credit, vel); self.drop_everything(i, vel);
         self.settle_places(i, teams);
     }
 }

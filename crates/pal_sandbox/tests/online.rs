@@ -16,12 +16,12 @@ fn all() -> (Sim, Sites) {
     let mut s = Sim::new(Arc::new(w), &r, &SimConfig { seed: 3, bots: PEOPLE as u32 - 1, ground_start: true }); s.storm.active = false; s.events.clear(); for (i, a) in s.actors.iter_mut().enumerate() { a.mv = pal_move::MoveState::spawn(vec3(i as f32 * 3.0, Y, 12.0), 0.0, MoveMode::Ground); a.mv.grounded = true }
     let tank = |kind, x: f32, z: f32| TankSpot { kind, pos: vec3(x, Y, z), rot: Quat::from_rotation_y(x), object: None }; let g = |x: f32, z: f32| vec3(x, Y, z);
     let mut food = vec![]; for i in 0..24 { food.push(FoodSpot { food: Food::ALL[i % 4], pos: g(-10.0 + (i % 6) as f32 * 1.5, 14.0 + (i / 6) as f32 * 1.5), yaw: 0.0, scale: 1.0 }) }
-    let sites = Sites { food, tanks: vec![tank(TankKind::Pump, 28.0, 0.0), tank(TankKind::Drum, 31.0, 2.0), tank(TankKind::Drum, 24.0, 8.0), tank(TankKind::Pump, -30.0, -30.0)], works: vec![(g(-60.0, 0.0), 0.3)], lines: vec![LineSpot { a: g(0.0, -5.0), b: g(0.0, -75.0), on: [None; 2] }, LineSpot { a: g(-12.0, -5.0), b: g(-40.0, -65.0), on: [None; 2] }],
+    let sites = Sites { rifts: vec![], food, ponds: vec![], tanks: vec![tank(TankKind::Pump, 28.0, 0.0), tank(TankKind::Drum, 31.0, 2.0), tank(TankKind::Drum, 24.0, 8.0), tank(TankKind::Pump, -30.0, -30.0)], works: vec![(g(-60.0, 0.0), 0.3)], lines: vec![LineSpot { a: g(0.0, -5.0), b: g(0.0, -75.0), on: [None; 2] }, LineSpot { a: g(-12.0, -5.0), b: g(-40.0, -65.0), on: [None; 2] }],
         ripples: vec![vec3(0.0, Y + 1.5, 52.0), vec3(8.0, Y + 1.5, 52.0)], racks: vec![(g(0.0, 38.0), 0.0), (g(6.0, 38.0), 0.0)], spare: vec![0], falls: true, caches: vec![(g(14.0, 25.0), 0.4), (g(-20.0, 26.0), 1.0), (g(130.0, 130.0), 1.0)],
-        springs: vec![SpringSpot { kind: Spring::Trampoline, pos: g(10.0, 30.0), yaw: 0.4 }, SpringSpot { kind: Spring::Blowhole, pos: g(18.0, 30.0), yaw: 0.0 }], fires: vec![(g(-8.0, 28.0), 0.0), (g(-14.0, 6.0), 0.0)] };
+        springs: vec![SpringSpot { kind: Spring::Trampoline, pos: g(10.0, 30.0), yaw: 0.4 }, SpringSpot { kind: Spring::Blowhole, pos: g(18.0, 30.0), yaw: 0.0 }], fires: vec![(g(-8.0, 28.0), 0.0), (g(-14.0, 6.0), 0.0)], barrels: vec![barrel::BarrelSpot { pos: g(-20.0, 30.0), yaw: 0.6, lit: true }], heaps: vec![heap::Heap { pos: g(-34.0, 34.0), rot: Quat::IDENTITY }], table: None };
     (s, sites)
 }
-fn known(s: &Sites) -> Sites { Sites { food: s.food.clone(), tanks: s.tanks.clone(), works: s.works.clone(), lines: s.lines.clone(), ripples: s.ripples.clone(), racks: s.racks.clone(), spare: s.spare.clone(), falls: s.falls, caches: vec![], springs: s.springs.clone(), fires: s.fires.clone() } }
+fn known(s: &Sites) -> Sites { Sites { rifts: s.rifts.clone(), food: s.food.clone(), tanks: s.tanks.clone(), works: s.works.clone(), ponds: s.ponds.clone(), lines: s.lines.clone(), ripples: s.ripples.clone(), racks: s.racks.clone(), spare: s.spare.clone(), falls: s.falls, caches: vec![], springs: s.springs.clone(), fires: s.fires.clone(), heaps: s.heaps.clone(), table: s.table, barrels: s.barrels.clone() } }
 /// Somebody who tries everything: every second or so somewhere else with something else in hand.
 fn fool(sb: &Sandbox, s: &mut Sim, sites: &Sites, g: &mut math::Rng, t: usize, inp: &mut [InputFrame]) {
     use ItemKind::*; for i in 0..PEOPLE { let q = &mut inp[i]; let a = &mut s.actors[i];
@@ -104,4 +104,14 @@ fn a_slow_connection_catches_up() {
         let mut a = p.s.actors.clone(); for (a, o) in a.iter_mut().zip(&p.c.actors) { a.ext_speed = o.ext_speed; a.ext_storm = o.ext_storm } p.c.actors = a; p.c.tick = p.s.tick; p.c.time = p.s.time; p.cb.coast_told(&mut p.c); for k in 0..p.rev.len() { let (r, q) = p.sb.told(k); if r != p.rev[k] { p.rev[k] = r; way.push_back((t + LAG, k, q)) } }
         while way.front().is_some_and(|w| w.0 <= t) { let (_, k, q) = way.pop_front().unwrap(); p.cb.set_told(&mut p.c, k, &q, LAG as f32 * DT) } if t > 2900 { p.alike(t) }
     }
+}
+
+/// A player is number 0 on his own machine, and whoever is 0 on the server gets his number: every record about a person has to find its place.
+#[test]
+fn records_about_people_change_places() {
+    let p = Pair::new(); let sb = &p.sb; let people = p.s.actors.len() as u32; let mut about = 0;
+    for k in 0..sb.told_len() { let Some(i) = sb.told_person(k) else { assert_eq!((sb.told_of(k, 1), sb.told_only(k)), (k, None)); continue }; about += 1;
+        for to in 0..people { let q = sb.told_of(k, to); assert_eq!(sb.told_person(q), Some(to)); assert_eq!(sb.told_of(q, i), k, "and back"); assert_eq!(sb.told_only(q).is_some(), sb.told_only(k).is_some()) }
+        assert_eq!(sb.told_of(k, people), k); if let Some(o) = sb.told_only(k) { assert_eq!(o, i) } }
+    assert!(about > 0 && about % people == 0); assert_eq!(sb.told_person(sb.told_len()), None);
 }

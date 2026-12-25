@@ -4,7 +4,7 @@ use glam::*;
 use pal_core::{InputFrame, PieceKind};
 use std::time::{Duration, Instant};
 
-const CX: Context = Context { building: false, editing: false, turbo: true, near: false, crouched: false, auto_crouch: false, driving: false };
+const CX: Context = Context { building: false, editing: false, turbo: true, near: false, crouched: false, auto_crouch: false, driving: false, scoped: false };
 const BUILD: Context = Context { building: true, ..CX }; const EDIT: Context = Context { editing: true, building: true, ..CX };
 fn k(s: &str) -> Btn { Btn::parse(s).unwrap() } fn p(b: PadBtn) -> Btn { Btn::Pad(b) }
 fn tap(i: &mut Input, b: Btn) { i.button(b, true); i.button(b, false) }
@@ -66,7 +66,14 @@ fn t(i: &mut Input, cx: Context) -> InputFrame { i.tick(0.0, 0.0, Gate::Full, cx
 #[test] fn a_stall_does_not_whip_the_view() { let mut i = Input::new(); i.sticks(Vec2::ZERO, Vec2::X, Family::Letters); assert!(i.look(3.0, &LookCx::default()).x.abs() < 0.3) }
 
 // ---- hold and toggle ----
-fn modes(pad: bool, f: impl Fn(&mut Modes)) -> Input { let mut p = Prefs::default(); f(if pad { &mut p.pad_modes } else { &mut p.key_modes }); Input::with(p) }
+#[test]
+fn default_run_never_boosts() {
+    let mut i = Input::with(Prefs::default());
+    i.button(k("KeyW"), true);
+    assert!(t(&mut i,CX).sprint);
+    assert!(!t(&mut i, Context {driving:true,..CX}).sprint);
+}
+fn modes(pad: bool, f: impl Fn(&mut Modes)) -> Input { let mut p = Prefs::default(); p.run_default = false; f(if pad { &mut p.pad_modes } else { &mut p.key_modes }); Input::with(p) }
 #[test] fn aim_toggle() { let mut i = modes(false, |m| m.aim = true); let r = k("Mouse2"); tap(&mut i, r); assert!(t(&mut i, CX).ads); assert!((0..5).all(|_| t(&mut i, CX).ads)); tap(&mut i, r); assert!(!t(&mut i, CX).ads); tap(&mut i, r); assert!(t(&mut i, CX).ads); tap(&mut i, k("Digit2")); assert!(!t(&mut i, CX).ads, "another item ends aiming"); tap(&mut i, r); t(&mut i, CX); i.drop_edges(); assert!(!t(&mut i, CX).ads) }
 #[test] fn sprint_toggle_ends_with_the_run() { let mut i = modes(false, |m| m.sprint = true); i.button(k("KeyW"), true); tap(&mut i, k("ShiftLeft")); assert!((0..30).all(|_| t(&mut i, CX).sprint)); i.button(k("KeyW"), false); let n = (0..30).filter(|_| t(&mut i, CX).sprint).count(); assert!(n < 12, "{n}"); i.button(k("KeyW"), true); assert!(!t(&mut i, CX).sprint) }
 #[test] fn crouch_hold_uses_the_same_single_press() {
@@ -141,6 +148,55 @@ fn b(pad: u32, btn: PadBtn, value: f32) -> PadEvent { PadEvent::Button { pad, bt
 #[test] fn random_noise_never_panics_and_ends_released() {
     let mut r = pal_core::math::Rng::new(77); let mut i = Input::new(); let all: Vec<Btn> = Key::all().map(Btn::Key).chain((1..8).map(Btn::Mouse)).chain(PadBtn::ALL.map(Btn::Pad)).collect();
     for _ in 0..60_000 { let b = *r.pick(&all); i.button(b, r.chance(0.5)); if r.chance(0.02) { i.drop_edges() } if r.chance(0.01) { i.release_all() } i.in_menu = r.chance(0.1); i.sticks(vec2(r.range(-1.2, 1.2), r.range(-1.2, 1.2)), Vec2::ZERO, Family::Letters);
-        if r.chance(0.4) { let cx = Context { building: r.chance(0.4), editing: r.chance(0.2), turbo: r.chance(0.8), near: r.chance(0.3), crouched: r.chance(0.3), auto_crouch: false, driving: r.chance(0.1) }; let f = i.tick(0.0, 0.0, *r.pick(&[Gate::Full, Gate::MoveOnly, Gate::None]), cx); assert!(f.mv.is_finite() && if cx.driving { f.mv.abs().max_element() <= 1.0 } else { f.mv.length() < 1.0001 }) } i.menu(0.016); if r.chance(0.5) { i.end_frame() } }
+        if r.chance(0.4) { let cx = Context { building: r.chance(0.4), editing: r.chance(0.2), turbo: r.chance(0.8), near: r.chance(0.3), crouched: r.chance(0.3), auto_crouch: false, driving: r.chance(0.1), scoped: false }; let f = i.tick(0.0, 0.0, *r.pick(&[Gate::Full, Gate::MoveOnly, Gate::None]), cx); assert!(f.mv.is_finite() && if cx.driving { f.mv.abs().max_element() <= 1.0 } else { f.mv.length() < 1.0001 }) } i.menu(0.016); if r.chance(0.5) { i.end_frame() } }
     i.release_all(); i.in_menu = false; for _ in 0..3 { t(&mut i, CX); } assert_eq!(format!("{:?}", t(&mut i, CX)), format!("{:?}", InputFrame::default()));
+}
+#[test] fn sprint_and_wheel_change_the_step_of_a_scope() {
+    let scope = Context { scoped: true, ..CX };
+    for toggle in [false, true] {
+        let mut pr = Prefs::default(); if toggle { pr.key_modes.sprint = true; pr.key_modes.aim = true }
+        let mut i = Input::with(pr); if toggle { i.press(Act::Ads); assert!(t(&mut i, CX).ads); i.release(Act::Ads) }
+        i.press(Act::Sprint); let f = t(&mut i, scope); assert!(!f.sprint && f.ads == toggle, "Sprint neither runs nor lowers the gun"); assert_eq!((i.take_zoom(), i.take_zoom()), (Some(Zoom::Other), None));
+        assert!(!t(&mut i, scope).sprint); assert_eq!(i.take_zoom(), None, "holding it is not a second press"); i.release(Act::Sprint);
+        i.wheel(1.0); assert_eq!((t(&mut i, scope).slot_delta, i.take_zoom()), (0, Some(Zoom::Closer))); i.wheel(-1.0); assert_eq!((t(&mut i, scope).slot_delta, i.take_zoom()), (0, Some(Zoom::Back)));
+        i.press(Act::NextItem); assert_eq!((t(&mut i, scope).slot_delta, i.take_zoom()), (1, None), "a button for the next item still works"); i.release(Act::NextItem);
+        i.wheel(-1.0); assert_eq!((t(&mut i, CX).slot_delta, i.take_zoom()), (1, None), "without a scope all is as before");
+    }
+}
+
+#[test]
+fn sprint_tap_crouches_and_hold_requests_one_slide() {
+    let mut i = Input::with(Prefs::default());
+    let ctrl = k("ControlLeft");
+    i.button(k("KeyW"), true);
+    assert!(t(&mut i,CX).sprint);
+    i.button(ctrl,true);
+    for _ in 0..5 { assert!(!t(&mut i,CX).crouch_pressed); }
+    i.button(ctrl,false);
+    let tap_frame = t(&mut i,CX);
+    assert!(tap_frame.crouch_pressed && !tap_frame.sprint);
+    let low = Context { crouched:true,..CX };
+    assert!(!t(&mut i,low).sprint);
+    tap(&mut i,ctrl);
+    assert!(t(&mut i,low).crouch_pressed);
+    i.button(ctrl,true);
+    for _ in 0..9 { assert!(!t(&mut i,CX).crouch_pressed); }
+    let hold_frame = t(&mut i,CX);
+    assert!(hold_frame.crouch_pressed && hold_frame.sprint);
+    for _ in 0..75 { assert!(!t(&mut i,low).crouch_pressed); }
+    i.button(ctrl,false);
+    assert!(!t(&mut i,CX).crouch_pressed);
+    tap(&mut i,ctrl);
+    let fast = t(&mut i,CX);
+    assert!(fast.crouch_pressed && !fast.sprint);
+}
+
+#[test]
+fn pause_discards_pending_slide() {
+    let mut i = Input::with(Prefs::default());
+    i.button(k("KeyW"),true);
+    i.button(k("ControlLeft"),true);
+    assert!(!t(&mut i,CX).crouch_pressed);
+    i.tick(0.,0.,Gate::None,CX);
+    for _ in 0..15 { assert!(!t(&mut i,CX).crouch_pressed); }
 }

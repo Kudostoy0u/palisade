@@ -13,5 +13,6 @@ pal_sim.workspace = true
 
 [dev-dependencies]
 pal_preview.workspace = true
-pal_world.workspace = true
+# the tests stand on the whole island, see pal_world::proxy::fill
+pal_world = { workspace = true, features = ["props"] }
 pal_build.workspace = true

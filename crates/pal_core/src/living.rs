@@ -53,6 +53,12 @@ pub enum LivingEvent {
     BirdsUp { flock: u32, kind: BirdKind, pos: Vec3, count: u8, actor: Option<ActorId> },
     /// a lamp was shot out; `pos` is the middle of its glass
     LampOut { object: u32, pos: Vec3, actor: Option<ActorId> },
+    /// A harvester is cutting, four times a second while stalks fall: `pos` = middle of its reel, `dir` = the way it drives, `wide` = half its cut. Chaff flies behind it
+    Mown { object: u32, pos: Vec3, dir: Vec3, wide: f32 },
+    /// A great bell was struck. `count` = how many of the tower's four have rung within the last minute, 0 for a bell elsewhere; at 4 a door opens
+    BellRung { object: u32, pos: Vec3, count: u8, actor: Option<ActorId> },
+    /// a ball went over the line between the posts of `goal`; `actor` = who touched it last
+    Goal { goal: u32, ball: u32, pos: Vec3, actor: Option<ActorId> },
 }
 /// Birds that sit and fly up. Append only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,7 +84,8 @@ pub enum BreakKind { /// boards and nails
 #[repr(u8)]
 pub enum MoverKind { /// old diesel, belts, a reel; horn
     Harvester, /// a great iron drum on a hinge: creaks
-    Drum }
+    Drum, /// a wagon on a rope, wheels on rails
+    Wagon }
 /// Small things one can search. Append only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]

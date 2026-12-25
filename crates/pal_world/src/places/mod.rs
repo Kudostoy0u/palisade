@@ -4,12 +4,15 @@ use crate::plan::*;
 use pal_core::*;
 pub mod beaches; pub mod bonded;
 pub mod coast;
+pub mod crane;
 pub mod r_high;
 pub mod r_lantern;
+pub mod r_lantern_walls;
 pub mod r_city;
 pub mod r_north;
 pub mod r_farm;
 pub mod r_south;
+pub mod r_grove;
 pub mod r_plain;
 pub mod r_east;
 pub mod r_water;
@@ -17,7 +20,8 @@ pub mod r_kerf;
 pub mod r_quill;
 pub mod r_rig;
 pub mod inland;
-pub mod landmarks; pub mod littles;
+pub mod landmarks; pub mod roadside; pub mod littles;
+pub mod ruins;
 pub mod sites;
 pub mod towns;
 pub mod upland;
@@ -52,7 +56,7 @@ impl Site<'_> {
         let mut put = |m: &str, x: f32, z: f32, yaw: f32, t: [u8; 3]| { let p = f.at(x, z); self.put(m, p.0, p.1, f.yaw(yaw), Y::Ground, 1.0, t) }; put("mailbox", 1.9, n - 0.5, 0.0, WHITE); put("trash_can", hw + 0.8, -hd + 1.6, 0.0, WHITE);
         let g = hd + back * 0.5; match yard { Yard::Picnic => { put("picnic_table", -hw * 0.4, g, 0.3, WHITE); put("floor_lamp", -hw * 0.4 + 2.2, g + 1.2, 0.0, WHITE); put("planter", hw * 0.6, g + 1.5, 0.0, WHITE) } Yard::Swings => { put("swing_set", -1.5, g, 0.2, WHITE); put("slide", hw - 0.5, g, 1.4, WHITE) }
             Yard::Veg => { for k in 0..3 { let z = hd + 1.9 + k as f32 * 1.7; if z < s - 1.0 { put("planter", -2.4, z, 0.0, WHITE); put("planter", -0.6, z, 0.0, WHITE); put("nature/bush_b", 1.4 + (k % 2) as f32, z, k as f32, [235, 255, 210]) } } put("barrel", hw - 0.7, hd + 1.0, 0.0, WHITE) } Yard::Boat => { put("pallet", -1.0, g - 1.2, 0.0, WHITE); put("pallet", -1.0, g + 1.2, 0.0, WHITE); let p = f.at(-1.0, g); self.put("boat_small", p.0, p.1, f.yaw(0.1), Y::Up(0.16), 1.0, mesh::rgb(CORAL)) }
-            Yard::Hoop => { put("basketball_hoop", 0.0, s - 1.4, 0.0, WHITE); put("bench", -hw + 0.8, g, W, WHITE) } Yard::Camp => { put("tent", -1.4, g, 0.5, WHITE); put("campfire", 2.2, g + 0.5, 0.0, WHITE) } Yard::Workshop => { put("desk", -hw + 1.4, hd + 0.9, S, WHITE); put("crate_stack", 0.9, hd + 1.1, S, WHITE); put("barrel", 2.6, hd + 0.9, 0.0, WHITE); put("pallet", 0.5, g + 1.2, 0.4, WHITE) }
+            Yard::Hoop => { put("basketball_hoop", 0.0, s - 1.4, 0.0, WHITE); put("bench", -hw + 0.8, g, W, WHITE) } Yard::Camp => { put("tent", -1.4, g, 0.5, WHITE); put("campfire", 2.2, g + 0.5, 0.0, WHITE) } Yard::Workshop => { put("kerf/trestles", -hw + 1.9, hd + 1.2, S, WHITE); /* a writing desk stood here, on the lawn (BASICS 55) */ put("crate_stack", 0.9, hd + 1.1, S, WHITE); put("barrel", 2.6, hd + 0.9, 0.0, WHITE); put("pallet", 0.5, g + 1.2, 0.4, WHITE) }
             Yard::Orchard => { put("nature/oak_b", -hw * 0.5, g + 0.6, 1.0, [255, 246, 214]); put("crate_wood", 1.8, g + 0.4, 0.3, WHITE); put("bench", 0.6, g + 1.6, 0.2, WHITE) } }
         if side >= 4.4 { let p = f.at(r - 2.5, -hd + 0.4); let (a, b) = (f.at(r - 2.5, n - 1.0), f.at(r - 2.5, -hd + 3.0)); self.street(&[a, b], 1.7, Cover::Gravel); let y = f.yaw(if (x + z) as i32 % 2 == 0 { N } else { S }); self.car(p.0, p.1, y) }
     }
@@ -67,18 +71,18 @@ impl Site<'_> {
 }
 
 /// The regions in the order they are laid out. A later pad wins where two overlap; the first named place is also the lobby.
-pub const REGIONS: &[(&str, fn(&mut Plan, u64))] = &[("high", r_high::region), ("kerf", r_kerf::region), ("quill", r_quill::region), ("lantern", r_lantern::region), ("city", r_city::region), ("north", r_north::region), ("farm", r_farm::region), ("south", r_south::region), ("plain", r_plain::region), ("east", r_east::region), ("water", r_water::region), ("rig", r_rig::region)];
+pub const REGIONS: &[(&str, fn(&mut Plan, u64))] = &[("high", r_high::region), ("kerf", r_kerf::region), ("quill", r_quill::region), ("lantern", r_lantern::region), ("city", r_city::region), ("north", r_north::region), ("farm", r_farm::region), ("south", r_south::region), ("grove", r_grove::region), ("plain", r_plain::region), ("east", r_east::region), ("water", r_water::region), ("rig", r_rig::region)];
 /// Rebuilt versions that wait beside the old ones, by the same keys. A region enters this list when its file has a `region_new`.
-pub const NEW: &[(&str, fn(&mut Plan, u64))] = &[("plain", r_plain::region_new), ("rig", r_rig::region_new), ("high", r_high::region_new), ("city", r_city::region_new), ("north", r_north::region_new), ("farm", r_farm::region_new), ("east", r_east::region_new), ("water", r_water::region_new), ("lantern", r_lantern::region_new), ("kerf", r_kerf::region_new), ("quill", r_quill::region_new)];
+pub const NEW: &[(&str, fn(&mut Plan, u64))] = &[("plain", r_plain::region_new), ("rig", r_rig::region_new), ("high", r_high::region_new), ("city", r_city::region_new), ("north", r_north::region_new), ("farm", r_farm::region_new), ("east", r_east::region_next), ("water", r_water::region_new), ("lantern", r_lantern::region_new), ("kerf", r_kerf::region_new), ("quill", r_quill::region_new), ("grove", r_grove::region_new), ("south", r_south::region_new)];
 /// The keys whose new version the game builds. Decided here and nowhere else: never by the match seed, never by the network.
 /// Keep the list on one line: `pal_app/scripts/regions_off.py` reads it. "lantern" is for previews only: a stamped release takes it out (`PAL_OFF=lantern`) until docs/ORDERS.md says that its ten questions are answered.
-pub const NEW_ON: &[&str] = &["water", "kerf", "quill", "east", "farm", "north", "high", "rig", "plain"];
+pub const NEW_ON: &[&str] = &["water", "lantern", "kerf", "quill", "east", "farm", "north", "high", "rig", "city", "plain", "grove", "south"];
 /// The regions in the order of `REGIONS`, with the new version for every key in `on`. A key without a new version changes nothing and is named in a warning.
 pub fn layout(on: &[&str]) -> Vec<(&'static str, fn(&mut Plan, u64))> {
     for k in on.iter().filter(|k| !NEW.iter().any(|n| n.0 == **k)) { eprintln!("pal_world: no new version of region \"{k}\"; the old one stays. New versions exist for: {}", NEW.iter().map(|n| n.0).collect::<Vec<_>>().join(", ")) }
     REGIONS.iter().map(|r| (r.0, NEW.iter().find(|n| n.0 == r.0 && on.contains(&n.0)).map_or(r.1, |n| n.1))).collect() }
 /// Physical data of a region's own mesh, asked for by `out::info`.
-pub fn info(name: &str) -> Option<crate::out::Info> { let (key, n) = name.split_once('/')?; match key { "high" => r_high::info(n), "kerf" => r_kerf::info(n), "quill" => r_quill::info(n), "lantern" => r_lantern::info(n), "city" => r_city::info(n), "north" => r_north::info(n), "farm" => r_farm::info(n), "south" => r_south::info(n), "plain" => r_plain::info(n), "east" => r_east::info(n), "water" => r_water::info(n), "town" => towns::info(n), "rig" => r_rig::info(n), _ => None } }
+pub fn info(name: &str) -> Option<crate::out::Info> { let (key, n) = name.split_once('/')?; match key { "high" => r_high::info(n), "kerf" => r_kerf::info(n), "quill" => r_quill::info(n), "lantern" => r_lantern::info(n), "city" => r_city::info(n), "crane" => crane::info(n), "north" => r_north::info(n), "farm" => r_farm::info(n), "south" => r_south::info(n), "grove" => r_grove::info(n), "plain" => r_plain::info(n), "east" => r_east::info(n), "water" => r_water::info(n), "town" => towns::info(n), "rig" => r_rig::info(n), _ => None } }
 /// Does this mesh belong to a region's own list?
 pub fn regional(name: &str) -> bool { name.split_once('/').is_some_and(|q| REGIONS.iter().any(|r| r.0 == q.0)) }
 /// Areas of docs/REGIONS.md (key, x0, x1, z0, z1); where they overlap the first one listed wins.

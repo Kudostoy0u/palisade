@@ -12,7 +12,7 @@ fn main() {
         let name = pick.mesh.trim_start_matches("gear/pickaxe_");
         if !names.is_empty() && !names.iter().any(|n| *n == name) { continue }
         if check && std::panic::catch_unwind(|| kit::check(pick)).is_err() { failed.push(name) }
-        paint::run(name, pick, paint::recipe(name), 2);
+        paint::run(name, pick, paint::recipe(name), if name == "sieve" { 1 } else { 2 }); // only Oddment carries the sieve
     }
     if !failed.is_empty() { eprintln!("outside the rules: {}", failed.join(", ")); std::process::exit(1) }
 }

@@ -6,8 +6,15 @@ use std::collections::BTreeMap;
 
 /// `kit/<style>/<part>[.<finish>]` split up.
 fn kit(name: &str) -> Option<(&str, &str, &str)> { let (style, p) = name.strip_prefix("kit/")?.split_once('/')?; let (part, fin) = p.split_once('.').unwrap_or((p, "")); Some((style, part, fin)) }
-pub fn is_door(name: &str) -> bool { kit(name).is_some_and(|k| k.1 == "door_panel") }
-fn is_doorway(name: &str) -> bool { kit(name).is_some_and(|k| matches!(k.1, "wall_door" | "inner_door")) }
+pub fn is_door(name: &str) -> bool { kit(name).is_some_and(|k| matches!(k.1, "door_panel" | "door_inner" | "door_inner_b")) }
+fn is_doorway(name: &str) -> bool { kit(name).is_some_and(|k| matches!(k.1, "wall_door" | "inner_door" | "door_glazed")) }
+/// The style whose leaf hangs in a doorway: the glazed bricks of the kilnhouse have none of their own. (Its `shell_door` and `shell_wide` are ruins and stay empty.)
+fn leaf_style<'a>(style: &'a str, part: &str) -> &'a str { if part == "door_glazed" { "brick" } else { style } }
+/// The mesh of a leaf: rooms inside have two of their own, where the style has them; which one follows from the place. Else the leaf of the front door.
+fn leaf_mesh(reg: &MeshRegistry, style: &str, part: &str, fin: &str, p: Vec3) -> Option<MeshId> {
+    let find = |leaf: &str| { let full = format!("kit/{style}/{leaf}"); (if fin.is_empty() { None } else { reg.get(&format!("{full}.{fin}")) }).or_else(|| reg.get(&full)) }; if part != "inner_door" { return find("door_panel") }
+    let odd = ((p.x * 2.0).round() as i64 + (p.z * 2.0).round() as i64 * 3 + (p.y * 0.25).round() as i64).rem_euclid(5) >= 3; let two = if odd { ["door_inner_b", "door_inner"] } else { ["door_inner", "door_inner_b"] }; two.into_iter().find_map(find).or_else(|| find("door_panel"))
+}
 /// Where the leaf of a doorway hangs.
 fn hinge_of(o: &WorldObject) -> Hinge { let x = o.rot * Vec3::X; Hinge { pos: o.pos - x * (WIDTH * 0.5), yaw: (-x.z).atan2(x.x) } }
 fn cell(p: Vec3) -> (i32, i32, i32) { let q = (p / 0.5).floor().as_ivec3(); (q.x, q.y, q.z) }
@@ -51,7 +58,7 @@ pub fn furnish(w: &mut WorldData, reg: &MeshRegistry, seed: u64) -> Report {
     for (i, o) in w.objects.iter().enumerate() {
         if !is(&way, o) { continue } rep.doorways += 1; let Some((style, part, fin)) = kit(&reg.meshes[o.mesh.0 as usize].name) else { continue };
         let h = hinge_of(o); let c = cell(h.pos); if (-1..=1).any(|y| (-1..=1).any(|z| (-1..=1).any(|x| taken.contains(&(c.0 + x, c.1 + y, c.2 + z))))) { continue }
-        let full = format!("kit/{style}/door_panel"); let Some(mesh) = (if fin.is_empty() { None } else { reg.get(&format!("{full}.{fin}")) }).or_else(|| reg.get(&full)) else { rep.no_mesh += 1; continue };
+        let Some(mesh) = leaf_mesh(reg, leaf_style(style, part), part, fin, h.pos) else { rep.no_mesh += 1; continue };
         let own = |q: Owner| q == Owner::Object(i as u32); let lim = [h.sweep(0.0, OPEN, &phys, &mut near, own), h.sweep(0.0, -OPEN, &phys, &mut near, own)];
         let room = lim.map(|a| a.abs() >= MIN_OPEN); if !room[0] && !room[1] { let by = [0, 1].map(|k| h.blocker(if lim[k] == 0.0 { 0.0 } else { lim[k] + if k == 0 { 0.08 } else { -0.08 } }, &phys, &mut near, own)); rep.cramped.push(Cramped { pos: o.pos, yaw: h.yaw, inner: part == "inner_door", free: lim, by }); continue } if room[0] != room[1] { rep.one_way += 1 }
         // the same door has the same story in every match on this island; rooms inside are left open more often than the front
@@ -64,3 +71,10 @@ pub fn furnish(w: &mut WorldData, reg: &MeshRegistry, seed: u64) -> Report {
 }
 /// The counter a till at `p` stands on.
 pub(crate) fn stand_on(w: &WorldData, reg: &MeshRegistry, p: Vec3) -> Option<u32> { let c = reg.get("clutter/counter")?; w.objects.iter().position(|o| o.mesh == c && (o.pos.y + 0.925 * o.scale - p.y).abs() < 0.15 && (o.pos.x - p.x).powi(2) + (o.pos.z - p.z).powi(2) < 0.16).map(|i| i as u32) }
+#[cfg(test)]
+mod tests { use super::*;
+    #[test] fn a_doorway_without_a_leaf_of_its_own_borrows_one() {
+        assert!(is_doorway("kit/kilnhouse/door_glazed") && is_doorway("kit/kilnhouse/door_glazed.b") && !is_doorway("kit/kilnhouse/shell_door") && !is_doorway("kit/kilnhouse/shell_wide"));
+        assert_eq!((leaf_style("kilnhouse", "door_glazed"), leaf_style("suburb", "wall_door"), leaf_style("brick", "inner_door")), ("brick", "suburb", "brick"));
+    }
+}

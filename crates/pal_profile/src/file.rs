@@ -35,11 +35,11 @@ pub(crate) fn encode(p: &Profile) -> String {
     for s in &p.slots { kv("open", &format!("{}|{}|{}|{}", s.def.id, s.progress, s.place.as_deref().map(clean).unwrap_or_default(), s.age)) }
     for u in &p.earned { kv("unlock", &u.id) } for u in &p.unseen { kv("unseen", &u.id) } for u in p.loadout.all() { kv("wear", &u.id) }
     for r in &p.results {
-        kv("result", &format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}{}", r.when, r.place, r.players, r.secs, r.elims, r.damage, r.places, r.lockers, r.pieces, r.shots, r.hits, r.marks, r.outfit, r.ending.key(), clean(&r.landed), clean(&r.by), clean(&r.with), team_field(r.team)))
+        kv("result", &format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}{}", r.when, r.place, r.players, r.secs, r.elims, r.damage, r.places, r.lockers, r.pieces, r.shots, r.hits, r.marks, r.outfit, r.ending.key(), clean(&r.landed), clean(&r.by), clean(&r.with), team_and_mode(r)))
     }
     // the match under way, so that a crash costs minutes and not the match
     if let Some(l) = p.live.as_ref().filter(|l| l.counted) {
-        kv("now", &format!("{}|{}|{}|{}|{}|{}{}", l.info.when, l.info.players, l.info.outfit, l.secs as u32, l.reach, l.info.ground_start as u8, team_field(l.team))); for m in Metric::ALL { if l.n[m as usize] > 0 { kv(&format!("now.{}", m.key()), &l.n[m as usize]) } }
+        kv("now", &format!("{}|{}|{}|{}|{}|{}{}", l.info.when, l.info.players, l.info.outfit, l.secs as u32, l.reach, l.info.ground_start as u8, team_field(l.team))); if l.no_build { kv("now_no_build", &1) } for m in Metric::ALL { if l.n[m as usize] > 0 { kv(&format!("now.{}", m.key()), &l.n[m as usize]) } }
         for c in &l.charted { kv("now_charted", &clean(c)) } if let Some(x) = &l.landed { kv("now_landed", &clean(x)) }
     }
     kv("chits_since", &p.purse.since); for b in &p.purse.bought { kv("own", &format!("{}|{}|{}", clean(&b.id), b.price, b.returnable as u8)) } for s in &p.purse.seen { kv("seen_ware", &clean(s)) }
@@ -47,7 +47,7 @@ pub(crate) fn encode(p: &Profile) -> String {
     if p.claims.folded > 0 { kv("claimed_chits", &p.claims.folded) } if let Some(d) = p.claims.closed { kv("claims_closed", &d) }
     let guns = |n: &[u32; ITEM_KINDS]| ItemKind::ALL.iter().zip(n).filter(|x| *x.1 > 0).map(|(k, n)| format!("{k:?}|{n}")).collect::<Vec<_>>();
     for v in guns(&p.guns) { kv("gun", &v) } if let Some(l) = p.live.as_ref().filter(|l| l.counted) { for v in guns(&l.guns) { kv("gun_now", &v) } }
-    let q = &p.quests; if let Some(n) = q.day { kv("quest_day", &write_dated(n, &q.daily)) } if let Some(n) = q.week { kv("quest_week", &write_dated(n, &q.weekly)) }
+    let q = &p.quests; if let Some(n) = q.day { kv("quest_day", &write_dated(n, &q.daily)); if q.stand_ins.iter().any(|o| o.done > 0) { kv("quest_day_stand_ins", &write_dated(n, &q.stand_ins)) } } if let Some(n) = q.week { kv("quest_week", &write_dated(n, &q.weekly)) }
     for (s, x) in STORY.iter().zip(&q.stories) { if x.chapter > 0 || x.done > 0 { kv("quest_story", &format!("{}|{}|{}", s.region, x.chapter, x.done)) } }
     if let Some(l) = p.live.as_ref().filter(|l| l.counted) { for i in 0..STORIES { if let Some(v) = write_regional(&l.regional, i) { kv("quest_now", &v) } } }
     for x in &p.extras { let _ = writeln!(o, "{x}"); }
@@ -65,6 +65,8 @@ pub(crate) fn decode_with(bytes: &[u8], steps: &[fn(&mut Doc)]) -> Option<(Profi
     Some((p, if !whole { Health::Damaged } else { match version { Some(v) if v > mine => Health::Newer(v), _ => Health::Good } }))
 }
 /// A match alone writes nothing: its line looks as it did before there were teams, and lines without the field are matches alone.
+/// A game from before No Build reads the team and passes over the rest.
+fn team_and_mode(r: &MatchResult) -> String { if r.no_build { format!("|{}|1", r.team as u8) } else { team_field(r.team) } }
 fn team_field(t: TeamSize) -> String { if t == TeamSize::Solo { String::new() } else { format!("|{}", t as u8) } }
 fn team(s: Option<&&str>) -> TeamSize { s.and_then(|s| num::<usize>(s)).and_then(|i| TeamSize::ALL.get(i).copied()).unwrap_or_default() }
 fn num<T: std::str::FromStr>(s: &str) -> Option<T> { s.trim().parse().ok() }
@@ -84,7 +86,10 @@ fn read(doc: &Doc, keep: bool) -> (Profile, usize) {
             "seen_ware" => name(v).map(|n| if p.purse.seen.len() < THINGS_MAX && !p.has_seen(&n) { p.purse.seen.push(n) }), "wear" => crate::stock::finish(v).map(|u| wear.push(u)),
             "claim" => claim(v).map(|c| if p.claims.list.len() < THINGS_MAX && !p.claims.has_quest(&c.quest) { p.claims.list.push(c) }), "claimed_chits" => big(&mut p.claims.folded), "claims_closed" => num(v).map(|d| p.claims.closed = Some(d)),
             "gun" => gun(v).map(|(i, n)| p.guns[i] = n), "gun_now" => live.as_mut().zip(gun(v)).map(|(l, (i, n))| l.guns[i] = n.min(200)),
-            "quest_day" => read_dated(v, &DAILY, DAY_QUESTS).map(|(n, o)| (p.quests.day, p.quests.daily) = (Some(n), o)), "quest_week" => read_dated(v, &WEEKLY, WEEK_QUESTS).map(|(n, o)| (p.quests.week, p.quests.weekly) = (Some(n), o)),
+            "quest_day" => read_dated(v, &[&DAILY, &FIRST], DAY_QUESTS).map(|(n, o)| (p.quests.day, p.quests.daily) = (Some(n), o)), "quest_week" => read_dated(v, &[&WEEKLY], WEEK_QUESTS).map(|(n, o)| (p.quests.week, p.quests.weekly) = (Some(n), o)),
+            // the line stands behind the one of the day it belongs to
+            "quest_day_stand_ins" => read_dated(v, &[&DAILY, &FIRST_STAND_IN], DAY_QUESTS).map(|(n, mut o)| { o.retain(|o| !is_for_builders(o.quest.metric)); if p.quests.day == Some(n) { p.quests.stand_ins = o } }),
+            "now_no_build" => live.as_mut().map(|l| l.no_build = true),
             "quest_story" => story(v).map(|(i, s)| p.quests.stories[i] = s), "quest_now" => live.as_mut().and_then(|l| read_regional(v, &mut l.regional)),
             "result" => result(v).map(|r| if p.results.len() < HISTORY { p.results.push_back(r) }),
             "now" => now(v).map(|l| live = Some(l)), "now_landed" => name(v).and_then(|n| live.as_mut().map(|l| l.landed = Some(n))),
@@ -117,7 +122,7 @@ fn slot(v: &str) -> Option<Slot> {
 }
 fn result(v: &str) -> Option<MatchResult> {
     let f: Vec<&str> = v.split('|').collect(); let n = |i: usize| f.get(i).and_then(|s| num::<u32>(s)); let t = |i: usize| f.get(i).map(|s| clean(s)).unwrap_or_default();
-    Some(MatchResult { when: num(f.first()?)?, place: n(1)?, players: n(2)?, secs: n(3)?, elims: n(4)?, damage: n(5)?, places: n(6)?, lockers: n(7)?, pieces: n(8)?, shots: n(9)?, hits: n(10)?, marks: n(11)?, outfit: n(12)? as u8, ending: Fate::from_key(f.get(13)?), landed: t(14), by: t(15), with: t(16), team: team(f.get(17)) })
+    Some(MatchResult { when: num(f.first()?)?, place: n(1)?, players: n(2)?, secs: n(3)?, elims: n(4)?, damage: n(5)?, places: n(6)?, lockers: n(7)?, pieces: n(8)?, shots: n(9)?, hits: n(10)?, marks: n(11)?, outfit: n(12)? as u8, ending: Fate::from_key(f.get(13)?), landed: t(14), by: t(15), with: t(16), team: team(f.get(17)), no_build: f.get(18).is_some_and(|s| s.trim() == "1") })
 }
 fn now(v: &str) -> Option<Live> {
     let f: Vec<&str> = v.split('|').collect(); let n = |i: usize| f.get(i).and_then(|s| num::<u32>(s));

@@ -51,6 +51,30 @@ pub fn rusty(l: Look<'static>, k: f32, seed: u32) -> Look<'static> {
         o.h += 0.00015 * t * f;
     })
 }
+/// How the iron of one head rusts: strength, share of corners, share of edges, how much sits in the open, grain of the spots (1/m; stretched along the handle = runs).
+pub struct Rust { k: f32, corner: f32, edge: f32, open: f32, grain: Vec3, seed: u32 }
+fn rust_of(mesh: &str) -> Rust {
+    let (k, corner, edge, open, grain, seed) = match mesh.rsplit('_').next().unwrap_or_default() {
+        "striker" => (0.45, 0.90, 0.02, 0.0, Vec3::splat(85.0), 101),                // looked after: thin lines in the corners
+        "stakemaul" => (0.75, 0.80, 0.16, 0.18, Vec3::splat(120.0), 211),              // fine freckles round rivets and hoop edges
+        "conductor" => (0.80, 0.85, 0.06, 0.0, vec3(80.0, 14.0, 80.0), 307),          // years in the rain: it runs down
+        "mattock" => (0.85, 0.95, 0.10, 0.06, Vec3::splat(40.0), 401),                 // broad and flaky out of the bolts' corners
+        "gaff" => (0.95, 0.75, 0.24, 0.12, Vec3::splat(65.0), 503),                    // salt water: edges first
+        "icebeak" => (0.50, 0.85, 0.05, 0.0, Vec3::splat(95.0), 601),
+        "adze" => (0.60, 1.00, 0.04, 0.0, vec3(70.0, 24.0, 70.0), 701),
+        _ => (0.90, 0.80, 0.16, 0.10, Vec3::splat(52.0), 809),
+    };
+    Rust { k, corner, edge, open, grain, seed }
+}
+fn corroded(l: Look<'static>, r: Rust) -> Look<'static> {
+    l.with(move |s, o| {
+        let n = fbm3(s.p * r.grain, 4, r.seed);
+        let t = r.k * smoothstep(0.42, 0.66, r.open + 0.50 * n + r.corner * (1.0 - s.ao) + r.edge * s.edge.max(0.0));
+        let f = fbm3(s.p * 210.0, 3, r.seed + 1);
+        over(o, t, if f > 0.52 { 0x7F4A2C } else { 0x553220 }, 0.90, 0.0);
+        o.h += 0.00018 * t * f;
+    })
+}
 /// Metal beaten and scraped bright where it strikes: from `z0` to `z1` along the blow, world z (positive = the striking side).
 pub fn struck(l: Look<'static>, z0: f32, z1: f32, col: u32, k: f32) -> Look<'static> {
     l.with(move |s, o| {
@@ -83,10 +107,10 @@ pub fn wood(l: Look<'static>, dark: u32, k: f32, blow: bool, seed: u32) -> Look<
 pub fn finish(kind: &str, col: impl Into<Tone>) -> Look<'static> {
     match kind {
         // forge scale: dark, warm and barely metallic; bright only on the edges that knock on stone
-        "forged" => rusty(Look::new(col, 0.56, 0.45).mottle(0.34, 0.035, 5).light(0.9).wear(0xA3A29C, 0.38, 1.0, 0.50, 8).dirt(0x231C17, 0.85), 0.35, 41),
+        "forged" => Look::new(col, 0.56, 0.45).mottle(0.34, 0.035, 5).light(0.9).wear(0xA3A29C, 0.38, 1.0, 0.50, 8).dirt(0x231C17, 0.85),
         "steel_edge" => Look::new(col, 0.33, 1.0).mottle(0.25, 0.05, 5).brushed(1.0, 4).light(0.6).wear(0xC2C7C7, 0.30, 1.0, 0.45, 8).dirt(0x3B332C, 0.6),
         "steel" => Look::new(col, 0.40, 0.95).mottle(0.32, 0.03, 5).brushed(0.6, 4).light(0.7).wear(0xA9B0B3, 0.34, 1.0, 0.40, 8).dirt(0x241D18, 0.95),
-        "cast" => rusty(Look::new(col, 0.62, 0.35).mottle(0.40, 0.06, 5).grain(0.0013, 0.9, 2).light(0.9).wear(0x9FA2A2, 0.36, 1.0, 0.50, 8).dirt(0x211A15, 0.9), 0.40, 43),
+        "cast" => Look::new(col, 0.62, 0.35).mottle(0.40, 0.06, 5).grain(0.0013, 0.9, 2).light(0.9).wear(0x9FA2A2, 0.36, 1.0, 0.50, 8).dirt(0x211A15, 0.9),
         "brass" => Look::new(col, 0.36, 1.0).mottle(0.42, 0.05, 6).brushed(0.35, 5).light(0.8)
             // tarnish gathers low and in corners, brown first, a breath of verdigris in the deepest ones
             .with(|s, o| {
@@ -143,6 +167,7 @@ pub fn hero(pick: &Pick, recipe: Recipe, ways: u32) -> (Hero<'static>, Vec<(pal_
     let mut h = Hero::new(pick.mesh, 2048).ways(ways);
     for p in parts {
         let look = recipe(&p).unwrap_or_else(|| finish(p.kind, p.col));
+        let look = if matches!(p.kind, "forged" | "cast") { corroded(look, rust_of(pick.mesh)) } else { look };
         h = h.part(Part::new(p.name, p.low, Src::Mesh(p.high)).look(look).reach(0.006).hard(60.0, 38.0).grain(p.grain));
     }
     (h, far)

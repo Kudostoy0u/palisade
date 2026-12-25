@@ -168,6 +168,7 @@ fn a_vehicle_can_ask_whose_wall_it_is() {
 fn the_match_goes_on_until_one_team_is_left() {
     let spots: Vec<Vec3> = (0..6).map(|k| vec3(k as f32 * 30.0, 0.0, 0.0)).collect();
     let mut s = teams(TeamSize::Duo, &spots);
+    s.downs = false; // a hit means out here; with people going down: tests/down.rs
     out(&mut s, 0);
     assert_eq!((s.actors[0].place, s.phase), (0, Phase::Playing), "his mate still plays: no place yet");
     out(&mut s, 2);

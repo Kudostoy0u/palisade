@@ -5,12 +5,12 @@ use pal_sim::*;
 
 /// Below this closing speed nothing and nobody is hurt: more than anybody walks.
 pub const SAFE: f32 = 5.0;
-/// Damage to the vehicle, and to each person in it, for a crash at `v` m/s.
+/// Chassis damage for a crash at `v` m/s.
 pub fn car(v: f32) -> f32 { let k = (v - SAFE).max(0.0); k * k * 0.85 }
 pub fn person(v: f32) -> f32 { ((v - 10.0).max(0.0) * 3.4).min(95.0) }
 /// Damage to somebody who is hit at `v` m/s.
 pub fn hit(v: f32) -> f32 { ((v - SAFE).max(0.0) * 3.3).min(80.0) }
-/// Things of the island weaker than this give way; walls of houses, trees and rocks stand.
+/// Objects below this threshold are safe for bots to assume they can plough through.
 pub const LIGHT: f32 = 125.0;
 /// Seconds between the last hit point and the blast.
 pub const FUSE: f32 = 5.0;
@@ -31,10 +31,10 @@ pub(crate) fn hurt(sim: &mut Sim, c: &mut Car, d: f32, by: Option<ActorId>) {
     if s == 3 { c.fuse = Some(FUSE); c.wake(); sim.events.push(GameEvent::Vehicle(VehicleEvent::FireWarning { vehicle: c.id, secs: FUSE, pos })) }
 }
 impl Vehicles {
-    /// The vehicle hit something at `v`: it and everybody in it pay once.
+    /// The vehicle hit something at `v`: only the chassis takes impact damage.
     pub(crate) fn crash(&mut self, sim: &mut Sim, c: &mut Car, v: f32) {
-        if c.cool > 0.0 { return } hurt(sim, c, car(v), None); let d = person(v); if d <= 0.0 { return }
-        for a in c.seats.iter().flatten() { let p = sim.actors.get(*a as usize).map_or(c.body.pos, |a| a.center()); sim.harm(*a, None, d, p, None, false); }
+        if c.cool > 0.0 { return } hurt(sim, c, car(v) * if c.wing.is_some() { 1.0 } else { 0.70 }, None); let d = person(v); if d <= 0.0 { return }
+
         c.cool = 0.5;
     }
     /// Two vehicles met, `w` seen from `c`, which had the velocity `v0` before. Each suffers by how hard it is thrown, so the lighter one more. Whoever
@@ -42,18 +42,18 @@ impl Vehicles {
     pub(crate) fn collide(&mut self, sim: &mut Sim, c: &mut Car, w: &Touch, v0: Vec3) {
         let Some(o) = vehicle_of(w.owner).and_then(|v| self.cars.get_mut(v as usize)) else { return }; let mine = -v0.dot(w.n); let theirs = w.vn - mine; let (mc, mo) = (c.spec().mass, o.spec().mass); let (dc, d_o) = (c.driver(), o.driver());
         for (x, other, by) in [(&mut *c, mo, if theirs > mine { d_o } else { None }), (o, mc, if mine >= theirs { dc } else { None })] {
-            if x.cool > 0.0 { continue } let dv = w.vn * 1.35 * other / (mc + mo); hurt(sim, x, car(dv), by); let d = person(dv); if d <= 0.0 { x.cool = 0.12; continue } x.cool = 0.5;
-            for a in x.seats.iter().flatten() { let p = sim.actors.get(*a as usize).map_or(x.body.pos, |a| a.center()); sim.harm(*a, by, d, p, None, false); } }
+            if x.cool > 0.0 { continue } let dv = w.vn * 1.35 * other / (mc + mo); hurt(sim, x, (car(dv)*0.7).min(x.spec().health*0.35), by); let d = person(dv); if d <= 0.0 { x.cool = 0.12; continue } x.cool = 0.5;
+        }
     }
-    /// Light things and builds in the way: broken if the blow is stronger than they are, else damaged. True when something vanished.
+    /// Harvestables and builds in the way: broken if the blow is stronger than they are, else damaged. True when something vanished.
     pub(crate) fn smash(&mut self, sim: &mut Sim, c: &mut Car, touch: &[Touch]) -> bool {
         let mut gone = false; let mut done: [Option<Owner>; 6] = [None; 6]; let mut n = 0;
         for t in touch { if t.vn < 3.0 || t.n.y > 0.8 || n >= done.len() || done[..n].contains(&Some(t.owner)) || c.smash_cool > 0.0 && c.dented == Some(t.owner) { continue }
             if sim.spares(c.driver(), t.owner) { continue } // a mate's wall stands like a rock
-            let hp = match t.owner { Owner::Piece(id) => match sim.build.pieces.get(&id) { Some(p) => p.hp, None => continue }, Owner::Object(o) => match (sim.world.objects.get(o as usize).and_then(|w| w.harvest), sim.objects.get(o as usize)) { (Some(h), Some(s)) if h.hp < LIGHT && s.alive => s.hp, _ => continue }, _ => continue };
+            let hp = match t.owner { Owner::Piece(id) => match sim.build.pieces.get(&id) { Some(p) => p.hp, None => continue }, Owner::Object(o) => match (sim.world.objects.get(o as usize).and_then(|w| w.harvest), sim.objects.get(o as usize)) { (Some(_), Some(s)) if s.alive => s.hp, _ => continue }, _ => continue };
             // the whole front counts, not the corner that happened to touch first
             let v = touch.iter().filter(|q| q.owner == t.owner).map(|q| q.vn).fold(0.0, f32::max).max(-c.body.vel.dot(t.n)); done[n] = Some(t.owner); n += 1; let blow = c.spec().ram * v * v; let surface = sim.surface_at(t.owner, t.p); let dir = c.body.vel.normalize_or(c.body.fwd());
-            if blow >= hp { sim.harm_solid(t.owner, hp + 1.0, t.p); gone = true; let keep = (1.0 - 0.75 * hp / blow).max(0.05).sqrt(); c.body.vel -= t.n * c.body.vel.dot(t.n) * (1.0 - keep); sim.events.push(GameEvent::Vehicle(VehicleEvent::Smash { vehicle: c.id, pos: t.p, dir, speed: v, surface })); hurt(sim, c, car(v * (1.0 - keep)) + 2.0, None) }
+            if blow >= hp { sim.harm_solid(t.owner, hp + 1.0, t.p); gone = true; let keep = (1.0 - 0.42 * hp / blow).max(0.0).sqrt(); c.body.vel -= t.n * c.body.vel.dot(t.n) * (1.0 - keep); sim.events.push(GameEvent::Vehicle(VehicleEvent::Smash { vehicle: c.id, pos: t.p, dir, speed: v, surface })); hurt(sim, c, car(v * (1.0 - keep)) + 2.0, None) }
             else if v > SAFE { sim.harm_solid(t.owner, blow, t.p); c.smash_cool = 0.3; c.dented = Some(t.owner) } }
         gone
     }

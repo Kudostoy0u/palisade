@@ -17,6 +17,11 @@ fn run(t: &mut Set, n: usize, sprint: bool) { t.run(n, |_, _, i| { i[0].mv.y = 1
         assert!(b.state == State::Rest && t.l.loose.awake() == 0, "{m} {b:?}"); assert!(d > lo && d < hi, "{m} {d}"); assert!(b.pos.y > Y && b.pos.y < Y + 0.35, "{m} {}", b.pos.y); assert_eq!(t.count(|e| matches!(e, L::Knocked { actor: Some(0), .. })).min(1), 1);
     }
 }
+#[test] fn a_ball_over_the_line_is_a_goal() {
+    let go = |turn: f32, x: f32| { let mut w = world(vec![obj(FOOT, vec3(x, 0.0, -4.0), 0.3), obj("clutter/oar_goal", vec3(0.0, 0.0, -9.0), turn)]); for q in &mut w.objects { q.solid = false } let mut t = set(w, &[vec3(x, 0.0, 0.0)]); t.run(60, |t, _, i| { i[0].mv.y = if t.pos(0).z > -4.6 { 1.0 } else { 0.0 } }); t.wait(300); (t.count(|e| matches!(e, L::Goal { actor: Some(0), .. })), t.l.loose.all[0].pos.z) };
+    let (n, z) = go(std::f32::consts::PI, 0.0); assert_eq!(n, 1, "from the front, z {z}"); assert!(z < -9.0 && z > -11.5, "the net holds it: {z}");
+    let (n, z) = go(0.0, 0.0); assert_eq!(n, 0, "from behind, z {z}"); let (n, z) = go(std::f32::consts::PI, 3.0); assert_eq!(n, 0, "past the post, z {z}");
+}
 #[test] fn a_cone_ends_on_its_side() { let mut t = field(&[(CONE, vec3(0.0, 0.0, -4.0))], &[Vec3::ZERO]); run(&mut t, 70, true); t.wait(900); let up = body(&t, 0).rot * Vec3::Y; assert!(up.y.abs() < 0.35, "{up}"); let mut n = 0; t.l.draw(&t.s.world.clone(), vec3(0.0, Y, 0.0), 100.0, 0.5, |d| { n += 1; assert!(d.pos.y > Y - 0.25 && d.pos.y < Y + 0.5) }); assert_eq!(n, 1) }
 #[test] fn one_who_walks_slowly_leaves_a_cone_standing() { let mut t = field(&[(CONE, vec3(0.0, 0.0, -2.0))], &[Vec3::ZERO]); t.run(200, |_, _, i| { i[0].mv.y = 0.3 }); assert!(t.pos(0).z < -2.0, "went past"); assert!(!body(&t, 0).moved) }
 #[test] fn shots_blasts_and_blows() {

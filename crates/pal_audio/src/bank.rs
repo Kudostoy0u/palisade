@@ -22,15 +22,17 @@ impl Stem { pub fn frames(&self) -> usize { self.data.len() / 2 } }
 pub const MAX_VAR: usize = 6;
 /// one-shots never ring longer than this
 pub const MAX_SECS: f32 = 1.49;
-pub struct Bank { clips: Vec<[OnceLock<Clip>; MAX_VAR]>, stems: Vec<OnceLock<Stem>>, pub sfx_ready: AtomicBool, pub music_ready: AtomicBool, pub sfx_ms: AtomicU32, pub music_ms: AtomicU32 }
+/// except what places say now and then, a wave takes its time, the tunes of gestures, and a bell
+pub const LONG_SECS: f32 = 8.0;
+pub struct Bank { pub lobby_choice: std::sync::atomic::AtomicUsize, discs: [OnceLock<Stem>;3], clips: Vec<[OnceLock<Clip>; MAX_VAR]>, stems: Vec<OnceLock<Stem>>, pub sfx_ready: AtomicBool, pub music_ready: AtomicBool, pub sfx_ms: AtomicU32, pub music_ms: AtomicU32 }
 
 /// Raw float render of one variation, before level matching. Deterministic.
 pub fn render_raw(id: Sfx, var: usize) -> S {
     let mut r = Rng::new(0xA0D10 + id as u64 * 977 + var as u64 * 31);
-    let d = &DEFS[id as usize]; let mut s = (d.gen)(&mut r, var);
+    let d = &DEFS[id as usize]; let mut s = crate::recordings::take_for(id,var).unwrap_or_else(|| crate::recordings::layer(id,var,(d.gen)(&mut r,var)));
     if d.looped { // circular high-pass: second lap starts from the steady state, so the seam stays closed
         let mut q = Biquad::hp(32.0, 0.707); for x in &s.0 { q.tick(*x); } for x in &mut s.0 { *x = q.tick(*x) }
-    } else if s.secs() > MAX_SECS { s = s.cut(MAX_SECS).finish(0.35) }
+    } else { let most = if matches!(id, Sfx::LoopCharge | Sfx::Jet15 | Sfx::LockerOpen | Sfx::TransportHorn) || id as u16 >= Sfx::BedTown as u16 { LONG_SECS } else { MAX_SECS }; if s.secs() > most { s = s.cut(most).finish(0.35) } }
     s
 }
 /// Render and level-match one variation: K-weighted 50 ms loudness hits the table's target, spikes rounded so a single voice never exceeds -1 dBFS.
@@ -59,23 +61,33 @@ pub fn make_stem(l: &[f32], r: &[f32], gain: f32, looped: bool) -> Stem {
 }
 impl Bank {
     pub fn new() -> Bank {
-        Bank { clips: DEFS.iter().map(|_| std::array::from_fn(|_| OnceLock::new())).collect(), stems: music::Track::ALL.iter().map(|_| OnceLock::new()).collect(),
+        Bank { lobby_choice: Default::default(), discs: Default::default(), clips: DEFS.iter().map(|_| std::array::from_fn(|_| OnceLock::new())).collect(), stems: music::Track::ALL.iter().map(|_| OnceLock::new()).collect(),
             sfx_ready: AtomicBool::new(false), music_ready: AtomicBool::new(false), sfx_ms: AtomicU32::new(0), music_ms: AtomicU32::new(0) }
     }
     #[inline] pub fn clip(&self, id: u16, var: u8) -> Option<&Clip> { self.clips.get(id as usize)?.get(var as usize)?.get() }
-    #[inline] pub fn stem(&self, t: usize) -> Option<&Stem> { self.stems.get(t)?.get() }
+    #[inline] pub fn stem(&self, t: usize) -> Option<&Stem> { if t == 0 {
+            let choice = self.lobby_choice.load(std::sync::atomic::Ordering::Relaxed);
+            if let Some(s) = choice.checked_sub(1).and_then(|i| self.discs.get(i)).and_then(OnceLock::get) { return Some(s) }
+        }
+        self.stems.get(t)?.get() }
     pub fn render_sfx(&self) {
         let t = std::time::Instant::now();
         let mut jobs: Vec<(u16, u8)> = vec![];
         // first variation of everything first, so a quick start is never silent
-        for v in 0..MAX_VAR { for (i, d) in DEFS.iter().enumerate() { if v < d.vars as usize { jobs.push((i as u16, v as u8)) } } }
+        for v in 0..MAX_VAR { for (i, d) in DEFS.iter().enumerate() { if v < d.vars as usize && !Sfx::ALL[i].radio() { jobs.push((i as u16, v as u8)) } } }
         jobs.par_iter().with_max_len(1).for_each(|&(i, v)| { let _ = self.clips[i as usize][v as usize].set(render_clip(Sfx::ALL[i as usize], v as usize)); });
         self.sfx_ms.store(t.elapsed().as_millis() as u32, Relaxed); self.sfx_ready.store(true, Release);
     }
     pub fn render_music(&self) {
         let t = std::time::Instant::now();
+        for (slot, data) in self.discs.iter().zip([include_bytes!("../media/tide.pcm").as_slice(), include_bytes!("../media/aurora.pcm").as_slice(),include_bytes!("../media/b16/lobby.pcm").as_slice()]) {
+            let pcm = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0],b[1]])).collect();
+            let _ = slot.set(Stem { data: pcm, scale: 0.42 / 32768.0, looped:true });
+        }
         let _ = self.stems[0].set(music::render(music::Track::Menu)); // the first thing anybody hears
         (1..music::Track::N).into_par_iter().with_max_len(1).for_each(|i| { let _ = self.stems[i].set(music::render(music::Track::ALL[i])); });
+        // the car radios last: a whole tune each, and nobody sits in a car in the first seconds
+        Sfx::ALL.par_iter().filter(|id| id.radio()).for_each(|&id| { let _ = self.clips[id as usize][0].set(render_clip(id, 0)); });
         self.music_ms.store(t.elapsed().as_millis() as u32, Relaxed); self.music_ready.store(true, Release);
     }
     /// Render on background threads; sounds become audible as soon as each is ready.

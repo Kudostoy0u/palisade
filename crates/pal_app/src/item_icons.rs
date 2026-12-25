@@ -3,6 +3,7 @@
 //! `atlas()` keeps one cache file with a key per cell (mesh bytes + recipe + this source + textures): changing one mesh re-renders only its own cells.
 //! Look at it: `cargo test --release -p pal_app item_icons -- --ignored --nocapture` writes shots/pal_icons/sheet.png.
 use pal_core::{item_atlas::{self as at, Cell, Mark}, material::*, math::*, mesh::*, *};
+use crate::baked_skin::{painted, tangents, Skin, Skins};
 use rayon::prelude::*;
 use std::{borrow::Cow, f32::consts::*, path::Path, time::Instant};
 
@@ -45,12 +46,12 @@ impl Bvh {
 
 // ------------------------------------------------------------------------------------------------ materials
 /// A material layer reduced to 256 x 256: linear albedo; normal xy and roughness.
-struct Tex { alb: Vec<Vec3>, nrm: Vec<Vec3>, mean: Vec3 }
+pub(crate) struct Tex { alb: Vec<Vec3>, nrm: Vec<Vec3>, mean: Vec3 }
 const TN: usize = 256;
-type Lib = Vec<Option<Tex>>;
+pub(crate) type Lib = Vec<Option<Tex>>;
 fn to_lin(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
-fn to_srgb(c: f32) -> f32 { let c = c.clamp(0.0, 1.0); if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } }
-fn byte_lin(c: u8) -> f32 { static T: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new(); T.get_or_init(|| std::array::from_fn(|i| to_lin(i as f32 / 255.0)))[c as usize] }
+pub(crate) fn to_srgb(c: f32) -> f32 { let c = c.clamp(0.0, 1.0); if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } }
+pub(crate) fn byte_lin(c: u8) -> f32 { static T: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new(); T.get_or_init(|| std::array::from_fn(|i| to_lin(i as f32 / 255.0)))[c as usize] }
 impl Tex {
     fn load(m: Mat) -> Tex {
         let b = pal_textures::paint(m); let n = b.alb.len().isqrt(); let k = (n / TN).max(1); let w = 1.0 / (k * k) as f32; let cell = |i: usize| { let (x, y) = (i % TN * k, i / TN * k); (0..k * k).map(move |j| (y + j / k) * n + x + j % k) };
@@ -65,12 +66,14 @@ impl Tex {
 /// How much of a layer's grain survives: textures are made for things metres away, on a picture 500 pixels wide hard surfaces would look like felt.
 fn calm(m: Mat) -> f32 { match m { Mat::WoodRough => 0.24, Mat::Fabric => 0.35, Mat::MetalBare | Mat::GunMetal | Mat::MetalPainted | Mat::Plastic | Mat::GunPolymer => 0.22, Mat::Flat => 0.06, _ => 0.55 } }
 /// Only the layers that will be seen. Painted up front: painting is itself parallel and must not run inside a lazy lock.
-fn library(used: &[bool]) -> Lib { MATS.par_iter().map(|m| used[m.mat as usize].then(|| Tex::load(m.mat))).collect() }
+pub(crate) fn library(used: &[bool]) -> Lib { MATS.par_iter().map(|m| used[m.mat as usize].then(|| Tex::load(m.mat))).collect() }
 
 // ------------------------------------------------------------------------------------------------ studio
 struct Lamp { dir: Vec3, col: Vec3, half: f32 }
 /// Large warm key from the upper left front, a coral strip high behind the right shoulder that draws the upper edge, a cool kicker from below left.
 fn lamps() -> [Lamp; 3] { [Lamp { dir: vec3(-0.50, 0.70, 0.62).normalize(), col: vec3(1.0, 0.93, 0.80) * 3.0, half: 0.30 }, Lamp { dir: vec3(0.42, 0.66, -0.62).normalize(), col: vec3(1.0, 0.66, 0.48) * 6.5, half: 0.24 }, Lamp { dir: vec3(-0.78, -0.42, -0.36).normalize(), col: vec3(0.55, 0.82, 1.0) * 1.6, half: 0.24 }] }
+/// For people: the key is warmer and nearer to the camera, so that the eyes are not in shadow; cool strips behind both shoulders draw the outline.
+fn portrait_lamps() -> [Lamp; 3] { [Lamp { dir: vec3(-0.46, 0.52, 0.86).normalize(), col: vec3(1.0, 0.90, 0.74) * 3.3, half: 0.34 }, Lamp { dir: vec3(0.62, 0.50, -0.60).normalize(), col: vec3(0.62, 0.84, 1.0) * 6.0, half: 0.24 }, Lamp { dir: vec3(-0.80, 0.30, -0.52).normalize(), col: vec3(0.62, 0.84, 1.0) * 3.2, half: 0.24 }] }
 /// The studio without its lamps: cool ceiling, warm floor bounce, a dim card behind the camera.
 fn walls(d: Vec3) -> Vec3 { let up = d.y * 0.5 + 0.5; vec3(0.40, 0.33, 0.36).lerp(vec3(0.74, 0.86, 1.05), up * up * (3.0 - 2.0 * up)) * (0.72 + 0.28 * d.z.max(0.0)) }
 /// What a polished surface sees: walls with a dark flag at the horizon (contrast on metal), the lamps as crisp panels, one long softbox overhead.
@@ -90,30 +93,33 @@ impl Seq {
 
 /// How one thing is posed: turn about Y, tip about X (top towards the viewer), then roll in the picture, all in degrees. `stretch` exaggerates in model space.
 #[derive(Clone, Copy, Debug)]
-struct Pose { yaw: f32, tip: f32, roll: f32, stretch: Vec3, fill: f32, shift: Vec2, /// camera distance in radii: small = dramatic
-    dist: f32, /// stands on something (shadow on the ground) or floats before the backdrop
-    stands: bool, exposure: f32, /// `fill` is length against the tile's DIAGONAL (long things), not extent against its side
-    long: bool, /// lift of dark gun steel, and strength of one small sharp highlight, for things that would be a single dark mass
-    steel: f32, gloss: f32, /// real guns: brightness of their steel, which then stays neutral with a thin bright edge; 0 = the warm and cool studio of all other things
-    arms: f32 }
-const POSE: Pose = Pose { yaw: 0.0, tip: 0.0, roll: 0.0, stretch: Vec3::ONE, fill: 0.88, shift: Vec2::ZERO, dist: 4.2, stands: false, exposure: 1.15, long: false, steel: 1.0, gloss: 0.0, arms: 0.0 };
+pub(crate) struct Pose { pub yaw: f32, pub tip: f32, pub roll: f32, pub stretch: Vec3, pub fill: f32, pub shift: Vec2, /// camera distance in radii: small = dramatic
+    pub dist: f32, /// stands on something (shadow on the ground) or floats before the backdrop
+    pub stands: bool, pub exposure: f32, /// `fill` is length against the tile's DIAGONAL (long things), not extent against its side
+    pub long: bool, /// lift of dark gun steel, and strength of one small sharp highlight, for things that would be a single dark mass
+    pub steel: f32, pub gloss: f32, /// real guns: brightness of their steel, which then stays neutral with a thin bright edge; 0 = the warm and cool studio of all other things
+    pub arms: f32, /// portraits: where the face is, in the space of the mesh; warm key, cool light on the edges, the face a little brighter than the clothes
+    pub face: Option<Vec3> }
+pub(crate) const POSE: Pose = Pose { yaw: 0.0, tip: 0.0, roll: 0.0, stretch: Vec3::ONE, fill: 0.88, shift: Vec2::ZERO, dist: 4.2, stands: false, exposure: 1.15, long: false, steel: 1.0, gloss: 0.0, arms: 0.0, face: None };
 /// Linear rgb + coverage, and the strength of the ground shadow.
-struct Film { w: u32, h: u32, px: Vec<Vec4>, sh: Vec<f32>, plain: bool }
+pub(crate) struct Film { w: u32, h: u32, px: Vec<Vec4>, sh: Vec<f32>, pub plain: bool }
 
-struct Set<'a> { m: MeshData, tan: Vec<(Vec3, Vec3)>, bvh: Bvh, lib: &'a Lib, lamps: [Lamp; 3], r: f32, eps: f32, steel: f32, gloss: f32, arms: f32 }
+struct Set<'a> { m: MeshData, /// the baked surface, and the tangent of every vertex in picture space
+    skin: Option<(&'a Skin, Vec<Vec3>)>, tan: Vec<(Vec3, Vec3)>, bvh: Bvh, lib: &'a Lib, lamps: [Lamp; 3], r: f32, eps: f32, steel: f32, gloss: f32, arms: f32, /// `Pose::face` in picture space
+    face: Option<Vec3> }
 impl Set<'_> {
     /// Vertex colour (linear), material, uv, emission at a hit.
     fn paint(&self, (_, u, v, id): Hit) -> (Vec3, Mat, Vec2, f32) {
         let c = &self.m.idx[id as usize * 3..][..3]; let (mut col, mut uv, mut em) = (Vec3::ZERO, Vec2::ZERO, 0.0); for (k, b) in [1.0 - u - v, u, v].into_iter().enumerate() { let q = &self.m.verts[c[k] as usize]; col += vec3(byte_lin(q.col[0]), byte_lin(q.col[1]), byte_lin(q.col[2])) * b; uv += Vec2::from(q.uv) * b; em += q.emis as f32 / 255.0 * b }
-        (col, Mat::from_u8(self.m.verts[c[0] as usize].mat), uv, em)
+        if let Some((skin, _)) = self.skin.as_ref().filter(|_| painted(uv)) { col *= skin.colour(uv) } (col, Mat::from_u8(self.m.verts[c[0] as usize].mat), uv, em)
     }
     fn shade(&self, o: Vec3, dir: Vec3, hit: Hit, s: &Seq) -> Vec3 {
         let (t, u, v, id) = hit; let (vc, mat, uv, em) = self.paint(hit); let ix = &self.m.idx[id as usize * 3..][..3]; let q = [0, 1, 2].map(|k| &self.m.verts[ix[k] as usize]); let b = [1.0 - u - v, u, v]; let r = self.r;
         let gn = (q[1].p() - q[0].p()).cross(q[2].p() - q[0].p()).normalize_or(Vec3::Z); let gn = if gn.dot(dir) > 0.0 { -gn } else { gn }; let mut n = (q[0].n() * b[0] + q[1].n() * b[1] + q[2].n() * b[2]).normalize_or(gn); if n.dot(gn) < 0.0 { n = -n }
-        let info = mat.info(); let (tx, nm) = self.lib[mat as usize].as_ref().map_or((Vec3::ONE, vec3(0.0, 0.0, 0.6)), |l| { let (a, n) = l.at(uv); let k = calm(mat); (l.mean.lerp(a, k), vec3(n.x * k, n.y * k, n.z)) }); let (tu, tv) = self.tan[id as usize]; n = (n + (tu * nm.x + tv * nm.y) * 0.8).normalize_or(n); let nd = n.dot(dir); if nd > -0.02 { n = (n - dir * (nd + 0.02)).normalize_or(gn) }
-        let base = vc * tx * if mat == Mat::GunMetal { self.steel } else { 1.0 }; if info.flags & M_EMISSIVE != 0 || em > 0.02 { let e = if em > 0.02 { (em * 8.0).min(2.0) } else { 1.2 }; return base * (0.35 + e * (0.55 + 0.45 * n.dot(-dir).max(0.0))) }
-        let metal = match mat { Mat::MetalBare => 0.92, Mat::GunMetal => 0.80, _ => info.metallic }; let rough = (nm.z * match mat { Mat::Plastic | Mat::Glass => 0.55, Mat::GunPolymer => 0.72, Mat::MetalPainted | Mat::Flat => 0.66, Mat::MetalBare | Mat::GunMetal => 0.80, _ => 1.0 }).clamp(0.12, 0.95);
-        let p = o + dir * t + gn * self.eps; let vao = 0.45 + 0.55 * (0..3).map(|k| q[k].col[3] as f32 * b[k]).sum::<f32>() / 255.0; let mut dif = Vec3::ZERO;
+        let info = mat.info(); let skin = self.skin.as_ref().filter(|_| painted(uv)).map(|(s, t)| (s.at(uv), (0..3).map(|k| t[ix[k] as usize] * b[k]).sum::<Vec3>())); let (tx, nm) = self.lib[mat as usize].as_ref().filter(|_| skin.is_none()).map_or((Vec3::ONE, vec3(0.0, 0.0, 0.6)), |l| { let (a, n) = l.at(uv); let k = calm(mat); (l.mean.lerp(a, k), vec3(n.x * k, n.y * k, n.z)) }); let (tu, tv) = self.tan[id as usize]; n = match &skin { Some((p, t)) => (*t * p.normal.x + n.cross(*t) * p.normal.y + n * p.normal.z).normalize_or(n), None => (n + (tu * nm.x + tv * nm.y) * 0.8).normalize_or(n) }; let nd = n.dot(dir); if nd > -0.02 { n = (n - dir * (nd + 0.02)).normalize_or(gn) }
+        let base = vc * tx * if mat == Mat::GunMetal && skin.is_none() { self.steel } else { 1.0 }; if info.flags & M_EMISSIVE != 0 || em > 0.02 { let e = if em > 0.02 { (em * 8.0).min(2.0) } else { 1.2 }; return base * (0.35 + e * (0.55 + 0.45 * n.dot(-dir).max(0.0))) }
+        let metal = match mat { Mat::MetalBare => 0.92, Mat::GunMetal => 0.80, _ => info.metallic }; let rough = (nm.z * match mat { Mat::Plastic | Mat::Glass => 0.55, Mat::GunPolymer => 0.72, Mat::MetalPainted | Mat::Flat => 0.66, Mat::MetalBare | Mat::GunMetal => 0.80, _ => 1.0 }).clamp(0.12, 0.95); let (metal, rough) = skin.as_ref().map_or((metal, rough), |(p, _)| (p.metal, p.rough.clamp(0.12, 0.95)));
+        let p = o + dir * t + gn * self.eps; let vao = 0.45 + 0.55 * (0..3).map(|k| q[k].col[3] as f32 * b[k]).sum::<f32>() / 255.0; let vao = vao * skin.as_ref().map_or(1.0, |(p, _)| 0.35 + 0.65 * p.open); let mut dif = Vec3::ZERO;
         for (i, l) in self.lamps.iter().enumerate() { let ld = cone(l.dir, l.half, s.d2(i)); let k = n.dot(ld); if k > 0.0 && gn.dot(ld) > 0.0 && self.bvh.hit(p, ld, r * 4.0, true).is_none() { dif += l.col * k } }
         // one bounce: open sky of the studio, or the colour of the neighbouring part
         let hd = cosine(n, s.d2(3)); let h2 = if gn.dot(hd) > 0.0 { self.bvh.hit(p, hd, r * 1.2, false) } else { None };
@@ -123,25 +129,27 @@ impl Set<'_> {
         let f0 = Vec3::splat(0.045).lerp(base, metal); let fr = f0 + (Vec3::ONE - f0).max(Vec3::ZERO) * (1.0 - rough * 0.7) * (1.0 - n.dot(-dir).clamp(0.0, 1.0)).powi(5);
         let sp = if gn.dot(rd) <= 0.0 { Vec3::ZERO } else { match self.bvh.hit(p, rd, r * 1.2, false) { None => mirror(rd, &self.lamps), Some(h) => { let c = self.paint(h); c.0 * (0.45 + if c.3 > 0.02 { c.3 * 6.0 } else { 0.0 }) } } };
         // the key falls off across the object, so no large plane is one flat value; a grazing edge light draws the upper outline
-        let q = o + dir * t; let fall = 1.0 + 0.34 * ((q.y * 0.80 - q.x * 0.60) / r).clamp(-1.0, 1.0); let edge = (1.0 - n.dot(-dir).clamp(0.0, 1.0)).powf(2.2) * (n.y * 0.85 + n.x * 0.35).max(0.0) * vao;
+        let q = o + dir * t; let fall = 1.0 + 0.34 * ((q.y * 0.80 - q.x * 0.60) / r).clamp(-1.0, 1.0); let fall = fall * self.face.map_or(1.0, |f| 0.94 + 0.42 * (-(q - f).length_squared() / 0.030).exp()); let edge = (1.0 - n.dot(-dir).clamp(0.0, 1.0)).powf(2.2) * (n.y * 0.85 + n.x * 0.35).max(0.0) * vao;
         if self.arms > 0.0 {
             let grey = vc.max_element() < 0.5 /* cream and white are paint */ && vc.max_element() - vc.min_element() < 0.42 * vc.max_element(); let lum = |c: Vec3| c.dot(vec3(0.30, 0.59, 0.11)); let rim = edge.powf(1.5) * 1.5;
             let v = self.arms * (0.42 + 0.58 * metal) * lum((base * dif * ((1.0 - metal) * 0.50 + metal * 0.12) + fr * sp.min(Vec3::splat(2.5)) * vao) * fall);
             return if grey { Vec3::splat(0.92 * v / (1.0 + 1.6 * v)) * vec3(0.99, 1.0, 1.015) + vec3(1.0, 0.985, 0.96) * rim }
                 else { (base * dif * 0.50 + fr * sp.min(Vec3::splat(2.0)) * 0.35 * vao) * fall + (Vec3::splat(0.12) + base) * vec3(1.0, 0.93, 0.84) * rim }
         }
-        (base * dif * ((1.0 - metal) * 0.50 + metal * 0.12) + fr * sp.min(Vec3::splat(5.0)) * vao) * fall + (Vec3::splat(0.35) + base) * vec3(1.0, 0.84, 0.72) * edge * (1.9 + self.gloss)
+        (base * dif * ((1.0 - metal) * 0.50 + metal * 0.12) + fr * sp.min(Vec3::splat(5.0)) * vao) * fall + (Vec3::splat(0.35) + base) * if self.face.is_some() { vec3(0.74, 0.90, 1.06) } else { vec3(1.0, 0.84, 0.72) } * edge * (1.9 + self.gloss)
             + if self.gloss > 0.0 && rough < 0.75 { let l = self.lamps[0].dir; let h = (l - dir).normalize_or(n); if self.bvh.hit(p, l, r * 4.0, true).is_none() { vec3(1.0, 0.96, 0.88) * (n.dot(h).max(0.0).powi(260) * 9.0 * self.gloss) } else { Vec3::ZERO } } else { Vec3::ZERO }
     }
 }
 /// Trace a mesh into w x h pixels; its picture bounds fill `fill` of the frame.
-fn shoot(m: &MeshData, p: &Pose, lib: &Lib, (w, h): (u32, u32), spp: u32) -> Film {
+fn shoot(m: &MeshData, p: &Pose, lib: &Lib, size: (u32, u32), spp: u32) -> Film { shoot_painted(m, None, p, lib, size, spp) }
+/// The same with a baked surface: `skin` and the tangents of the mesh's vertices (`baked_skin::tangents`).
+pub(crate) fn shoot_painted(m: &MeshData, skin: Option<(&Skin, &[Vec3])>, p: &Pose, lib: &Lib, (w, h): (u32, u32), spp: u32) -> Film {
     let rot = Quat::from_rotation_z(p.roll.to_radians()) * Quat::from_rotation_x(p.tip.to_radians()) * Quat::from_rotation_y(p.yaw.to_radians()); let (a, b) = m.bounds();
-    let mut m = m.clone().at((a + b) * -0.5).scaled(p.stretch).rot(rot); m.skin.clear(); let r = m.verts.iter().map(|v| v.p().length()).fold(0.01, f32::max); let d = r * p.dist; let eye = vec3(0.0, 0.0, d);
+    let face = p.face.map(|f| rot * ((f - (a + b) * 0.5) * p.stretch)); let mut m = m.clone().at((a + b) * -0.5).scaled(p.stretch).rot(rot); m.skin.clear(); let skin = skin.filter(|(_, t)| t.len() == m.verts.len()).map(|(s, t)| (s, t.iter().map(|t| (rot * (*t * p.stretch)).normalize_or_zero()).collect())); let r = m.verts.iter().map(|v| v.p().length()).fold(0.01, f32::max); let d = r * p.dist; let eye = vec3(0.0, 0.0, d);
     let (lo, hi) = m.verts.iter().map(|v| { let q = v.p(); q.truncate() / (d - q.z) }).fold((Vec2::MAX, Vec2::MIN), |(l, h), q| (l.min(q), h.max(q))); let ext = (hi - lo).max(Vec2::splat(1e-6)); let side = if p.long { 0.88 } else { p.fill }; let mut sc = (w as f32 * side / ext.x).min(h as f32 * side / ext.y);
     if p.long { let len = (0..36).map(|i| { let a = Vec2::from_angle(i as f32 * PI / 36.0); let (l, h) = m.verts.iter().map(|v| { let q = v.p(); q.truncate().dot(a) / (d - q.z) }).fold((f32::MAX, f32::MIN), |(l, h), q| (l.min(q), h.max(q))); h - l }).fold(1e-6, f32::max); sc = sc.min(vec2(w as f32, h as f32).length() * p.fill / len) } let mid = (lo + hi) * 0.5; let org = vec2(w as f32, h as f32) * (Vec2::splat(0.5) + p.shift);
     let tan = m.idx.chunks_exact(3).map(|c| { let v = [0, 1, 2].map(|k| &m.verts[c[k] as usize]); let (e1, e2) = (v[1].p() - v[0].p(), v[2].p() - v[0].p()); let u = v.map(|v| Vec2::from(v.uv)); let (d1, d2) = (u[1] - u[0], u[2] - u[0]); let s = d1.perp_dot(d2); if s.abs() < 1e-12 { return (Vec3::ZERO, Vec3::ZERO) } (((e1 * d2.y - e2 * d1.y) / s).normalize_or_zero(), ((e2 * d1.x - e1 * d2.x) / s).normalize_or_zero()) }).collect();
-    let up = rot * Vec3::Y; let gy = m.verts.iter().map(|v| v.p().dot(up)).fold(f32::MAX, f32::min); let set = Set { bvh: Bvh::new(&m), m, tan, lib, lamps: lamps(), r, eps: r * 2e-4, steel: p.steel, gloss: p.gloss, arms: p.arms }; let key = set.lamps[0].dir.lerp(up, 0.35).normalize();
+    let up = rot * Vec3::Y; let gy = m.verts.iter().map(|v| v.p().dot(up)).fold(f32::MAX, f32::min); let set = Set { bvh: Bvh::new(&m), m, skin, tan, lib, lamps: if face.is_some() { portrait_lamps() } else { lamps() }, r, eps: r * 2e-4, steel: p.steel, gloss: p.gloss, arms: p.arms, face }; let key = set.lamps[0].dir.lerp(up, 0.35).normalize();
     let mut px = vec![Vec4::ZERO; (w * h) as usize]; let mut sh = vec![0.0f32; (w * h) as usize]; let g = spp.isqrt().max(1); let all = (g * g) as f32;
     px.par_chunks_mut(w as usize).zip(sh.par_chunks_mut(w as usize)).enumerate().for_each(|(y, (row, srow))| for x in 0..w as usize {
         let (mut c, mut n, mut occ) = (Vec3::ZERO, 0.0, 0.0); let mut s = Seq::new(x as u32, y as u32);
@@ -165,7 +173,7 @@ fn over(top: Vec4, bot: Vec4) -> Vec4 { let a = top.w + bot.w * (1.0 - top.w); i
 fn bytes(v: Vec4) -> [u8; 4] { v.to_array().map(|x| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8) }
 const SHADE: Vec3 = Vec3::new(0.045, 0.055, 0.13);
 /// Portrait: the item over its own soft shadow, which falls on the backdrop (floating) or on the ground (standing).
-fn develop(f: &Film, stands: bool) -> Image {
+pub(crate) fn develop(f: &Film, stands: bool) -> Image {
     let (w, h) = (f.w as usize, f.h as usize); let k = w as f32 / 512.0; let a: Vec<f32> = f.px.iter().map(|p| p.w).collect(); let near = blur(&a, w, h, 4.0 * k); let far = if stands { blur(&f.sh, w, h, 2.5 * k) } else { blur(&a, w, h, 15.0 * k) };
     let get = |v: &[f32], x: usize, y: usize, dx: f32, dy: f32| { let (x, y) = (x as i64 - (dx * k).round() as i64, y as i64 - (dy * k).round() as i64); if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 { 0.0 } else { v[y as usize * w + x as usize] } }; let mut im = Image::new(f.w, f.h);
     for y in 0..h { for x in 0..w { let i = y * w + x; let edge = (x.min(w - 1 - x).min(y).min(h - 1 - y) as f32 / (if stands { 52.0 } else { 14.0 } * k)).min(1.0); let edge = edge * edge * (3.0 - 2.0 * edge);
@@ -251,10 +259,11 @@ fn own_pose(k: ItemKind) -> Option<Pose> {
     Some(match k {
         Pickaxe => Pose { yaw: 68.0, /* the maul leads, the blade trails */ tip: 6.0, roll: -45.0, stretch: vec3(1.75, 0.68, 0.96), exposure: 1.45, fill: 0.75, shift: vec2(0.004, 0.0), ..gun }, AssaultRifle => Pose { exposure: 1.12, fill: 0.69, shift: vec2(-0.045, -0.071), ..gun }, PumpShotgun => Pose { gloss: 0.6, ..gun }, TacShotgun => Pose { fill: 0.69, shift: vec2(-0.030, -0.022), ..gun }, Smg => Pose { stretch: vec3(1.28, 1.14, 0.92), exposure: 1.08, steel: 3.6, gloss: 1.0, fill: 0.69, shift: vec2(-0.062, -0.006), ..gun }, Pistol => Pose { yaw: -114.0, roll: 24.0, stretch: vec3(1.15, 1.0, 1.05), fill: 0.76, exposure: 1.05, long: false, ..gun },
         Sniper => Pose { stretch: vec3(1.60, 1.50, 0.66), fill: 0.75, exposure: 1.12, ..gun }, Launcher => Pose { yaw: -114.0, stretch: vec3(1.05, 1.05, 0.90), fill: 0.69, shift: vec2(-0.046, -0.007), ..gun }, ShockwaveGrenade => Pose { yaw: 150.0, tip: 24.0, roll: 22.0, fill: 0.74, dist: 3.7, exposure: 1.30, ..POSE }, Grenade => Pose { yaw: 205.0, tip: 14.0, roll: -20.0, ..c }, Bandage => Pose { yaw: 222.0, tip: 20.0, roll: -16.0, stretch: vec3(1.12, 0.92, 1.0), exposure: 0.86, shift: vec2(-0.039, 0.030), ..c }, Medkit => Pose { yaw: 208.0, tip: 18.0, fill: 0.76, shift: vec2(-0.037, 0.000), exposure: 0.98, ..stand },
-        ShieldSmall => Pose { yaw: 196.0, tip: 18.0, roll: -26.0, stretch: vec3(1.10, 0.92, 1.10), exposure: 1.0, shift: vec2(0.002, -0.014), ..c }, ShieldBig => Pose { yaw: 196.0, tip: 16.0, roll: -30.0, fill: 0.78, exposure: 1.0, ..c }, AmmoLight => Pose { shift: vec2(-0.039, 0.024), ..stand }, AmmoMedium | AmmoRockets => Pose { shift: vec2(-0.039, 0.016), ..stand }, AmmoHeavy | AmmoShells => stand,
+        ShieldSmall => Pose { yaw: 196.0, tip: 18.0, roll: -26.0, stretch: vec3(1.10, 0.92, 1.10), exposure: 1.0, shift: vec2(0.002, -0.014), ..c }, ShieldBig => Pose { yaw: 196.0, tip: 16.0, roll: -30.0, fill: 0.78, exposure: 1.0, ..c }, AmmoLight => Pose { shift: vec2(-0.039, 0.024), ..stand }, AmmoMedium => Pose { shift: vec2(-0.039, 0.016), ..stand }, AmmoRockets => Pose { shift: vec2(-0.039, 0.016), exposure: 1.42, ..stand }, AmmoHeavy => stand, AmmoShells => Pose { exposure: 1.38, ..stand },
         Wood => Pose { yaw: 24.0, tip: 12.0, roll: -28.0, fill: 0.86, shift: Vec2::ZERO, exposure: 1.08, ..c }, Brick => Pose { yaw: 28.0, tip: 30.0, fill: 0.81, shift: Vec2::ZERO, exposure: 1.05, ..stand }, Metal => Pose { yaw: 38.0, tip: 42.0, fill: 0.86, shift: Vec2::ZERO, dist: 3.2, exposure: 0.92, ..stand }, BuildPlan => Pose { yaw: 22.0, tip: 12.0, roll: 7.0, exposure: 1.42, fill: 0.74, shift: vec2(0.020, 0.030), ..c }, 
         // drum and hook are what a player knows the grappler by; the pad is shown as the case one carries, bottles and target in front
         Grappler => Pose { yaw: -110.0, tip: 14.0, roll: 36.0, fill: 0.74, dist: 3.7, exposure: 1.60, arms: 1.75, long: true, ..POSE },
+        SpikeTrap => Pose { yaw: 24.0, tip: 49.0, fill: 0.80, dist: 3.7, exposure: 1.45, stands: true, ..POSE },
         LaunchPad => Pose { yaw: 28.0, tip: 16.0, fill: 0.74, dist: 3.7, exposure: 1.40, stands: true, ..POSE }, _ => return tackle(k.mesh_name()),
     })
 }
@@ -283,35 +292,51 @@ fn feed_pose(k: ItemKind) -> Pose {
 fn small_pose(k: ItemKind) -> Pose { let p = match k { ItemKind::AmmoRockets => Pose { yaw: -110.0, tip: 14.0, roll: 38.0, stretch: vec3(1.25, 1.25, 0.85), ..POSE }, k if rounds(k).is_some() => Pose { yaw: -18.0, tip: 12.0, roll: -24.0, ..POSE }, k => pose(k) }; Pose { fill: 0.86, stands: false, long: false, shift: Vec2::ZERO, exposure: p.exposure * 1.15, ..p } }
 
 #[derive(Clone, Copy, PartialEq, Debug)] enum Look { Portrait, Ink(f32) }
-struct Job<'a> { cell: Cell, key: u64, mesh: Cow<'a, MeshData>, pose: Pose, look: Look }
-fn fold(mut h: u64, b: &[u8]) -> u64 { let mut c = b.chunks_exact(8); for w in &mut c { h = (h ^ u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]])).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) } for b in c.remainder() { h = (h ^ *b as u64).wrapping_mul(0x100_0000_01b3) } h }
+struct Job<'a> { cell: Cell, key: u64, mesh: Cow<'a, MeshData>, pose: Pose, look: Look, /// place in the unpacked surfaces
+    skin: Option<usize> }
+pub(crate) fn fold(mut h: u64, b: &[u8]) -> u64 { let mut c = b.chunks_exact(8); for w in &mut c { h = (h ^ u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]])).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) } for b in c.remainder() { h = (h ^ *b as u64).wrapping_mul(0x100_0000_01b3) } h }
+/// How the bundles of material stand before the camera.
+fn bundle(k: ItemKind) -> Pose {
+    let stand = Pose { yaw: 212.0, tip: 24.0, stands: true, dist: 3.6, fill: 0.74, exposure: 1.10, ..COMPACT };
+    match k { ItemKind::Brick => Pose { yaw: 206.0, ..stand }, ItemKind::Metal => Pose { tip: 28.0, exposure: 1.30, ..stand }, _ => stand }
+}
 /// Anything in this file or in the textures changes every key; a mesh changes only its own.
 fn seed() -> u64 { fold(fold(0xcbf2_9ce4_8422_2325, include_str!("item_icons.rs").as_bytes()), env!("PAL_KEY_TEXTURES").as_bytes()) }
-fn jobs(reg: &MeshRegistry) -> Vec<Job<'_>> {
+/// Every mesh that a picture may show with its own painted surface.
+fn surfaces(sets: &[hero::HeroSet]) -> Skins {
+    Skins::unpack(sets, ItemKind::ALL.iter().map(|k| k.mesh_name()).chain(["gear/launch_pad_folded", "gear/rocket", "gear/glider", "gear/backpack_a", "gear/backpack_b", "gear/backpack_c", "gear/chest_closed", "gear/ammo_box", "gear/supply_crate"]).map(|n| (n, 0)))
+}
+fn jobs<'r>(reg: &'r MeshRegistry, sets: &[hero::HeroSet], skins: &Skins) -> Vec<Job<'r>> {
     let base = seed(); let get = |n: &str| reg.get(n).map(|i| &reg.asset(i).lods[0]).filter(|m| !m.idx.is_empty()).map(Cow::Borrowed); let mut v: Vec<Job> = vec![];
-    fn add<'a>(v: &mut Vec<Job<'a>>, base: u64, cell: Cell, m: Option<Cow<'a, MeshData>>, p: Pose, l: Look) { if let Some(m) = m { let key = fold(fold(fold(base, bytemuck::cast_slice(&m.verts)), bytemuck::cast_slice(&m.idx)), format!("{p:?}{l:?}").as_bytes()); v.push(Job { cell, key, mesh: m, pose: p, look: l }) } }
+    fn add<'a>(v: &mut Vec<Job<'a>>, base: u64, cell: Cell, m: Option<Cow<'a, MeshData>>, p: Pose, l: Look) { if let Some(m) = m { let key = fold(fold(fold(base, bytemuck::cast_slice(&m.verts)), bytemuck::cast_slice(&m.idx)), format!("{p:?}{l:?}").as_bytes()); v.push(Job { cell, key, mesh: m, pose: p, look: l, skin: None }) } }
     for k in ItemKind::ALL {
         // a held item under this budget is still a stand-in: its cells stay transparent and the HUD shows an empty slot
         if (k.is_gun() || k == ItemKind::Pickaxe) && get(k.mesh_name()).is_none_or(|m| m.idx.len() / 3 < 4000) { crate::warn!("assets", "no picture for {k:?}: its model is not finished"); continue }
         let src = || match k { ItemKind::LaunchPad => get("gear/launch_pad_folded").or_else(|| get(k.mesh_name())), ItemKind::Wood => Some(Cow::Owned(palings())), ItemKind::Brick => Some(Cow::Owned(clay())), ItemKind::Metal => Some(Cow::Owned(hull())), _ => get(k.mesh_name()).map(|m| if k.mesh_name() == "gear/tide_rod" { Cow::Owned(stub(&m)) } else { m }) }; let mini = if k == ItemKind::AmmoRockets { get("gear/rocket") } else { rounds(k).map(Cow::Owned) };
-        add(&mut v, base, at::portrait(k), src(), pose(k), Look::Portrait); add(&mut v, base, at::feed(k), src(), feed_pose(k), Look::Ink(3.2)); add(&mut v, base, at::small(k), mini.or_else(src), small_pose(k), Look::Ink(5.0));
+        // materials: the slot shows the bundle that lies on the ground, the counter keeps its simpler drawing
+        let (big, stand) = match k { ItemKind::Wood | ItemKind::Brick | ItemKind::Metal => (get(k.mesh_name()), bundle(k)), _ => (src(), pose(k)) };
+        add(&mut v, base, at::portrait(k), big, stand, Look::Portrait); add(&mut v, base, at::feed(k), src(), feed_pose(k), Look::Ink(3.2)); add(&mut v, base, at::small(k), mini.or_else(src), small_pose(k), Look::Ink(5.0));
     }
     for (kn, k) in [("wall", PieceKind::Wall), ("floor", PieceKind::Floor), ("ramp", PieceKind::Ramp), ("pyramid", PieceKind::Pyramid)] { for (r, rn) in ["wood", "brick", "metal"].into_iter().enumerate() {
         add(&mut v, base, at::piece(k, r), get(&format!("build/{rn}/{kn}/0")), Pose { yaw: 32.0, tip: if k == PieceKind::Wall { 14.0 } else { 26.0 }, fill: 0.86, stands: true, dist: 3.8, exposure: 0.80, ..POSE }, Look::Portrait) } }
     let pack = Pose { yaw: 26.0, tip: 12.0, ..POSE }; let boxy = Pose { yaw: 210.0, tip: 24.0, ..POSE };
     for (m, n, p) in [(Mark::Locker, "gear/chest_closed", boxy), (Mark::AmmoBox, "gear/ammo_box", boxy), (Mark::SupplyCrate, "gear/supply_crate", boxy), (Mark::Courier, "gear/courier", Pose { yaw: -128.0, tip: 34.0, roll: 14.0, dist: 3.4, ..POSE }), (Mark::Glider, "gear/glider", Pose { yaw: 205.0, tip: 30.0, ..POSE }), (Mark::PackA, "gear/backpack_a", pack), (Mark::PackB, "gear/backpack_b", pack), (Mark::PackC, "gear/backpack_c", pack)] {
         add(&mut v, base, at::mark(m), get(n), Pose { fill: 0.86, exposure: 1.3, ..p }, Look::Ink(5.0)); if let Some(c) = at::pack(m) { add(&mut v, base, c, get(n), p, Look::Portrait) } }
+    // things modelled here (rounds, palings) are Owned and keep the shared materials; a mesh of the registry brings its name along
+    for j in &mut v { if let Cow::Borrowed(m) = &j.mesh { let name = reg.meshes.iter().find(|a| a.lods.first().is_some_and(|l| std::ptr::eq(l, *m))).map(|a| a.name.as_str()); j.skin = name.and_then(|n| skins.find(sets, n, 0)); j.key = fold(j.key, &skins.key(j.skin).to_le_bytes()) } }
     v // no backdrops in the sheet: the HUD draws its own fields
 }
-const SPP: u32 = 64;
-fn run(j: &Job, lib: &Lib) -> Image { let size = (j.cell[2], j.cell[3]); let film = shoot(&j.mesh, &j.pose, lib, size, SPP); match j.look { Look::Portrait => develop(&film, j.pose.stands), Look::Ink(r) => ink(&film, r) } }
+pub(crate) const SPP: u32 = 64;
+fn run(j: &Job, lib: &Lib, skins: &Skins) -> Image { let size = (j.cell[2], j.cell[3]); let film = match j.skin { Some(i) => shoot_painted(&j.mesh, Some((skins.get(i), &tangents(&j.mesh))), &j.pose, lib, size, SPP), None => shoot(&j.mesh, &j.pose, lib, size, SPP) }; match j.look { Look::Portrait => develop(&film, j.pose.stands), Look::Ink(r) => ink(&film, r) } }
 
 /// The whole sheet. With a cache path, unchanged cells come from the file, and the file is rewritten only when something was drawn.
-pub fn atlas(reg: &MeshRegistry, cache: Option<&Path>) -> Image {
-    let t = Instant::now(); let js = jobs(reg); let mut out = Image::new(at::WIDTH, at::HEIGHT); let mut stale: Vec<&Job> = js.iter().collect();
+pub fn atlas(reg: &MeshRegistry, cache: Option<&Path>) -> Image { atlas_painted(reg, &[], cache) }
+/// The same with the baked surfaces: `reg` after the packs have replaced its near meshes, and their sets.
+pub fn atlas_painted(reg: &MeshRegistry, sets: &[hero::HeroSet], cache: Option<&Path>) -> Image {
+    let t = Instant::now(); let skins = surfaces(sets); let js = jobs(reg, sets, &skins); let mut out = Image::new(at::WIDTH, at::HEIGHT); let mut stale: Vec<&Job> = js.iter().collect();
     if let Some((px, keys)) = cache.and_then(read) { out.px = px; stale.retain(|j| !keys.contains(&(j.key, j.cell))) } if stale.is_empty() { return out }
     let mut used = vec![false; MATS.len()]; for j in &stale { for v in &j.mesh.verts { used[Mat::from_u8(v.mat) as usize] = true } } let lib = library(&used); let t1 = t.elapsed().as_secs_f32();
-    let done: Vec<Image> = stale.par_iter().map(|j| run(j, &lib)).collect(); for (j, im) in stale.iter().zip(&done) { out.blit(im, j.cell[0], j.cell[1]) }
+    let done: Vec<Image> = stale.par_iter().map(|j| run(j, &lib, &skins)).collect(); for (j, im) in stale.iter().zip(&done) { out.blit(im, j.cell[0], j.cell[1]) }
     if let Some(p) = cache { if let Err(e) = write(p, &out, &js) { crate::warn!("assets", "cannot cache item pictures: {e}") } }
     crate::info!("assets", "item pictures: {} of {} drawn in {:.2}s (materials {t1:.2}s)", stale.len(), js.len(), t.elapsed().as_secs_f32()); out
 }
@@ -322,6 +347,9 @@ fn arms(mesh: &str) -> Option<Pose> {
     let g = Pose { yaw: -108.0, tip: 14.0, roll: 41.0, stretch: vec3(1.08, 1.0, 1.0), dist: 3.8, fill: 0.73, shift: vec2(-0.017, -0.026), exposure: 1.80, long: true, arms: 1.60, ..POSE };
     Some(match mesh {
         "gear/battle_rifle" => g,
+        "gear/tac" => Pose { yaw: -106.0, roll: 43.0, exposure: 1.70, fill: 0.80, shift: vec2(-0.005, -0.010), arms: 1.85, ..g },
+        "gear/pistol" => Pose { yaw: -114.0, tip: 14.0, roll: 26.0, exposure: 1.65, long: false, fill: 0.70, arms: 1.75, ..g },
+        "gear/smg" => Pose { yaw: -108.0, exposure: 1.80, arms: 1.75, ..g },
         "gear/ar" => Pose { exposure: 1.75, arms: 1.80, ..g },
         "gear/launcher" => Pose { yaw: -106.0, roll: 43.0, fill: 0.81, shift: vec2(-0.005, -0.010), arms: 1.55, ..g },
         "gear/bullpup_rifle" => Pose { yaw: -106.0, exposure: 1.95, arms: 1.55, ..g },
@@ -341,10 +369,10 @@ fn arms(mesh: &str) -> Option<Pose> {
 }
 
 /// Release check: the file exists, fits this build, every finished item has a picture, and every picture that this registry can give is up to date. The error names what is missing.
-pub fn verify(reg: &MeshRegistry, path: &Path) -> Result<(), String> {
+pub fn verify(reg: &MeshRegistry, sets: &[hero::HeroSet], path: &Path) -> Result<(), String> {
     let Some((px, keys)) = read(path) else { return Err(format!("item pictures: {} is missing or unreadable", path.display())) }; let mut bad = vec![];
     for k in ItemKind::ALL.into_iter().filter(|k| k.def().ready) { let c = at::portrait(k); if !(0..c[3]).any(|y| (0..c[2]).any(|x| px[((c[1] + y) * at::WIDTH + c[0] + x) as usize][3] > 200)) { bad.push(format!("{k:?} has no picture")) } }
-    let old = jobs(reg).iter().filter(|j| !keys.contains(&(j.key, j.cell))).count(); if old > 0 { bad.push(format!("{old} pictures are older than their models")) }
+    let old = jobs(reg, sets, &surfaces(sets)).iter().filter(|j| !keys.contains(&(j.key, j.cell))).count(); if old > 0 { bad.push(format!("{old} pictures are older than their models")) }
     if bad.is_empty() { Ok(()) } else { Err(format!("item pictures: {}", bad.join(", "))) }
 }
 const MAGIC: u64 = 0x5041_4C49_434F_4E31;
@@ -363,14 +391,14 @@ fn write(p: &Path, im: &Image, js: &[Job]) -> std::io::Result<()> {
     /// Draws the real sheet and shows that a second run comes from the cache.
     #[test] #[ignore] fn sheet() {
         let mut reg = MeshRegistry::new(); pal_gear::register(&mut reg); let mut b = MeshRegistry::new(); pal_build::register(&mut b); reg.merge(b); let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shots/pal_icons"); let _ = std::fs::create_dir_all(&out); let c = std::env::temp_dir().join(format!("items_test_{}.bin", std::process::id()));
-        let t = Instant::now(); let a = atlas(&reg, Some(&c)); println!("drawn in {:.2}s, {} threads", t.elapsed().as_secs_f32(), rayon::current_num_threads()); let t = Instant::now(); let b = atlas(&reg, Some(&c)); println!("from cache in {:.3}s", t.elapsed().as_secs_f32()); assert!(a.px == b.px); assert!(baked(&c).is_some_and(|i| i.px == a.px)); assert_eq!(verify(&reg, &c), Ok(())); assert!(verify(&reg, Path::new("/nonexistent")).is_err()); assert!(verify(&MeshRegistry::new(), &c).is_ok()); let _ = std::fs::remove_file(&c); a.save_png(out.join("sheet.png")).unwrap();
+        let t = Instant::now(); let a = atlas(&reg, Some(&c)); println!("drawn in {:.2}s, {} threads", t.elapsed().as_secs_f32(), rayon::current_num_threads()); let t = Instant::now(); let b = atlas(&reg, Some(&c)); println!("from cache in {:.3}s", t.elapsed().as_secs_f32()); assert!(a.px == b.px); assert!(baked(&c).is_some_and(|i| i.px == a.px)); assert_eq!(verify(&reg, &[], &c), Ok(())); assert!(verify(&reg, &[], Path::new("/nonexistent")).is_err()); assert!(verify(&MeshRegistry::new(), &[], &c).is_ok()); let _ = std::fs::remove_file(&c); a.save_png(out.join("sheet.png")).unwrap();
         // small mips read across the border of a cell: nothing may be drawn on it
         for k in ItemKind::ALL { let c = at::portrait(k); let on = (0..c[2]).flat_map(|i| [(i, 0), (i, c[3] - 1), (0, i.min(c[3] - 1)), (c[2] - 1, i.min(c[3] - 1))]).filter(|(x, y)| a.px[((c[1] + y) * a.w + c[0] + x) as usize][3] > 0).count(); assert!(on == 0, "{k:?}: {on} pixels on the border of its cell") }
         for k in ItemKind::ALL { let c = at::portrait(k); let n = (0..c[3]).flat_map(|y| (0..c[2]).map(move |x| (x, y))).filter(|(x, y)| a.px[((c[1] + y) * a.w + c[0] + x) as usize][3] > 250).count(); println!("{k:?} covers {:.0} %", n as f32 / (c[2] * c[3]) as f32 * 100.0) }
     }
     /// The HUD samples small mips, so a portrait that fills its cell would bleed into its neighbour: poses must leave a margin.
     // limit: test nothing_is_drawn_in_the_backdrop_row is gone, its row left the sheet with the 384 px cells; portraits_are_framed_with_a_margin guards the bleeding, QA yes
-    #[test] fn portraits_are_framed_with_a_margin() { let mut reg = MeshRegistry::new(); pal_gear::register(&mut reg); let v = jobs(&reg); assert!(v.len() > 60); for j in v.iter().filter(|j| j.cell[2] == at::CELL) { assert!(j.pose.fill <= 0.88, "{:?}", j.cell) } }
+    #[test] fn portraits_are_framed_with_a_margin() { let mut reg = MeshRegistry::new(); pal_gear::register(&mut reg); let v = jobs(&reg, &[], &surfaces(&[])); assert!(v.len() > 60); for j in v.iter().filter(|j| j.cell[2] == at::CELL) { assert!(j.pose.fill <= 0.88, "{:?}", j.cell) } }
     /// Whoever sets an item to `ready` also gives it a pose here: a borrowed or a default one shows the wrong side of it.
     #[test] fn finished_items_have_their_own_pose() { for k in ItemKind::ALL { assert!(!k.def().ready || own_pose(k).is_some(), "{k:?} is ready but has no pose of its own in item_icons.rs"); assert!(k.borrows().is_none_or(|l| own_pose(l).is_some()), "{k:?} borrows from an item without a pose") } }
     /// Rod and catches before they are items: portraits, small pictures and feed profiles in one strip.

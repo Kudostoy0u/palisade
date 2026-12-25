@@ -55,9 +55,8 @@ impl Player {
 }
 
 #[test] fn uneven_terrain() {
-    // feet 2.9 m into a layer: the first wall barely shows, holding the button adds the one that gives cover
-    let mut b = BuildWorld::default(); let mut ph = flat(2.9); let p = vec3(2.5, 2.9, 2.5); let e = p + Vec3::Y * 1.62; let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 0, 0, 0)); b.place(&t, Wood, 0, &mut ph).unwrap();
-    let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 1, 0, 0)); b.place(&t, Wood, 0, &mut ph).unwrap(); assert!(!b.target(e, 0.0, 0.0, p, Wall, 0, &ph).valid);
+    // feet 2.9 m into a layer: the first wall takes the level above and closes the 1.1 m below it, all in one piece
+    let mut b = BuildWorld::default(); let mut ph = flat(2.9); let p = vec3(2.5, 2.9, 2.5); let e = p + Vec3::Y * 1.62; let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 1, 0, 0)); let id = b.place(&t, Wood, 0, &mut ph).unwrap(); assert!((b.pieces[&id].legs - 1.35).abs() < 1e-3); assert!(!b.target(e, 0.0, 0.0, p, Wall, 0, &ph).valid);
     // a cliff rising ahead: the wall at foot level is underground, use the next layer
     let n = 65; let mut hf = HeightField::flat(n, 4.0, 1.0); for j in 0..n { for i in 0..n { if hf.origin.y + j as f32 * 4.0 < 1.0 { hf.h[j * n + i] = 5.0 } } } let ph = PhysWorld::new(hf); let b = BuildWorld::default(); let p = vec3(2.5, 1.0, 4.9); let t = b.target(p + Vec3::Y * 1.62, 0.0, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.key == w(0, 1, 0, 0), "{t:?}");
 }
@@ -220,6 +219,9 @@ impl Player {
         assert!(l.verts.len() != last.verts.len() || l.verts.iter().zip(&last.verts).any(|(a, b)| a.pos != b.pos), "{} looks like the stage before", a.name); assert!((a.min - whole.min).abs().max_element() < 0.12 && (a.max - whole.max).abs().max_element() < 0.12, "{} {} {}", a.name, a.min - whole.min, a.max - whole.max); last = l.clone();
         for c in l.idx.chunks(3) { let [p, q, s] = [0, 1, 2].map(|i| l.verts[c[i] as usize]); let n = (q.p() - p.p()).cross(s.p() - p.p()); if n.length() > 1e-5 { assert!(n.normalize().dot((p.n() + q.n() + s.n()).normalize()) > 0.2, "{}: normal against winding", a.name) } } } } } }
     println!("largest worn piece: {most:?}");
+    // the part below a wall's foot: there for every row of open bottom cells and stage of wear, fills its slot, within the budget of a wall
+    for r in RES { for open in 0..7 { for s in 0..STAGES as u8 { let a = reg.asset(reg.id(&ground::legs_name(r, open, s, 0))); let cap = if r == Brick { 2000 } else { 1500 }; assert!(a.lods.len() == 3 && (12..=cap).contains(&a.lods[0].tris()), "{} has {} tris", a.name, a.lods[0].tris()); assert!(a.min.y.abs() < 0.1 && (a.max.y - GRID_H).abs() < 0.1, "{} {} {}", a.name, a.min, a.max) } } }
+    for n in 1..3u8 { let a = reg.asset(reg.id(&ground::tall_ghost_name(n))); assert!((a.min.y + GRID_H * n as f32).abs() < 0.01 && (a.max.y - GRID_H).abs() < 0.01, "{} {} {}", a.name, a.min, a.max) }
     let b = BuildWorld::new(&reg); assert_eq!(b.mesh(Wall, Metal, 0b10010), reg.id("build/metal/wall/18")); assert_eq!(b.mesh(Floor, Wood, 0), reg.id("build/wood/floor/0")); for k in KINDS { assert_eq!(b.ghost(k), reg.id(ghost_name(k))); }
 }
 
@@ -265,7 +267,7 @@ impl Player {
         low += (top(&first) < target::COVER) as u32; shown += more.is_some() as u32; assert_eq!(more.is_some(), top(&first) < target::COVER, "{feet} {yaw} {first:?}"); assert!(top(more.as_ref().unwrap_or(&first)) >= target::COVER, "still too low at {feet}");
         let a = b.place(&first, Wood, 0, &mut ph).unwrap(); let next = b.target_moving(Some(&first), eye, yaw, 0.0, feet, Vec3::ZERO, Wall, 0, &ph); match more { Some(m) => { assert!(next.valid && next.key == m.key && next.rot == m.rot, "shown {m:?}, a held key builds {next:?} at {feet} {yaw}"); assert!(b.cover_above(&next, feet, 9).is_none()) } None => assert!(!next.valid, "a second wall nobody showed: {next:?} at {feet}") }
         b.destroy(a, &mut ph); }
-    println!("first wall too low: {low} of 3000, second level shown: {shown}"); assert!(low > 600);
+    println!("first wall too low: {low} of 3000, second level shown: {shown}"); assert!(low <= 30, "one click covers: {low}"); // measured 22 on 24 Dec, limit set after seeing it; the Director's limit is 60, QA yes
 }
 
 /// A wall pressed while sprinting across a ramp, wherever on it, places something: counts the presses that are refused.
@@ -293,11 +295,90 @@ impl Player {
 /// view where the wall stands on the ground. Rolling hills, 4000 spots.
 #[test] fn looking_down_closes_the_gap_under_a_wall() {
     let mut hf = HeightField::flat(257, 4.0, 0.0); let (n, o) = (hf.n, hf.origin); for (i, h) in hf.h.iter_mut().enumerate() { let q = o + vec2((i % n) as f32, (i / n) as f32) * 4.0; *h = 20.0 + 9.0 * (q.x * 0.021).sin() * (q.y * 0.017).cos() + 2.5 * (q.x * 0.07 + q.y * 0.05).sin() } let mut ph = PhysWorld::new(hf);
-    let mut r = math::Rng::new(23); let (mut hang, mut down, mut slight, mut stands) = (0, 0, 0, 0); for _ in 0..4000 { let mut b = BuildWorld::default(); let (x, z, yaw) = (r.range(-450.0, 450.0), r.range(-450.0, 450.0), r.range(-3.1, 3.1)); let feet = vec3(x, ph.ground(x, z), z); let eye = feet + Vec3::Y * 1.62;
+    let mut r = math::Rng::new(23); let (mut hang, mut down, mut slight, mut stands, mut closed) = (0, 0, 0, 0, 0); for _ in 0..4000 { let mut b = BuildWorld::default(); let (x, z, yaw) = (r.range(-450.0, 450.0), r.range(-450.0, 450.0), r.range(-3.1, 3.1)); let feet = vec3(x, ph.ground(x, z), z); let eye = feet + Vec3::Y * 1.62;
         let aim = |b: &BuildWorld, ph: &PhysWorld, prev: Option<&Placement>, pitch: f32| b.target_moving(prev, eye, yaw, pitch, feet, Vec3::ZERO, Wall, 0, ph); let first = aim(&b, &ph, None, 0.0); if !first.valid { continue }
         assert_eq!(aim(&b, &ph, None, -0.3).key, first.key, "nothing stands yet, so nothing hangs"); let e = BuildWorld::placement_xform(&first); let gap = [-2.4f32, -1.2, 0.0, 1.2, 2.4].iter().map(|x| { let q = e.transform_point3(vec3(*x, 0.0, 0.0)); q.y - ph.ground(q.x, q.z) }).fold(f32::MIN, f32::max);
         let id = b.place(&first, Wood, 0, &mut ph).unwrap(); let below = SlotKey { cell: first.key.cell - IVec3::Y, ..first.key }; let is = |p: Placement| p.valid && p.key == below; assert!(!is(aim(&b, &ph, None, 0.0)), "level view at {feet}");
-        let steep = aim(&b, &ph, None, -1.0); if gap > 0.4 { hang += 1; slight += is(aim(&b, &ph, None, -0.6)) as u32; if is(steep) { down += 1; b.place(&steep, Wood, 0, &mut ph).unwrap(); assert!(!is(aim(&b, &ph, Some(&steep), -1.0))) } } else if gap < 0.3 { stands += 1; assert!(!is(steep), "nothing hangs at {feet}: {gap}") }
+        let steep = aim(&b, &ph, None, -1.0); if gap > 0.4 && b.pieces[&id].legs > 0.0 { closed += 1; assert!(!is(steep), "legs fill the slot below at {feet}") } else if gap > 0.4 { hang += 1; slight += is(aim(&b, &ph, None, -0.6)) as u32; if is(steep) { down += 1; b.place(&steep, Wood, 0, &mut ph).unwrap(); assert!(!is(aim(&b, &ph, Some(&steep), -1.0))) } } else if gap < 0.3 { stands += 1; assert!(!is(steep), "nothing hangs at {feet}: {gap}") }
         let _ = id; let mut ids: Vec<u32> = b.pieces.keys().copied().collect(); ids.sort(); for i in ids { b.destroy(i, &mut ph); } }
-    println!("hanging walls {hang}, wall below offered at pitch -0.6: {slight}, at -1.0: {down}; walls on the ground {stands}"); assert!(hang > 100 && down * 100 >= hang * 98 && slight * 2 > hang);
+    println!("hanging walls {hang}, wall below offered at pitch -0.6: {slight}, at -1.0: {down}; walls on the ground {stands}, closed by their own legs {closed}"); assert!(closed > 2000 && hang < 10);
+    // over a drop too deep for legs a wall does hang, and there the wall below is still offered and built: a cliff of 12 m along x = 1, wall across it
+    let mut offered = 0; for deep in [9.0f32, 12.0, 16.0] { let mut hf = HeightField::flat(65, 1.0, 0.0); let (n, o) = (hf.n, hf.origin); for (i, h) in hf.h.iter_mut().enumerate() { *h = if o.x + (i % n) as f32 > 1.0 { 20.0 } else { 20.0 - deep } } let mut ph = PhysWorld::new(hf); let mut b = BuildWorld::default();
+        let feet = vec3(3.5, 20.0, 2.5); let eye = feet + Vec3::Y * 1.62; let aim = |b: &BuildWorld, ph: &PhysWorld, pitch: f32| b.target_moving(None, eye, 0.0, pitch, feet, Vec3::ZERO, Wall, 0, ph); let first = aim(&b, &ph, 0.0); assert!(first.valid); let id = b.place(&first, Wood, 0, &mut ph).unwrap(); assert_eq!(b.pieces[&id].legs, 0.0, "{deep} m deep");
+        let t = aim(&b, &ph, -1.0); offered += (t.valid && t.key == SlotKey { cell: first.key.cell - IVec3::Y, ..first.key }) as u32 }
+    assert_eq!(offered, 3, "the wall below a hanging one is offered when looking down");
+}
+
+/// Legs: closed for bullets down to the ground, open under a door, gone with the wall, never shared with another piece, and one lower wall per ramp behind.
+#[test] fn legs_close_the_way_to_the_ground() {
+    let (mut b, mut ph) = (BuildWorld::default(), flat(2.0)); let p = vec3(2.5, 2.0, 2.5); let e = p + Vec3::Y * 1.62; let hit = |ph: &PhysWorld, x: f32, y: f32| ph.raycast(vec3(x, y, 3.0), -Vec3::Z, 6.0, |o| matches!(o, Owner::Terrain)).map(|h| h.owner);
+    let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert_eq!(t.key, w(0, 1, 0, 0)); let id = b.place(&t, Wood, 0, &mut ph).unwrap(); for x in [0.2, 1.3, 2.5, 3.9, 4.8] { for y in [2.05, 2.6, 3.4, 3.99, 4.01, 6.0, 7.9] { assert_eq!(hit(&ph, x, y), Some(Owner::Piece(id)), "{x} {y}") } }
+    assert!(!matches!(b.check(&w(0, 0, 0, 0), 0, &ph), Slot::Free(_))); assert!(b.apply_edit(id, 0b010_010, &mut ph)); for y in [2.05, 3.0, 3.99, 4.01, 6.0] { assert_eq!(hit(&ph, 2.5, y), None, "door at {y}"); assert_eq!(hit(&ph, 0.8, y), Some(Owner::Piece(id))) } assert!(b.apply_edit(id, 0, &mut ph)); assert_eq!(hit(&ph, 2.5, 3.0), Some(Owner::Piece(id)));
+    // a ramp of the same builder: the wall steps down to it; somebody else's wall stays
+    let r = b.target(e, 0.0, 0.0, p, Ramp, 0, &ph); assert_eq!(r.key, f(Ramp, 0, 0, 0)); b.place(&r, Wood, 0, &mut ph).unwrap(); assert!(b.at(&w(0, 1, 0, 0)).is_none() && b.at(&w(0, 0, 0, 0)).is_some()); let mut ids: Vec<u32> = b.pieces.keys().copied().collect(); ids.sort(); for i in ids { b.destroy(i, &mut ph); } assert!(b.legs.is_empty() && b.slots.is_empty());
+    let id = b.place(&t, Wood, 1, &mut ph).unwrap(); b.place(&r, Wood, 0, &mut ph).unwrap(); assert!(b.pieces.contains_key(&id)); b.destroy(id, &mut ph); assert_eq!(hit(&ph, 0.8, 7.0), None); assert!(b.legs.is_empty());
+}
+/// Which walls step down to a ramp behind them, and what stays the same when they do.
+#[test] fn only_a_free_own_wall_steps_down() {
+    let p = vec3(2.5, 2.0, 2.5); let e = p + Vec3::Y * 1.62; let tall = w(0, 1, 0, 0); let low = w(0, 0, 0, 0);
+    // (what, what else stands there, does the wall step down)
+    let cases: [(&str, &[(SlotKey, u8)], bool); 8] = [("alone", &[], true), ("neighbour wall", &[(w(1, 1, 0, 0), 0)], false), ("corner wall", &[(w(0, 1, 0, 1), 1)], false), ("wall on top", &[(w(0, 2, 0, 0), 0)], false), ("floor on top", &[(f(Floor, 0, 2, 0), 0)], false), ("roof on top", &[(f(Pyramid, 0, 2, 0), 0)], false), ("floor at its foot", &[(f(Floor, 0, 1, -1), 0)], false), ("box", &[(w(0, 1, 0, 1), 1), (w(0, 1, 0, 2), 2), (w(0, 1, 0, 3), 3)], false)];
+    for (what, extra, drops) in cases {
+        let (mut b, mut ph) = (BuildWorld::default(), flat(2.0)); let id = put(&mut b, &mut ph, tall, 0).unwrap(); for (k, r) in extra { assert!(put(&mut b, &mut ph, *k, *r).is_some(), "{what}: {k:?}"); }
+        for _ in 0..600 { b.tick(1.0 / 60.0, &mut ph); } b.damage(id, 37.0, &mut ph); let hp = b.pieces[&id].hp; put(&mut b, &mut ph, f(Ramp, 0, 0, 0), 0).unwrap();
+        assert_eq!(b.at(&tall).is_none() && b.at(&low).is_some(), drops, "{what}"); assert_eq!(b.at(&if drops { low } else { tall }).unwrap().hp, hp, "{what}: health"); if drops { assert_eq!(b.pieces.len(), 2 + extra.len()); assert_eq!(b.at(&low).unwrap().id, id, "{what}: the same piece") }
+    }
+    // an edited wall stays; the hits are at the new place at once, the drawing follows within 0.12 s and only downward
+    let (mut b, mut ph) = (BuildWorld::default(), flat(2.0)); let id = put(&mut b, &mut ph, tall, 0).unwrap(); assert!(b.apply_edit(id, 0b010_000, &mut ph)); put(&mut b, &mut ph, f(Ramp, 0, 0, 0), 0).unwrap(); assert!(b.pieces.contains_key(&id));
+    let (mut b, mut ph) = (BuildWorld::default(), flat(2.0)); let t = b.target(e, 0.0, 0.0, p, Wall, 0, &ph); assert_eq!(t.key, tall); b.place(&t, Wood, 0, &mut ph).unwrap(); let shot = |ph: &PhysWorld, y: f32| ph.raycast(vec3(2.5, y, -3.0), Vec3::Z, 3.5, |o| matches!(o, Owner::Terrain)).map(|h| h.owner);
+    assert!(shot(&ph, 6.0).is_some()); put(&mut b, &mut ph, f(Ramp, 0, 0, 0), 0).unwrap(); let id = b.at(&low).unwrap().id; assert_eq!(shot(&ph, 6.0), None); assert_eq!(shot(&ph, 3.0), Some(Owner::Piece(id)));
+    let y = |b: &BuildWorld| b.drawn(&b.pieces[&id]).w_axis.y; let mut last = y(&b); assert_eq!(last, 4.0); let mut ticks = 0; while y(&b) > 0.0 { b.tick(1.0 / 60.0, &mut ph); ticks += 1; assert!(y(&b) < last && ticks < 20); last = y(&b) } assert!((7..=8).contains(&ticks), "{ticks} ticks"); assert_eq!(b.drawn(&b.pieces[&id]), b.xform(id));
+}
+/// What the preview shows is what gets built: the same place, the same top edge, down to the same ground.
+#[test] fn the_preview_has_the_final_height() {
+    let mut reg = MeshRegistry::new(); register(&mut reg); let p = vec3(2.5, 0.0, 2.5);
+    for ground in [0.0f32, 0.7, 1.4, 1.7, 2.0, 2.9, 3.6, 5.1, 7.3] { for yaw in [0.0, FRAC_PI_2, 2.0 * FRAC_PI_2, -FRAC_PI_2] { let mut b = BuildWorld::new(&reg); let mut ph = flat(ground); let p = p + Vec3::Y * ground;
+        let t = b.target(p + Vec3::Y * 1.62, yaw, 0.0, p, Wall, 0, &ph); assert!(t.valid); let (ghost, at) = (reg.asset(b.preview(&t, &ph)), BuildWorld::placement_xform(&t).w_axis.y); let (top, foot) = (at + ghost.max.y, at + ghost.min.y);
+        let id = b.place(&t, Wood, 0, &mut ph).unwrap(); let q = &b.pieces[&id]; assert!((top - (b.drawn(q).w_axis.y + GRID_H)).abs() < 0.01, "ground {ground}: shown to {top}"); assert!(foot <= ground + 0.02 && top >= ground + 2.4 - 0.01, "ground {ground}: {foot} to {top}");
+        if let Some((_, at)) = b.legs_mesh(q) { let lowest = at.into_iter().flatten().map(|m| m.w_axis.y).fold(f32::MAX, f32::min); assert!((lowest - foot).abs() < 0.01, "ground {ground}: built to {lowest}, shown to {foot}") } } }
+}
+/// The guide lines come only when the top edge has left the picture, grow without a jump, and lie on the wall's posts and on the ground.
+#[test] fn guides_show_posts_and_ground_when_the_top_is_out_of_view() {
+    let mut reg = MeshRegistry::new(); register(&mut reg); let b = BuildWorld::new(&reg); for ground in [0.0f32, 1.7, 2.9] { for (rot, yaw) in [(0u8, 0.0f32), (1, FRAC_PI_2)] { let ph = flat(ground); let p = vec3(2.5, ground, 2.5); let t = b.target(p + Vec3::Y * 1.62, yaw, 0.0, p, Wall, 0, &ph); assert!(t.valid && t.rot == rot);
+        let cam = |pitch: f32| scene::Camera { pos: p + Vec3::Y * 1.8 - math::look_dir(yaw, 0.0) * 1.5, rot: Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch), fov_y: 0.95, near: 0.08 }; let wide = |g: &[Option<(MeshId, Mat4)>; 7]| g[0].map_or(0.0, |l| l.1.x_axis.length());
+        assert!(b.guides(&t, &cam(0.8), 1.6, &ph).iter().all(|l| l.is_none()), "top in view"); let low = b.guides(&t, &cam(-0.6), 1.6, &ph); assert!(low.iter().all(|l| l.is_some()));
+        let x = BuildWorld::placement_xform(&t); let top = x.w_axis.y + GRID_H; for (n, l) in low.iter().enumerate() { let m = l.unwrap().1; let end = |y: f32| x.inverse().transform_point3(m.transform_point3(vec3(ground::GUIDE_AT, y, 0.0))) + Vec3::Y * x.w_axis.y; let (a, z) = (end(0.0), end(ground::GUIDE_LONG));
+            assert!((a.y - ground - 0.05).abs() < 0.02 && a.x.abs() < 2.46 && a.z.abs() < 0.2, "{n}: {a}"); if n < 2 { assert!((z.y - top).abs() < 0.02 && (a.x.abs() - 2.45).abs() < 0.01 && (z.x - a.x).abs() < 0.01, "post {n}: {a} {z}") } else { assert!((z.y - a.y).abs() < 0.01) } }
+        let mut last = 0.0; for i in 0..=140 { let w = wide(&b.guides(&t, &cam(0.8 - i as f32 * 0.01), 1.6, &ph)); assert!(w + 1e-4 >= last && w - last < 0.6, "jumps from {last} to {w}"); last = w } assert!(last > 2.0) } }
+}
+
+/// QA-048: on open ground a floor often has its place in the grid under the grass. It is refused then, the player is told why, and the red preview lies
+/// on the grass where he sees it. With a wall already there he is told something else, if the floor still does not go.
+#[test] fn a_floor_under_the_grass_is_refused_in_sight() {
+    let hill = |x: f32, z: f32| 2.1 + 0.1 * x - 0.05 * z; let mut ph = flat(0.0); let n = 513; let hf = &mut ph.hf; let s = hf.spacing;
+    for j in 0..n { for i in 0..n { let (x, z) = ((i as f32 - (n - 1) as f32 * 0.5) * s, (j as f32 - (n - 1) as f32 * 0.5) * s); hf.h[j * n + i] = if x.abs() < 40.0 && z.abs() < 40.0 { hill(x.clamp(-5.0, 5.0), z.clamp(-5.0, 5.0)) } else { 0.0 } } }
+    let mut b = BuildWorld::default(); let feet = vec3(2.0, ph.ground(2.0, 2.0), 2.0); let eye = feet + Vec3::Y * 1.62; let aim = |b: &BuildWorld, ph: &PhysWorld, k, pitch| b.target(eye, 0.0, pitch, feet, k, 0, ph);
+    for k in [Floor, Pyramid] { let p = aim(&b, &ph, k, 0.0); assert!(!p.valid, "{p:?}, feet {feet}, ground {:?}", [-5.0, 0.0, 5.0].map(|x| [-5.0, 0.0, 5.0].map(|z| ph.ground(x, z)))); assert_eq!(b.refusal(&p, true, &ph), Some(BuildRefusal::Underground));
+        let m = b.preview_xform(&p, &ph); let mid = BuildWorld::placement_xform(&p).w_axis; let mut low = f32::MAX;
+        for x in [-2.4, 0.0, 2.4] { for z in [-2.4, 0.0, 2.4] { let q = m.transform_point3(vec3(x, 0.0, z)); let over = q.y - ph.ground(q.x, q.z); low = low.min(over); assert!((0.1..0.6).contains(&over), "{k:?}: {over} m above the grass"); assert!((q.x - mid.x).abs() < 2.45 && (q.z - mid.z).abs() < 2.45) } } assert!(low < 0.2, "it floats"); }
+    // from every place in the cell, also from its edge, where the wall goes one cell further on
+    for t in [0.1, 1.0, 2.5, 4.0, 4.9] { let feet = vec3(2.0, ph.ground(2.0, t), t); let aim = |b: &BuildWorld, ph: &PhysWorld, k| b.target(feet + Vec3::Y * 1.62, 0.0, 0.0, feet, k, 0, ph);
+        let p = aim(&b, &ph, Wall); assert!(p.valid); assert_eq!(b.preview_xform(&p, &ph), BuildWorld::placement_xform(&p)); let id = b.place(&p, Wood, 0, &mut ph).unwrap();
+        let f = aim(&b, &ph, Floor); assert!(f.valid || b.refusal(&f, true, &ph) == Some(BuildRefusal::UnderGroundHere), "after a wall, from z {t}: {f:?}"); b.destroy(id, &mut ph); }
+}
+/// On a slope the first floor goes one level up when an edge of it comes near the ground there; it is one piece, stands by itself, and nothing attached is raised.
+#[test] fn the_first_floor_hangs_low_on_a_slope() {
+    let hill = |top: f32, rise: f32| { let mut ph = flat(0.0); let hf = &mut ph.hf; let (n, s) = (hf.n, hf.spacing); for j in 0..n { for i in 0..n { let z = (j as f32 - (n - 1) as f32 * 0.5) * s; hf.h[j * n + i] = top - rise * z.clamp(-20.0, 20.0) } } ph };
+    let aim_at = |b: &BuildWorld, ph: &PhysWorld, yaw| { let feet = vec3(2.5, ph.ground(2.5, 2.5), 2.5); b.target(feet + Vec3::Y * 1.62, yaw, 0.0, feet, Floor, 0, ph) }; let mut b = BuildWorld::default();
+    let steep = hill(2.2, 0.25); let p = aim_at(&b, &steep, 0.0); assert!(!p.valid && p.key.cell.y == 0 && b.refusal(&p, true, &steep) == Some(BuildRefusal::Underground), "its near edge would hang 1.8 m above the ground: {p:?}");
+    let mut ph = hill(2.9, 0.12); let aim = aim_at;
+    let p = aim(&b, &ph, 0.0); assert!(p.valid && p.key.cell == ivec3(0, 1, -1), "{p:?}"); let gaps = edge_gaps(&p.key, &ph); assert!(gaps[0] <= HANG && gaps[2] <= HANG_NEAR, "{gaps:?}");
+    let down = aim(&b, &ph, std::f32::consts::PI); assert!(!down.valid || down.key.cell.y == 0, "downhill it would hang high: {down:?}");
+    let id = b.place(&p, Wood, 0, &mut ph).unwrap(); assert_eq!(b.pieces.len(), 1); let w = b.place(&Placement { key: SlotKey::wall(p.key.cell, 0), rot: 0, valid: true }, Wood, 0, &mut ph).unwrap(); b.destroy(w, &mut ph); assert!(b.pieces.contains_key(&id) && !b.is_falling(id), "it stands by itself");
+    // the same with the wall first, and on a client that has both pieces from the server
+    b.destroy(id, &mut ph); let wall = Placement { key: SlotKey::wall(p.key.cell, 0), rot: 0, valid: true };
+    let w = b.place(&wall, Wood, 0, &mut ph).unwrap(); let id = b.place(&p, Wood, 0, &mut ph).unwrap(); b.destroy(w, &mut ph); assert!(b.pieces.contains_key(&id) && !b.is_falling(id), "wall first, then the floor");
+    let w = b.place(&wall, Wood, 0, &mut ph).unwrap(); for i in [w, id] { let q = b.take(i, &mut ph).unwrap(); assert!(b.put_back(q, &mut ph)) } b.destroy(w, &mut ph); assert!(b.pieces.contains_key(&id) && !b.is_falling(id), "on a client"); b.destroy(id, &mut ph);
+    // a wall at the floor's own level: from now on the floor keeps that level
+    b.place(&Placement { key: SlotKey::wall(ivec3(0, 0, -1), 0), rot: 0, valid: true }, Wood, 0, &mut ph).expect("a wall in the slope"); let q = aim(&b, &ph, 0.0); assert!(q.key.cell.y == 0 || !q.valid, "{q:?}");
 }

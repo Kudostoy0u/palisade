@@ -1,11 +1,11 @@
 //! Surfaces of the bullpup burst rifle with the long carrying handle (x right, y up, forward), metres.
 use super::finish::{dusty, of, scraped, soot};
 use super::*;
-/// Housing, handle and grip share one polymer: the grip a step darker and duller, the handle a step paler, so the gun does not close up to one black shape.
+/// Housing, handle and grip share one polymer: the grip a step darker and duller, the handle a step paler, so the gun does not close up to one black shape; the housing gets a lift (L* 13 measured in the sun, goal 21; the handle has 24).
 fn stepped(l: Look<'static>) -> Look<'static> { l.with(|s, o| { let (f, y) = (-s.p.z, s.p.y); let grip = smoothstep(0.050, 0.044, y) * smoothstep(-0.048, -0.042, f) * smoothstep(0.044, 0.038, f); let handle = smoothstep(0.098, 0.106, y) * smoothstep(-0.074, -0.068, f);
-    o.col = tint(o.col, 0.12 * handle - 0.24 * grip) * vec3(0.84, 0.87, 0.91); o.rough = lerp(o.rough, 0.80, 0.7 * grip) }) }
-/// Steel before any wear: magazine a step lighter than the folded legs, so the parts keep apart in the shade.
-fn coat(l: Look<'static>) -> Look<'static> { l.with(|s, o| { let (f, y) = (-s.p.z, s.p.y); let mag = y < 0.045 && f < -0.095; let legs = s.p.x.abs() > 0.0135 && y > 0.080 && f > -0.030; if mag { o.col = o.col.lerp(hex(0x565A5E), 0.75) } else if legs { o.col = o.col.lerp(hex(0x33363A), 0.75) } }) }
+    o.col = tint(o.col, 0.12 * handle - 0.24 * grip) * vec3(0.84, 0.87, 0.91) * (1.0 + 0.42 * (1.0 - grip) * (1.0 - handle)); o.rough = lerp(o.rough, 0.80, 0.7 * grip) }) }
+/// Steel before any wear: magazine a step lighter than the folded legs, so the parts keep apart in the shade. Both carry little metal, or they go black in the engine.
+fn coat(l: Look<'static>) -> Look<'static> { l.with(|s, o| { let (f, y) = (-s.p.z, s.p.y); let mag = y < 0.045 && f < -0.095; let legs = s.p.x.abs() > 0.0135 && y > 0.080 && f > -0.030; if mag { o.col = o.col.lerp(hex(0x565A5E), 0.75) } else if legs { o.col = o.col.lerp(hex(0x313438), 0.85) } if mag || legs { o.metal = 0.18 } }) }
 /// Polymer rubbed dull and a little paler where it is set down, without an edge to the spot.
 fn dulled(l: Look<'static>, spots: Vec<(Vec3, f32)>) -> Look<'static> { l.with(move |s, o| { let mut g = 0.0f32; for (c, r) in &spots { g = g.max((-(s.p.distance(*c) / r).powi(2)).exp()) } let t = g * smoothstep(0.15, 0.75, fb(s.p * 120.0, 4, 23)); o.col = tint(o.col, 0.26 * t); o.rough = lerp(o.rough, 0.86, t) }) }
 /// Magazine edges where the well rubs them: a thin dull line that fades in and out, without torn borders.

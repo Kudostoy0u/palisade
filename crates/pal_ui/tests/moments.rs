@@ -16,3 +16,43 @@ const NAMES: [&str; 5] = ["Ünïcode ☃ 漢字", "", "x", "The very long name o
             ui.frame(&h, &mut dl); for v in &dl.verts { assert!(v.pos.iter().chain(&v.uv).chain(&v.rect).chain(&v.extra).all(|x| x.is_finite()), "{s:?} {name:?} {cause:?} still {still} at {t}: {v:?}") } }
     } } } }
 }
+
+/// What the display draws in the moment face for these hits, `(amount, age)`.
+fn sum_of(hits: &[(f32, f32)]) -> Vec<[f32; 2]> {
+    let (mut ui, _) = Ui::new();
+    ui.moments = true;
+    let mut h = HudState { screen: Screen::Playing, size: vec2(2560.0, 1664.0), scale: 2.0, dt: 1.0 / 60.0, health: 100.0, hit_age: -1.0, ..Default::default() };
+    let pos = h.cam.pos + h.cam.fwd() * 12.0;
+    h.numbers = hits.iter().map(|&(amount, age)| DamageNumber { pos, amount, head: false, shield: false, age }).collect();
+    let mut list = UiDrawList::default();
+    ui.frame(&h, &mut list);
+    list.verts.iter().filter(|v| v.mode == 3).map(|v| v.pos).collect()
+}
+
+#[test]
+fn a_burst_keeps_its_sum_until_it_leaves() {
+    let whole = sum_of(&[(120.0, 0.5)]);
+    assert!(!whole.is_empty());
+    assert_eq!(sum_of(&[(40.0, 1.0), (40.0, 0.75), (40.0, 0.5)]), whole, "the first hit is old, the burst is not");
+    assert_eq!(sum_of(&[(40.0, 1.0), (120.0, 0.5)]), whole, "a pause begins a new sum");
+    assert!(sum_of(&[(40.0, 1.0), (40.0, 0.9)]).is_empty(), "all of it is over");
+}
+
+#[test]
+fn no_line_crosses_the_winner() {
+    let letters = |won: bool| {
+        let (mut ui, _) = Ui::new();
+        ui.moments = true;
+        let ending = won.then(|| Ending { won, age: 0.9, players: 50, ..Default::default() });
+        let h = HudState { screen: Screen::Playing, size: vec2(2560.0, 1664.0), scale: 2.0, dt: 1.0 / 60.0, health: 100.0, hit_age: -1.0, elim_banner: Some(("Bramble".into(), 0.9)), ending, ..Default::default() };
+        let mut list = UiDrawList::default();
+        // the display fades in first
+        for _ in 0..60 {
+            list = UiDrawList::default();
+            ui.frame(&h, &mut list);
+        }
+        list.verts.iter().filter(|v| v.mode == 3).count()
+    };
+    assert!(letters(false) > 0, "the elimination is told");
+    assert_eq!(letters(true), 0, "it stands across the winner");
+}

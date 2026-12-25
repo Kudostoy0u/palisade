@@ -130,9 +130,10 @@ impl Doors {
         for i in 0..sim.actors.len() {
             let (a, Some(inp)) = (&sim.actors[i], inputs.get(i)) else { continue }; if !a.alive || a.mv.mode != MoveMode::Ground || !(inp.mv.length_squared() > 0.09) || !inp.yaw.is_finite() { continue }
             let (p, v, h) = (a.mv.pos, a.mv.vel, a.mv.height()); let wish = yaw_right(inp.yaw) * inp.mv.x + yaw_dir(inp.yaw) * inp.mv.y; let run = a.mv.sprinting && inp.sprint;
-            // leaning on an open leaf moves it: an open door is never a plank in somebody's way
+            // leaning on an open leaf moves it: an open door is never a plank in somebody's way; whoever is stuck beside it (between leaf and wall) moves it whichever way they press
+            let lean_by = if vec2(v.x, v.z).length() < 0.3 { 2.0 } else { -0.45 };
             let mut lean = None; self.near(p, 1.8, |k, d| { if lean.is_some() || d.state != DoorState::Rest || d.angle == 0.0 || d.hinge.in_body(d.angle, a, 0.04) <= 0.0 { return }
-                let l = d.hinge.along(d.angle); let n = vec3(-l.z, 0.0, l.x); let s = if (p - d.hinge.pos).dot(n) >= 0.0 { 1.0 } else { -1.0 }; if wish.dot(n) * s < -0.45 * wish.length() { lean = Some((k, s)) } });
+                let l = d.hinge.along(d.angle); let n = vec3(-l.z, 0.0, l.x); let s = if (p - d.hinge.pos).dot(n) >= 0.0 { 1.0 } else { -1.0 }; if wish.dot(n) * s < lean_by * wish.length() { lean = Some((k, s)) } });
             // the normal points towards smaller angles: a body on that side pushes the leaf to larger ones
             if let Some((k, s)) = lean { let from = self.all[k].angle; let to = self.sweep(sim, k, s * WIDE); if (to - from) * s > 0.12 { let back = self.sweep(sim, k, -s * WIDE); let d = &mut self.all[k]; d.push = true; d.room = [to.min(back), to.max(back)]; d.goal = from; d.speed = 0.0; d.wait = 0.0; d.loud = 0.15; d.top = HAND; d.age = SETTLE; d.state = DoorState::Swing; let o = d.object; free(sim, o); self.list_active(k); continue } }
             let mut hit = None;
@@ -149,6 +150,10 @@ impl Doors {
     /// After the sim: what broke since the app took the events (seeing one twice does nothing; other crates may break things before or after the step), then the swings.
     pub fn step(&mut self, sim: &mut Sim) {
         let mut e = 0; while e < sim.events.len() { if let GameEvent::ObjectDestroyed { object, .. } = sim.events[e] { self.broken(sim, e, object) } e += 1 }
+        self.run(sim);
+    }
+    /// The swings alone.
+    fn run(&mut self, sim: &mut Sim) {
         let mut n = 0; while n < self.active.len() { let k = self.active[n] as usize; if self.swing(sim, k) { n += 1 } else { self.all[k].listed = false; self.active.remove(n); } self.picture(k) }
     }
     fn broken(&mut self, sim: &mut Sim, e: usize, object: u32) {
@@ -183,10 +188,33 @@ impl Doors {
         true
     }
 
+    // ---------------- a client's copy (online play) ----------------
+    /// Is it moving faster than a hand moves it?
+    pub fn burst(&self, k: usize) -> bool { self.all.get(k).is_some_and(|d| d.top > HAND) }
+    /// What `meet` does for one actor, ahead of the server. The doors that moved are added to `moved`.
+    pub(crate) fn foresee(&mut self, sim: &mut Sim, id: ActorId, input: &InputFrame, moved: &mut Vec<u32>) {
+        let Some(p) = sim.actors.get(id as usize).map(|a| a.mv.pos) else { return }; let mut was = vec![]; self.near(p, 2.5, |k, d| was.push((k, d.state, d.goal))); if was.is_empty() { return }
+        let mut all = vec![InputFrame::default(); id as usize + 1]; all[id as usize] = *input; self.meet(sim, &all); moved.extend(was.iter().filter(|(k, s, g)| self.all[*k].state != *s || self.all[*k].goal != *g).map(|w| self.all[w.0].object));
+    }
+    /// As the server has it. A leaf that is on its way there finishes its own swing.
+    pub(crate) fn set(&mut self, sim: &mut Sim, object: u32, goal: f32, angle: f32, burst: bool) {
+        let Some(k) = self.of.get(object as usize).and_then(|k| (*k as usize).checked_sub(1)) else { return }; let d = &mut self.all[k]; if d.state == DoorState::Gone { return }
+        let (goal, angle) = (goal.clamp(-WIDE, WIDE), angle.clamp(-WIDE, WIDE)); let same = (d.goal - goal).abs() < 2e-3; let still = (goal - angle).abs() < 2e-3;
+        if same && d.state == DoorState::Rest || same && d.wait == 0.0 && (d.angle - angle).abs() < 0.6 { return }
+        if still { let shape = d.hinge.shape(goal); d.push = false; d.goal = goal; d.angle = goal; d.prev = goal; d.speed = 0.0; d.wait = 0.0; d.age = SETTLE; d.state = DoorState::Rest; fix(sim, object, shape); self.list_active(k) }
+        else { self.go(sim, k, goal, if burst { BURST } else if goal == 0.0 { SHUT } else { HAND }, 0.5) }
+    }
+    pub(crate) fn gone(&mut self, object: u32) { if let Some(k) = self.of.get(object as usize).and_then(|k| (*k as usize).checked_sub(1)) { self.all[k].state = DoorState::Gone } }
+    pub(crate) fn coast(&mut self, sim: &mut Sim) { self.run(sim) }
     /// The Courier leaves: every leaf hangs as the island was built. The sim has put the colliders back.
     pub(crate) fn restore(&mut self) {
         self.active.clear();
-        for (k, d) in self.all.iter_mut().enumerate() {
+        for k in 0..self.all.len() { self.hang(k) }
+    }
+    /// Client: this leaf was broken during the wait and hangs again.
+    pub(crate) fn back(&mut self, object: u32) { if let Some(k) = self.of.get(object as usize).and_then(|k| (*k as usize).checked_sub(1)) { self.active.retain(|a| *a as usize != k); self.hang(k) } }
+    fn hang(&mut self, k: usize) {
+        if let Some(d) = self.all.get_mut(k) {
             let touched = d.state != DoorState::Rest || d.angle != d.home || d.listed || !d.shown;
             *d = Door { state: DoorState::Rest, angle: d.home, goal: d.home, speed: 0.0, wait: 0.0, top: HAND, loud: 0.0, prev: d.home, jolt: 0.0, age: SETTLE, knock: 0.0, push: false, room: [-OPEN, OPEN], used: 0, listed: false, shown: true, dirty: d.dirty, ..*d };
             if touched && !d.dirty { d.dirty = true; self.dirty.push(k as u32) }

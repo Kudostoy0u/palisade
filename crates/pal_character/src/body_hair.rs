@@ -64,14 +64,14 @@ pub fn braid(path: &[Vec3], r0: f32, r1: f32, lobes: usize, col: Rgb) -> MeshDat
 }
 /// Beard field: jaw mass of thickness `t`, dropping `drop` below the chin; `cheek` raises the cheek line.
 pub fn beard<'a>(h: &'a Head, t: f32, drop: f32, cheek: f32) -> impl Fn(Vec3) -> f32 + Sync + 'a {
-    move |p: Vec3| { let q = Head::local(p); let a = q.x.abs(); let line = lerp(0.004, -0.046 + cheek, smoothstep(0.004, 0.072, q.z)) - 0.024 * smoothstep(0.012, 0.034, a) * smoothstep(0.078, 0.052, a) * smoothstep(0.030, 0.060, q.z) + 0.0016 * noise3(q * 110.0, 9); // cheek line dips below the cheekbone, edge is broken
-        
-        let mut d = h.sdf(p); let tt = t * (0.35 + 0.65 * smoothstep(line, line - 0.030, q.y)); d -= tt; if d > 0.05 { return d }
+    move |p: Vec3| { let q = Head::local(p); let a = q.x.abs(); let line = lerp(0.040, -0.046 + cheek, smoothstep(0.010, 0.056, q.z)) - 0.024 * smoothstep(0.012, 0.034, a) * smoothstep(0.078, 0.052, a) * smoothstep(0.030, 0.060, q.z) + 0.0060 * (noise3(q * 130.0, 9) - 0.5) + 0.0060 * (noise3(q * 48.0, 19) - 0.5); // cheek line dips below the cheekbone, edge is broken
+        // thin where it runs into the sideburn, full from the jaw on
+        let back = smoothstep(-0.006, 0.020, q.z + 0.006 * (noise3(q * 90.0, 23) - 0.5)); let mut d = h.sdf(p); let tt = t * (0.12 + 0.88 * smoothstep(line, line - lerp(0.012, 0.034, smoothstep(0.026, 0.044, a)), q.y)) * back - 0.0014 * (1.0 - back); d -= tt; if d > 0.05 { return d }
         if drop > 0.0 { d = su(d, ellipsoid(q, vec3(0.0, -0.112 - drop * 0.45, 0.070), vec3(0.034, 0.024 + drop * 0.6, 0.026)), 0.020) }
         let ang = q.x.atan2(q.z + 0.01); let flow = (ang * 30.0 + 2.0 * noise3(q * 60.0, 4) + q.y * 40.0 * q.x.signum()).sin().abs(); d -= 0.0024 * (flow - 0.5);
-        d = si(d, q.y - line, 0.005); d = si(d, 0.006 - q.z - 0.10 * (q.y + 0.03).max(0.0), 0.006); d = d.max(-0.150 - drop - q.y); let low = -0.108 - 0.35 * (q.z - 0.078).min(0.0); let _ = low;
+        d = si(d, q.y - line, 0.005); d = si(d, -0.010 - q.z, 0.006); d = d.max(-0.150 - drop - q.y); let low = -0.108 - 0.35 * (q.z - 0.078).min(0.0); let _ = low;
         // clear the mouth
-        let m = ellipsoid(vec3(a, q.y, q.z), vec3(0.0, -0.0705, 0.098), vec3(0.0235 * h.f.mouth_w + 0.002, 0.0125 * h.f.lip.max(0.8), 0.030)); ss(d, m, 0.004) }
+        let m = ellipsoid(vec3(a, q.y, q.z), vec3(0.0, -0.0715 - h.f.open * 0.8 + h.corner(q.x) * 0.9, 0.098), vec3(0.0235 * h.f.mouth_w + 0.002, 0.0105 * h.f.lip.max(0.8) + h.f.open * 0.9, 0.030)); ss(d, m, 0.004) }
 }
 /// Two swept moustache halves lying on the upper lip.
 pub fn moustache(h: &Head, w: f32, len: f32, droop: f32, col: Rgb) -> MeshData {
@@ -125,5 +125,58 @@ impl Sweep {
             let ph = self.c.x * 210.0 + self.c.z * 170.0; d -= self.grain * ((side * 1130.0 + 2.6 * (side * 290.0 + ph).sin()).sin() + 0.6 * (side * 2100.0 + 3.0 * (tt * 3.0 + ph).sin()).sin()) * 0.7 * smoothstep(0.0, 0.5, v / h);
             if d < best.d { best = OnLock { d, dir, t: tt, side, strand } } }
         best
+    }
+}
+
+/// Loose hair as slim locks laid over a close cap: each one dark at the root, lighter at the tip, a little different from its neighbour. The locks carry the direction, the cap only closes the gaps.
+pub struct Locks { pub m: MeshData, /// middle line and half width of every lock
+    pub paths: Vec<(Vec<Vec3>, f32)>, col: Rgb, tip: Rgb, r: Rng }
+impl Locks {
+    pub fn new(col: Rgb, tip: Rgb, seed: u64) -> Self { Locks { m: MeshData::new(), paths: vec![], col, tip, r: Rng::new(seed) } }
+    /// One lock along `path`, `w` = half width, `flat` = thickness over width, `n` rings with `segs` sides.
+    pub fn lay(&mut self, path: &[Vec3], w: f32, flat: f32, n: usize, segs: u32) {
+        self.paths.push((curve(path, 9), w)); let c = Head::world(vec3(0.0, 0.02, 0.0)); let shade = self.r.range(0.86, 1.12); let light = self.r.range(0.35, 0.75);
+        let m = lock(&curve(path, n), &[w * 0.30, w * 0.95, w, w * 0.62, w * 0.05], flat, |p| (p - c).normalize_or(Vec3::Y), segs); let ring = segs as usize + 1; let last = m.verts.len() - 1; let (col, tip) = (self.col, self.tip);
+        let mut m = set_paint(m, Mat::Hair, col); for (i, v) in m.verts.iter_mut().enumerate() {
+            let u = if i == last { 1.0 } else { ((i / ring) as f32 / (n - 1) as f32).min(1.0) }; let over = (i % ring) as f32 / segs as f32; let top = (over * 2.0 * PI).sin(); // the side that lies on the head stays dark
+            let k = shade * lerp(0.66, 1.0, smoothstep(0.0, 0.45, u)) * (0.86 + 0.16 * top); let c = mul_rgb(mix_rgb(col, tip, light * smoothstep(0.30, 1.0, u)), k); v.col[..3].copy_from_slice(&c); v.uv = [v.uv[0] / 0.3, v.uv[1] / 0.3] }
+        self.m.append(&m);
+    }
+    /// The same through points on the scalp given as (azimuth, elevation, height over the skull).
+    pub fn on(&mut self, h: &Head, p: &[(f32, f32, f32)], w: f32, flat: f32, n: usize, segs: u32) { let q: Vec<Vec3> = p.iter().map(|(a, e, l)| scalp(h, *a, *e, *l)).collect(); self.lay(&q, w, flat, n, segs) }
+    pub fn rng(&mut self) -> &mut Rng { &mut self.r }
+}
+
+/// Close-cut curly hair: small coils packed over a cap, each with its own spiral.
+pub struct Coils { b: Vec<(Vec3, f32, Vec3)>, line: Line }
+impl Coils {
+    /// `n` coils spread evenly over the head above `line`, radius `side` near the hairline growing to `top` on the crown.
+    pub fn new(h: &Head, line: Line, n: usize, side: f32, top: f32, seed: u64) -> Self {
+        let mut r = Rng::new(seed); let c = Head::world(vec3(0.0, 0.02, 0.0)); let mut b = vec![];
+        for i in 0..n { let el = lerp(-0.62, 0.995, (i as f32 + 0.5) / n as f32).asin().to_degrees() + r.range(-2.0, 2.0); let az = (i as f32 * 137.508 + 180.0).rem_euclid(360.0) - 180.0; let p = scalp(h, az, el.min(89.0), 0.0); let q = Head::local(p); let e = q.y - line.at(q); let e = e + 0.010 * (noise3(p * 60.0, 13) - 0.5); if e < -0.0005 { continue }
+            let rad = lerp(side, top, smoothstep(0.030, 0.085, q.y)) * r.range(0.82, 1.18) * lerp(0.72, 1.0, smoothstep(0.0, 0.020, e)); let out = (p - c).normalize_or(Vec3::Y); b.push((p + out * rad * 0.75, rad, (out + r.on_sphere() * 0.55).normalize_or(out))) }
+        Coils { b, line }
+    }
+    pub fn sdf(&self, h: &Head, thick: f32, p: Vec3) -> f32 {
+        let base = h.skull(p); if base > 0.045 { return base - 0.025 } let q = Head::local(p); let e = q.y - self.line.at(q) + 0.008 * (noise3(p * 75.0, 29) - 0.5); let mut d = si(base - thick * (0.10 + 0.90 * smoothstep(0.0, 0.022, e)), -e * 0.8, 0.005);
+        for (c, r, ax) in &self.b { let q = p - *c; let l2 = q.length_squared(); if l2 > (r * 2.0).powi(2) { continue } let l = l2.sqrt(); let x = ax.any_orthonormal_vector(); let (u, v) = (q.dot(x), q.dot(ax.cross(x))); let g = (v.atan2(u) + vec2(u, v).length() / r * 7.5).sin(); d = su(d, l - r * (0.96 + 0.10 * g), 0.0022) }
+        d
+    }
+}
+/// Everything that grew on one head: slim locks, coils, a cap and a beard. Answers where a strand runs, for the baker.
+#[derive(Default)]
+pub struct Grown { pub locks: Vec<(Vec<Vec3>, f32)>, pub coils: Option<Coils>, pub line: Line, pub thick: f32, /// thickness, drop below the chin, cheek line
+    pub beard: Option<[f32; 3]> }
+impl Grown {
+    pub fn cap(&self, h: &Head, p: Vec3) -> f32 { cap(h, self.line, self.thick, |q| 0.0009 * noise3(q * 170.0, 3))(p) }
+    pub fn coiled(&self, h: &Head, p: Vec3) -> f32 { match &self.coils { Some(c) => c.sdf(h, self.thick, p), None => self.cap(h, p) } }
+    pub fn beard(&self, h: &Head, p: Vec3) -> f32 { match self.beard { Some([t, drop, cheek]) => beard(h, t, drop, cheek)(p), None => h.sdf(p) } }
+    /// Direction root to tip, place along the strand 0..1, distance across it in metres, number of the strand.
+    pub fn flow(&self, p: Vec3) -> (Vec3, f32, f32, u32) {
+        let mut best = (f32::MAX, Vec3::NEG_Y, 0.5, 0.0, 0u32); let c0 = Head::world(vec3(0.0, 0.02, 0.0));
+        for (i, (q, w)) in self.locks.iter().enumerate() { let m = q.len() - 1; for k in 0..m { let ab = q[k + 1] - q[k]; let t = ((p - q[k]).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0); let r = p - q[k] - ab * t; let d = r.length() / w; if d < best.0 { let dir = ab.normalize_or(Vec3::NEG_Y); let side = dir.cross((p - c0).normalize_or(Vec3::Y)).normalize_or(Vec3::X); best = (d, dir, (k as f32 + t) / m as f32, r.dot(side), i as u32) } } }
+        if let Some(c) = &self.coils { for (i, (b, r, ax)) in c.b.iter().enumerate() { let q = p - *b; let d = q.length() / r; if d < best.0 { let rho = q - *ax * q.dot(*ax); best = (d, ax.cross(q).normalize_or(Vec3::NEG_Y), (rho.length() / r).min(1.0), rho.length(), 1000 + i as u32) } } }
+        if best.0 > 2.5 { let n = (p - c0).normalize_or(Vec3::Y); let down = (Vec3::NEG_Y - n * n.dot(Vec3::NEG_Y)).normalize_or(Vec3::Z); let side = down.cross(n); return (down, 0.4, p.dot(side), 0) } // beard and cropped sides fall down
+        (best.1, best.2, best.3, best.4 + 1)
     }
 }

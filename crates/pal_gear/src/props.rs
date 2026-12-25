@@ -6,7 +6,14 @@ use pal_core::math::{lerp, saturate};
 use pal_core::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// Rotor hub centres in `gear/courier` space. Place `gear/courier_rotor` here and spin it about +Y (opposite directions left/right).
+/// Wing-tip gearbox pivot. Rotate each complete assembly here before spinning
+/// the blades in their own plane. The wing, its flaps and its struts stay fixed.
+fn nacelle_mount() -> Mat4 {
+    let pivot = vec3(0.0, 2.30, -1.0);
+    Mat4::from_translation(pivot) * Mat4::from_rotation_x(-0.61) * Mat4::from_translation(-pivot)
+}
+pub fn rotor_mount(hub: Vec3) -> Mat4 { nacelle_mount() * Mat4::from_translation(hub) }
+/// Unpitched hub centres in `gear/courier` space, passed to `rotor_mount`.
 pub const COURIER_HUBS: [Vec3; 2] = [Vec3::new(-8.6, 4.75, -1.0), Vec3::new(8.6, 4.75, -1.0)];
 /// Where jumpers leave the hull: centre of the open tail ramp, on its deck.
 pub const COURIER_RAMP: Vec3 = Vec3::new(0.0, -1.95, 7.4);
@@ -193,8 +200,15 @@ fn bond_lid(a: &mut Asm, sealed: bool) {
     a.add(block(0.10, 0.03, 0.10, 0.008).at(vec3(0.0, y0 + 0.240, 0.0)).pt(STEEL_DK)); a.add(turn(&[(0.0, 0.0), (0.032, 0.0), (0.032, 0.02), (0.022, 0.042), (0.0, 0.048)], 0.0, 14).at(vec3(0.0, y0 + 0.254, 0.0)).pt(AMBER_LT));
 }
 fn locker(open: bool, bond: bool) -> Built {
-    let mut a = Asm::default(); let mut lid = Asm::default(); chest_base(&mut a); chest_lid(&mut lid); if bond { a.0 = inked(a.0); lid.0 = inked(lid.0); bond_base(&mut a); bond_lid(&mut lid, !open) } let base = Shape::boxy(vec3(0.0, SEAM * 0.5 + 0.01, 0.0), vec3(1.12, SEAM + 0.03, 0.63));
-    if !open { a.add(lid.0); return (finish(a, 0.62, 0.25, true), vec![Shape::boxy(vec3(0.0, 0.335, 0.0), vec3(1.12, 0.67, 0.63))]) }
+    let a = locker_asm(open, bond); if !open { return (finish(a, 0.62, 0.25, true), vec![Shape::boxy(vec3(0.0, 0.335, 0.0), vec3(1.12, 0.67, 0.63))]) }
+    let base = Shape::boxy(vec3(0.0, SEAM * 0.5 + 0.01, 0.0), vec3(1.12, SEAM + 0.03, 0.63)); let q = Quat::from_rotation_x(SWING);
+    let lc = HINGE + q * (vec3(0.0, SEAM + 0.032 + 0.118, 0.0) - HINGE);
+    (finish(a, 1.10, 0.25, true), vec![base, Shape::Box { c: lc, h: vec3(0.55, 0.118, 0.305), rot: q }])
+}
+/// All parts of a locker before light and edges are worked in; the painter (bake/containers.rs) starts from them too.
+pub fn locker_asm(open: bool, bond: bool) -> Asm {
+    let mut a = Asm::default(); let mut lid = Asm::default(); chest_base(&mut a); chest_lid(&mut lid); if bond { a.0 = inked(a.0); lid.0 = inked(lid.0); bond_base(&mut a); bond_lid(&mut lid, !open) }
+    if !open { a.add(lid.0); return a }
     // lid liner: glowing perimeter, waffle foam
     let y0 = SEAM + 0.032; lid.add(deck(&rrect(0.0, 0.0, 0.93, 0.45, 0.03, 2), &[rrect(0.0, 0.0, 0.895, 0.415, 0.03, 2)], 0.012, 0.0).at(vec3(0.0, y0 + 0.016, 0.0)).pt(SEAM_LT)); lid.add(deck(&rrect(0.0, 0.0, 0.895, 0.415, 0.03, 2), &[], 0.02, 0.0).at(vec3(0.0, y0 + 0.014, 0.0)).pt(FOAM));
     for x in 0..5 { for z in 0..2 { lid.add(brick(0.142, 0.02, 0.155, 0.0).at(vec3((x as f32 - 2.0) * 0.165, y0 + 0.004, (z as f32 - 0.5) * 0.178)).pt(FOAM.hue(0x465766))); } }
@@ -205,13 +219,13 @@ fn locker(open: bool, bond: bool) -> Built {
     a.add(deck(&rrect(0.0, 0.0, 0.928, 0.448, 0.03, 1), &cuts, 0.045, 0.007).at(vec3(0.0, 0.340, 0.0)).pt(FOAM));
     // stay struts
     let tip = HINGE + q * (vec3(0.445, y0 + 0.012, -0.05) - HINGE); let foot = vec3(0.445, 0.345, 0.02); let mid = foot.lerp(tip, 0.55); a.add(strut(foot, mid, 0.0105, 6).both().pt(STEEL_DK)); a.add(strut(mid, tip, 0.006, 6).both().pt(STEEL_LT));
-    let lc = HINGE + q * (vec3(0.0, y0 + 0.118, 0.0) - HINGE);
-    (finish(a, 1.10, 0.25, true), vec![base, Shape::Box { c: lc, h: vec3(0.55, 0.118, 0.305), rot: q }])
+    a
 }
 
 // ---------- ammo box ----------
 /// Squat tote: slate end frames rise above a mustard body and carry a full-width bar.
-fn ammo_box() -> Built {
+fn ammo_box() -> Built { let a = ammo_box_asm(); (finish(a, 0.52, 0.16, true), vec![Shape::boxy(vec3(0.0, 0.16, 0.0), vec3(0.6, 0.32, 0.33))]) }
+pub fn ammo_box_asm() -> Asm {
     let mut a = Asm::default();
     let end = rnd(&[(-0.165, 0.0, 0.012), (0.165, 0.0, 0.012), (0.172, 0.060, 0.012), (0.150, 0.215, 0.02), (0.042, 0.335, 0.03), (-0.042, 0.335, 0.03), (-0.150, 0.215, 0.02), (-0.172, 0.060, 0.012)], 2);
     let win = rnd(&[(-0.085, 0.222, 0.012), (0.085, 0.222, 0.012), (0.030, 0.285, 0.012), (-0.030, 0.285, 0.012)], 2);
@@ -231,14 +245,15 @@ fn ammo_box() -> Built {
     // rubber feet, end bolts and a warm end plate
     for z in [-0.115, 0.115f32] { a.add(brick(0.056, 0.026, 0.066, 0.008).at(vec3(0.268, 0.013, z)).both().pt(RUBBER)); a.add(rivet(0.011).right().at(vec3(0.2885, 0.190, z)).both().pt(STEEL_LT)); }
     a.add(plate(&clipped(0.0, 0.100, 0.176, 0.104, 0.026, 1.0), &[], 0.010, 0.003).at(vec3(0.290, 0.0, 0.0)).both().pt(MUSTARD)); for i in 0..3 { let o = pts(&[(-0.014, -0.034), (0.014, -0.034), (0.014, 0.010), (0.007, 0.034), (-0.007, 0.034), (-0.014, 0.010)]); a.add(plate(&off(&o, (i as f32 - 1.0) * 0.044, 0.100), &[], 0.006, 0.0).at(vec3(0.2955, 0.0, 0.0)).both().pt(INK)); }
-    (finish(a, 0.52, 0.16, true), vec![Shape::boxy(vec3(0.0, 0.16, 0.0), vec3(0.6, 0.32, 0.33))])
+    a
 }
 
 // ---------- supply drop ----------
 /// Ring centres of the crate's lift eyes; the chute's lines end here.
 const EYE: Vec3 = Vec3::new(0.50, 1.275, 0.50);
 
-fn supply_crate() -> Built {
+fn supply_crate() -> Built { let a = supply_crate_asm(); (finish(a, 1.05, 0.3, true), vec![Shape::boxy(vec3(0.0, 0.6, 0.0), vec3(1.32, 1.2, 1.32))]) }
+pub fn supply_crate_asm() -> Asm {
     let mut a = Asm::default(); let (lo, hi) = (0.13, 1.17); let cy = (lo + hi) * 0.5;
     a.add(block(1.10, hi - lo - 0.04, 1.10, 0.02).at(vec3(0.0, cy, 0.0)).pt(ORANGE.hue(0xDC6C2A)));
     for k in 0..4 { let r = k as f32 * FRAC_PI_2; let mut s = Asm::default();
@@ -265,7 +280,7 @@ fn supply_crate() -> Built {
     // caged beacon
     let b = hi + 0.032; a.add(turn(&[(0.115, 0.0), (0.115, 0.022), (0.082, 0.034), (0.082, 0.05), (0.0, 0.05)], 0.004, 12).at(vec3(0.0, b, 0.0)).pt(STEEL_DK)); a.add(turn(&[(0.066, 0.0), (0.062, 0.075), (0.040, 0.105), (0.0, 0.112)], 0.0, 10).at(vec3(0.0, b + 0.048, 0.0)).pt(SEAM_LT));
     for i in 0..2 { let q = Quat::from_rotation_y(i as f32 * FRAC_PI_2 + 0.4); a.add(tube(&[q * vec3(-0.092, b + 0.03, 0.0), q * vec3(-0.090, b + 0.12, 0.0), q * vec3(-0.055, b + 0.168, 0.0), q * vec3(0.055, b + 0.168, 0.0), q * vec3(0.090, b + 0.12, 0.0), q * vec3(0.092, b + 0.03, 0.0)], &[0.0085], 5).pt(STEEL_DK)); }
-    (finish(a, 1.05, 0.3, true), vec![Shape::boxy(vec3(0.0, 0.6, 0.0), vec3(1.32, 1.2, 1.32))])
+    a
 }
 
 /// Chute gore: cloth without rim walls, because tapes and hem cord cover every edge.
@@ -444,16 +459,20 @@ fn wings(a: &mut Asm) {
     for x in [2.6, 4.2, 6.8f32] { a.add(plate(&rnd(&[(-1.35, 2.20, 0.1), (0.1, 1.90, 0.25), (0.75, 2.02, 0.1), (0.75, 2.3, 0.0), (-1.35, 2.34, 0.05)], 2), &[], 0.16, 0.05).at(vec3(x, 0.0, -0.2)).both().pt(SLATE)); }
     // lift struts from the sponsons
     let sf = |p: Vec3, c: f32| foil(p - vec3(0.0, 0.0, c * 0.5), vec3(0.0, 0.0, c), vec3(-0.10, 0.10, 0.0)); a.add(skin(&[sf(vec3(2.35, -1.05, 0.35), 0.52), sf(vec3(5.0, 2.12, -0.75), 0.42)], 40.0).both().pt(CREAM)); a.add(brick(0.30, 0.18, 0.7, 0.05).at(vec3(4.95, 2.06, -0.75)).both().pt(SLATE));
-    // --- nacelles, upright
-    let hub = COURIER_HUBS[1]; let ov = |p: Vec3| vec3(p.x, p.y, p.z * 1.22); let n = |m: MeshData| m.warp(ov).at(vec3(hub.x, 0.0, hub.z)).both();
-    a.add(n(turn(&[(0.0, 0.66), (0.52, 0.66), (0.58, 0.34), (0.68, 0.34), (0.76, 0.80)], 0.0, 16)).pt(STEEL_DK)); a.add(n(turn(&[(0.70, 0.76), (0.78, 0.76), (0.98, 1.50), (1.02, 2.95)], 0.05, 18)).pt(CREAM));
-    a.add(n(turn(&[(0.98, 2.90), (1.06, 2.93), (1.06, 3.13), (0.96, 3.17)], 0.0, 18)).pt(SLATE)); a.add(n(turn(&[(1.0, 3.12), (0.97, 3.50), (0.86, 3.86), (0.66, 4.12), (0.40, 4.22), (0.30, 4.22)], 0.0, 18)).pt(ORANGE)); a.add(turn(&[(0.42, 4.12), (0.42, 4.32), (0.24, 4.38), (0.24, 4.62)], 0.0, 12).at(vec3(hub.x, 0.0, hub.z)).both().pt(STEEL_DK));
-    // intake scoop, side louvres, pivot drum, exhaust ring
-    let scoop = rnd(&[(1.02, 1.72, 0.0), (1.50, 1.98, 0.10), (1.52, 2.80, 0.12), (1.05, 2.90, 0.0)], 3); a.add(plate(&scoop, &[], 0.95, 0.08).at(vec3(hub.x, 0.0, hub.z)).both().pt(ORANGE)); a.add(slab(&rrect(0.0, 0.0, 0.68, 0.56, 0.12, 3), &[], 0.06, 0.01).at(vec3(hub.x, 2.39, hub.z - 1.51)).both().pt(VOID)); for i in 0..3 { a.add(brick(0.70, 0.045, 0.06, 0.012).rx(0.5).at(vec3(hub.x, 2.22 + 0.17 * i as f32, hub.z - 1.545)).both().pt(STEEL)); }
-    a.add(turn(&[(0.62, 0.0), (0.62, 0.30), (0.50, 0.38), (0.0, 0.38)], 0.0, 16).right().at(vec3(hub.x + 0.84, 2.30, hub.z)).both().pt(SLATE)); a.add(turn(&[(0.31, 0.0), (0.29, 0.10), (0.0, 0.12)], 0.0, 12).right().at(vec3(hub.x + 1.18, 2.30, hub.z)).both().pt(CORAL_ST)); a.add(turn(&[(0.40, 0.0), (0.60, 0.0), (0.66, 0.06), (0.66, 0.42)], 0.0, 16).right().at(vec3(hub.x - 1.18, 2.30, hub.z)).both().pt(SLATE));
-    for i in 0..3 { a.add(brick(0.10, 0.07, 0.72, 0.02).at(vec3(hub.x + 0.965, 1.30 + 0.15 * i as f32, hub.z)).both().pt(SLATE)); } for i in 0..6 { let an = i as f32 / 6.0 * TAU; a.add(rivet(0.05).right().at(vec3(hub.x + 1.22, 2.30 + an.sin() * 0.41, hub.z + an.cos() * 0.41)).both().pt(STEEL_LT)); }
-    // navigation lamps: red to port, green to starboard
-    for (s, c) in [(-1.0, 0xFF4A3Cu32), (1.0, 0x4BE08A)] { a.add(brick(0.10, 0.18, 0.34, 0.04).at(vec3(s * (hub.x + 1.03), 3.32, hub.z)).pt(STEEL_DK)); a.add(brick(0.12, 0.12, 0.24, 0.05).at(vec3(s * (hub.x + 1.09), 3.32, hub.z)).pt(pt(Mat::Emissive, c, 0.0).glow(110))); }
+    let mut nacelles = Asm::default();
+    {
+        let a = &mut nacelles;
+        let hub = COURIER_HUBS[1]; let ov = |p: Vec3| vec3(p.x, p.y, p.z * 1.22); let n = |m: MeshData| m.warp(ov).at(vec3(hub.x, 0.0, hub.z)).both();
+        a.add(n(turn(&[(0.0, 0.66), (0.52, 0.66), (0.58, 0.34), (0.68, 0.34), (0.76, 0.80)], 0.0, 16)).pt(STEEL_DK)); a.add(n(turn(&[(0.70, 0.76), (0.78, 0.76), (0.98, 1.50), (1.02, 2.95)], 0.05, 18)).pt(CREAM));
+        a.add(n(turn(&[(0.98, 2.90), (1.06, 2.93), (1.06, 3.13), (0.96, 3.17)], 0.0, 18)).pt(SLATE)); a.add(n(turn(&[(1.0, 3.12), (0.97, 3.50), (0.86, 3.86), (0.66, 4.12), (0.40, 4.22), (0.30, 4.22)], 0.0, 18)).pt(ORANGE)); a.add(turn(&[(0.42, 4.12), (0.42, 4.32), (0.24, 4.38), (0.24, 4.62)], 0.0, 12).at(vec3(hub.x, 0.0, hub.z)).both().pt(STEEL_DK));
+        // intake scoop, side louvres, pivot drum, exhaust ring
+        let scoop = rnd(&[(1.02, 1.72, 0.0), (1.50, 1.98, 0.10), (1.52, 2.80, 0.12), (1.05, 2.90, 0.0)], 3); a.add(plate(&scoop, &[], 0.95, 0.08).at(vec3(hub.x, 0.0, hub.z)).both().pt(ORANGE)); a.add(slab(&rrect(0.0, 0.0, 0.68, 0.56, 0.12, 3), &[], 0.06, 0.01).at(vec3(hub.x, 2.39, hub.z - 1.51)).both().pt(VOID)); for i in 0..3 { a.add(brick(0.70, 0.045, 0.06, 0.012).rx(0.5).at(vec3(hub.x, 2.22 + 0.17 * i as f32, hub.z - 1.545)).both().pt(STEEL)); }
+        a.add(turn(&[(0.62, 0.0), (0.62, 0.30), (0.50, 0.38), (0.0, 0.38)], 0.0, 16).right().at(vec3(hub.x + 0.84, 2.30, hub.z)).both().pt(SLATE)); a.add(turn(&[(0.31, 0.0), (0.29, 0.10), (0.0, 0.12)], 0.0, 12).right().at(vec3(hub.x + 1.18, 2.30, hub.z)).both().pt(CORAL_ST)); a.add(turn(&[(0.40, 0.0), (0.60, 0.0), (0.66, 0.06), (0.66, 0.42)], 0.0, 16).right().at(vec3(hub.x - 1.18, 2.30, hub.z)).both().pt(SLATE));
+        for i in 0..3 { a.add(brick(0.10, 0.07, 0.72, 0.02).at(vec3(hub.x + 0.965, 1.30 + 0.15 * i as f32, hub.z)).both().pt(SLATE)); } for i in 0..6 { let an = i as f32 / 6.0 * TAU; a.add(rivet(0.05).right().at(vec3(hub.x + 1.22, 2.30 + an.sin() * 0.41, hub.z + an.cos() * 0.41)).both().pt(STEEL_LT)); }
+        // navigation lamps: red to port, green to starboard
+        for (s, c) in [(-1.0, 0xFF4A3Cu32), (1.0, 0x4BE08A)] { a.add(brick(0.10, 0.18, 0.34, 0.04).at(vec3(s * (hub.x + 1.03), 3.32, hub.z)).pt(STEEL_DK)); a.add(brick(0.12, 0.12, 0.24, 0.05).at(vec3(s * (hub.x + 1.09), 3.32, hub.z)).pt(pt(Mat::Emissive, c, 0.0).glow(110))); }
+    }
+    a.add(nacelles.0.transform(nacelle_mount()));
 }
 
 fn wheel(r: f32, w: f32) -> (MeshData, MeshData) { let h = w * 0.5; (turn(&[(r * 0.5, -h), (r * 0.90, -h), (r, -h * 0.6), (r, h * 0.6), (r * 0.90, h), (r * 0.5, h)], 0.0, 14).right(), turn(&[(0.0, -h * 1.02), (r * 0.30, -h * 1.02), (r * 0.34, -h * 0.80), (r * 0.56, -h * 1.10), (r * 0.60, -h * 0.9), (r * 0.60, h * 0.9), (r * 0.56, h * 1.10), (r * 0.34, h * 0.80), (r * 0.30, h * 1.02), (0.0, h * 1.02)], 0.0, 9).right()) }

@@ -39,4 +39,14 @@ fn main() {
         r.mark("  reload"); r.ev(ReloadStart { actor: 0, item, pos: me }, if reload > 0.0 { reload } else { 0.3 }); if reload == 0.0 { for _ in 0..3 { r.ev(ReloadShell { actor: 0, pos: me }, 0.58) } } r.ev(ReloadEnd { actor: 0, item, pos: me }, 0.7); r.mark("  empty"); r.ev(DryFire { actor: 0 }, 0.6); r.a.stand_in(item, None)
     }
     r.save("gun_4_all_guns_in_turn");
+    // the double-barrel shotgun beside the pump, then the six-shot launcher: its charge on four grounds, bursts near and far beside the rocket's
+    let mut r = Reel::new(); let floor = |r: &mut Reel, surface| r.ev(Footstep { actor: 0, pos: Vec3::ZERO, surface, loud: 0.1 }, 0.4); r.go(0.5); floor(&mut r, Surface::Concrete); let item = I::TacShotgun; let far = |d: f32| Shot { actor: 7, item, muzzle: vec3(d * 0.5, 1.5, -d * 0.866), dir: Vec3::Z };
+    r.mark("pump, to compare"); r.ev(Shot { actor: 0, item: I::PumpShotgun, muzzle: me, dir: Vec3::Z }, 1.6); r.a.stand_in(item, Some(DoubleBarrel)); r.mark("double: draw"); r.ev(Swap { actor: 0, item, pos: me }, 0.8);
+    for ground in ["concrete", "grass"] { r.mark(&format!("two shots, {ground}")); for _ in 0..2 { r.ev(Shot { actor: 0, item, muzzle: me, dir: Vec3::Z }, 0.45) } r.go(0.9); r.mark(&format!("reload, {ground}")); r.ev(ReloadStart { actor: 0, item, pos: me }, if ground == "grass" { 2.21 } else { 2.34 }); r.ev(ReloadEnd { actor: 0, item, pos: me }, 0.8); floor(&mut r, Surface::Grass) }
+    r.mark("empty"); r.ev(DryFire { actor: 0 }, 0.6); for d in [25.0, 100.0, 300.0] { r.mark(&format!("double, {d} m")); r.ev(far(d), 2.0) }
+    r.a.stand_in(item, Some(GrenadeLauncher)); r.mark("launcher: draw"); r.ev(Swap { actor: 0, item, pos: me }, 1.0); r.mark("three shots"); for _ in 0..3 { r.a.event(&Shot { actor: 0, item, muzzle: me, dir: Vec3::Z }, 0); for k in 0..42 { r.ev(ProjectileTrail { pos: me + vec3(0.0, 0.05, -0.6) * k as f32, vel: vec3(0.0, 3.0, -36.0) }, 1.0 / 60.0) } } r.go(0.8);
+    r.mark("reload, six"); r.ev(ReloadStart { actor: 0, item, pos: me }, 0.6); for _ in 0..6 { r.ev(ReloadShell { actor: 0, pos: me }, 0.6) } r.ev(ReloadEnd { actor: 0, item, pos: me }, 0.9); r.mark("empty"); r.ev(DryFire { actor: 0 }, 0.6);
+    for s in [Surface::Grass, Surface::Concrete, Surface::Wood, Surface::Metal] { r.mark(&format!("bounces 8 m, {s:?}")); for (k, v) in [12.0f32, 6.0, 3.0].into_iter().enumerate() { r.a.charge_bounce(vec3(3.0, 0.1, -7.0 - k as f32), s, v, 0.0); r.go(0.5 - 0.12 * k as f32) } r.go(0.6) }
+    for d in [20.0f32, 120.0] { let at = vec3(d * 0.3, 0.5, -d * 0.954); r.mark(&format!("charge, {d} m")); r.a.event(&Shot { actor: 7, item, muzzle: at, dir: Vec3::Z }, 0); r.ev(Explosion { pos: at, radius: 4.0 }, 2.0); r.mark(&format!("rocket, {d} m")); r.go(1.5); r.ev(Explosion { pos: at, radius: 6.0 }, 2.4) }
+    for d in [25.0, 100.0, 300.0] { r.mark(&format!("launcher, {d} m")); r.ev(far(d), 2.4) } r.save("gun_5_double_and_launcher");
 }

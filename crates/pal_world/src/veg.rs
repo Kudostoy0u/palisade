@@ -25,7 +25,7 @@ pub fn class(name: &str) -> Option<Class> {
         else if p(&["cliff", "arch", "sea_stack"]) { Class::Cliff } else if p(&["rock", "rubble"]) { Class::Rock } else if p(&["log", "stump"]) { Class::Wood } else { return None })
 }
 /// Upper limits per class; forests and undergrowth are thinned evenly when a terrain change pushes past them.
-const CAP: [(Class, usize); 4] = [(Class::Tree, 9000), (Class::Bush, 5200), (Class::Plant, 7900), (Class::Rock, 2350)];
+const CAP: [(Class, usize); 4] = [(Class::Tree, 9000), (Class::Bush, 5200), (Class::Plant, 7900), (Class::Rock, 3000)];
 
 // ---------------------------------------------------------------- groves
 
@@ -114,7 +114,8 @@ fn cells(seed: u64, salt: u32, size: f32, f: impl Fn(&mut Rng, Vec2, &mut Vec<Ca
 }
 fn polar(a: f32, d: f32) -> Vec2 { vec2(a.cos(), a.sin()) * d }
 
-struct Cx<'a> { seed: u64, sd: u32, g: &'a Ground, plan: &'a Plan, occ: &'a Occ, f: Fields, dims: HashMap<&'static str, Dim>, /// in front of building doors: keep view and path free
+struct Cx<'a> { seed: u64, sd: u32, g: &'a Ground, plan: &'a Plan, occ: &'a Occ, f: Fields, dims: HashMap<&'static str, Dim>, /// cliffs as bands, see [`CLIFFS_ON`]
+    bands: bool, /// in front of building doors: keep view and path free
     doors: Vec<(Vec2, Vec2)> }
 const ALL: &[&str] = &["oak_a", "oak_b", "oak_c", "maple_a", "maple_b", "birch_a", "birch_b", "pine_a", "pine_b", "pine_c", "pine_snow_a", "pine_snow_b", "oak_snow_a", "palm_a", "palm_b", "dead_tree", "oak_young", "oak_old", "maple_c", "maple_young", "maple_old", "birch_young", "birch_old", "poplar_a", "poplar_young", "poplar_old", "pine_young", "pine_old", "pine_c_young", "pine_c_old", "pine_snow_young", "palm_young", "dead_tree_b", "bush_a", "bush_b", "bush_c", "bush_snow", "fern_a", "flowers_a", "flowers_b", "reeds_a", "grass_tuft_a", "mushroom_a",
     "rock_s_a", "rock_s_b", "rock_m_a", "rock_m_b", "rock_l_a", "rock_l_b", "rock_snow_a", "rock_l_a_bare", "rock_l_b_bare", "rock_m_a_bare", "cliff_a", "cliff_b", "cliff_c", "arch_a", "sea_stack_a", "log_a", "stump_a"];
@@ -128,7 +129,7 @@ impl Cx<'_> {
     fn leaf(&self, r: &mut Rng, p: Vec2) -> [u8; 3] { let b = self.cell(p).b; let w = (fbm2(p / 150.0, 2, self.sd + 301) * 1.5 + 0.35 * b.meadow + 0.25 * b.farm - 0.45 * b.pine + r.range(-0.35, 0.35)).clamp(-1.0, 1.0); let v = r.range(0.93, 1.0);
         let c = if w > 0.0 { vec3(255., 253. - 8. * w, 246. - 44. * w) } else { vec3(255. + 24. * w, 252. + 10. * w, 246.) }; tint(c * v) }
     fn autumn(&self, r: &mut Rng, p: Vec2) -> [u8; 3] { let k = fbm2(p / 34.0, 2, self.sd + 302) * 1.6 + r.range(-0.5, 0.5); tint(if k > 0.28 { vec3(255., 255., 206.) } else if k > -0.25 { vec3(255., 228., 212.) } else { vec3(240., 203., 206.) } * r.range(0.94, 1.0)) }
-    fn stone(&self, r: &mut Rng, p: Vec2) -> [u8; 3] { let b = self.cell(p).b; let m = fbm2(p / 90.0, 2, self.sd + 303); let c = vec3(248., 246., 246.) + vec3(6., -6., -22.) * (b.palm + 0.5 * b.farm).min(1.0) + vec3(-18., -10., 6.) * b.pine + m * 14.0; tint(c * r.range(0.93, 1.0)) }
+    fn stone(&self, r: &mut Rng, p: Vec2) -> [u8; 3] { let b = self.cell(p).b; let m = fbm2(p / 90.0, 2, self.sd + 303); let c = vec3(247., 249., 226.) /* the stone is a cool grey by itself, and the sky makes its shaded side violet */ + vec3(8., -4., -10.) * (b.palm + 0.5 * b.farm).min(1.0) + vec3(-14., -13., 0.) * b.pine /* darker, never bluer: the sky already colours the shaded side */ + m * 14.0; tint(c * r.range(0.93, 1.0)) }
     fn no_water(&self, p: Vec2, r: f32) -> bool { self.g.water_at(p).is_none() && (0..6).all(|i| self.g.water_at(p + polar(i as f32 * TAU / 6.0, r)).is_none()) }
     fn at_door(&self, p: Vec2) -> bool { self.doors.iter().any(|d| p.cmpge(d.0).all() && p.cmple(d.1).all()) }
 
@@ -144,9 +145,11 @@ impl Cx<'_> {
         Some(Cand { layer, key: r.u32(), name, class: Class::Tree, p, r: if name.ends_with("_old") { 0.8 } else { 0.45 } * scale, sep: sep.max(2.2), scale, rot, tint, seat: Seat::Trunk, thin: false })
     }
     fn rock(&self, r: &mut Rng, layer: u8, name: &'static str, p: Vec2, scale: f32) -> Option<Cand> {
+        // on a hillside a boulder lies square to the ground and deep in it, or it looks stuck on
+        let steep = smoothstep(0.45, 0.85, self.slope(p));
         let d = self.dim(name); let rad = d.r() * scale; let h = self.g.h(p); if let Some(w) = self.g.water_at(p) { let dep = w - h; if dep > 1.8 || h + d.hi.y * scale * 0.8 < w + 0.3 { return None } }
-        let o = self.occ.disc(p, rad + 0.6); if o & ROAD != 0 || self.occ.disc(p, rad + 1.6) & SOLID != 0 || self.slope(p) > 1.0 || self.at_door(p) { return None }
-        Some(Cand { layer, key: r.u32(), name, class: Class::Rock, p, r: rad * 0.86, sep: 0.0, scale, rot: Quat::from_rotation_y(r.range(0., TAU)), tint: if name == "rock_snow_a" { [250, 252, 255] } else { self.stone(r, p) }, seat: Seat::Lie(0.75, 0.18), thin: layer != L_OPEN && scale * d.r() < 1.6 })
+        let o = self.occ.disc(p, rad + 0.6); if o & ROAD != 0 || self.occ.disc(p, rad + 1.6) & SOLID != 0 || self.slope(p) > if self.bands { LIES } else { 1.0 } || self.at_door(p) { return None }
+        Some(Cand { layer, key: r.u32(), name, class: Class::Rock, p, r: rad * 0.86, sep: 0.0, scale, rot: Quat::from_rotation_y(r.range(0., TAU)), tint: if name == "rock_snow_a" { [250, 252, 255] } else { self.stone(r, p) }, seat: Seat::Lie(lerp(0.75, 1.0, steep), lerp(0.18, 0.48, steep)), thin: layer != L_OPEN && scale * d.r() < 1.6 })
     }
     fn bush(&self, r: &mut Rng, layer: u8, name: &'static str, p: Vec2, scale: f32) -> Option<Cand> {
         let rad = self.dim(name).r() * scale; if self.g.h(p) < 1.6 || !self.no_water(p, 0.8) || self.slope(p) > 0.95 || self.occ.disc(p, rad * 0.8 + 0.4) & ROAD != 0 || self.occ.disc(p, rad * 0.8 + 1.5) & SOLID != 0 || self.at_door(p) { return None }
@@ -204,11 +207,11 @@ impl Cx<'_> {
             let quarry = self.plan.quarry.is_some_and(|q| q.c.distance(p) < q.floor_r + (q.steps as f32 + 1.0) * (q.bench + 2.0)); let sea = self.g.h(foot) < 3.0;
             if !quarry && !sea && fbm2(p / 36.0, 2, self.sd + 601) < 0.02 { return }
             if self.cell(p).b.snow > 0.62 { let s = r.range(1.3, 2.1); let c = p + d * 0.4; if self.occ.disc(c, 2.7 * s) & (ROAD | SOLID) == 0 && r.chance(0.6) { v.push(Cand { layer: L_CLIFF, key: r.u32(), name: "rock_snow_a", class: Class::Rock, p: c, r: 1.7 * s, sep: 0.0, scale: s, rot: Quat::from_rotation_y((-d.x).atan2(-d.y) + r.range(-0.7, 0.7)), tint: [248, 250, 255], seat: Seat::Lie(0.35, 0.10), thin: false }) } return }
-            let name = *r.pick(if drop < 8.0 { &["cliff_b", "cliff_a", "cliff_b"] } else { &["cliff_a", "cliff_b", "cliff_c"] }); let m = self.dim(name); let tall = m.hi.y * 0.9;
+            let name = *r.pick(if self.bands { band(drop) } else if drop < 8.0 { &["cliff_b", "cliff_a", "cliff_b"] } else { &["cliff_a", "cliff_b", "cliff_c"] }); let m = self.dim(name); let tall = m.hi.y * 0.9;
             // one wall covers a low face from its foot; high faces are tiled in tiers wherever the dart fell
             let single = drop < tall * 1.3; let s = if single { ((drop + 1.0) / tall).clamp(0.62, 1.34) } else { r.range(0.95, 1.3) }; let at = if single { foot - d * ((up + down) * 0.3).min(2.2) } else { p };
             // an upright wall in the middle of a slope that is no cliff pokes out like a shelf: there only bedrock shows, half sunk and in groups, not sprinkled evenly; walls stand at the crest and the foot
-            let steepness = sl.atan().to_degrees(); if !single && !quarry && steepness < 60.0 && up > 6.0 && down > 6.0 { if fbm2(p / 13.0, 2, self.sd + 611) > 0.10 && r.chance(0.85) { let (s, name) = (r.range(1.0, 2.3), *r.pick(&[("rock_l_a", "rock_l_a_bare"), ("rock_l_b", "rock_l_b_bare"), ("rock_m_a", "rock_m_a_bare")])); let name = if self.dims.contains_key(name.1) { name.1 } else { name.0 }; if self.occ.disc(p, 2.7 * s) & (ROAD | SOLID) == 0 { v.push(Cand { layer: L_CLIFF, key: r.u32(), name, class: Class::Rock, p, r: 1.6 * s, sep: 0.0, scale: s, rot: Quat::from_rotation_y((-d.x).atan2(-d.y) + r.range(-0.5, 0.5)), tint: self.stone(r, p), /* square to the slope and more than half in it: a low hump, no overhang to wedge under */ seat: Seat::Lie(1.0, 0.54), thin: false }) } } return }
+            let steepness = sl.atan().to_degrees(); if !single && !quarry && steepness < 60.0 && up > 6.0 && down > 6.0 { if self.bands { return } if fbm2(p / 13.0, 2, self.sd + 611) > 0.10 && r.chance(0.85) { let (s, name) = (r.range(1.0, 2.3), *r.pick(&[("rock_l_a", "rock_l_a_bare"), ("rock_l_b", "rock_l_b_bare"), ("rock_m_a", "rock_m_a_bare")])); let name = if self.dims.contains_key(name.1) { name.1 } else { name.0 }; if self.occ.disc(p, 2.7 * s) & (ROAD | SOLID) == 0 { v.push(Cand { layer: L_CLIFF, key: r.u32(), name, class: Class::Rock, p, r: 1.6 * s, sep: 0.0, scale: s, rot: Quat::from_rotation_y((-d.x).atan2(-d.y) + r.range(-0.5, 0.5)), tint: self.stone(r, p), /* square to the slope and more than half in it: a low hump, no overhang to wedge under */ seat: Seat::Lie(1.0, 0.54), thin: false }) } } return }
             // and the wall leans back into the slope, by no more than 25 degrees
             let lean = if single || quarry { 0.0 } else { ((84.0 - steepness) * 0.8).clamp(0.0, 25.0).to_radians() };
             // the model's tall columns stand at about z = -1.3, its low steps in front of them
@@ -222,11 +225,32 @@ impl Cx<'_> {
                 let bq = c - d * back * 0.8; let hb = self.g.h(bq); let flat = grad(self.g, bq).length() < 0.6; let proud = if quarry { -0.3 } else if flat { flat_proud } else { slope_proud * cl };
                 // leaning back lifts the front edge of the base
                 Some((mid.0 - 0.3 - body * sl_).min(toe.0 - m.lo.y * s * 0.7 - front * sl_).min(hb + proud - m.hi.y * s * cl)) };
-            let Some(y) = seat(c) else { return }; let y = { let b = self.buried(name, rot, s, c, y); if !single && !quarry && y - b > 1.0 { return } b }; let (key, tint, sep) = (r.u32(), self.stone(r, p), if single { r.range(0.58, 0.70) } else { r.range(0.60, 0.78) });
+            // a face that is steeper than the wall swallows it and only the overhanging cap would come out: at least six of nine points on its front stand in the open
+            let open = |c: Vec2, y: f32| (0..9).filter(|i| { let (a, h) = ((i % 3) as f32 * 0.6 - 0.6, (i / 3 + 1) as f32 * 0.25 * m.hi.y * s); self.g.h(c + side * w * a + d * (body * cl - h * sl_)) < y + body * sl_ + h * cl }).count() >= 6;
+            let Some(y) = seat(c) else { return }; let y = { let b = self.buried(name, rot, s, c, y); if !single && !quarry && y - b > 1.0 { return } b }; if !open(c, y) { return } let (key, tint, sep) = (r.u32(), self.stone(r, p), if single { r.range(0.58, 0.70) } else { r.range(0.60, 0.78) });
             v.push(Cand { layer: L_CLIFF, key, name, class: Class::Cliff, p: c, r: w, sep, scale: s, rot, tint, seat: Seat::At(y), thin: false });
             // on a high face the same layer of rock goes on beside it: a band, not a single shelf
             if !single && !quarry { let more = 1 + r.below(2) as i32; let first = if r.chance(0.5) { 1.0f32 } else { -1.0 }; for k in 0..more { let q = c + side * (first * if k == 0 { 1.55 } else { -1.55 } * w); let gq = grad(self.g, q + d * body); if gq.length() < STEEP || (-gq.normalize()).dot(d) < 0.8 { continue } let Some(yq) = seat(q) else { continue }; if (yq - y).abs() > 1.6 { continue }
-                let name = *r.pick(&["cliff_a", "cliff_b", "cliff_c"]); let k = self.dim(name); if (k.hi.y / m.hi.y - 1.0).abs() > 0.35 { continue } let (rot, s) = (rot * Quat::from_rotation_y(r.range(-0.08, 0.08)), s * m.hi.y / k.hi.y); let yb = self.buried(name, rot, s, q, yq); if yq - yb > 2.0 { continue } v.push(Cand { layer: L_CLIFF, key: key.wrapping_add(1), name, class: Class::Cliff, p: q, r: k.hx() * s, sep: 0.6, scale: s, rot, tint, seat: Seat::At(yb), thin: false }) } } })
+                let list: &[&'static str] = if self.bands { band(drop) } else { &["cliff_a", "cliff_b", "cliff_c"] }; let first = name; let name = *r.pick(list); let name = if self.bands { *list.iter().find(|n| **n != first).unwrap_or(&name) } else { name }; let k = self.dim(name); if (k.hi.y / m.hi.y - 1.0).abs() > 0.35 { continue } let (rot, s) = (rot * Quat::from_rotation_y(r.range(-0.08, 0.08)), s * m.hi.y / k.hi.y); let yb = self.buried(name, rot, s, q, yq); if yq - yb > 2.0 || !open(q, yb) { continue } v.push(Cand { layer: L_CLIFF, key: key.wrapping_add(1), name, class: Class::Cliff, p: q, r: k.hx() * s, sep: 0.6, scale: s, rot, tint, seat: Seat::At(yb), thin: false }) } } })
+    }
+    /// Finishes the bands of cliff: a wall with nobody beside it runs out low, two equal walls never stand side by side, fallen blocks lie
+    /// along the foot and turf hangs over the crest where grass runs up to it.
+    fn dress_cliffs(&self, keep: &mut Vec<Cand>) {
+        let walls: Vec<usize> = (0..keep.len()).filter(|i| keep[*i].layer == L_CLIFF && keep[*i].class == Class::Cliff).collect(); let mut more: Vec<Cand> = vec![];
+        let flat = |v: Vec3| vec2(v.x, v.z).normalize_or(Vec2::X); let half = |c: &Cand| self.dim(c.name).hx() * c.scale;
+        for &i in &walls { let c = keep[i]; let (ax, front) = (flat(c.rot * Vec3::X), flat(c.rot * Vec3::NEG_Z)); let w = half(&c); let mut r = Rng::new(c.key as u64 ^ 0xC11F); let m = self.dim(c.name); let (toe, back) = (-m.lo.z * c.scale, m.hi.z * c.scale); let quarry = self.plan.quarry.is_some_and(|q| q.c.distance(c.p) < q.floor_r + (q.steps as f32 + 1.0) * (q.bench + 2.0));
+            let beside = |s: f32| walls.iter().filter(|j| **j != i).map(|j| keep[*j]).find(|o| { let d = o.p - c.p; let a = d.dot(ax) * s; a > 0.0 && a < (w + half(o)) * 1.15 && d.dot(front).abs() < 7.0 }); let (left, right) = (beside(-1.0), beside(1.0));
+            if matches!(c.name, "cliff_wall_a" | "cliff_wall_b") {
+                if left.is_none() || right.is_none() { keep[i].name = "cliff_end_a"; if right.is_some() { keep[i].rot = c.rot * Quat::from_rotation_y(PI) }
+                    // a wall standing alone becomes two ends back to back
+                    if left.is_none() && right.is_none() { let rot = c.rot * Quat::from_rotation_y(PI); let q = c.p - ax * 7.4 * c.scale; if let Seat::At(y) = c.seat { let b = self.buried("cliff_end_a", rot, c.scale, q, y); if y - b < 2.2 && self.occ.disc(q, w) & (ROAD | SOLID) == 0 && !self.at_door(q) { more.push(Cand { name: "cliff_end_a", p: q, rot, seat: Seat::At(b), ..c }) } } } }
+                else if left.is_some_and(|o| o.name == c.name) { keep[i].name = if c.name == "cliff_wall_a" { "cliff_wall_b" } else { "cliff_wall_a" } } }
+            let yaw = Quat::from_rotation_y((-front.x).atan2(-front.y)); let clear = |q: Vec2, k: f32| self.g.h(q) > 0.2 && self.no_water(q, k) && self.occ.disc(q, k) & (ROAD | SOLID) == 0 && !self.at_door(q) && !self.plan.tame(q);
+            let mut fallen = |r: &mut Rng, name: &'static str, q: Vec2, k: f32| if clear(q, k) && self.slope(q) < 0.9 { more.push(Cand { layer: L_CLIFF, key: r.u32(), name, class: Class::Rock, p: q, r: 1.4, sep: 0.0, scale: r.range(0.85, 1.1), rot: yaw * Quat::from_rotation_y(r.range(-0.15, 0.15)), tint: c.tint, seat: Seat::Lie(0.9, 0.28) /* low enough to step over, or people wedge between the blocks */, thin: false }) };
+            let n = (w / 4.2).round().max(1.0) as i32; for k in 0..n { if r.chance(0.6) { let a = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * w * 0.8; let name = if r.chance(0.5) { "rubble_a" } else { "rubble_b" }; fallen(&mut r, name, c.p + ax * a + front * (toe + 0.7), 2.4) } }
+            for (s, free) in [(-1.0f32, left.is_none()), (1.0, right.is_none())] { if free && r.chance(0.7) { fallen(&mut r, "rubble_c", c.p + ax * s * (w + 0.8) + front * 1.2, 2.0) } }
+            if quarry || self.cell(c.p).b.snow > 0.3 { continue } let mut a = -w * 0.85; while a < w * 0.85 { let long = r.chance(0.6); let q = c.p + ax * a - front * (back + 0.2); if self.slope(q) < 0.55 && self.g.h(q) > 3.2 && clear(q, 1.2) { more.push(Cand { layer: L_CLIFF, key: r.u32(), name: if long { "grass_lip_a" } else { "grass_lip_b" }, class: Class::Plant, p: q, r: 0.3, sep: 0.0, scale: 1.0, rot: yaw * Quat::from_rotation_y(r.range(-0.14, 0.14)), tint: [255; 3], seat: Seat::Lie(1.0, -0.04), thin: false }) } a += if long { 3.4 } else { 2.1 } } }
+        keep.append(&mut more)
     }
     /// Stacks and arches standing off the boldest stretches of coast.
     fn sea(&self) -> Vec<Cand> {
@@ -323,6 +347,14 @@ impl Cx<'_> {
         v
     }
 }
+/// Cliffs as bands of joined walls with low ends, rubble and turf. Off: single walls and boulders on the faces.
+pub const CLIFFS_ON: bool = true;
+/// Steepest ground (rise over run) on which a loose boulder comes to rest.
+const LIES: f32 = 0.62;
+/// Every piece the bands are made of; without one of them the old cliffs stay.
+const BAND: [&str; 10] = ["cliff_wall_a", "cliff_wall_b", "cliff_end_a", "cliff_low_a", "cliff_tall_a", "rubble_a", "rubble_b", "rubble_c", "grass_lip_a", "grass_lip_b"];
+/// Walls for a face of this height.
+fn band(drop: f32) -> &'static [&'static str] { if drop < 5.0 { &["cliff_low_a"] } else if drop < 12.0 { &["cliff_wall_a", "cliff_wall_b"] } else { &["cliff_tall_a", "cliff_c"] } }
 fn tint(c: Vec3) -> [u8; 3] { c.clamp(Vec3::splat(200.0), Vec3::splat(255.0)).to_array().map(|x| x as u8) }
 
 // ---------------------------------------------------------------- placement
@@ -360,13 +392,13 @@ fn join_groves(cx: &Cx, keep: &mut [Cand]) -> usize { let mut changed = 0;
 
 /// Fills the natural parts of the island. Never on roads, water, pads' interiors or authored props (see `Occ`).
 pub fn scatter(seed: u64, g: &Ground, plan: &Plan, occ: &mut Occ, out: &mut Out) {
-    let sd = (seed as u32).wrapping_mul(31).wrapping_add(0x7ee5); let t0 = std::time::Instant::now(); let dims = ALL.iter().filter_map(|n| out.bounds(&format!("nature/{n}")).map(|(lo, hi)| (*n, Dim { lo, hi }))).collect();
+    let sd = (seed as u32).wrapping_mul(31).wrapping_add(0x7ee5); let t0 = std::time::Instant::now(); let dims: HashMap<&'static str, Dim> = ALL.iter().chain(BAND.iter()).filter_map(|n| out.bounds(&format!("nature/{n}")).map(|(lo, hi)| (*n, Dim { lo, hi }))).collect();
     let doors = plan.blds.iter().map(|b| { let m = b.w as f32 * 2.5; let (a, c) = (b.to_world(m - 2.5, 0., -5.0), b.to_world(m + 2.5, 0., 0.)); (vec2(a.x.min(c.x), a.z.min(c.z)), vec2(a.x.max(c.x), a.z.max(c.z))) }).collect();
-    let cx = Cx { seed: seed ^ 0x5EED_1EAF, sd, g, plan, occ, f: Fields::new(sd, g, occ, &plan.snowlines), dims, doors }; let t1 = std::time::Instant::now();
+    let bands = CLIFFS_ON && BAND.iter().all(|n| dims.contains_key(n)); let cx = Cx { bands, seed: seed ^ 0x5EED_1EAF, sd, g, plan, occ, f: Fields::new(sd, g, occ, &plan.snowlines), dims, doors }; let t1 = std::time::Instant::now();
     type Layer<'a> = fn(&Cx<'a>) -> Vec<Cand>; let layers: [Layer; 13] = [Cx::cliffs, Cx::sea, Cx::scree, Cx::shore_rocks, Cx::landmarks, Cx::lines, Cx::open, Cx::palms, Cx::banks, Cx::woods, Cx::yards, Cx::shrubs, Cx::floor];
     let mut cand: Vec<Cand> = layers.par_iter().map(|l| l(&cx)).collect::<Vec<_>>().concat(); cand.par_sort_by_key(|c| (c.layer, c.key)); let t2 = std::time::Instant::now();
-    let edges = plan.crop_edges(); let mut grid = Grid::new(); let mut keep: Vec<Cand> = Vec::with_capacity(40_000);
-    for c in cand.iter() { let margin = match c.class { Class::Tree => 5.0, Class::Bush => 3.5, _ => 1.0 }; if (c.class != Class::Cliff && plan.no_wild_in(&edges, c.p, margin)) || (c.class == Class::Cliff && plan.tame(c.p)) || (matches!(c.class, Class::Tree | Class::Bush) && g.water_at(c.p).is_some()) || !grid.free(c) { continue } match c.class {
+    let edges = plan.crop_edges(); let mut grid = Grid::new(); let mut keep: Vec<Cand> = Vec::with_capacity(40_000); let mut dressed = !cx.bands;
+    for c in cand.iter() { if !dressed && c.layer > L_CLIFF { dressed = true; let n = keep.len(); cx.dress_cliffs(&mut keep); for c in &keep[n..] { grid.put(c.p, c.r.min(MAX_R), if c.class == Class::Plant { Class::Plant } else { Class::Rock }) } } let margin = match c.class { Class::Tree => 5.0, Class::Bush => 3.5, _ => 1.0 }; if (c.class != Class::Cliff && plan.no_wild_in(&edges, c.p, margin)) || (c.class == Class::Cliff && plan.tame(c.p)) || (matches!(c.class, Class::Tree | Class::Bush) && g.water_at(c.p).is_some()) || !grid.free(c) { continue } match c.class {
         Class::Cliff => { let d = cx.dim(c.name); let ax = c.rot * Vec3::X; let ax = vec2(ax.x, ax.z); let half = d.hx() * c.scale; let r = (d.hz() * c.scale).min(MAX_R); grid.put(c.p, half, Class::Cliff); let n = (half / 3.0).ceil() as i32; for i in -n..=n { let a = i as f32 / n as f32 * (half - r * 0.6).max(0.0); grid.put(c.p + ax * a, r, Class::Rock) } }
         _ => grid.put(c.p, c.r.min(MAX_R), c.class) } keep.push(*c) }
     // even thinning if a class outgrew its budget; a patch shares one key, so whole drifts go and the rest stay dense

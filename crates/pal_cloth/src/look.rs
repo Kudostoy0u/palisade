@@ -47,9 +47,11 @@ impl Look {
             let pt = (p.cut)(u, v); let (mat, c) = paint(if side { out } else { ins }, u, v); let uv = vec2(pt.x, -pt.y) * (self.weave / mat.info().tile_m);
             let mut x = Vertex::new(s.point(u, v) + s.normal(u, v) * h, n, uv); x.mat = mat as u8; x.col = [c[0], c[1], c[2], (s.shade(u, v, side) * 255.0) as u8]; m.verts.push(x); m.skin.push(s.skin(u, v));
         };
+        // thick at the edges, where it shows; further in the lining lies close behind the outside, so that it cannot come through a sharp crease
+        let lining = |u: f32, v: f32| { let e = s.edge(u, v).min((p.cut)(u, v).distance((p.cut)(u, 0.0))); -lerp(half, 0.0006, smoothstep(0.03, 0.09, e)) };
         for side in [true, false] {
             let b = m.verts.len() as u32; let sg = if side { 1.0 } else { -1.0 };
-            for j in 0..=nv { for i in 0..=nu { let (u, v) = (i as f32 / nu as f32, j as f32 / nv as f32); vert(&mut m, u, v, half * sg, s.bumped(u, v) * sg, side) } }
+            for j in 0..=nv { for i in 0..=nu { let (u, v) = (i as f32 / nu as f32, j as f32 / nv as f32); vert(&mut m, u, v, if side { half } else { lining(u, v) }, s.bumped(u, v) * sg, side) } }
             for j in 0..nv { for i in 0..nu { let a = b + (j * w + i) as u32; quad(&mut m, [a, a + 1, a + 1 + w as u32, a + w as u32], s.bumped((i as f32 + 0.5) / nu as f32, (j as f32 + 0.5) / nv as f32) * sg) } }
         }
         // rounded edge all the way round

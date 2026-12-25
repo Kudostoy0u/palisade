@@ -10,7 +10,9 @@ pal_core.workspace = true
 pal_sim.workspace = true
 pal_build.workspace = true
 pal_move.workspace = true
+pal_vehicle = { path = "../pal_vehicle" }
 
 [dev-dependencies]
-pal_world.workspace = true
+# the tests stand on the whole island, see pal_world::proxy::fill
+pal_world = { workspace = true, features = ["props"] }
 pal_props.workspace = true

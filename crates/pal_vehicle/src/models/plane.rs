@@ -9,6 +9,9 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const FAR: [f32; 3] = [34.0, 110.0, 1400.0];
 pub const PARTS: &[Part] = &[
+    part("vehicle/plane/rescue", rescue, 5.5, FAR),
+    part("vehicle/plane/rotor", rotor, 5.6, FAR),
+    part("vehicle/plane/fan", fan, 1.1, FAR),
     part("vehicle/plane/body", body, 4.8, FAR), part("vehicle/plane/body_worn1", body, 4.8, FAR).dmg(1), part("vehicle/plane/body_worn2", body, 4.8, FAR).dmg(2), part("vehicle/plane/wreck", wreck, 4.8, FAR).dmg(3),
     part("vehicle/plane/wheel_f", wheel_f, 0.6, FAR), part("vehicle/plane/wheel_r", wheel_r, 0.3, FAR), part("vehicle/plane/motor", motor, 0.9, FAR), part("vehicle/plane/motor_worn", motor, 0.9, FAR).dmg(2),
     part("vehicle/plane/screw", screw, 1.2, FAR), part("vehicle/plane/lights", lights, 4.8, FAR), part("vehicle/plane/brake", glow, 4.8, FAR), part("vehicle/plane/glass", glass, 4.8, [34.0, 110.0, 160.0]),
@@ -47,10 +50,9 @@ fn shell(k: &mut K) {
     k.both(|k, _| { k.pipe(&[vec3(0.40, 2.00, 1.02), vec3(0.45, 2.14, 1.10), vec3(0.44, 2.13, 1.86), vec3(0.39, 1.98, 1.94)], 0.05, 0.016, 5, AMBER) });
     for (y, z) in [(1.12, 0.62), (1.44, 0.72)] { k.b(vec3(-0.56, y, z), vec3(0.11, 0.025, 0.24), 0.006, ZINC); k.b(vec3(-0.525, y + 0.12, z), vec3(0.012, 0.18, 0.22), 0.0, ZINC_D) }
     // datum line, stringers under the cloth, stitched patches
-    k.both(|k, _| { for (a, b) in [(-1.55, -0.30), (-0.30, 1.90)] { k.beam(vec3(sec(a)[1] + 0.004, 1.42, a), vec3(sec(b)[1] + 0.004, 1.42, b), 0.012, 0.045, 0.0, INK) } if k.hi() { for y in [1.18, 1.64] { for (a, b) in [(-1.55, -0.30), (-0.30, 1.90)] { k.beam(vec3(sec(a)[1] + 0.002, y, a), vec3(sec(b)[1] + 0.002, y, b), 0.010, 0.014, 0.0, LINEN.k(0.88)) } } } });
+    k.both(|k, _| { for (a, b) in [(-1.55, -0.30), (-0.30, 1.90)] { k.beam(vec3(sec(a)[1] + 0.004, 1.42, a), vec3(sec(b)[1] + 0.004, 1.42, b), 0.012, 0.045, 0.0, INK) } if k.hi() && k.dmg < 2 { for y in [1.18, 1.64] { for (a, b) in [(-1.55, -0.30), (-0.30, 1.90)] { k.beam(vec3(sec(a)[1] + 0.002, y, a), vec3(sec(b)[1] + 0.002, y, b), 0.010, 0.014, 0.0, LINEN.k(0.88)) } } } });
     if k.hi() { for (x, y, z, w, h, p) in [(1.0f32, 1.75, 1.1, 0.30, 0.20, TIMBER), (1.0, 1.22, 0.2, 0.22, 0.24, LINEN.k(0.82)), (-1.0, 1.70, 1.45, 0.24, 0.24, CLOTH.k(0.8)), (-1.0, 1.20, -0.9, 0.34, 0.18, LINEN.k(0.8))] { if k.dmg > 0 { break } let q = S { m: Mat::Fabric, ..p }; k.b(vec3(x * (sec(z)[1] + 0.003), y, z), vec3(0.008, h, w), 0.0, q); for i in 0..5 { let u = (i as f32 / 4.0 - 0.5) * w; for e in [-0.5, 0.5] { k.patch(vec3(x * (sec(z)[1] + 0.009), y + h * e, z + u), Vec3::Y * 0.03, Vec3::Z * x * 0.008, INK) } } }
-        // number on a clipped plate, screws round the nose plates
-        k.plate(t(0.530, 1.78, -0.95) * ry(-FRAC_PI_2), 0.52, 0.20, "K207", s(Mat::MetalPainted, 0xE9DDC3), INK); k.plate(t(-0.530, 1.78, -0.95) * ry(FRAC_PI_2), 0.52, 0.20, "K207", s(Mat::MetalPainted, 0xE9DDC3), INK);
+        // no number on the hull: all planes share this mesh, so each would carry the same one
         streaks(k) }
 }
 
@@ -182,7 +184,9 @@ fn tail(k: &mut K) {
 }
 fn legs(k: &mut K) {
     k.keep = true; for (l, lim) in [1.0f32, 0.72, 0.45].into_iter().enumerate() { if k.lod > 1 && l > 0 { break } let y = |u: f32| 0.90 - 0.46 * u * u - l as f32 * 0.048; let n = k.pick(5, 3, 2); for i in 0..2 * n { let (a, b) = (lerp(-lim, lim, i as f32 / (2 * n) as f32), lerp(-lim, lim, (i + 1) as f32 / (2 * n) as f32)); k.beam(vec3(a * 1.0, y(a), -1.30), vec3(b * 1.0, y(b), -1.30), 0.22, 0.042, 0.0, if l == 1 { INK } else { ZINC }) } }
-    k.both(|k, _| k.rod(vec3(0.96, 0.44, -1.30), vec3(1.16, 0.44, -1.30), 0.045, 8, STEEL)); k.b(vec3(0.0, 1.10, 3.42), vec3(0.06, 0.62, 0.10), 0.0, ZINC); k.keep = false; if k.mid() { k.both(|k, _| k.b(vec3(0.075, 0.76, 3.45), vec3(0.016, 0.22, 0.08), 0.0, ZINC)); k.b(vec3(0.0, 0.88, -1.30), vec3(0.42, 0.10, 0.28), 0.0, INK) }
+    k.both(|k, _| k.rod(vec3(0.96, 0.44, -1.30), vec3(1.16, 0.44, -1.30), 0.045, 8, STEEL)); 
+    // the tail wheel hangs in a sheath of the body, on a stout leg with a stay to each side
+    strut(k, vec3(0.0, 1.56, 3.22), vec3(0.0, 1.13, 3.37), 0.50, 0.46, 0.24, &[(1.0, CLOTH)]); k.b(vec3(0.0, 1.135, 3.36), vec3(0.13, 0.015, 0.32), 0.0, CLOTH); k.cone(vec3(0.0, 1.22, 3.35), vec3(0.0, 0.86, 3.44), 0.062, 0.048, 8, ZINC); k.keep = false; if k.mid() { k.both(|k, _| k.rod(vec3(0.21, 1.42, 2.98), vec3(0.05, 0.96, 3.40), 0.022, 5, INK)) } if k.mid() { k.both(|k, _| k.b(vec3(0.075, 0.76, 3.45), vec3(0.016, 0.22, 0.08), 0.0, ZINC)); k.b(vec3(0.0, 0.88, -1.30), vec3(0.42, 0.10, 0.28), 0.0, INK) }
 }
 fn body(k: &mut K) { shell(k); wings(k); k.both(|k, _| gun(k)); tail(k); legs(k); if k.dmg > 0 { holes(k) } }
 /// Torn cloth and bare ribs.
@@ -196,7 +200,7 @@ fn wreck(k: &mut K) {
 }
 /// Around the pivot at the middle of the engine: a block with a finned head on each side, stubs with soot, a chain of brass pipes.
 fn motor(k: &mut K) {
-    k.keep = true; k.raw(vec3(0.0, -0.10, 0.0), vec3(0.46, 0.46, 1.12), IRON); k.raw(vec3(0.0, 0.22, 0.0), vec3(0.30, 0.22, 1.02), ZINC_D); k.keep = false; if !k.mid() { return }
+    k.at(t(0.0, 0.0, -0.94), hub); k.keep = true; k.raw(vec3(0.0, -0.10, 0.0), vec3(0.46, 0.46, 1.12), IRON); k.raw(vec3(0.0, 0.22, 0.0), vec3(0.30, 0.22, 1.02), ZINC_D); k.keep = false; if !k.mid() { return }
     k.both(|k, _| for i in 0..4 { let z = -0.40 + i as f32 * 0.265; k.c_x(vec3(0.20, 0.06, z), 0.088, 0.16, ZINC); if k.hi() { for f in 0..2 { k.rod(vec3(0.245 + f as f32 * 0.06, 0.06, z), vec3(0.265 + f as f32 * 0.06, 0.06, z), 0.108, 8, ZINC_D) } } k.pipe(&[vec3(0.36, 0.0, z), vec3(0.45, -0.06, z + 0.03), vec3(0.55, -0.12, z + 0.13)], 0.0, 0.032, 6, RUST); k.rod(vec3(0.53, -0.108, z + 0.112), vec3(0.565, -0.128, z + 0.145), 0.036, 6, SOOT); k.rod(vec3(0.33, 0.14, z), vec3(0.16, 0.30, z), 0.010, 4, SEAM) });
     k.rod(vec3(0.17, 0.33, -0.46), vec3(0.17, 0.33, 0.46), 0.022, 6, BRASS); k.c_z(vec3(0.0, -0.02, -0.62), 0.16, 0.16, ZINC_D); k.raw(vec3(-0.12, 0.30, 0.30), vec3(0.16, 0.12, 0.22), CORAL);
 }
@@ -204,12 +208,16 @@ impl K { /// short cylinders along Z and X around `c`
     fn c_z(&mut self, c: Vec3, r: f32, l: f32, p: S) { self.rod(c - Vec3::Z * l * 0.5, c + Vec3::Z * l * 0.5, r, 12, p) }
     fn c_x(&mut self, c: Vec3, r: f32, l: f32, p: S) { self.rod(c, c + Vec3::X * l, r, 10, p) }
 }
+/// The turned hub in front of the engine, in the space of the propeller. It belongs to the engine part: a hub looks the same at every angle, and it must stay solid while fast blades fade into a disc.
+fn hub(k: &mut K) {
+    k.keep = true; let ring: &[(f32, f32)] = k.pick(&[(0.150, -0.11), (0.172, -0.09), (0.172, 0.03), (0.158, 0.055)], &[(0.172, -0.11), (0.172, 0.03), (0.158, 0.055)], &[(0.172, -0.11), (0.158, 0.055)]); let dome: &[(f32, f32)] = k.pick(&[(0.158, 0.055), (0.150, 0.11), (0.122, 0.165), (0.075, 0.205), (0.035, 0.218)], &[(0.158, 0.055), (0.122, 0.165), (0.035, 0.218)], &[(0.158, 0.055), (0.0, 0.21)]);
+    k.at(rx(-FRAC_PI_2), |k| { k.lathe(Vec3::ZERO, ring, 18, INK); k.lathe(Vec3::ZERO, dome, 18, ZINC) }); k.rod(vec3(0.0, 0.0, -0.20), vec3(0.0, 0.0, -0.255), 0.038, 6, BRASS); k.keep = false;
+}
 /// Four blades of laminated wood with coral tips, twisted and round at the end, in brass collars on a turned hub; turns about Z.
-fn screw(k: &mut K) {
+fn screw(k: &mut K) { // only the blades: fast ones are drawn faint, the hub never
     // radius, depth of the blade
     const B: [(f32, f32); 9] = [(0.14, 0.085), (0.26, 0.135), (0.45, 0.225), (0.70, 0.245), (0.92, 0.215), (0.95, 0.210), (1.05, 0.175), (1.12, 0.115), (1.15, 0.045)];
-    k.keep = true; let ring: &[(f32, f32)] = k.pick(&[(0.150, -0.11), (0.172, -0.09), (0.172, 0.03), (0.158, 0.055)], &[(0.172, -0.11), (0.172, 0.03), (0.158, 0.055)], &[(0.172, -0.11), (0.158, 0.055)]); let dome: &[(f32, f32)] = k.pick(&[(0.158, 0.055), (0.150, 0.11), (0.122, 0.165), (0.075, 0.205), (0.035, 0.218)], &[(0.158, 0.055), (0.122, 0.165), (0.035, 0.218)], &[(0.158, 0.055), (0.0, 0.21)]);
-    k.at(rx(-FRAC_PI_2), |k| { k.lathe(Vec3::ZERO, ring, 18, INK); k.lathe(Vec3::ZERO, dome, 18, ZINC) }); k.rod(vec3(0.0, 0.0, -0.20), vec3(0.0, 0.0, -0.255), 0.038, 6, BRASS);
+    k.keep = true;
     let sec = match k.lod { 0 => vec![vec2(-0.5, 0.0), vec2(-0.3, 0.42), vec2(0.0, 0.5), vec2(0.5, 0.0), vec2(0.0, -0.3)], 1 => vec![vec2(-0.5, 0.0), vec2(0.0, 0.5), vec2(0.5, 0.0), vec2(0.0, -0.3)], _ => vec![vec2(-0.5, 0.0), vec2(0.0, 0.5), vec2(0.5, 0.0)] };
     for i in 0..4 { k.at(rz(FRAC_PI_2 * i as f32 + 0.785), |k| {
         for (a, b, p) in [(0usize, 1usize, TIMBER_D), (1, 5, TIMBER), (5, 8, S { m: Mat::WoodPainted, ..CORAL })] { let ids: Vec<usize> = if k.lod == 0 { (a..=b).collect() } else { vec![a, b] }; let far = k.lod > 0; let m = skin(ids.len(), &sec, true, b == 8, 40.0, |i| { let (r, c) = B[ids[i]]; let c = if far { c.max(0.13) } else { c }; let (s, q) = lerp(0.85, 0.30, r).sin_cos(); (vec3(r, 0.0, -0.02), vec3(0.0, q, s) * c, vec3(0.0, s, -q) * lerp(0.075, 0.022, r)) }); k.put(m, p) }
@@ -222,5 +230,124 @@ fn lights(k: &mut K) { k.keep = true; k.both(|k, _| k.b(vec3(2.0, 1.17, -1.51), 
 /// The barrels glow when they are hot.
 fn glow(k: &mut K) { k.keep = true; let [_, clamp, cone, end] = BARREL; k.both(|k, _| { for i in 0..3 { let a = FRAC_PI_2 + i as f32 * TAU / 3.0; let c = vec3(1.34 + a.cos() * 0.038, 1.22 + a.sin() * 0.038, 0.0); k.rod(c + Vec3::Z * (clamp - 0.03), c + Vec3::Z * cone, 0.0255, 7, HOT) } k.rod(vec3(1.34, 1.22, end + 0.03), vec3(1.34, 1.22, end - 0.002), 0.055, 10, HOT) }) }
 fn glass(k: &mut K) { k.keep = true; let q = [vec2(-0.34, 0.0), vec2(0.34, 0.0), vec2(0.34, 0.20), vec2(0.22, 0.33), vec2(-0.34, 0.33)]; k.ex(&q, 0.012, 0.0, t(0.0, 2.04, -0.20) * rx(0.32), GLASS); let _ = PLANE.name; }
-trait Mix { fn lerp(self, o: f32, k: f32) -> f32; }
-impl Mix for f32 { fn lerp(self, o: f32, k: f32) -> f32 { self + (o - self) * k } }
+
+/// Kestrel 07. Longitudinal stations of the stamped shell, in metres.
+/// Skin, windscreen, door glazing and the waterline stripe share the frames.
+const KEEL:[[f32;5];15] = [
+    [-2.64,0.008,1.14,1.16,2.],[-2.60,0.32,0.95,1.38,2.],
+    [-2.45,0.60,0.74,1.67,2.],[-2.15,0.85,0.54,1.94,2.1],
+    [-1.74,1.00,0.39,2.13,2.3],[-1.28,1.07,0.31,2.24,2.65],
+    [-0.78,1.10,0.28,2.28,3.0],[-0.24,1.11,0.27,2.30,3.25],
+    [0.22,1.09,0.28,2.28,3.1],[0.63,1.04,0.34,2.21,2.8],
+    [0.97,0.94,0.52,2.11,2.55],[1.29,0.76,0.77,2.04,2.3],
+    [1.58,0.56,1.03,1.97,2.1],[1.96,0.37,1.27,1.93,2.],
+    [2.34,0.26,1.44,1.92,2.],
+];
+fn rescue(k: &mut K) {
+    let glass = s(Mat::MetalPainted,0x21445D);
+    let white = s(Mat::MetalPainted,0xFFF0CC);
+    let saffron = s(Mat::MetalPainted,0xFFAF29);
+    let gasket = s(Mat::Rubber,0x182231);
+    let n = k.pick(40,28,16);
+    let outside = |p:Vec3| vec3(p.x,p.y-1.28,0.0);
+    let shell=sheet(n+1,KEEL.len(),70.,|i,j|on_cowl(KEEL[j],360.*i as f32/n as f32,0.));
+    k.put(face(shell,70.,outside),CORAL);
+    // Panels follow the curvature of each station. The stripe sweeps up the aft fairing.
+    for side in [-1.0f32,1.] {
+        let v = |x:f32,y,z| vec3(side*x,y,z);
+        let skin = |j:usize,a:f32,h:f32|on_cowl(KEEL[j],if side>0. {a} else {180.-a},h);
+        let mut panel = |from:usize,to:usize,lo:f32,hi:f32,lift:f32,paint:S| {
+            let steps = k.pick(10,7,4);
+            let m=sheet(steps+1,to-from+1,70.,|i,j|{
+                let a=lerp(lo,hi,i as f32/steps as f32);
+                skin(j+from,a,lift)
+            });
+            k.put(face(m,70.,outside),paint);
+        };
+        panel(1,13,-90.,-32.,0.009,INK);
+        panel(2,13,-22.,-14.,0.013,white);
+        panel(2,12,-27.,-24.,0.014,saffron);
+        panel(0,5,-6.,87.,0.017,glass);
+        panel(5,7,-6.,43.,0.017,glass);
+        panel(7,9,1.,40.,0.017,glass);
+        panel(9,10,8.,36.,0.017,glass);
+        // Curved glazing seals, split windscreen and sliding cabin door.
+        for (j,a,b) in [(5,-6.,87.),(7,-6.,43.),(9,0.,40.),(10,8.,36.)] {
+            let line:Vec<_>=(0..=8).map(|i|skin(j,lerp(a,b,i as f32/8.),0.029)).collect();
+            k.pipe(&line,0.,0.046,8,gasket);
+            if k.hi() { k.pipe(&line.iter().map(|p|*p+v(0.025,0.009,0.)).collect::<Vec<_>>(),0.,0.028,7,white); }
+        }
+        for (i,j,a) in [(0,5,87.),(1,7,-6.),(5,7,43.),(7,9,1.),(7,9,40.),(9,10,36.),(9,10,8.)] {
+            let pts:Vec<_>=(i..=j).map(|j|skin(j,a,0.03)).collect();
+            k.pipe(&pts,0.,0.03,7,gasket);
+        }
+        k.pipe(&[v(0.97,0.035,1.55),v(1.09,0.035,0.94),v(1.09,0.035,-1.60),v(1.07,0.13,-1.98),v(1.02,0.29,-2.17)],0.18,0.067,10,INK_D);
+        for z in [-1.10,0.76] {
+            k.pipe(&[v(1.09,0.07,z),v(1.01,0.34,z),v(0.43,0.57,z)],0.14,0.066,10,ZINC);
+            k.rod(v(1.10,0.04,z-0.14),v(1.10,0.04,z+0.14),0.084,10,STEEL);
+        }
+        k.b(v(1.11,0.34,-0.18),vec3(0.23,0.054,1.12),0.018,STEEL);
+        // Turboshaft cowls with a screened intake, louvres and twin exhaust collars.
+        k.rbr(v(0.52,2.21,0.31),vec3(0.65,0.62,2.25),0.29,4,Quat::IDENTITY,CORAL);
+        k.rod(v(0.52,2.25,-0.83),v(0.52,2.25,-0.62),0.235,16,INK_D);
+        k.rod(v(0.52,2.25,1.18),v(0.52,2.25,1.77),0.253,16,STEEL);
+        k.cone(v(0.52,2.25,1.77),v(0.52,2.25,1.96),0.263,0.22,16,ZINC);
+        k.rod(v(0.52,2.25,1.96),v(0.52,2.25,1.974),0.186,16,gasket);
+        if k.lod<2 {
+            k.pipe(&[v(1.10,1.14,-0.44),v(1.17,1.14,-0.44),v(1.17,1.14,-0.68),v(1.10,1.14,-0.68)],0.03,0.023,7,STEEL);
+            k.plate(t(side*1.123,1.08,0.08)*ry(-side*FRAC_PI_2),0.52,0.21,"07",INK,white);
+            for i in 0..7 {
+                k.br(v(0.845,2.235,0.18+i as f32*0.104),vec3(0.022,0.22,0.048),0.009,Quat::from_rotation_x(0.34),INK_D);
+                k.b(v(1.11,0.376,0.27-i as f32*0.154),vec3(0.19,0.018,0.055),0.004,gasket);
+            }
+            for i in 0..5 {
+                k.rod(v(0.52,2.095+i as f32*0.072,-0.832)-Vec3::X*0.154,v(0.52,2.095+i as f32*0.072,-0.832)+Vec3::X*0.154,0.013,6,STEEL);
+            }
+            for i in 4..11 { k.bolt(skin(i,-29.,0.017),v(1.,-0.4,0.),0.018,ZINC); }
+            k.pipe(&[v(0.92,1.05,-1.63),v(1.22,1.16,-1.80),v(1.23,1.42,-1.79)],0.055,0.022,7,STEEL);
+            k.rb(v(1.23,1.42,-1.79),vec3(0.21,0.14,0.063),0.03,3,INK_D);
+            k.b(v(1.23,1.42,-1.751),vec3(0.17,0.094,0.014),0.005,ZINC);
+        }
+        // Outriggers with stub wings, flotation canisters and tip lights.
+        k.br(v(1.13,0.81,0.42),vec3(1.06,0.11,0.63),0.04,Quat::from_rotation_z(side*0.12),INK);
+        k.rb(v(1.52,0.69,0.4),vec3(0.34,0.34,1.33),0.166,4,saffron);
+        for z in [0.05,0.75] { k.rod(v(1.52,0.69,z),v(1.52,0.69,z+0.076),0.181,12,INK_D); }
+        k.ball(v(1.63,0.91,0.42),0.065,8,if side>0. {CELL} else {HOT});
+    }
+    k.rod(vec3(0.,2.23,0.),vec3(0.,2.96,0.),0.098,12,ZINC);
+    for (y,r) in [(2.4,0.34),(2.53,0.22),(2.72,0.19)] {
+        k.rod(Vec3::Y*y,Vec3::Y*(y+0.085),r,12,STEEL);
+    }
+    // Belly searchlight in a gimbal.
+    k.ball(vec3(0.,0.54,-1.90),0.24,12,INK_D);
+    k.rod(vec3(0.,0.54,-2.05),vec3(0.,0.54,-2.13),0.17,16,ZINC);
+    k.rod(vec3(0.,0.54,-2.13),vec3(0.,0.54,-2.15),0.136,16,LAMP);
+    let boom=|u:f32| vec3(0.,1.66,2.22).lerp(vec3(0.,1.97,5.14),u);
+    for (a,b,col) in [(0.,0.38,CORAL),(0.38,0.45,white),(0.45,0.50,INK),(0.50,0.57,white),(0.57,0.92,CORAL),(0.92,1.,INK)] {
+        k.cone(boom(a),boom(b),lerp(0.28,0.11,a),lerp(0.28,0.11,b),16,col);
+    }
+    k.ex(&[vec2(4.58,1.87),vec2(4.9,1.3),vec2(5.18,1.28),vec2(5.12,2.05),vec2(5.49,2.79),vec2(5.10,2.79)],0.12,0.025,ry(-FRAC_PI_2),CORAL);
+    k.ball(vec3(0.,2.81,5.30),0.082,8,HOT);
+    k.b(vec3(0.,1.85,4.03),vec3(2.74,0.09,0.55),0.035,INK);
+    for side in [-1.,1.] {
+        k.br(vec3(side*1.33,1.95,4.06),vec3(0.077,0.49,0.52),0.031,Quat::from_rotation_x(0.32),saffron);
+        k.ball(vec3(side*1.33,2.21,4.12),0.053,7,LAMP);
+    }
+}
+fn rotor(k:&mut K) {
+    k.ball(Vec3::ZERO,0.195,10,STEEL);
+    for i in 0..4 { k.at(ry(i as f32*FRAC_PI_2),|k| {
+        k.rod(Vec3::X*0.08,Vec3::X*0.72,0.073,10,ZINC);
+        k.rod(vec3(0.14,-0.18,0.),vec3(0.58,0.,0.),0.024,7,STEEL);
+        k.b(vec3(0.46,0.,0.),vec3(0.15,0.18,0.21),0.035,INK);
+        k.br(vec3(2.74,0.,0.),vec3(4.28,0.052,0.26),0.018,Quat::from_rotation_x(0.12),INK_D);
+        for (x,col) in [(4.96,CREAM),(5.12,AMBER)] { k.b(vec3(x,0.,0.),vec3(0.16,0.054,0.26),0.015,col); }
+    }); }
+}
+fn fan(k:&mut K) {
+    k.rod(Vec3::NEG_X*0.18,Vec3::X*0.09,0.112,10,ZINC);
+    for i in 0..4 { k.at(rx(i as f32*FRAC_PI_2), |k| {
+        k.b(vec3(0.,0.37,0.),vec3(0.06,0.71,0.124),0.02,INK);
+        k.b(vec3(0.,0.78,0.),vec3(0.062,0.11,0.124),0.018,AMBER);
+    }); }
+}

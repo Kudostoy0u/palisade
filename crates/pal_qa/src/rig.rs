@@ -1,3 +1,4 @@
+//! What tests play with: small worlds made to measure, [`Rig`] (a match one drives by hand) and helpers that walk, aim and build.
 use crate::*;
 use pal_core::phys::*;
 use pal_sim::*;
@@ -46,7 +47,7 @@ pub fn violation(s: &Sim) -> Option<String> {
     for a in &s.actors { let p = a.mv.pos; let id = a.id;
         if !p.is_finite() || !a.mv.vel.is_finite() || !a.health.is_finite() || !a.shield.is_finite() || !a.mv.yaw.is_finite() || !a.mv.pitch.is_finite() { return Some(format!("actor {id}: non-finite state pos {p} vel {} hp {}", a.mv.vel, a.health)) }
         if !a.alive { continue }
-        if a.health <= 0.0 { return Some(format!("actor {id}: alive with health {}", a.health)) }
+        if a.health <= 0.0 && a.down.is_none() { return Some(format!("actor {id}: alive with health {}", a.health)) }
         if a.health > 100.01 || !(0.0..=100.01).contains(&a.shield) { return Some(format!("actor {id}: health {} shield {} out of range", a.health, a.shield)) }
         let edge = WORLD_HALF + if a.mv.mode == MoveMode::Ground { 1.0 } else { 40.0 }; // the Courier ejects its last passengers a little past the edge; they must be back inside once on foot
         if a.mv.mode != MoveMode::Transport && (p.x.abs() > edge || p.z.abs() > edge) { return Some(format!("actor {id}: outside the world at {p}")) }

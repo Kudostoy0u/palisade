@@ -1,0 +1,12 @@
+# New in the third preview (24 Dec 01:38): the outfit Davit, the heavy rifle, the 870 and the bolt rifle in the hand, the weak-spot mark, free fall and the landing, loot, a squad's marks.
+expect screen=Menu; outfit 4; wait 1.0; shot 50_davit_lobby
+play ground; freeze on; storm off; god on; hud off; wait 0.5
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 180 -3 3.4 1.1; wait 0.4; shot 51_davit_front; orbit off; hold Forward 3.0; hold Sprint 3.0; wait 1.8; shot 52_davit_sprint; wait 1.6; outfit 0; hud on; ammo 300
+tp -146 -305; face 90 0; give BattleRifle Epic 1; press Slot1; wait 0.9; shot 53_scar_hand; hold Ads 1.6; wait 0.9; shot 54_scar_aim; wait 1.0; hold Fire 0.4; wait 0.6; press Reload; wait 0.8; shot 55_scar_reload; wait 2.2
+give PumpShotgun Rare 1; press Slot2; wait 0.9; shot 56_870_hand; hold Ads 1.6; wait 0.9; shot 57_870_aim; wait 1.0
+give Sniper Epic 1; press Slot3; wait 0.9; shot 58_bolt_hand; hold Ads 1.8; wait 1.2; shot 58b_scope; wait 1.0; hud off
+orbit 60 -4 1.7 1.3; wait 0.4; shot 59_bolt_near; give PumpShotgun Rare 1; press Slot1; wait 1.0; shot 59b_870_near; give BattleRifle Epic 1; press Slot1; wait 1.0; shot 59c_scar_near; orbit off; hud on
+near nature/oak 1.9; press Pickaxe; wait 0.6; hold Fire 1.55; wait 1.05; shot 60_weak_spot; wait 1.2
+ui menu; until screen=Menu 10; wait 0.5; play air; storm off; god on; hud off; hold Forward 4; look 0 -55; wait 1.6; shot 61_fall_dive; look 0 35; wait 1.2; shot 62_fall_level; hud on
+ui menu; until screen=Menu 10; wait 0.5; home squad; wait 0.6; play ground; storm off; god on; wait 1.5; face bot 1; wait 0.8; shot 63_mates_marks; home solo
+quit

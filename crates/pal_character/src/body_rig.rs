@@ -100,6 +100,8 @@ pub fn pack(w: &[f32; JN]) -> SkinAttr {
 }
 pub fn attr(p: Vec3, mask: Mask) -> SkinAttr { pack(&weigh(p, mask)) }
 
+/// Form of a part before it was reduced, as a distance function, with the name of the part: the baker takes the fine relief from it.
+pub type Relief = (&'static str, std::sync::Arc<dyn Fn(Vec3) -> f32 + Send + Sync>);
 #[derive(Clone)]
 pub struct Part { pub m: MeshData, /// set with `Kit::tag`; empty for most parts
     pub name: &'static str, /// triangle share multiplier in LODs
@@ -127,6 +129,8 @@ impl Kit {
     pub fn custom(&mut self, mut m: MeshData, chart: bool, f: impl Fn(Vec3) -> [f32; JN], imp: f32, last: u8) { if m.idx.is_empty() { return } if chart { m = charts(m) } m.skin = m.verts.iter().map(|v| pack(&f(v.p()))).collect(); self.parts.push(Part { m, name: "", imp, last, chart }) }
     /// Names the part added last, so variants and the baker can find it.
     pub fn tag(&mut self, name: &'static str) { if let Some(p) = self.parts.last_mut() { p.name = name } }
+    /// Names every part that has no name yet.
+    pub fn name_rest(&mut self, name: &'static str) { for p in self.parts.iter_mut().filter(|p| p.name.is_empty()) { p.name = name } }
     /// Names every part from index `from` on.
     pub fn tag_from(&mut self, from: usize, name: &'static str) { for p in self.parts.iter_mut().skip(from) { p.name = name } }
     /// Leaves out skin of the first part (the head) deeper than `depth` inside `f`, but only further than 22 mm in from every edge of the cover: the bake shades the rim of a cut black, and a reduced cover is notched.

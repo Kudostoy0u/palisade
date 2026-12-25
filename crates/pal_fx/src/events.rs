@@ -6,27 +6,44 @@ use std::f32::consts::TAU;
 struct Muzzle { star: f32, jet: (f32, f32), light: f32, smoke: usize, sparks: usize, casing: Option<(f32, Vec3)>, col: Vec3, life: f32 }
 /// A gun that has no row in `muzzle` yet looks like the one it borrows from.
 fn lent(i: ItemKind) -> ItemKind { if muzzle(i).star > 0.0 || i == ItemKind::Minigun { i } else { i.borrows().unwrap_or(i) } }
+/// Cosine of 10 degrees: a barrel nearer than this to the line of the shot counts as raised.
+pub(crate) const UP: f32 = 0.985;
 /// Seconds from the throw to the bang; the sim's own number is 2.4.
 const FUSE: f32 = 2.45;
+/// The same for a charge out of the six-shot launcher.
+pub(crate) const DRUM_FUSE: f32 = 2.05;
+/// Seconds from the start of the reload until the two barrels stand open.
+const BREECH_OPENS: f32 = 0.13;
+/// The number of an empty case: the drawn one is 0.84 times as long, in metres. That is about three quarters of life size, because it flies past close to the lens (a real rifle case is 45 to 51 mm long).
 fn muzzle(i: ItemKind) -> Muzzle {
-    use ItemKind::*; let brass = hex(0xE8B65A, 1.1); let red = hex(0xD8452E, 1.0); let warm = hex(0xFFC46A, 9.0); let m = |star, jet, light, smoke, sparks, casing, col, life| Muzzle { star, jet, light, smoke, sparks, casing, col, life };
+    use ItemKind::*; let brass = hex(0xC2924E, 1.05); let red = hex(0xD8452E, 1.0); let warm = hex(0xFFC46A, 9.0); let m = |star, jet, light, smoke, sparks, casing, col, life| Muzzle { star, jet, light, smoke, sparks, casing, col, life };
     match i {
-        AssaultRifle => m(0.46, (0.56, 0.23), 4.2, 1, 2, Some((0.05, brass)), warm, 0.04),
+        AssaultRifle => m(0.46, (0.56, 0.23), 4.2, 1, 2, Some((0.040, brass)), warm, 0.04),
         // the heavy one of the two rifles: longer fire and a cross of side jets through the slots of the flash hider; seen from the own camera `near` keeps it off the sights
-        BattleRifle => m(0.62, (0.86, 0.38), 7.0, 2, 4, Some((0.066, brass)), hex(0xFFB04A, 9.5), 0.052),
+        BattleRifle => m(0.62, (0.86, 0.38), 7.0, 2, 4, Some((0.045, brass)), hex(0xFFB04A, 9.5), 0.052),
         // long barrel in a short gun: slim and clean
-        BullpupRifle => m(0.42, (0.68, 0.17), 3.8, 1, 2, Some((0.05, brass)), hex(0xFFD088, 9.0), 0.036),
-        Smg => m(0.36, (0.4, 0.18), 3.2, 1, 1, Some((0.036, brass)), hex(0xFFD98A, 9.0), 0.034),
+        BullpupRifle | Revolver => m(0.42, (0.68, 0.17), 3.8, 1, 2, Some((0.040, brass)), hex(0xFFD088, 9.0), 0.036),
+        Smg => m(0.36, (0.4, 0.18), 3.2, 1, 1, Some((0.022, brass)), hex(0xFFD98A, 9.0), 0.034),
         // short barrel, small round, fast: a small round ball, never a wall of light
-        CompactSmg => m(0.32, (0.3, 0.2), 3.0, 1, 1, Some((0.034, brass)), hex(0xFFDFA0, 9.0), 0.032),
-        Pistol => m(0.38, (0.34, 0.18), 3.2, 1, 2, Some((0.04, brass)), warm, 0.034),
-        PumpShotgun => m(0.95, (1.15, 0.6), 7.0, 4, 9, None, hex(0xFFB050, 10.0), 0.06),
+        CompactSmg => m(0.32, (0.3, 0.2), 3.0, 1, 1, Some((0.022, brass)), hex(0xFFDFA0, 9.0), 0.032),
+        Pistol => m(0.38, (0.34, 0.18), 3.2, 1, 2, Some((0.024, brass)), warm, 0.034),
+        // big slow round from a short barrel: a round ball twice the pistol's
+        HeavyPistol => m(0.42, (0.46, 0.25), 5.0, 2, 4, Some((0.030, brass)), hex(0xFFB458, 9.5), 0.046),
+        // brake with side jets and a large case thrown out by the shot itself
+        HeavySniper => m(1.0, (1.9, 0.62), 9.0, 5, 6, Some((0.085, brass)), hex(0xFFD090, 11.0), 0.070),
+        // slotted hider, three in quick succession: short, so that the target stays in sight between the rounds
+        BurstRifle => m(0.44, (0.6, 0.2), 4.0, 1, 2, Some((0.040, brass)), hex(0xFFCC7C, 9.0), 0.034),
+        PumpShotgun => m(0.68, (0.86, 0.46), 6.6, 4, 9, None, hex(0xFFB050, 10.0), 0.06),
         // the hull leaves at the pump stroke, not here
-        HeavyShotgun => m(1.05, (1.2, 0.72), 8.0, 5, 11, None, hex(0xFFA545, 10.0), 0.064),
+        HeavyShotgun => m(0.72, (0.90, 0.48), 7.0, 4, 9, None, hex(0xFFA545, 10.0), 0.058),
         // fires on and on: smaller and shorter than the others, so that the target stays in sight
-        CombatShotgun => m(0.68, (0.72, 0.46), 5.6, 1, 5, Some((0.065, red)), hex(0xFFAE55, 9.0), 0.044),
-        TacShotgun => m(0.74, (0.8, 0.46), 6.0, 2, 6, Some((0.065, red)), hex(0xFFB050, 9.0), 0.05),
+        CombatShotgun => m(0.62, (0.66, 0.42), 5.6, 1, 5, Some((0.056, red)), hex(0xFFAE55, 9.0), 0.044),
+        TacShotgun => m(0.66, (0.74, 0.42), 6.0, 2, 6, Some((0.056, red)), hex(0xFFB050, 9.0), 0.05),
         Sniper => m(0.8, (1.7, 0.34), 7.5, 4, 4, None, hex(0xFFE0A8, 11.0), 0.066),
+        // two wide short barrels: more breadth than length, the largest of the shotguns. The cases stay in until it is broken open
+        SawnOff => m(0.98, (0.92, 0.80), 8.0, 5, 11, None, hex(0xFFA848, 10.0), 0.062),
+        // a thump, not a bang: hardly any fire, a round puff
+        DrumLauncher => m(0.26, (0.24, 0.28), 2.6, 4, 2, None, hex(0xFFA860, 6.0), 0.045),
         Launcher => m(0.85, (0.7, 0.6), 7.0, 3, 6, None, hex(0xFF9A4A, 8.0), 0.083),
         _ => m(0.0, (0.0, 0.0), 0.0, 0, 0, None, warm, 0.0),
     }
@@ -43,8 +60,8 @@ pub(crate) fn hitting(s: Surface) -> Hitting {
         Dirt => m(&[spr::STONE_CHIP], hex(0x8A6440, 1.0), 6.0, 0.06, hex(0xA98257, 1.0), 0.85, 4.0, 0.0, Some((spr::HOLE_DIRT, 0.32)), w),
         Sand => m(&[spr::STONE_CHIP], hex(0xE3C98F, 1.0), 4.0, 0.04, hex(0xEBD5A0, 1.05), 0.9, 5.0, 0.0, Some((spr::HOLE_DIRT, 0.34)), vec3(2.6, 2.3, 1.7)),
         Snow => m(&[spr::SNOW_CLUMP], w, 7.0, 0.09, hex(0xF2F7FF, 1.05), 0.9, 5.0, 0.0, Some((spr::HOLE_DIRT, 0.3)), vec3(3.4, 4.0, 5.0)),
-        Rock => m(&[spr::STONE_CHIP], hex(0xB9B2BC, 1.0), 7.0, 0.085, hex(0xB5AEB8, 1.0), 0.6, 3.0, 2.0, Some((spr::HOLE_STONE, 0.24)), w),
-        Concrete => m(&[spr::STONE_CHIP], hex(0xE6E4DE, 1.0), 7.0, 0.07, hex(0xCFCBC2, 1.0), 0.6, 3.0, 2.0, Some((spr::HOLE_STONE, 0.22)), w),
+        Rock => m(&[spr::STONE_CHIP], hex(0xB9B2BC, 1.0), 7.0, 0.085, hex(0xB5AEB8, 1.0), 0.6, 3.0, 2.0, Some((spr::HOLE_STONE, 0.24)), vec3(0.50, 0.48, 0.52)),
+        Concrete => m(&[spr::STONE_CHIP], hex(0xE6E4DE, 1.0), 7.0, 0.07, hex(0xCFCBC2, 1.0), 0.6, 3.0, 2.0, Some((spr::HOLE_STONE, 0.22)), /* the chipped rim has the colour of the stone; in white three holes looked like eyes */ vec3(0.56, 0.52, 0.45)),
         Brick => m(&[spr::BRICK_CHIP_A, spr::BRICK_CHIP_B], w, 6.0, 0.1, hex(0xD6AC88, 1.0), 0.72, 5.0, 0.0, Some((spr::HOLE_STONE, 0.22)), vec3(1.0, 0.62, 0.5)),
         Wood => m(&[spr::SPLINTER_A, spr::SPLINTER_B, spr::SPLINTER_A], w * 1.1, 11.0, 0.062, hex(0xD2A26A, 1.0), 0.45, 1.0, 0.0, Some((spr::HOLE_WOOD, 0.22)), w),
         Metal => m(&[spr::METAL_SHARD_A], w, 2.0, 0.05, hex(0xB9BEC4, 1.0), 0.25, 0.0, 14.0, Some((spr::HOLE_METAL, 0.18)), w),
@@ -62,7 +79,7 @@ pub(crate) fn sane(e: &GameEvent) -> bool {
         E::Shot { muzzle, dir, .. } => ok(muzzle) && ok(dir), E::Tracer { from, to, .. } => ok(from) && ok(to), E::Impact { pos, nrm, .. } | E::HarvestHit { pos, nrm, .. } => ok(pos) && ok(nrm),
         E::ObjectDestroyed { pos, half, .. } | E::PieceDestroyed { pos, half, .. } => ok(pos) && ok(half), E::ProjectileTrail { pos, vel } | E::GrenadeThrown { pos, vel, .. } => ok(pos) && ok(vel), E::ItemLanded { pos, nrm, speed, .. } => ok(pos) && ok(nrm) && speed.is_finite(), E::Explosion { pos, radius } | E::Shockwave { pos, radius } => ok(pos) && radius.is_finite(),
         E::Damage { pos, amount, .. } => ok(pos) && amount.is_finite(), E::Footstep { pos, loud, .. } => ok(pos) && loud.is_finite(), E::Land { pos, speed, .. } => ok(pos) && speed.is_finite(),
-        E::ShieldBreak { pos, .. } | E::Eliminated { pos, .. } | E::Swing { pos, .. } | E::PiecePlaced { pos, .. } | E::PieceHit { pos, .. } | E::EditConfirm { pos, .. } | E::Jump { pos, .. } | E::ReloadStart { pos, .. } | E::ReloadShell { pos, .. } | E::ReloadEnd { pos, .. }
+        E::Down { pos, .. } | E::Revived { pos, .. } | E::ShieldBreak { pos, .. } | E::Eliminated { pos, .. } | E::Swing { pos, .. } | E::PiecePlaced { pos, .. } | E::PieceHit { pos, .. } | E::EditConfirm { pos, .. } | E::Jump { pos, .. } | E::ReloadStart { pos, .. } | E::ReloadShell { pos, .. } | E::ReloadEnd { pos, .. }
         | E::PumpAction { pos, .. } | E::Swap { pos, .. } | E::Pickup { pos, .. } | E::Dropped { pos } | E::ChestOpened { pos } | E::SupplySpawned { pos } | E::SupplyLanded { pos } | E::GrenadeBounce { pos } | E::ConsumeStart { pos, .. } | E::ConsumeEnd { pos, .. } | E::ConsumeCancelled { pos, .. } | E::TransportJump { pos, .. } | E::GliderOpen { pos, .. } | E::GliderClose { pos, .. } => ok(pos),
         E::Vehicle(ref v) => crate::vehicles::sane(v), E::Water(ref w) => crate::water::sane(w), E::Sandbox(ref w) => crate::sandbox::sane(w),
         _ => true,
@@ -85,6 +102,7 @@ impl Fx {
             E::Impact { pos, nrm, surface } => self.impact(pos, nrm.normalize_or(Vec3::Y), surface),
             E::Damage { target, by, head, shield, pos, amount, .. } => { match by.filter(|b| *b != target).and_then(|b| self.aim.get(&b)) { Some(d) => { let d = *d; self.hit_dir.insert(target, d); } None => { self.hit_dir.remove(&target); } } if target != local { let d = self.hit_dir.get(&target).copied(); self.damage(pos, amount, head, shield, d) } else if self.dist(pos) > 1.8 { let d = self.hit_dir.get(&target).copied(); let (u, f) = self.across(pos, d); let c = if shield { hex(CYAN, 4.0) } else { hex(0xFFD9B4, 4.0) }; for _ in 0..5 { let v = cone(&mut self.rng, u, 0.5) * self.r(2.0, 5.0); let l = self.r(0.12, 0.22); self.spark(pos + f * 0.25, v, 0.024, l, c, -9.0) } } }
             E::ShieldBreak { actor, pos } => { let d = self.hit_dir.get(&actor).copied(); self.shield_break(pos, actor == local, d) },
+            E::Down { pos, .. } => self.went_down(pos), E::Revived { pos, .. } => self.helped_up(pos),
             E::Eliminated { actor, pos, .. } => { let d = self.hit_dir.remove(&actor); self.eliminated(pos, d) },
             E::HarvestHit { pos, nrm, surface, res, crit, .. } => self.harvest(pos, nrm.normalize_or(Vec3::Y), surface, res, crit),
             E::ObjectDestroyed { object, pos, half, .. } if self.is_felled(object) => { self.mark_gone(pos, half); self.decals.remove_box(pos, half) }
@@ -107,20 +125,21 @@ impl Fx {
             E::SupplyLanded { pos } => { self.land(pos, 16.0, Surface::Dirt); self.ground_ring(pos, 5.0, hex(0xEADBB8, 1.0), 0.5); for _ in 0..self.n(16.0, pos) { let a = self.r(0.0, TAU); let d = vec3(a.cos(), 0.12, a.sin()); let s = self.r(4.0, 7.0); self.dust(pos + d * 0.8, d * s, (0.6, 1.9), 1.3, hex(0xC9B58A, 1.0), 0.6) } }
             E::Explosion { pos, radius } => { self.thrown.retain(|g| (g.0 - pos).length() > 1.5); self.explosion(pos, radius) }
             E::ProjectileTrail { pos, vel } => self.trail(pos, vel),
+            E::ReloadStart { actor, item: ItemKind::SawnOff, pos } => self.later(held::Shot::Breech { actor, pos, left: BREECH_OPENS }),
             E::GrenadeBounce { pos } => { if let Some(g) = self.thrown.iter_mut().find(|g| (g.0 - pos).length() < 1.6) { *g = (pos, Vec3::ZERO, self.time, g.3) } for _ in 0..3 { let v = self.sph() * 1.2 + Vec3::Y; self.dust(pos, v, (0.1, 0.3), 0.35, hex(0xC8BFA4, 1.0), 0.4) } for _ in 0..3 { let v = self.sph() * 2.0 + Vec3::Y * 1.5; self.spark(pos, v, 0.025, 0.25, hex(AMBER, 5.0), -9.0) } }
             E::GrenadeThrown { pos, vel, .. } => self.throw(pos, vel),
             E::Vehicle(ref v) => self.vehicle_event(v),
             E::ConsumeCancelled { item, pos, .. } => self.heal_lost(pos, matches!(item, ItemKind::ShieldSmall | ItemKind::ShieldBig)),
             E::ConsumeEnd { item, pos, .. } => self.healed(pos, matches!(item, ItemKind::ShieldSmall | ItemKind::ShieldBig)),
             E::TransportJump { pos, .. } => for _ in 0..self.n(8.0, pos) { let v = self.sph() * 2.0; let s = self.puff(pos + v * 0.3, v, (0.5, 1.8), 0.9, (Vec3::ONE, Vec3::ONE), 0.35); self.pool.add(&s) },
-            E::GliderOpen { pos, .. } => self.air_off(pos, 8.0, 0.3),
+            E::GliderOpen { pos, .. } => { let t = self.time; self.opened.retain(|o| t - o.1 < 0.2); self.opened.push((pos, t)) }
             E::GliderClose { actor, .. } => self.folded = Some((actor, self.time)),
             E::StormDamage { actor } => if actor == local { let p = self.cam.pos + self.cam.fwd() * 2.6; for _ in 0..7 { let o = self.sph() * vec3(1.6, 1.1, 1.6); self.spark(p + o, self.wind * 2.0 + o, 0.03, 0.4, hex(CORAL, 6.0), 0.5) } },
             _ => {}
         }
     }
 
-    pub(crate) fn shot(&mut self, actor: ActorId, item: ItemKind, p: Vec3, dir: Vec3, mine: bool, gun: Option<held::GunAt>) {
+    pub(crate) fn shot(&mut self, actor: ActorId, item: ItemKind, p: Vec3, dir: Vec3, aim: Vec3, mine: bool, gun: Option<held::GunAt>) {
         let down = item == ItemKind::CompactSmg; // its cases leave through the underside
         let item = lent(item);
         let m = muzzle(item); if m.star == 0.0 { return } let k = self.r(0.85, 1.2); let star = spr::STAR_A + self.rng.below(2) as u32; let p = if gun.is_some() { p } else { p - dir * 0.07 }; /* nobody tells where the gun goes: the kick pulls it back while the flash stands */ let d = self.dist(p); let near = if mine { 0.4 + 0.45 * math::smoothstep(1.6, 4.6, d) } else { 1.0 };
@@ -130,17 +149,25 @@ impl Fx {
         let mut fire = vec![self.flash_of(star, dir * 0.06, (m.star * k * near * far, m.star * k * 0.7 * far), m.life, m.col, 1.0), self.flash_of(spr::GLOW, dir * 0.1, (m.star * 1.5 * near * far, m.star * 1.1 * near), m.life, m.col * 0.07, 0.5)];
         let l = m.jet.0 * k; let jet = Spawn { pos: dir * l * 0.46, vel: dir * 3.0, size: (m.jet.1, m.jet.1 * 0.7), life: m.life * 1.1, col: (m.col * 0.9, m.col * vec3(0.9, 0.5, 0.3)), sprite: spr::JET, additive: 1.0, soft: 0.0, fade: (0.0, 0.4), stretch: Stretch::Fixed(dir * l), prio: Prio::High, ..Default::default() }; fire.push(jet);
         self.lights.add(p + dir * 0.4, m.light, m.col * 0.55, m.life + 0.03); if d > 160.0 { self.hang(actor, p, dir, fire); return }
-        if matches!(item, ItemKind::PumpShotgun | ItemKind::TacShotgun | ItemKind::HeavyShotgun | ItemKind::CombatShotgun) { let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); for s in [-1.0, 1.0] { let u = (dir * 0.9 + side * s * 0.65).normalize(); fire.push(Spawn { pos: u * l * 0.27, size: (m.jet.1 * 0.5, m.jet.1 * 0.4), stretch: Stretch::Fixed(u * l * 0.6), ..jet }) } }
+        if matches!(item, ItemKind::PumpShotgun | ItemKind::TacShotgun | ItemKind::HeavyShotgun | ItemKind::CombatShotgun | ItemKind::SawnOff) { let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); for s in [-1.0, 1.0] { let u = (dir * 0.9 + side * s * 0.65).normalize(); fire.push(Spawn { pos: u * l * 0.27, size: (m.jet.1 * 0.5, m.jet.1 * 0.4), stretch: Stretch::Fixed(u * l * 0.6), ..jet }) } }
         if item == ItemKind::BattleRifle { let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); let up = side.cross(dir); // through the slots: aside, and up as well where it does not stand before the own sights
-            for u in [side, -side, up] { if mine && u == up { continue } let u = (dir * 0.55 + u).normalize_or(dir); fire.push(Spawn { pos: u * 0.1, size: (0.24, 0.15), stretch: Stretch::Fixed(u * 0.52 * k), ..jet }); if u.dot(up) < 0.5 { let v = u * self.r(1.2, 3.4) + dir * self.r(0.2, 1.4); let c = hex(0xDCD8D0, 1.0); let l = self.r(0.2, 0.38); let q = Spawn { sprite: spr::WISP, drag: 4.0, accel: 0.7, stretch: Stretch::Fixed(u * l), ..self.puff(p + u * 0.14, v, (0.12, 0.6), 0.5, (c, c), 0.42) }; self.pool.add(&q) } } }
+            for u in [side, -side, up] { if mine && u == up { continue } let u = (dir * 0.55 + u).normalize_or(dir); fire.push(Spawn { pos: u * 0.1, size: (0.24, 0.15), stretch: Stretch::Fixed(u * 0.52 * k), ..jet }); } }
         self.hang(actor, p, dir, fire);
+        if let Some((s, c)) = m.casing { self.casing(gun.map_or(p - dir * 0.42, |g| g.port), if down { Vec3::ZERO } else { dir.cross(Vec3::Y).normalize_or(Vec3::X) }, s, c) }
+        if gun.is_some() && aim.dot(dir) < UP { self.later(held::Shot::Exhaust { actor, item, pos: p, dir: aim, left: 0.05, mine }) } else { self.shot_smoke(item, p, dir, mine) }
+    }
+    /// Sparks and smoke of a shot. Unlike the fire they do not hang on the gun, so they leave only once the barrel points where it shoots.
+    pub(crate) fn shot_smoke(&mut self, item: ItemKind, p: Vec3, dir: Vec3, mine: bool) {
+        let m = muzzle(item);
+        if item == ItemKind::BattleRifle { let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); for u in [side, -side] { let u = (dir * 0.55 + u).normalize_or(dir); let v = u * self.r(1.2, 3.4) + dir * self.r(0.2, 1.4); let c = hex(0xDCD8D0, 1.0); let l = self.r(0.2, 0.38); let q = Spawn { sprite: spr::WISP, drag: 4.0, accel: 0.7, stretch: Stretch::Fixed(u * l), ..self.puff(p + u * 0.14, v, (0.12, 0.6), 0.5, (c, c), 0.42) }; self.pool.add(&q) } }
         for _ in 0..self.n(m.sparks as f32, p) { let v = cone(&mut self.rng, dir, 0.3) * self.r(9.0, 22.0); self.spark(p, v, 0.022, 0.16, m.col, -6.0) }
         for i in 0..if item == ItemKind::BattleRifle { 0 } else { self.n(m.smoke as f32, p).max((m.smoke > 1) as usize) } { let s = self.r(0.8, 3.4) * if m.smoke > 2 { 1.5 } else { 1.0 }; let v = cone(&mut self.rng, dir, 0.3) * s + Vec3::Y * 0.25; let z = 0.1 + 0.05 * m.smoke as f32; let c = hex(0xDCD8D0, 1.0);
-            let q = Spawn { delay: 0.016 * (1 + i / 2) as f32, sprite: if i == 0 { spr::WISP } else { self.smoke_sprite() }, drag: 4.5, accel: 0.9, ..self.puff(p + dir * 0.12, v, (z, z * 3.4), match item { ItemKind::TacShotgun => 0.4, ItemKind::PumpShotgun | ItemKind::HeavyShotgun => 0.6, ItemKind::Launcher => 0.55, _ => 0.55 }, (c, c), 0.34) }; self.pool.add(&q) }
-        if let Some((s, c)) = m.casing { self.casing(gun.map_or(p - dir * 0.42, |g| g.port), if down { Vec3::ZERO } else { dir.cross(Vec3::Y).normalize_or(Vec3::X) }, s, c) }
+            let q = Spawn { delay: 0.016 * (1 + i / 2) as f32, sprite: if i == 0 { spr::WISP } else { self.smoke_sprite() }, drag: 4.5, accel: 0.9, ..self.puff(p + dir * 0.12, v, (z, z * 3.4), match item { ItemKind::TacShotgun => 0.4, ItemKind::PumpShotgun | ItemKind::HeavyShotgun | ItemKind::SawnOff => 0.6, ItemKind::DrumLauncher => 0.7, ItemKind::Launcher => 0.55, _ => 0.55 }, (c, c), 0.34) }; self.pool.add(&q) }
         if item == ItemKind::Sniper { let c = hex(0xE6E2DA, 1.0); for i in 0..10 { let a = i as f32 / 10.0 * TAU; let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); let u = side * a.cos() + side.cross(dir) * a.sin(); let q = Spawn { drag: 5.0, ..self.puff(p + dir * 0.35 + u * 0.06, dir * 2.2 + u * 2.3, (0.08, 0.3), 0.5, (c, c), 0.34) }; self.pool.add(&q) } }
         if item == ItemKind::Launcher { self.back_blast(p, dir, mine) }
     }
+    /// One empty case that falls out of an open cylinder.
+    pub fn case_falls(&mut self, p: Vec3) { if p.is_finite() { self.casing(p, Vec3::ZERO, 0.030, hex(0xC2924E, 1.05)) } }
     /// An empty case: to the right, up and slightly back; with `right` = zero it drops out of the underside.
     pub(crate) fn casing(&mut self, p: Vec3, right: Vec3, size: f32, col: Vec3) {
         if self.dist(p) > 16.0 { return } let v = if right == Vec3::ZERO { Vec3::Y * self.r(-1.2, -0.6) + self.sph() * 0.3 } else { right * self.r(1.6, 2.6) + Vec3::Y * self.r(1.8, 2.7) + right.cross(Vec3::Y) * self.r(0.2, 0.7) + self.sph() * 0.35 };
@@ -148,8 +175,19 @@ impl Fx {
     }
     pub(crate) fn tracer(&mut self, item: ItemKind, from: Vec3, to: Vec3, mine: bool) {
         use ItemKind::*; let item = lent(item); let d = to - from; let len = d.length(); if len < 0.8 { return } let dir = d / len;
-        let (w, tail, sp, c): (f32, f32, f32, Vec3) = match item { PumpShotgun | TacShotgun | HeavyShotgun | CombatShotgun => (0.04, 5.0, 300.0, hex(0xFFB25E, 3.6)), BattleRifle => (0.07, 12.0, 440.0, hex(0xFFC070, 4.4)), CompactSmg => (0.042, 5.5, 380.0, hex(0xFFE2A6, 3.6)), Smg => (0.048, 7.0, 380.0, hex(0xFFDC96, 3.6)), Pistol => (0.05, 6.0, 340.0, hex(0xFFD08A, 3.6)), Sniper => (0.085, 22.0, 620.0, hex(0xFFE9C8, 5.0)), _ => (0.06, 10.0, 420.0, hex(0xFFC878, 4.2)) };
-        self.tracers.add(Tracer { from, dir, len, head: (tail * 0.35).min(len), speed: sp.min((len + tail * 0.65) / 0.05), tail, width: if mine { w } else { w * 1.35 }, col: if mine { c } else { c * vec3(1.15, 0.8, 0.7) } });
+        // seconds until the streak is gone. A shotgun sends a whole fan, so each of its streaks is thinner and shorter
+        let (w, life, c): (f32, f32, Vec3) = match item { PumpShotgun | TacShotgun | HeavyShotgun | CombatShotgun | SawnOff => (0.034, 0.055, hex(0xFFB25E, 3.0)), BattleRifle => (0.07, 0.095, hex(0xFFC070, 4.4)), CompactSmg => (0.042, 0.07, hex(0xFFE2A6, 3.6)), Smg => (0.048, 0.075, hex(0xFFDC96, 3.6)), Pistol => (0.05, 0.075, hex(0xFFD08A, 3.6)), _ => (0.06, 0.085, hex(0xFFC878, 4.2)) };
+        self.tracers.add(Tracer { from, dir, len, age: 0.0, life, width: if mine { w * 0.55 } else { w * 1.35 }, col: if mine { c } else { c * vec3(1.15, 0.8, 0.7) }, bare: false });
+    }
+    /// The sniper's round flies: one call for every piece of its real path, drop included. The slug glows on the piece it is on, and a thin thread of vapour stays behind for 0.6 s.
+    pub(crate) fn slug(&mut self, from: Vec3, to: Vec3, mine: bool) {
+        let d = to - from; let len = d.length(); if len < 0.05 { return } let dir = d / len; let c = hex(0xFFE9C8, 5.0);
+        self.tracers.add(Tracer { from, dir, len, age: 0.0, life: 0.034, width: if mine { 0.045 } else { 0.08 }, col: if mine { c } else { c * vec3(1.15, 0.8, 0.7) }, bare: true });
+        // the round itself: a small hot point at the head of the piece
+        let far = self.dist(to); if far < 500.0 { let z = (0.16 + far * 0.004) * smoothstep(1.0, 6.0, far); let s = Spawn { pos: to, size: (z, z), life: 0.034, col: (c * 0.9, c * 0.9), sprite: spr::GLOW_CORE, additive: 1.0, soft: 0.0, fade: (0.0, 1.0), prio: Prio::High, ..Default::default() }; self.pool.add(&s) }
+        let m = (from + to) * 0.5; let far = self.dist(m); let near = smoothstep(2.0, 12.0, far); if near <= 0.0 || far > 500.0 { return }
+        // never thinner than about a pixel. The shooter looks along it: fainter for him. It does not drift: pieces of different age would come apart
+        let z = far * 0.0011; let s = Spawn { pos: m, size: (0.03 + z, 0.1 + z), life: 0.6, col: (Vec3::ONE, Vec3::ONE), alpha: near * if mine { 0.3 } else { 0.5 }, sprite: spr::VEIL, stretch: Stretch::Fixed(dir * len * JOIN), lit: 0.6, soft: 0.0, fade: (0.0, 0.1), prio: Prio::High, ..Default::default() }; self.pool.add(&s)
     }
 
     fn impact(&mut self, p: Vec3, n: Vec3, s: Surface) {
@@ -234,14 +272,16 @@ impl Fx {
         let s2 = match s { Surface::Foliage | Surface::Wood | Surface::Metal | Surface::Brick | Surface::Rock | Surface::Glass | Surface::Concrete => s, _ => res_surface(res) }; let h = hitting(s2); let o = p + n * 0.05; let k = if crit { 1.6 } else { 1.0 };
         let wood = if s2 == Surface::Wood { 1.8 } else { 1.4 }; let big = if s2 == Surface::Wood { 1.9 } else { 1.35 }; // small chips, many of them: none longer than a hand
         for _ in 0..self.n(9.0 * k * wood, p) { let sp = *self.rng.pick(h.chips); let v = cone(&mut self.rng, n, 0.8) * self.r(2.2, 5.5) + Vec3::Y * 1.6; let (z, l, c) = (h.chip_size * self.r(0.45, 1.0) * big, self.r(0.6, 1.2), h.chip_col * self.r(0.85, 1.15)); self.chip(sp, o, v, z, l, c) }
-        // a hand's breadth of dust, in several small puffs that fly apart: it must not hide the next blow
-        for _ in 0..self.n(6.0, p) { let v = cone(&mut self.rng, n, 0.8) * self.r(0.7, 2.4); let (z, l) = (self.r(0.2, 0.36), self.r(0.3, 0.5)); self.dust(o, v, (0.09, z), l, h.dust, h.dust_a) }
+        // a hand's breadth of dust, in several small puffs that fly apart along the surface: it must not hide the next blow, nor fly into his face
+        // Thin wisps, each drawn out along its own way over the surface: round puffs hung there as separate balls of cotton. They begin a little behind the point of the hit, because a trunk is rounder than its collider
+        let from = p - n * 0.07; let c = dull(h.dust);
+        for _ in 0..self.n(15.0, p) { let u = self.sph(); let u = (u - n * u.dot(n)).normalize_or(Vec3::Y); let far = self.r(0.3, 1.0); let off = n * self.r(0.1, 0.5); let (z, l) = (self.r(0.10, 0.19), self.r(0.22, 0.42)); let s = Spawn { sprite: spr::WISP, drag: 5.0, accel: -0.4, fade: (0.05, 0.1), soft: 0.04, stretch: Stretch::Fixed(u * (0.10 + 0.24 * far)), ..self.puff(from + u * 0.05, u * 2.6 * far + off, (0.05, z), l, (c, c), h.dust_a * 0.85) }; self.pool.add(&s) }
         for _ in 0..self.n(h.sparks * 0.9, p) { let v = cone(&mut self.rng, n, 0.9) * self.r(3.0, 8.0); self.spark(o, v, 0.03, 0.28, hex(0xFFC46A, 7.0), -12.0) }
         if matches!(s2, Surface::Metal | Surface::Rock | Surface::Glass) { self.flash(spr::STAR_B, o, (0.36, 0.2), 0.05, hex(0xFFEFD0, 3.0), 0.8) }
         if s2 == Surface::Metal { self.clang(o + n * 0.05, if crit { 1.0 } else { 0.7 }) }
         // the painted mark is knocked off the surface: its strokes fly apart and the powder hangs for a moment
         if crit { let c = hex(CHALK, 1.0); let side = n.cross(Vec3::Y).normalize_or(Vec3::X); for i in 0..8 { let a = i as f32 * 0.785 + 0.4; let u = side * a.cos() + side.cross(n) * a.sin(); let q = Spawn { pos: o + n * 0.12 + u * 0.12, vel: u * self.r(2.6, 3.8) + n * 0.8, size: (0.1, 0.05), life: 0.26, col: if i % 2 == 0 { (c * 1.4, c * 1.2) } else { (hex(CORAL, 1.3), hex(CORAL, 1.1)) }, sprite: spr::STREAK, additive: 0.15, soft: 0.0, drag: 4.0, fade: (0.0, 0.4), stretch: Stretch::Vel(0.11, 0.1, 0.42), prio: Prio::High, ..Default::default() }; self.pool.add(&q) }
-            for _ in 0..self.n(7.0, p) { let u = self.sph(); self.dust(o + n * 0.1, u * 1.7 + n * 0.5, (0.07, 0.3), 0.34, c, 0.55) } self.lights.add(o + n * 0.3, 2.2, hex(CHALK, 1.4), 0.12) }
+            for _ in 0..self.n(7.0, p) { let u = self.sph(); self.dust(o, (u - n * u.dot(n)) * 2.2 + n * 0.2, (0.05, 0.2), 0.28, c, 0.35) } self.lights.add(o + n * 0.3, 2.2, hex(CHALK, 1.4), 0.12) }
         if s2 == Surface::Wood && p.y > 0.0 { for _ in 0..self.n(3.0, p) { let q = p + vec3(self.r(-1.3, 1.3), self.r(2.2, 3.6), self.r(-1.3, 1.3)); let c = hex(0x7DB23E, 1.0) * self.r(0.8, 1.2); self.leaf(q, Vec3::ZERO, 0.13, 2.4, c) } }
     }
     /// `tint` gives each big piece its colour; `s` decides how it moves and what it does when it comes down.
@@ -281,7 +321,8 @@ impl Fx {
         }
         // a wall: the dust stays low, so that one sees through the gap at once
         let wall = !tree && half.y > 0.9 && half.x.min(half.z) < 0.6;
-        for i in 0..self.n((6.0 + k * 0.3).min(17.0), p) { let u = self.sph() * self.r(0.2, 1.0); let low = i % 2 == 0; let q = if low { p + vec3(u.x * half.x, 0.25 - half.y, u.z * half.z) } else if wall { p + vec3(u.x * half.x * 0.95, 0.2 - half.y + 0.25 * u.y.abs(), u.z * half.z) } else { p + u * half * vec3(0.7, 0.8, 0.7) }; let v = if low { vec3(u.x, 0.1, u.z) * (2.2 + r) } else if wall { vec3(u.x, 0.15, u.z) * 1.3 } else { u * 1.1 }; let z = if wall { 0.4 } else { 1.0 }; self.dust(q, v, ((r * 0.3).clamp(0.2, 1.3) * z, (r * 0.8).clamp(0.6, 3.4) * z), if wall { 0.6 } else { 1.0 }, if tree { hex(0xB9AD8C, 1.0) } else { h.dust }, 0.5) }
+        /* glass leaves no dust: a white cloud would hide the falling sheets */ let puffs = if s == Surface::Glass { 0.0 } else { (6.0 + k * 0.3).min(17.0) };
+        for i in 0..self.n(puffs, p) { let u = self.sph() * self.r(0.2, 1.0); let low = i % 2 == 0; let q = if low { p + vec3(u.x * half.x, 0.25 - half.y, u.z * half.z) } else if wall { p + vec3(u.x * half.x * 0.95, 0.2 - half.y + 0.25 * u.y.abs(), u.z * half.z) } else { p + u * half * vec3(0.7, 0.8, 0.7) }; let v = if low { vec3(u.x, 0.1, u.z) * (2.2 + r) } else if wall { vec3(u.x, 0.15, u.z) * 1.3 } else { u * 1.1 }; let z = if wall { 0.4 } else { 1.0 }; self.dust(q, v, ((r * 0.3).clamp(0.2, 1.3) * z, (r * 0.8).clamp(0.6, 3.4) * z), if wall { 0.6 } else { 1.0 }, if tree { hex(0xB9AD8C, 1.0) } else { h.dust }, 0.5) }
             }
 
     /// Half extents and centre of a build piece from its grid position; walls on a -Z edge have z on the grid line.
@@ -359,7 +400,17 @@ impl Fx {
         if matches!(s, Surface::Sand | Surface::Snow | Surface::Dirt) && d < 28.0 { let side = if left { -0.13 } else { 0.13 }; let y = (-f.x).atan2(-f.z); let r = vec3(-f.z, 0.0, f.x).normalize_or(Vec3::X); let (c, a) = if s == Surface::Snow { (vec3(3.2, 4.0, 5.6), 0.55) } else { (vec3(1.6, 1.25, 0.9), 0.5) }; self.decals.add(p + r * side, Vec3::Y, 0.36, y, spr::FOOTPRINT, c.extend(a), 14.0) }
     }
     /// The canopy catching or dropping the air: thin strips that slide off its edge, above and beside the person, never in front of the back.
-    fn air_off(&mut self, p: Vec3, n: f32, k: f32) { let a0 = self.r(0.0, TAU); let m = self.n(n, p); for i in 0..m { let a = a0 + (i as f32 + self.r(-0.25, 0.25)) * TAU / m.max(1) as f32; let u = vec3(a.cos(), 0.0, a.sin()); let y = self.r(2.75, 3.3); let len = self.r(0.5, 1.0); let life = self.r(0.26, 0.42); let z = self.r(0.05, 0.1); let s = Spawn { pos: p + u * 1.5 + Vec3::Y * y, vel: u * self.r(3.0, 5.5) - Vec3::Y * 0.8, drag: 3.0, life, size: (z, z * 0.5), col: (Vec3::ONE, Vec3::ONE), alpha: k, sprite: spr::VEIL, soft: 0.1, fade: (0.15, 0.3), stretch: Stretch::Fixed((u - Vec3::Y * 0.2) * len), ..Default::default() }; self.pool.add(&s) } }
+    /// The jerk of the opening glider: one burst of torn mist at the shoulders, gone after 0.3 s. It flies along with him, or he would fall out of it at once.
+    pub(crate) fn gust_open(&mut self, p: Vec3, vel: Vec3) {
+        let a0 = self.r(0.0, TAU); for i in 0..10 { let a = a0 + (i as f32 + self.r(-0.3, 0.3)) * TAU / 10.0; let u = vec3(a.cos(), self.r(0.15, 0.6), a.sin()).normalize(); let z = self.r(0.1, 0.2); let life = self.r(0.18, 0.3);
+            let long = self.r(0.4, 0.85); /* he brakes hard under the wing; air that kept his speed would fall away below his feet */ let v = vel * 0.4 + u * self.r(3.0, 5.5); let s = Spawn { sprite: spr::WISP, /* a veil stretched to a strip has straight edges and looks like rolled paper */ drag: 0.8, fade: (0.0, 0.25), stretch: Stretch::Fixed(u * long), ..self.puff(p + Vec3::Y * 2.3 + u * 0.7, v, (z, z * 2.6), life, (Vec3::ONE, Vec3::ONE), 0.45) }; self.pool.add(&s) }
+    }
+    /// The same under a wing with a frame, `tips` = its two ends: the air it has just caught spills out below it along its whole width, down and to both sides. Nothing of it starts at the man.
+    pub(crate) fn gust_under(&mut self, tips: [Vec3; 2], vel: Vec3) {
+        let mid = (tips[0] + tips[1]) * 0.5; let half = (tips[1] - tips[0]) * 0.5; let wide = half.normalize_or(Vec3::X);
+        for i in 0..18 { let t = ((i as f32 + self.r(0.2, 0.8)) / 18.0 * 2.0 - 1.0) * 0.92; let u = (wide * (t * 1.1 + self.r(-0.15, 0.15)) - Vec3::Y * self.r(0.5, 0.9)).normalize_or(Vec3::NEG_Y); let z = self.r(0.14, 0.28); let life = self.r(0.18, 0.3); let long = self.r(0.4, 0.85);
+            let v = vel * 0.95 + u * self.r(2.0, 3.6); let s = Spawn { sprite: spr::WISP, drag: 0.0, fade: (0.0, 0.25), stretch: Stretch::Fixed(u * long), ..self.puff(mid + half * t + u * 0.25, v, (z, z * 2.6), life, (Vec3::splat(1.1), Vec3::splat(1.1)), 0.7) }; self.pool.add(&s) }
+    }
     fn land(&mut self, p: Vec3, speed: f32, s: Surface) {
         if s == Surface::Water { return self.splash(p, (speed * 0.12).clamp(0.5, 1.8)) } let k = ((speed - 6.0) / 16.0).clamp(0.05, 1.0); let turf = matches!(s, Surface::Grass | Surface::Foliage);
         // the colour of the ground itself: turf throws up the dry earth under it, never a grey steam. Lighter than earth is, or it reads as a stain on the lawn
@@ -390,10 +441,10 @@ impl Fx {
         for _ in 0..self.n(12.0, p) { let v = (self.sph() + Vec3::Y * 0.9) * self.r(3.0, 8.0); let k = hex(0x6B5A48, 1.0); self.chip(spr::STONE_CHIP, p + Vec3::Y * 0.2, v, self.rng.clone().range(0.1, 0.24), 1.5, k) }
         self.burst(BurstKind::SmokeColumn(s), p, 0.9); self.burst(BurstKind::Embers(s), c, 1.3);
     }
-    /// The pin pops off and a wisp of air follows the hand.
+    /// The pin pops off, and a wisp of air stands an arm's length ahead, never at the face.
     fn throw(&mut self, p: Vec3, v: Vec3) {
         if self.thrown.len() >= 32 { self.thrown.remove(0); } self.thrown.push((p, v, self.time, self.time)); let dir = v.normalize_or(Vec3::Y);
-        for _ in 0..self.n(2.0, p) { let u = dir * self.r(0.8, 2.0) + self.sph() * 0.3; self.dust(p + dir * 0.2, u, (0.1, 0.34), 0.3, hex(0xE4E0D6, 1.0), 0.3) } if self.n(1.0, p) > 0 { let u = Vec3::Y * 1.8 - dir * 0.6 + self.sph() * 0.5; self.spark(p, u, 0.022, 0.22, hex(AMBER, 5.0), -9.0) }
+        for _ in 0..self.n(2.0, p) { let u = dir * self.r(0.8, 2.0) + self.sph() * 0.3; self.dust(p + dir * 1.2, u, (0.08, 0.26), 0.3, hex(0xE4E0D6, 1.0), 0.3) } if self.n(1.0, p) > 0 { let u = Vec3::Y * 1.8 - dir * 0.6 + self.sph() * 0.5; self.spark(p, u, 0.022, 0.22, hex(AMBER, 5.0), -9.0) }
     }
     /// A trail belongs to a thrown grenade if it continues one in place and direction (any direction right after a bounce, stored as zero velocity). Speed alone cannot tell: a grenade thrown on the run is as fast as a slow rocket.
     /// A grenade that has come to rest says no more, and in high grass nobody sees it: its fuse smokes until it goes off, above the tips of the blades, with a glint that beats faster and faster.
@@ -405,23 +456,32 @@ impl Fx {
             if d < 40.0 { /* the grass round it lights up with every beat */ let b = (std::f32::consts::TAU * (3.0 * age + 5.0 * age * age) * FUSE * 0.5).sin().max(0.0); self.held.push(PointLight { pos: p + Vec3::Y * 0.45, radius: 2.8, color: hex(CORAL, 5.5) * b * b }) }
             let beat = (std::f32::consts::TAU * (3.0 * age + 5.0 * age * age) * FUSE * 0.5).sin().max(0.0); let k = 0.35 + 0.65 * beat; self.draw(p + Vec3::Y * 0.3, 0.3 * big * k, spr::GLOW_CORE, hex(CORAL, 6.0), 0.9 * k, 1.0, Vec3::ZERO, 0.0); self.draw(p + Vec3::Y * 0.3, 1.2 * big, spr::GLOW, hex(CORAL, 1.1), 0.45 * k, 1.0, Vec3::ZERO, 0.0) }
     }
-    fn is_grenade(&mut self, p: Vec3, v: Vec3) -> bool {
-        let now = self.time; self.thrown.retain(|g| now - g.3 < FUSE && now >= g.2); let Some(g) = self.thrown.iter_mut().find(|g| now - g.2 < 0.5 && (g.0 - p).length() < 1.6 && (g.1 == Vec3::ZERO || (g.1 - v).length() < 4.0)) else { return false }; *g = (p, v, now, g.3); true
+    /// Seconds since it was thrown, if this trail belongs to a grenade.
+    fn is_grenade(&mut self, p: Vec3, v: Vec3) -> Option<f32> {
+        let now = self.time; self.thrown.retain(|g| now - g.3 < FUSE && now >= g.2); let Some(g) = self.thrown.iter_mut().find(|g| now - g.2 < 0.5 && (g.0 - p).length() < 1.6 && (g.1 == Vec3::ZERO || (g.1 - v).length() < 4.0)) else { return None }; *g = (p, v, now, g.3); Some(now - g.3)
     }
     /// A heal broken off: what had gathered loses its colour and drops. No ring, no light: nothing was gained.
     fn heal_lost(&mut self, p: Vec3, shield: bool) {
         let c = if shield { hex(CYAN, 1.0) } else { hex(LEAF, 1.0) }; let grey = Vec3::splat(c.dot(vec3(0.3, 0.6, 0.1)) * 0.8);
         for i in 0..self.n(6.0, p) { let a = i as f32 * 2.4; let o = vec3(a.cos(), 0.0, a.sin()) * self.r(0.35, 0.55); let z = self.r(0.09, 0.16); let life = self.r(0.4, 0.6); let s = Spawn { pos: p + o + Vec3::Y * self.r(0.6, 1.3), vel: o * 0.8, size: (z, z * 0.5), life, col: (c, grey), alpha: 0.8, sprite: if shield { spr::SHIELD_SHARD_B } else { spr::STAKE }, rot: self.r(-0.3, 0.3), spin: self.r(-3.0, 3.0), accel: -5.0, drag: 0.6, fade: (0.05, 0.4), soft: 0.05, ..Default::default() }; self.pool.add(&s) }
     }
+    /// A charge out of the six-shot launcher bounces and smoulders like a grenade. By its speed alone it would be taken for a rocket.
+    pub(crate) fn lob(&mut self, p: Vec3) { if self.thrown.len() >= 32 { self.thrown.remove(0); } self.thrown.push((p, Vec3::ZERO, self.time, self.time - (FUSE - DRUM_FUSE))) }
+    /// Smoke that stood in the barrels climbs out of the open breech: two threads side by side, one for each barrel.
+    pub(crate) fn breech_smoke(&mut self, p: Vec3, dir: Vec3) {
+        if self.dist(p) > 30.0 { return } let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); let c = hex(0xDCD8D0, 1.0);
+        for i in 0..8 { let s = if i % 2 == 0 { 0.02 } else { -0.02 }; let z = self.r(0.035, 0.05); let v = Vec3::Y * self.r(0.45, 0.8) - dir * self.r(0.1, 0.35) + side * s * 4.0; let l = self.r(0.55, 0.85);
+            let q = Spawn { delay: 0.07 * (i / 2) as f32, sprite: spr::WISP, drag: 1.4, accel: 0.4, swirl: 0.3, fade: (0.1, 0.3), stretch: Stretch::Fixed(Vec3::Y * 0.12), ..self.puff(p + side * s, v, (z, z * 3.6), l, (c, c), 0.5) }; self.pool.add(&q) }
+    }
     /// Called every tick per projectile. Rockets and sniper rounds are told apart by speed.
     fn trail(&mut self, p: Vec3, v: Vec3) {
-        let sp = v.length(); if sp < 0.5 { return } let grenade = self.is_grenade(p, v); let dir = v / sp; let step = v / 60.0; let d = self.dist(p); if d > 350.0 { return }
+        let sp = v.length(); if sp < 0.5 { return } let flying = self.is_grenade(p, v); let grenade = flying.is_some(); /* it leaves at the shoulder: no trail until it is well clear of the thrower's face */ let clear = flying.map_or(1.0, |t| smoothstep(1.4, 3.0, t * sp)); let dir = v / sp; let step = v / 60.0; let d = self.dist(p); if d > 350.0 { return }
         if sp > 120.0 && !grenade { let c = hex(0xF2F4F6, 1.0); let l = step.length() * 1.5; let s = Spawn { pos: p - step * 0.5, size: (0.12, 0.42), life: 0.7, col: (c, c), alpha: 0.6, sprite: spr::GLOW, stretch: Stretch::Fixed(dir * l * 1.4), lit: 0.6, fade: (0.0, 0.1), ..Default::default() }; self.pool.add(&s); let len = step.length() * 1.6; self.draw(p, 0.13, spr::STREAK, hex(0xFFE9C8, 6.0), 1.0, 1.0, dir * len, 0.0) }
         else if sp > 26.0 && !grenade {
             let back = p - dir * 0.45; self.lights.add(back, 5.0, hex(0xFFA050, 5.0), 0.05); let q = Spawn { pos: back - dir * 0.22, vel: v, size: (0.5, 0.3), life: 0.034, col: (hex(0xFFC070, 8.0), hex(0xFFC070, 8.0)), sprite: spr::JET, additive: 1.0, stretch: Stretch::Fixed(-dir * self.rng.clone().range(1.1, 1.6)), prio: Prio::High, ..Default::default() }; self.pool.add(&q); let g = Spawn { pos: back, size: (0.9, 0.7), sprite: spr::GLOW, stretch: Stretch::None, col: (hex(0xFF9A4A, 2.4), hex(0xFF9A4A, 2.4)), ..q }; self.pool.add(&g);
             let steps = if d < 80.0 { 2 } else { 1 }; for i in 0..steps { let o = back - step * (i as f32 / steps as f32); let u = self.sph() * 0.35 - dir * 1.5; let c = hex(0xEDEAE4, 1.0); let l = self.r(0.8, 1.3); let hot = hex(0xFFB070, 1.6); let s = Spawn { col: (hot, c), ..self.puff(o, u, (0.3, 1.25), l, (c, c), 0.7) }; self.pool.add(&s) }
             if self.rng.chance(0.6) { let u = self.sph() * 1.6 - dir * 4.0; self.spark(back, u, 0.03, 0.3, hex(0xFFA54A, 7.0), -5.0) }
-        } else { let c = hex(0xD8D4CC, 1.0); let s = Spawn { pos: p, size: (0.16, 0.36), life: 0.45, col: (c, c), alpha: 0.75, sprite: spr::GLOW, stretch: Stretch::Fixed(dir * (step.length() * 1.7).max(0.1)), lit: 1.0, fade: (0.0, 0.0), ..Default::default() }; self.pool.add(&s); if self.rng.chance(0.25) { self.spark(p, self.wind * 0.2, 0.03, 0.2, hex(CORAL, 6.0), -2.0) } }
+        } else if clear > 0.0 { let c = hex(0xD8D4CC, 1.0); let s = Spawn { pos: p, size: (0.16, 0.36), life: 0.45, col: (c, c), alpha: 0.75 * clear, sprite: spr::GLOW, stretch: Stretch::Fixed(dir * (step.length() * 1.7).max(0.1)), lit: 1.0, fade: (0.0, 0.0), ..Default::default() }; self.pool.add(&s); if self.rng.chance(0.25) { self.spark(p, self.wind * 0.2, 0.03, 0.2, hex(CORAL, 6.0), -2.0) } }
     }
 
     /// A dropped thing meets the ground: weight shows in the dust and in what it presses down. Called for the fall and again for the small bounce after it, which is slower and so draws less.
@@ -456,8 +516,9 @@ impl Fx {
         let mut bs = std::mem::take(&mut self.bursts);
         bs.retain_mut(|b| {
             b.age += dt; let t = b.age / b.life; if t >= 1.0 { return false }
-            let rate = match b.kind { BurstKind::SmokeColumn(_) => 20.0, BurstKind::Embers(s) => 22.0 * s, BurstKind::BuildSparkle(..) => 110.0, BurstKind::DustFall(..) => 26.0 }; b.acc += rate * dt; let p = b.pos;
+            let rate = match b.kind { BurstKind::SmokeColumn(_) => 20.0, BurstKind::Embers(s) => 22.0 * s, BurstKind::BuildSparkle(..) => 110.0, BurstKind::DustFall(..) => 26.0, BurstKind::Rainbow => { self.rainbow(b.pos, t); return true } }; b.acc += rate * dt; let p = b.pos;
             while b.acc >= 1.0 { b.acc -= 1.0; match b.kind {
+                BurstKind::Rainbow => {}
                 BurstKind::SmokeColumn(s) => if s > 0.0 { let o = self.sph() * s * 0.35; let g = self.r(0.0, 1.0); let a = hex(0x565055, 1.0).lerp(hex(0x8A8387, 1.0), g); let q = Spawn { accel: 2.2, drag: 1.2, wind: 0.8, fade: (0.15, 0.3), ..self.puff(p + o + Vec3::Y * s * 0.3, Vec3::Y * self.rng.clone().range(1.4, 3.0) + o, (s * 0.55, s * 1.6), 1.9, (a, a.lerp(Vec3::splat(0.66), 0.6)), 0.6 * (1.0 - t)) }; self.pool.add(&q) } else { let o = self.sph() * 0.8; let c = hex(AMBER, 1.0).lerp(Vec3::ONE, 0.3); let q = self.puff(p + o, o, (1.0, 3.0), 1.6, (c, c), 0.6); self.pool.add(&q) },
                 BurstKind::Embers(s) => { let o = self.sph() * s * 0.9; let v = vec3(o.x, self.r(1.2, 3.6), o.z); let z = self.r(0.08, 0.2); let q = Spawn { pos: p + o, vel: v, size: (z, z * 0.3), life: self.rng.clone().range(0.7, 1.7), col: (hex(0xFFB055, 8.0), hex(0xE0451E, 4.0)), sprite: spr::EMBER, additive: 1.0, swirl: 1.8, drag: 0.9, accel: 0.9, wind: 0.8, soft: 0.0, ..Default::default() }; self.pool.add(&q) }
                 BurstKind::BuildSparkle(h) => { let e = -1.0 + 2.0 * t; let o = vec3(self.r(-1.0, 1.0), e + self.r(-0.12, 0.12), self.r(-1.0, 1.0)); let o = if h.y < 0.2 { vec3(o.x, 1.0, o.z) } else { o }; let c = if self.rng.chance(0.45) { hex(AQUA, 2.0) } else { hex(CHALK, 1.7) }; let z = self.r(0.12, 0.34); let q = Spawn { pos: p + o * h, vel: Vec3::Y * 0.5, size: (z, z * 0.3), life: 0.32, col: (c, c), sprite: spr::SPARKLE, additive: 1.0, soft: 0.0, fade: (0.15, 0.4), ..Default::default() }; if self.dist(p) < 90.0 { self.pool.add(&q) } }

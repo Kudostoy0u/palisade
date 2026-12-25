@@ -10,7 +10,7 @@ pub const THICK: f32 = 0.06;
 /// Fully open. A little short of square, so the leaf rests beside the jamb and not inside it.
 pub const OPEN: f32 = 1.52;
 /// How far somebody can push an open leaf round, towards the wall it hangs on.
-pub const WIDE: f32 = 2.9;
+pub const WIDE: f32 = 2.66;
 /// Below this a body does not fit through (needs 0.76 m).
 pub const MIN_OPEN: f32 = 1.2;
 /// Resolution of a sweep: the free edge moves 10 cm per step.

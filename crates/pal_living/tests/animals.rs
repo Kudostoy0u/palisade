@@ -66,3 +66,10 @@ fn b0(_: &Set) -> MeshId { reg().id(NAMES[0]) }
         if hit == [0] { hits += 1 } else { held.push((far, n, gun, hit)) } } }
     println!("the crosshair sees the bird from {seen} places, {hits} hits; no shot possible from {dry} (water); not hit (metres, side, is the gun's way free, birds): {held:?}"); assert!(seen >= 12 && held.iter().all(|h| !h.2 && h.3.is_empty()) && hits * 10 >= seen * 9);
 }
+/// On the real island: the gull that the bird hospital in the cape has let go sits alone on the ledge beside the locker, and goes up when somebody comes for it.
+#[test] fn the_healed_gull_sits_on_its_ledge() {
+    let mut w = pal_world::generate(1, reg()); furnish(&mut w, reg(), 1); let cave = w.objects.iter().find(|o| Some(o.mesh) == reg().get("east/cave")).expect("no bird hospital").pos; let mut t = set(w, &[vec3(0.0, 0.0, 0.0)]); let k = t.l.animals.flocks.len() - 1; let f = t.l.animals.flocks[k].clone();
+    let locker = t.s.chests.iter().map(|c| c.pos).min_by(|a, b| a.distance(f.at).total_cmp(&b.distance(f.at))).expect("no locker"); println!("it sits at {:.2}, {:.2} from the hospital, locker {:.2} m away", f.at, f.at - cave, locker.distance(f.at));
+    assert!(f.kind == BirdKind::Gull && f.has(0) && !f.has(1) && f.at.distance(cave) < 20.0); assert!((0.9..4.0).contains(&locker.distance(f.at))); let h = t.s.phys.raycast(f.at + Vec3::Y, Vec3::NEG_Y, 1.2, |_| false).expect("nothing under its feet"); assert!(h.pos.distance(f.at) < 0.02);
+    t.s.phase = Phase::Playing; t.s.actors[0].mv = pal_move::MoveState::spawn(f.at + vec3(-9.0, 0.1, 2.0), 0.0, MoveMode::Ground); t.wait(20); assert_eq!(t.l.animals.flocks[k].mood, Mood::Sit); t.s.actors[0].mv.pos = f.at + vec3(-4.0, 0.1, 1.0); t.wait(8); assert_eq!(t.l.animals.flocks[k].mood, Mood::Up); assert_eq!(t.count(|e| matches!(e, L::GullsUp { count: 1, flock, .. } if *flock as usize == k)), 1);
+}

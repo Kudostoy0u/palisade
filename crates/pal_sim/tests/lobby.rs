@@ -147,6 +147,17 @@ fn a_wild_wait_leaves_no_trace() {
 }
 
 #[test]
+fn everybody_keeps_what_he_wears() {
+    let r = reg();
+    let mut s = waiting(&r, &start_place(&r));
+    let wear = |n| Wear { back: Some(n), pickaxe: Some(n), glider: Some(n), colours: Some(n), person: n, trail: None };
+    s.actors[0].wear = wear(1);
+    s.actors[7].wear = wear(2);
+    wait(&mut s, false);
+    assert_eq!((s.actors[0].wear, s.actors[7].wear), (wear(1), wear(2)));
+}
+
+#[test]
 fn the_same_wait_twice() {
     let r = reg();
     let w = start_place(&r);
@@ -207,7 +218,7 @@ fn nobody_is_hurt_and_nothing_is_opened() {
     for (a, p) in s.actors.iter_mut().zip([vec3(0.0, Y, 0.0), vec3(1.4, Y, 0.0)]) {
         a.mv = pal_move::MoveState::spawn(p, 0.0, MoveMode::Ground);
     }
-    let loot = s.pickups.len();
+    let loot = s.pickups.len() + 1; // one practice rifle
     let ev = run(&mut s, 60 * 5, |s, t, i| {
         aim_at(s, 0, 1, &mut i[0]);
         i[0].fire = t < 150;
@@ -215,7 +226,11 @@ fn nobody_is_hurt_and_nothing_is_opened() {
     });
     assert_eq!(dealt(&ev, 1), 0.0);
     assert!(count(&ev, |e| matches!(e, E::Impact { surface: Surface::Flesh, .. })) > 2, "the blows did not reach");
-    assert!(!s.chests[0].opened && s.pickups.len() == loot && s.actors[0].slots.iter().all(|x| x.is_none()));
+    assert!(!s.chests[0].opened);
+    // The rising edge of use_held can take one nearby gun, never open a chest.
+    let held = s.actors[0].slots.iter().flatten().collect::<Vec<_>>();
+    assert!(held.len() <= 1 && held.iter().all(|stack| stack.item.is_gun()));
+    assert_eq!(s.pickups.len() + held.len(), loot);
 }
 
 /// People crowd round the same tree, even inside each other: every blow still reaches it.
@@ -249,4 +264,30 @@ fn a_crowd_is_not_in_the_way() {
         let blows = count(&ev, |e| matches!(e, E::HarvestHit { actor, .. } if *actor == k));
         assert!(blows >= 3, "#{k} reached the tree {blows} times in 2 s");
     }
+}
+
+#[test]
+fn practice_fire_hits_without_damage_and_resets() {
+    let r = reg();
+    let mut s = Sim::new(Arc::new(world(&r,false)), &r, &SimConfig {seed:1,bots:1,ground_start:false});
+    s.lobby_t = 5.0;
+    for (a,p) in s.actors.iter_mut().zip([vec3(0.,Y,0.),vec3(0.,Y,-5.)]) {
+        a.mv = pal_move::MoveState::spawn(p,0.,MoveMode::Ground);
+    }
+    let initial = format!("{:?}",s.pickups);
+    let ev=run(&mut s,100,|s,t,i| {
+        aim_at(s,0,1,&mut i[0]);
+        i[0].use_pressed=t==1;
+        i[0].fire=t>32;
+    });
+    assert!(s.actors[0].gun().is_some());
+    assert!(ev.iter().any(|e|matches!(e,E::Impact{surface:Surface::Flesh,..})));
+    assert_eq!(s.actors[1].health,100.);
+    assert_eq!(dealt(&ev,1),0.);
+    s.lobby_t=DT;
+    s.step(&[]);
+    assert_eq!(s.phase,Phase::Transport);
+    assert_eq!(format!("{:?}",s.pickups),initial);
+    assert!(s.actors[0].slots.iter().all(Option::is_none));
+    assert_eq!(s.actors[0].ammo,[0;5]);
 }

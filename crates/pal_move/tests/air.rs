@@ -12,9 +12,9 @@ impl A {
 }
 #[test] fn steady_speeds() {
     for (name, mode, x, y, pitch, over, down) in [("hands off", MoveMode::Skydive, 0., 0., 0., 0., 28.), ("hands off, looking down", MoveMode::Skydive, 0., 0., -1.4, 0., 28.), ("track", MoveMode::Skydive, 0., 1., 0., 26., 22.), ("track, looking at the ground ahead", MoveMode::Skydive, 0., 1., -0.6, 26., 22.), ("dive", MoveMode::Skydive, 0., 1., -1.4, 14., 50.), ("brake", MoveMode::Skydive, 0., -1., 0., 8., 25.), ("side", MoveMode::Skydive, 1., 0., 0., 18., 27.),
-        ("glide", MoveMode::Glide, 0., 1., -0.2, 16., 7.), ("glide, hands off", MoveMode::Glide, 0., 0., 0., 8., 6.), ("glide, brake", MoveMode::Glide, 0., -1., 0., 2., 8.), ("nose down", MoveMode::Glide, 0., 1., -1.2, 24., 13.), ("glide sideways", MoveMode::Glide, 1., 0., 0., 14.4, 7.)] {
+        ("glide", MoveMode::Glide, 0., 1., -0.2, 20., 6.5), ("glide, hands off", MoveMode::Glide, 0., 0., 0., 0., 6.), ("glide, reverse", MoveMode::Glide, 0., -1., 0., 18., 6.5), ("nose down", MoveMode::Glide, 0., 1., -1.2, 24., 13.), ("glide sideways", MoveMode::Glide, 1., 0., 0., 18., 6.)] {
         let mut a = A::new(950.0, mode).keys(x, y, pitch); a.run(7.0); println!("AIR {name}: {:.1} over the ground, {:.1} down", a.over(), -a.s.vel.y);
-        assert!((-a.s.vel.y - down).abs() < 0.8, "{name}: {:.2}", -a.s.vel.y); if name != "glide sideways" { assert!((a.over() - over).abs() < 0.6, "{name}: {:.2}", a.over()) } }
+        assert!((-a.s.vel.y - down).abs() < 0.8, "{name}: {:.2}", -a.s.vel.y); assert!((a.over() - over).abs() < 0.6, "{name}: {:.2}", a.over()) }
 }
 /// Every change of mind in free fall: three quarters of it done after 0.3 s, and the speed never changes by a step.
 #[test] fn answers_at_once_without_a_jerk() {
@@ -38,15 +38,16 @@ impl A {
 }
 /// No rhythm of keys and views carries farther than flying straight on, and none climbs.
 #[test] fn no_free_height() {
-    let far = |f: &mut dyn FnMut(f32, &mut InputFrame)| { let mut a = A::new(900.0, MoveMode::Glide).keys(0.0, 1.0, -0.2); a.run(5.0); let (y, x) = (a.s.pos.y, a.s.pos); let mut t = 0.0; while y - a.s.pos.y < 400.0 && t < 200.0 { f(t, &mut a.i); a.tick(); t += DT } (a.s.pos - x).with_y(0.0).length() / (y - a.s.pos.y).max(1.0) };
+    // At 20 m/s a 400 m descent reaches the world edge. Measure in open air.
+    let far = |f: &mut dyn FnMut(f32, &mut InputFrame)| { let mut a = A::new(900.0, MoveMode::Glide).keys(0.0, 1.0, -0.2); a.run(5.0); let (y, x) = (a.s.pos.y, a.s.pos); let mut t = 0.0; while y - a.s.pos.y < 250.0 && t < 200.0 { f(t, &mut a.i); a.tick(); t += DT } (a.s.pos - x).with_y(0.0).length() / (y - a.s.pos.y).max(1.0) };
     let still = far(&mut |_, _| {}); let mut best = (0.0f32, String::new()); let mut r = Rng::new(9);
     for _ in 0..240 { let (p, q, down, back, fold) = (r.range(0.4, 6.0), r.range(0.1, 0.9), r.range(-1.3, -0.3), r.range(-1.0, 1.0), r.chance(0.3)); let mut was = false; let g = far(&mut |t, i| { let on = (t / p).fract() < q; i.pitch = if on { down } else { 0.2 }; i.mv = vec2(0.0, if on { 1.0 } else { back }); if fold && on != was { i.jump_pressed = true } was = on }); if g > best.0 { best = (g, format!("period {p:.1} s, {q:.2} of it with the view {down:.2}, else forward {back:.2}, folding {fold}")) } }
     println!("AIR farthest per metre of height: straight {still:.2}, best rhythm of 240 {:.2} ({})", best.0, best.1); assert!(best.0 < still * 1.04);
 }
 #[test] fn rounding_out_and_reach() {
     for (name, y, pitch) in [("glide", 1.0, -0.2), ("brake", -1.0, -0.6), ("nose down", 1.0, -1.2)] { let mut a = A::new(60.0, MoveMode::Glide).keys(0.0, y, pitch); let mut v = a.s.vel; while a.s.mode == MoveMode::Glide { v = a.s.vel; a.tick() } println!("AIR touch down from {name}: {:.1} over the ground, {:.1} down", vec2(v.x, v.z).length(), -v.y); assert!(-v.y < 5.0) }
-    // from the Courier, 280 m over the land: how far to the side, and when on the ground
-    for (name, y, pitch, open) in [("glider at once", 1.0, -0.2, true), ("tracking, glider by itself", 1.0, -0.2, false), ("dive, glider by itself", 1.0, -1.4, false), ("hands off", 0.0, 0.0, false)] { let mut a = A::new(280.0, MoveMode::Transport).keys(0.0, y, pitch); a.s.drop_from_transport(Vec3::X * 68.0); a.i.jump_pressed = open; let mut t = 0.0; while a.s.mode != MoveMode::Ground && t < 120.0 { a.tick(); t += DT; if a.s.mode == MoveMode::Glide && pitch < -1.0 { a.i.pitch = -0.2 } } println!("AIR from the Courier, {name}: {:.0} m to the side, {t:.0} s", -a.s.pos.z) }
+    // from the Courier, minimum 545 m over the land: how far to the side, and when on the ground
+    for (name, y, pitch, open) in [("glider at once", 1.0, -0.2, true), ("tracking, glider by itself", 1.0, -0.2, false), ("dive, glider by itself", 1.0, -1.4, false), ("hands off", 0.0, 0.0, false)] { let mut a = A::new(545.0, MoveMode::Transport).keys(0.0, y, pitch); a.s.pos.z = 700.0; a.s.drop_from_transport(Vec3::X * 68.0); a.i.jump_pressed = open; let mut t = 0.0; while a.s.mode != MoveMode::Ground && t < 120.0 { a.tick(); t += DT; if a.s.mode == MoveMode::Glide && pitch < -1.0 { a.i.pitch = -0.2 } } println!("AIR from the Courier, {name}: {:.0} m to the side, {t:.0} s", 700.0 - a.s.pos.z); if open { assert!(700.0 - a.s.pos.z > 1600.0) } }
 }
 /// Caught in the air on something no foot can stand on: the glider folds and he gets away, he never hangs there.
 #[test] fn never_hangs_in_the_glider() {
@@ -63,10 +64,10 @@ impl A {
         let mut a = A::new(30.0, MoveMode::Glide).keys(0.0, y, -0.2); a.run(1.0); while a.s.mode == MoveMode::Glide { if a.s.pos.y < 1.0 { a.i.mv.y = go } a.tick() }
         let at = a.s.pos; let (mut least, mut n) = (99.0f32, 0); for k in 0..60 { a.tick(); least = least.min(a.over()); if a.over() > 0.1 { n = k + 1 } } let d = (a.s.pos - at).with_y(0.0).length();
         println!("AIR touch down, {name}: {d:.1} m in the next second, never slower than {least:.1} m/s, moving for {:.2} s", n as f32 * DT);
-        if go > 0.0 { assert!(least > 4.5) } else { assert!((0.8..1.3).contains(&d) && least < 0.1 && (16..28).contains(&n)) } }
+        if go > 0.0 { assert!(least > 4.5) } else { assert!((0.1..1.2).contains(&d) && least < 0.01 && (5..30).contains(&n)) } }
     // hands off, and on the brake; then a key in the middle of it: the old stop, or his run, at once
     let land = |y: f32| { let mut a = A::new(40.0, MoveMode::Glide).keys(0.0, y, -0.1); while a.s.mode == MoveMode::Glide { a.tick() } a.i.mv = Vec2::ZERO; a };
-    let mut last = 9.0f32; for (name, y, lo, hi) in [("hands off", 0.0, 0.6, 1.2), ("brake", -1.0, 0.0, 0.5)] { let mut a = land(y); let (v, at) = (a.over(), a.s.pos); let mut n = 0; for k in 0..60 { a.tick(); if a.over() > 0.1 { n = k + 1 } } let d = (a.s.pos - at).with_y(0.0).length(); println!("AIR run-out, {name}: from {v:.1} m/s {d:.2} m in {:.2} s", n as f32 * DT); assert!((lo..=hi).contains(&d) && d < last, "{name} {d}"); last = d }
+    let mut last = 9.0f32; for (name, y, lo, hi) in [("reverse", -1.0, 0.05, 1.3), ("hands off", 0.0, 0.0, 0.01)] { let mut a = land(y); let (v, at) = (a.over(), a.s.pos); let mut n = 0; for k in 0..60 { a.tick(); if a.over() > 0.1 { n = k + 1 } } let d = (a.s.pos - at).with_y(0.0).length(); println!("AIR run-out, {name}: from {v:.1} m/s {d:.2} m in {:.2} s", n as f32 * DT); assert!((lo..=hi).contains(&d) && d < last, "{name} {d}"); last = d }
     for key in 0..5 { let mut a = land(0.0); a.run(0.05); let at = a.s.pos; match key { 0 => a.i.fire = true, 1 => a.i.ads = true, 2 => a.i.select_slot = Some(1), 3 => a.i.build_toggle = true, _ => a.i.jump_pressed = true } a.run(0.4); let d = (a.s.pos - at).with_y(0.0).length(); if key < 4 { assert!(d < 0.3, "key {key}: {d}") } else { assert!(a.s.pos.y > at.y + 0.5, "no jump") } }
 }
 /// On a roof: the run-out never carries him over the edge, wherever on it he comes down and whichever way he flies.

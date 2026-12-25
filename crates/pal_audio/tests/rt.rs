@@ -44,7 +44,7 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
     let (mut p, mut c) = ring::ring::<u64>(256); let t = std::thread::spawn(move || { let mut n = 0u64; while n < 200_000 { if let Some(x) = c.pop() { assert_eq!(x, n); n += 1 } else { std::thread::yield_now() } } }); let mut i = 0; while i < 200_000 { if p.push(i) { i += 1 } else { std::thread::yield_now() } } t.join().unwrap();
 }
 #[test] fn attenuation_is_monotonic() { for d in DEFS { let mut p = 2.0; for i in 0..200 { let a = attenuation(i as f32 * d.far / 180.0, d.near, d.far); assert!(a <= p + 1e-6 && a >= 0.0); p = a } assert_eq!(p, 0.0) } }
-#[test] fn weapons_sit_in_a_consistent_loudness_window() { let guns = [Sfx::ShotAr, Sfx::ShotPump, Sfx::ShotTac, Sfx::ShotSmg, Sfx::ShotPistol, Sfx::ShotSniper, Sfx::ShotLauncher, Sfx::ShotBattle, Sfx::ShotRotary, Sfx::ShotSpas, Sfx::ShotBullpup, Sfx::ShotCompact, Sfx::ShotCombat, Sfx::ShotHeavyPistol, Sfx::ShotHeavySniper, Sfx::ShotBurstRifle, Sfx::ShotRevolver]; for g in guns { for v in 0..g.def().vars as usize { let c = bank::render_clip(g, v); let f: Vec<f32> = c.data.iter().map(|x| *x as f32 * c.scale).collect(); let l = dsp::loudness(&f, 0.05); assert!((l - g.def().loud).abs() < 0.6 && (-15.0..=-7.5).contains(&l), "{g:?} {l}"); assert!(f.iter().all(|x| x.abs() <= 0.9)) } } }
+#[test] fn weapons_sit_in_a_consistent_loudness_window() { let guns = [Sfx::ShotAr, Sfx::ShotPump, Sfx::ShotTac, Sfx::ShotSmg, Sfx::ShotPistol, Sfx::ShotSniper, Sfx::ShotLauncher, Sfx::ShotBattle, Sfx::ShotRotary, Sfx::ShotSpas, Sfx::ShotBullpup, Sfx::ShotCompact, Sfx::ShotCombat, Sfx::ShotHeavyPistol, Sfx::ShotHeavySniper, Sfx::ShotBurstRifle, Sfx::ShotRevolver, Sfx::ShotDouble, Sfx::ShotLobber]; for g in guns { for v in 0..g.def().vars as usize { let c = bank::render_clip(g, v); let f: Vec<f32> = c.data.iter().map(|x| *x as f32 * c.scale).collect(); let l = dsp::loudness(&f, 0.05); assert!((l - g.def().loud).abs() < 0.6 && (-15.0..=-7.5).contains(&l), "{g:?} {l}"); assert!(f.iter().all(|x| x.abs() <= 0.9)) } } }
 #[test] fn events_follow_how_the_sim_emits_them() {
     let mut a = Audio::offline_shared(false); a.set_ambience(0.0); let p = vec3(3.0, 0.0, -4.0); let l = Listener { pos: vec3(0.0, 4.0, 2.5), ..Listener::default() }; let mut v = vec![]; let step = |a: &mut Audio, ev: &[GameEvent]| -> Vec<Sfx> { run(a, 0.2, &mut vec![], &l, &on(), MusicMood::None, &quiet()); a.trace = Some(vec![]); for e in ev { a.event(e, 0) } a.trace.take().unwrap() };
     let gun = |item| GameEvent::Shot { actor: 0, item, muzzle: p, dir: Vec3::X }; let pump = GameEvent::PumpAction { actor: 0, pos: p };
@@ -62,7 +62,7 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
     for s in [Surface::Grass, Surface::Dirt, Surface::Sand, Surface::Rock, Surface::Snow, Surface::Wood, Surface::Metal, Surface::Water] { let mut snr = [0f32; 6]; for (k, (loud, d)) in [(1.0f32, 25.0f32), (0.6, 15.0), (0.6, 25.0), (0.15, 4.0), (0.15, 8.0), (0.15, 12.0)].into_iter().enumerate() {
         let mut v = vec![]; for i in 0..6 { a.event(&GameEvent::Footstep { actor: 4, pos: vec3(if i % 2 == 0 { 0.3 } else { -0.3 }, 0.0, 3.0 - d), surface: s, loud }, 0); run(&mut a, 0.33, &mut v, &l, &on(), MusicMood::None, &amb) }
         let m = mono(&v); let mut p: Vec<f32> = m.chunks(15_840).map(|c| dsp::loudness(c, 0.05)).collect(); p.sort_by(f32::total_cmp); snr[k] = p[2] - bed } println!("{s:?}: dB over the bed ({bed:.1}): sprint 25 m {:.1}, walk 15/25 m {:.1?}, crouch 4/8/12 m {:.1?}", snr[0], &snr[1..3], &snr[3..]);
-        assert!(snr[0] > 3.0, "a sprint is clear at 25 m: {s:?} {snr:?}"); assert!(snr[1] > snr[2] && snr[2] > 3.0, "running (O10: clear at 30 m): {s:?} {snr:?}"); assert!(snr[4] < 8.5 && snr[5] < -1.0, "crouching hides: {s:?} {snr:?}") }
+        assert!(snr[0] > 3.0, "a sprint is clear at 25 m: {s:?} {snr:?}"); assert!(snr[1] > snr[2] && snr[2] > 3.0, "running (O10: clear at 30 m): {s:?} {snr:?}"); /* 8 m from the camera is about 4 m from the body, where a sneaker is meant to be heard (O10); 4 m further he is gone */ assert!(snr[4] < 11.0 && snr[5] < -1.0, "crouching hides: {s:?} {snr:?}") }
 }
 /// Own steps: heard on every surface and in every gait, different by surface, and quieter than an enemy's from the same place.
 #[test] fn own_steps_are_present_but_below_an_enemys() {
@@ -78,7 +78,7 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
 #[test] fn guns_can_be_told_apart() {
     let print = |id: Sfx, v: usize| { let c = bank::render_clip(id, v); let f: Vec<f32> = c.data.iter().map(|x| *x as f32 * c.scale).collect(); let mut o = vec![]; for b in [70.0f32, 150.0, 300.0, 600.0, 1200.0, 2400.0, 4800.0, 9000.0, 14000.0] { let x = dsp::S(f.clone()).bp(b, 1.4).0; for t in [0.0f32, 0.008, 0.025, 0.06, 0.13, 0.26, 0.5].windows(2) { let (i, j) = ((t[0] * 48e3) as usize, ((t[1] * 48e3) as usize).min(x.len())); let e = if i < j { x[i..j].iter().map(|x| x * x).sum::<f32>() / (j - i) as f32 } else { 0.0 }; o.push((10.0 * (e + 1e-9).log10()).max(-62.0)) } } o };
     let d = |a: &[f32], b: &[f32]| (a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.len() as f32).sqrt();
-    for (set, least) in [([Sfx::ShotPistol, Sfx::ShotSmg, Sfx::ShotCompact, Sfx::ShotAr, Sfx::ShotBullpup, Sfx::ShotBattle, Sfx::ShotRotary, Sfx::ShotTac, Sfx::ShotCombat, Sfx::ShotPump, Sfx::ShotSpas, Sfx::ShotSniper, Sfx::ShotLauncher, Sfx::ShotHeavyPistol, Sfx::ShotHeavySniper, Sfx::ShotBurstRifle, Sfx::ShotRevolver], 2.5f32), ([Sfx::FarPistol, Sfx::FarLight, Sfx::FarCompact, Sfx::FarRifle, Sfx::FarBullpup, Sfx::FarBattle, Sfx::FarRotary, Sfx::FarTac, Sfx::FarCombat, Sfx::FarShotgun, Sfx::FarSpas, Sfx::FarSniper, Sfx::FarLauncher, Sfx::FarHeavyPistol, Sfx::FarHeavySniper, Sfx::FarBurstRifle, Sfx::FarRevolver], 2.0)] {
+    for (set, least) in [([Sfx::ShotPistol, Sfx::ShotSmg, Sfx::ShotCompact, Sfx::ShotAr, Sfx::ShotBullpup, Sfx::ShotBattle, Sfx::ShotRotary, Sfx::ShotTac, Sfx::ShotCombat, Sfx::ShotPump, Sfx::ShotSpas, Sfx::ShotSniper, Sfx::ShotLauncher, Sfx::ShotHeavyPistol, Sfx::ShotHeavySniper, Sfx::ShotBurstRifle, Sfx::ShotRevolver, Sfx::ShotDouble, Sfx::ShotLobber], 2.5f32), ([Sfx::FarPistol, Sfx::FarLight, Sfx::FarCompact, Sfx::FarRifle, Sfx::FarBullpup, Sfx::FarBattle, Sfx::FarRotary, Sfx::FarTac, Sfx::FarCombat, Sfx::FarShotgun, Sfx::FarSpas, Sfx::FarSniper, Sfx::FarLauncher, Sfx::FarHeavyPistol, Sfx::FarHeavySniper, Sfx::FarBurstRifle, Sfx::FarRevolver, Sfx::FarDouble, Sfx::FarLobber], 2.0)] {
         let p: Vec<Vec<Vec<f32>>> = set.iter().map(|s| (0..s.def().vars as usize).map(|v| print(*s, v)).collect()).collect(); let m: Vec<Vec<f32>> = p.iter().map(|g| (0..g[0].len()).map(|i| g.iter().map(|v| v[i]).sum::<f32>() / g.len() as f32).collect()).collect();
         for i in 0..set.len() { let own = p[i].iter().map(|v| d(v, &m[i])).sum::<f32>() / p[i].len() as f32; let (near, j) = (0..set.len()).filter(|j| *j != i).map(|j| (d(&m[i], &m[j]), j)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(); assert!(near >= least && near > own * 1.2, "{:?} is {near:.1} dB from {:?}, its own variations {own:.1}", set[i], set[j]) }
     }
@@ -94,4 +94,31 @@ fn rms(v: impl Iterator<Item = f32>) -> f32 { let (mut s, mut n) = (0f64, 0u32);
     let land = |glided: bool| { let mut a = Audio::offline_shared(false); let mut o = vec![]; let l = Listener { pos: vec3(0.0, 2.0, 0.0), ..Listener::default() }; run(&mut a, 1.0, &mut o, &l, &on(), MusicMood::None, &if glided { up(MoveMode::Glide) } else { quiet() }); o.clear(); a.event(&GameEvent::Land { actor: 0, pos: Vec3::ZERO, speed: 3.5, surface: Surface::Grass }, 0); run(&mut a, 0.4, &mut o, &l, &on(), MusicMood::None, &quiet()); dsp::loudness(&part(&o, 0.0, 0.39), 0.05) }; let soft = land(true);
     println!("canopy: snap after 22 and 50 m/s {snap:.1?} dB; wind before, at 0.45 s, at 1.05 s {wind:.1?}; roar before and whump in the fill at 110 and 300 Hz {whump:.1?}; gliding at 8, 16, 24 m/s (lines, all) {g:.1?}; soft landing {soft:.1}");
     let held = db(part(&fast.2, 0.03, 0.14), 4200.0); assert!(held > wind[0] - 3.0, "the roar holds until the pull: {held} {wind:?}"); assert!(snap[1] > snap[0] + 2.0, "a faster fall snaps harder"); assert!(wind[1] < wind[0] - 12.0 && wind[2] > wind[1], "the wind dies and returns: {wind:?}"); assert!(whump[1][0] > whump[0][0] + 6.0 && whump[1][1] > whump[0][1] + 3.0, "the cloth fills: {whump:?}"); assert!(g[1][1] > g[0][1] + 2.0 && g[2][1] > g[1][1] + 2.0 && g[2][0] > g[0][0] + 12.0, "{g:?}"); assert!(soft > -34.0, "{soft}");
+}
+
+/// Nine gliders and the stock one: whoever hears one open knows its kind, all are about as loud, and they are out in time.
+#[test]
+fn every_glider_opens_with_its_own_sound() {
+    let up = Ambient { mode: MoveMode::Transport, ..quiet() };
+    let mut heard = vec![];
+    for worn in 0..=9u8 {
+        let mut a = Audio::offline_shared(false);
+        a.set_ambience(0.0);
+        a.glider(7, worn);
+        a.event(&GameEvent::GliderOpen { actor: 7, pos: vec3(0.0, 2.0, -6.0) }, 0);
+        let mut out = vec![];
+        run(&mut a, 2.0, &mut out, &Listener { pos: vec3(0.0, 2.0, 0.0), ..Listener::default() }, &on(), MusicMood::None, &up);
+        let v: Vec<f32> = out.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect();
+        let part = |from: f32, to: f32| dsp::loudness(&v[(from * 48e3) as usize..(to * 48e3) as usize], 0.0);
+        // how it looks in time and pitch from the pull until the shape stands
+        let mut look = vec![];
+        for f in [250.0f32, 700.0, 1700.0, 4200.0] { let band = dsp::S(v[..48_000].to_vec()).bp(f, 1.0).0; look.extend(band.chunks(4800).map(|c| dsp::loudness(c, 0.0).max(-70.0))) }
+        println!("glider {worn}: opening {:.1} dB, after 1.4 s {:.1}", part(0.0, 0.8), part(1.4, 2.0));
+        heard.push((part(0.0, 0.8), part(1.4, 2.0), look));
+    }
+    for (worn, h) in heard.iter().enumerate() { assert!((h.0 - heard[0].0).abs() < 3.0 && h.1 < h.0 - 18.0, "glider {worn}") }
+    for a in 0..heard.len() { for b in 0..a {
+        let gap = (heard[a].2.iter().zip(&heard[b].2).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / 40.0).sqrt();
+        assert!(gap > 2.0, "gliders {b} and {a} are too alike: {gap:.1} dB");
+    } }
 }

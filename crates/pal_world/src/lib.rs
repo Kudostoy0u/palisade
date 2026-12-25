@@ -1,9 +1,16 @@
 //! The Shoals: a hand-directed island. `generate` = plan (places, roads, buildings) -> buildings assembled -> dressing (paths from real doors, lamps, planting) -> terrain shaped around all of it -> props -> scatter -> map.
+//!
+//! **Start with** [`Site`](plan::Site) (one place being laid out: roads, houses, props, loot), [`Plan`](plan::Plan) (the whole drawing),
+//! [`Generated`] (the finished island). The places are in `places/`, one file for each region.
+//!
+//! **Not here:** meshes (pal_props), what happens to the things during a match (pal_living, pal_sandbox), heights patched after the plan: the ground
+//! is shaped around it.
 pub mod biome;
 pub mod building;
 mod dam;
 pub mod debug;
-pub mod dress;
+pub mod dress; pub mod floors;
+pub mod halls;
 pub mod map;
 pub mod occ;
 pub mod out;
@@ -38,7 +45,8 @@ pub fn indoor_objects(w: &WorldData, reg: &MeshRegistry) -> Vec<u32> {
         let p = if part(o).is_some() { p + o.rot * vec3(0.0, 0.0, 1.0) } else { p }; at.get(&cell(p)).is_some_and(|v| v.iter().any(|(y, floor)| *floor && (-0.3..3.95).contains(&(p.y - y)) && v.iter().any(|(t, _)| (3.4..4.6).contains(&(t - y))))) }).map(|(i, _)| i as u32).collect() }
 /// Everything `generate` knows: the island plus the plan it came from and, per building, rooms, doors with hinges, and furniture indices into `world.objects`.
 pub struct Generated { pub world: WorldData, pub timing: Timing, pub plan: plan::Plan, pub buildings: Vec<building::BldInfo>, /// every mesh name the island asked for and `reg` does not know, sorted
-    pub missing: Vec<String> }
+    pub missing: Vec<String>, /// the big halls that `halls` furnished
+    pub halls: Vec<halls::Bay> }
 /// Deterministic island. `reg` must already contain props/kit meshes; missing names are skipped with a warning.
 pub fn generate(seed: u64, reg: &MeshRegistry) -> WorldData { generate_timed(seed, reg).0 }
 /// As `generate`, also returning stage timings and the plan it was built from (debug tools, tests).
@@ -48,7 +56,7 @@ pub fn generate_full(seed: u64, reg: &MeshRegistry) -> Generated { generate_layo
 /// As `generate_full`, with the new version of exactly the regions named in `on` (keys of `places::NEW`), for previews and tests.
 pub fn generate_layout(seed: u64, reg: &MeshRegistry, on: &[&str]) -> Generated {
     let mut tm = Timing::default(); let mut t0 = std::time::Instant::now(); let mut lap = |n: &'static str| { tm.0.push((n, t0.elapsed().as_secs_f32() * 1000.0)); t0 = std::time::Instant::now() };
-    let mut plan = pois::author_with(seed, on); for q in &mut plan.props { if q.r == 0.0 && places::regional(&q.mesh) { if let Some(i) = reg.get(&q.mesh) { let a = reg.asset(i); q.r = a.max.x.max(a.max.z).max(-a.min.x).max(-a.min.z).max(0.1) } } } plan.crops.retain(|f| reg.get(&format!("nature/crop_{}_a", f.kind.mesh())).is_some()); /* no plant mesh, no planted look */ lap("plan");
+    let mut plan = pois::author_with(seed, on); for q in &mut plan.props { if q.r == 0.0 && places::regional(&q.mesh) { if let Some(i) = reg.get(&q.mesh) { let a = reg.asset(i); q.r = a.max.x.max(a.max.z).max(-a.min.x).max(-a.min.z).max(0.1) } } } for f in &mut plan.crops { let h = f.kind.full(); f.height = if h > 1.0 { h } else { f.height.min(h) } } /* S15: whoever stands shows above every tall crop except Crop::Maze, whoever crouches is hidden, whatever height a place asks for; patches also leave bare strips below their own scale */ plan.crops.retain(|f| reg.get(&format!("nature/crop_{}_a", f.kind.mesh())).is_some()); /* no plant mesh, no planted look */ lap("plan");
     let mut out = out::Out::new(reg); let mut infos = building::assemble_info(&plan.blds, &mut out); lap("buildings");
     let keep = dress::dress(&mut plan, &infos, seed); let paths = std::mem::take(&mut plan.paths); plan.roads.extend(paths);
     { // planting made way for paths that came later
@@ -56,7 +64,8 @@ pub fn generate_layout(seed: u64, reg: &MeshRegistry, on: &[&str]) -> Generated 
         plan.props.retain(|q| !plant(&q.mesh) || !ways.iter().any(|(l, h)| l.windows(2).any(|w| terrain::seg_dist(q.p, w[0], w[1]).0 < *h))) }
     place::kerbside(&mut plan); lap("dressing");
     let mut g = terrain::build(seed, &plan); lap("terrain");
-    place::props(&plan, &g, &mut out); place::crops(&plan, &g, &mut out); lap("props");
+    let placed = out.objs.len(); place::props(&plan, &g, &mut out); place::crops(&plan, &g, &mut out); lap("props");
+    let halls = halls::furnish(&mut out, &infos.iter().flat_map(|b| b.rooms.iter().map(|r| r.anchor)).collect::<Vec<_>>(), placed); lap("halls");
     let mut occ = Occ::new(); for (k, r) in g.road.iter().enumerate() { let (i, j) = (k % terrain::NV, k / terrain::NV); if *r > 40 && i < 2048 && j < 2048 { occ.m[j * 2048 + i] |= ROAD } }
     for p in &plan.pads { occ.mark_rect(p.c - p.half, p.c + p.half, YARD) } for (c, r) in &plan.clear { occ.mark_disc(*c, *r, YARD) }
     for b in &plan.blds { let (lo, hi) = b.rect(); occ.mark_rect(lo - 1.0, hi + 1.0, SOLID) } for o in &out.objs { occ.mark_obj(o, reg, 0.3, SOLID) } for l in &out.loot { occ.mark_disc(vec2(l.pos.x, l.pos.z), 1.0, SOLID) }
@@ -67,8 +76,9 @@ pub fn generate_layout(seed: u64, reg: &MeshRegistry, on: &[&str]) -> Generated 
     let slabs = place::edges(&plan, &g, &mut out); terrain::under_flags(&mut g, &slabs); place::road_wear(&plan, &g, &mut out); place::power_lines(&g, &mut out); lap("edges");
     { let walls: Vec<(Vec2, Vec2)> = plan.blds.iter().filter(|b| b.usage != building::Use::Ruin && !b.piles).map(|b| b.rect()).collect();
         let trees: Vec<(Vec2, f32)> = out.objs.iter().filter_map(|o| { let n = &reg.asset(o.mesh).name; (veg::class(n) == Some(veg::Class::Tree) && n.starts_with("nature/")).then(|| (vec2(o.pos.x, o.pos.z), o.scale * if n.ends_with("_old") { 3.6 } else if n.contains("palm") || n.ends_with("_young") { 1.3 } else { 2.3 })) }).collect(); terrain::worn(&mut g, &walls, &trees) } lap("wear");
+    floors::clear_grass(&mut g, &out.objs, reg); lap("floors");
     let map = map::paint(&g, &plan, &out.objs, reg); lap("map");
     if !out.missing.is_empty() { eprintln!("pal_world: {} mesh names missing ({} objects skipped), e.g. {:?}", out.missing.len(), out.missing.values().sum::<u32>(), out.missing.keys().take(8).collect::<Vec<_>>()) }
     let lobby = plan.pois.iter().find(|p| p.name == LOBBY).or_else(|| plan.pois.iter().find(|p| p.named)).map_or(Vec3::ZERO, |p| vec3(p.pos.x, g.h(p.pos), p.pos.y));
-    Generated { world: WorldData { terrain: g.t, objects: out.objs, loot: out.loot, pois: plan.pois.clone(), water: g.water, map, lobby }, timing: tm, plan, buildings: infos, missing: out.missing.into_keys().collect() }
+    Generated { world: WorldData { terrain: g.t, objects: out.objs, loot: out.loot, pois: plan.pois.clone(), water: g.water, map, lobby }, timing: tm, plan, buildings: infos, missing: out.missing.into_keys().collect(), halls }
 }

@@ -1,8 +1,9 @@
 //! Fighting without building: what a bot does where a match with building has a wall.
 //!
 //! Under fire with the buffer gone it runs behind something solid, reloads and heals there, never stands on one
-//! spot for long, and comes out again once the buffer is back. Start reading at [`Bot::take_cover`]. With building every
-//! function here returns on its first line and draws no random number, so those matches stay as they were.
+//! spot for long, and comes out again once the buffer is back. Start reading at [`Bot::take_cover`]. With building it
+//! returns on its first line. What keeps bots from standing still or changing their mind all the time counts in both
+//! modes: `keep_moving`, `committed` and `place_to_wait`.
 //!
 //! Cover means solid, [`HIGH`] m high and twice [`HALF_WIDTH`] m wide as the shooter sees it: the lines from his
 //! eye to both sides of the body end before they get there. A single trunk is too narrow for that.
@@ -11,7 +12,7 @@
 //! who flees are `find_shelter`, through `Bot::find_cover`; the ramp out of a dead end is `another_way`; wood is
 //! not chopped at all; pushes over ramps are runs with a full buffer. A mate under fire gets no wall in front of
 //! him: the others shoot at whoever shoots at him, as they do anyway (`Bot::loyal`).
-use crate::{bot::*, loot::*, nav::PathService, sense::Contact};
+use crate::{bot::*, build::boxed, loot::*, nav::PathService, sense::Contact};
 use pal_core::{math::*, phys::Owner, *};
 use pal_sim::*;
 use std::f32::consts::{PI, TAU};
@@ -49,8 +50,8 @@ const LEAST_STEP: f32 = 2.6;
 /// Nobody shoots or waits longer than this on one spot (seconds), and what one spot is (metres).
 const LONGEST_STAY: f32 = 4.0;
 const ONE_SPOT: f32 = 1.4;
-/// Who has decided to run for cover does so for this long (seconds).
-const COMMITTED: f32 = 3.0;
+/// Who has decided to run does so for this long (seconds).
+const COMMITTED: f32 = 2.5;
 /// Nowhere else to go: out of there, and no cover for so long (seconds).
 const PINNED_PAUSE: f32 = 3.0;
 /// Giving up on a place that was not reached by then (seconds).
@@ -78,6 +79,17 @@ pub struct Shelter {
     aside: Option<(Vec3, f32)>,
     /// a dead end was given up; no second time before
     rerouted: f32,
+    /// where he is and since when, for whatever reason (sim time), and the way out of there with its end
+    stay: (Vec3, f32),
+    out: Option<(Vec3, f32)>,
+    /// tries to get off that spot so far
+    tries: u32,
+    /// last time he was running from somebody (sim time)
+    fled: f32,
+    /// a place with loot he could not get at, and until when he leaves everything there alone
+    pub barren: Option<(Vec3, f32)>,
+    /// until then he does not go where his team goes (sim time)
+    pub own_way: f32,
 }
 
 /// Is somebody crouching at `feet` behind cover from `eye`?
@@ -86,6 +98,27 @@ pub fn hidden(sim: &Sim, eye: Vec3, feet: Vec3) -> bool {
     let side = vec3(side.x, 0.0, side.y);
     [side, -side].into_iter().all(|s| !sim.phys.line_clear(eye, feet + s + Vec3::Y * HIGH, |_| false))
 }
+
+/// Healing, opening or swinging the pickaxe: reasons to stay on a spot.
+fn at_work(a: &Actor) -> bool {
+    matches!(a.action.kind, ActionKind::Consume | ActionKind::Open | ActionKind::Swing)
+}
+
+/// So long after running from somebody he does not turn back for the next glimpse of him (seconds).
+const AFTERMATH: f32 = 6.0;
+
+/// Who has been on one spot for so long (seconds), whatever for, first walks to a place this far away (metres).
+const STANDSTILL: f32 = 8.0;
+const FRESH_AIR: (f32, f32) = (9.0, 22.0);
+/// So long he tries to get there (seconds); every second try goes straight there, whatever the map says.
+const WALK_OFF: f32 = 4.0;
+const PUSH_OFF: f32 = 2.0;
+
+/// Loot this close to a thing that could not be reached is out of reach as well (metres).
+pub const BARREN: f32 = 4.0;
+
+/// Who cannot get to the place his team is heading for picks one of his own for this long (seconds).
+const OWN_WAY: f32 = 20.0;
 
 /// Will this fall to a few shots?
 fn flimsy(sim: &Sim, thing: Owner) -> bool {
@@ -256,7 +289,7 @@ impl Bot {
             if round.is_some_and(|(least, _)| cost > least) {
                 break;
             }
-            let Some(p) = w.nav.nearest(&w.sim.phys, p, 1.2).filter(|p| p.distance(a.mv.pos) >= least && self.is_free(w, *p) && hidden(w.sim, eye, *p)) else { continue };
+            let Some(p) = w.nav.nearest(&w.sim.phys, p, 1.2).filter(|p| p.distance(a.mv.pos) >= least && !self.in_the_way(w, *p) && self.is_free(w, *p) && hidden(w.sim, eye, *p)) else { continue };
             if w.nav.line_walk(&w.sim.phys, a.mv.pos, p) {
                 return Some(p);
             }
@@ -294,13 +327,13 @@ impl Bot {
         safe && !w.covers.iter().enumerate().any(|(i, c)| i != self.id as usize && c.is_some_and(|c| c.distance_squared(p) < 6.0))
     }
 
-    /// Where to wait without building, and until when: hidden from whoever is near, never the same spot twice.
+    /// Where to wait and until when: hidden from whoever is near, never the same spot twice.
     pub(crate) fn place_to_wait(&mut self, w: &World, a: &Actor) -> (Vec3, f32) {
         let now = w.sim.time;
         let eye = self.threat(a, now, 80.0).map(|k| k.at(now) + Vec3::Y * EYE);
         let place = match eye {
             Some(eye) if hidden(w.sim, eye, a.mv.pos) => self.sidestep(w, a, eye),
-            Some(eye) => self.find_shelter(w, a, eye, REACH, OTHER_PLACE),
+            Some(eye) => self.find_cover(w, a, Some(eye), 14.0).filter(|p| p.distance(a.mv.pos) >= LEAST_STEP),
             None => self.find_cover(w, a, None, 14.0).filter(|p| p.distance(a.mv.pos) >= LEAST_STEP),
         };
         let any = Vec2::from_angle(self.rng.f() * TAU);
@@ -318,14 +351,19 @@ impl Bot {
         })
     }
 
-    /// Shooting or waiting without cover: after [`LONGEST_STAY`] on one spot some steps to the side, still aiming.
+    /// Whatever it is busy with: after [`LONGEST_STAY`] on one spot some steps to the side, still looking where it
+    /// looked. Not while it heals, opens or breaks something, and not in a box, where `nerve::restless` decides.
     pub(crate) fn keep_moving(&mut self, w: &World, a: &Actor, c: &mut Cmd) {
-        if w.sim.mode().build || self.cover.is_some() {
+        let sheltered = !w.sim.mode().build && self.cover.is_some() && matches!(self.act, Act::Fight(_) | Act::Flee(_));
+        if matches!(self.act, Act::Flee(_)) {
+            self.shelter.fled = w.sim.time;
+        }
+        if sheltered || w.sim.phase != Phase::Playing || self.raid.is_some() {
             return;
         }
         let (now, p) = (w.sim.time, a.mv.pos);
         if let Some((to, until)) = self.shelter.aside {
-            if now < until && p.distance(to) > 0.5 && a.action.kind != ActionKind::Consume {
+            if now < until && p.distance(to) > 0.5 && !at_work(a) {
                 c.dir = xz(to - p).normalize_or_zero();
                 c.crouch = false;
                 return;
@@ -333,6 +371,10 @@ impl Bot {
             (self.shelter.aside, self.shelter.spot, self.shelter.spot_since) = (None, p, now);
         }
         self.note_spot(p, now);
+        if at_work(a) || self.build.busy() || boxed(w.sim, a) {
+            self.shelter.spot_since = self.shelter.spot_since.max(now - LONGEST_STAY * 0.5);
+            return;
+        }
         if now - self.shelter.spot_since > LONGEST_STAY {
             let across = xz(yaw_dir(a.mv.yaw)).perp();
             self.shelter.aside = self.step_away(w, a, across).map(|to| (to, now + 2.0));
@@ -347,12 +389,19 @@ impl Bot {
         }
     }
 
-    /// Running for cover: no new idea before it is there, unless somebody hits or comes close.
+    /// Running from somebody or to the next circle: no new idea for some seconds, unless somebody hits or comes
+    /// close. Somebody who is seen, lost and seen again would otherwise turn it round several times a second.
     pub(crate) fn committed(&self, w: &World, a: &Actor) -> bool {
         let now = w.sim.time;
-        let busy = matches!(self.act, Act::Flee(_)) && self.cover.is_some() && self.shelter.arrived.is_none() && self.act_t < COMMITTED;
+        let hurry = self.urgency(w, a.mv.pos);
+        let busy = match self.act {
+            Act::Flee(_) => hurry < 1.5,
+            Act::Rotate => hurry >= 1.0,
+            Act::Roam => (now < self.leave || now < self.shelter.fled + AFTERMATH) && hurry < 1.0 && self.roam_pt.is_some(),
+            _ => false,
+        };
         let near = |k: &Contact| k.visible && k.at(now).distance(a.mv.pos) < TOO_CLOSE;
-        !w.sim.mode().build && busy && now - self.hit_at > 0.3 && self.urgency(w, a.mv.pos) < 1.0 && !self.senses.contacts.iter().any(near)
+        busy && self.act_t < COMMITTED && now - self.hit_at > 0.3 && !self.senses.contacts.iter().any(near)
     }
 
     /// Nothing leads on and there is no ramp to build: another goal. With building the ramp follows.
@@ -362,11 +411,74 @@ impl Bot {
             return;
         }
         self.shelter.rerouted = now + 6.0;
+        self.give_up(w, paths);
+    }
+
+    /// This goal cannot be reached from here: another one of the same kind, or something else to do.
+    pub(crate) fn give_up(&mut self, w: &World, paths: &mut PathService) {
         self.travel.stop(self.id, paths);
         match self.act {
-            Act::Rotate => self.zone_pt = None,
+            Act::Rotate => (self.zone_pt, self.shelter.own_way) = (None, w.sim.time + OWN_WAY),
             Act::Fight(_) | Act::Flee(_) | Act::Heal => self.cover = None,
-            act => self.ban(act, now + 45.0),
+            act => self.out_of_reach(act, w.sim.time),
         }
+    }
+
+    /// The last resort against standing around: activities that keep undoing each other, a hollow without a path, a job
+    /// that never starts. True while he is on his way out and does nothing else.
+    pub(crate) fn walk_off(&mut self, w: &World, paths: &mut PathService, a: &Actor, c: &mut Cmd) -> bool {
+        let (now, p) = (w.sim.time, a.mv.pos);
+        let near = |k: &Contact| k.visible && k.at(now).distance(p) < TOO_CLOSE * 2.0;
+        let needed = self.senses.contacts.iter().any(near) || now - self.hit_at < 1.0;
+        let busy = needed || matches!(self.act, Act::Fight(_)) || matches!(a.action.kind, ActionKind::Consume | ActionKind::Open);
+        if busy || p.distance(self.shelter.stay.0) > ONE_SPOT {
+            (self.shelter.stay, self.shelter.tries) = ((p, now), 0);
+        }
+        if needed || self.shelter.out.is_some_and(|(to, until)| now > until || p.distance(to) < 1.5) {
+            self.shelter.out = None;
+        }
+        // still on the same spot after one try: at once another one
+        if self.shelter.out.is_none() && now - self.shelter.stay.1 > STANDSTILL {
+            let way = Vec2::from_angle(self.rng.f() * TAU) * self.rng.range(FRESH_AIR.0, FRESH_AIR.1);
+            let to = [1.0, -1.0].into_iter().find_map(|side| w.nav.nearest(&w.sim.phys, p + vec3(way.x, 0.0, way.y) * side, 6.0));
+            // no place on the map at all, as in the water under a cliff: push off at once
+            self.shelter.tries += if to.is_none() && self.shelter.tries % 2 == 0 { 2 } else { 1 };
+            let to = to.unwrap_or(p + vec3(way.x, 0.0, way.y));
+            self.shelter.out = Some((to, now + if self.shelter.tries % 2 == 0 { PUSH_OFF } else { WALK_OFF }));
+            self.build.cancel();
+            self.travel.stop(self.id, paths);
+        }
+        let Some((to, _)) = self.shelter.out else { return false };
+        // a door in his own wall, or a ramp
+        if self.build.tick(w.sim, a, &self.aim, self.t.build, c) {
+            return true;
+        }
+        // the map says there is no way: push and jump in that direction all the same
+        if self.shelter.tries > 0 && self.shelter.tries % 2 == 0 {
+            (c.dir, c.jump, c.sprint) = (xz(to - p).normalize_or_zero(), a.mv.grounded, true);
+            self.look_along(w, a, c.dir, c);
+            return true;
+        }
+        let k = self.travel.go(w.sim, w.nav, paths, &mut self.rng, a, to, 1.0);
+        (c.dir, c.jump, c.sprint) = (k.dir, k.jump, true);
+        match k.dig {
+            Some(d) => self.dig(w, a, d, c),
+            None => self.look_along(w, a, k.dir, c),
+        }
+        if k.ramp && mats(a) > 0 {
+            let (yaw, _) = dir_to_yaw_pitch(vec3(to.x - p.x, 0.0, to.z - p.z));
+            self.build.ramp(yaw);
+        }
+        true
+    }
+
+    /// He cannot get there. Loot: nothing else at that place for a while. A stroll: soon another one, somewhere else.
+    pub(crate) fn out_of_reach(&mut self, act: Act, now: f32) {
+        let pause = if act == Act::Roam { 2.0 } else { 45.0 };
+        if matches!(act, Act::Loot(_)) {
+            self.shelter.barren = Some((self.travel.goal(), now + pause));
+        }
+        self.roam_pt = None;
+        self.ban(act, now + pause);
     }
 }

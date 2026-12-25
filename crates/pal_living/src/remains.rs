@@ -10,12 +10,18 @@ const ROCKS: [&str; 7] = ["nature/rock_s_a", "nature/rock_s_b", "nature/rock_m_a
 const CARS: [(&str, f32, f32, f32); 4] = [("clutter/car_sedan", 0.31, 0.95, 1.5), ("clutter/car_pickup", 0.36, 1.0, 1.7), ("clutter/van", 0.33, 1.0, 1.6), ("clutter/tractor", 0.48, 1.0, 1.3)];
 fn name_of(whole: &str) -> String { format!("remains/{whole}") }
 
-/// A flat patch with a ragged edge, `y` above the ground. `mat` is one of the edge materials: solid at v = 0, ragged at v = 1.
+/// A flat patch with a ragged edge, `y` above the ground. `mat` is one of the edge materials: solid at v = 0, ragged at v = 1. Its inside lies flat on the texture, folded once along the middle;
+/// round it runs a rim with the ragged side out, on which the texture is as small along the edge as across, so that nothing in it is drawn out into circles (BASICS 68).
 fn patch(r: &mut Rng, rx: f32, rz: f32, y: f32, mat: Mat, col: [u8; 3]) -> MeshData {
-    let n = 28u32; let (p1, p2, a1, a2) = (r.range(0.0, 6.0), r.range(0.0, 6.0), r.range(0.06, 0.13), r.range(0.03, 0.08)); let turns = ((rx + rz) * std::f32::consts::PI / mat.info().tile_m).round().max(2.0);
-    let mut m = MeshData::new(); let mut put = |p: Vec3, uv: Vec2| { let mut v = Vertex::new(p, Vec3::Y, uv); v.mat = mat as u8; v.col = [col[0], col[1], col[2], 255]; m.verts.push(v) }; put(Vec3::Y * y, Vec2::ZERO);
-    for (s, v) in [(0.55f32, 0.02f32), (1.0, 1.0)] { for k in 0..=n { let t = k as f32 / n as f32; let a = t * std::f32::consts::TAU; let w = 1.0 + (a * 2.0 + p1).sin() * a1 + (a * 5.0 + p2).sin() * a2; put(vec3(a.cos() * rx * w * s, y, a.sin() * rz * w * s), vec2(t * turns, v)) } }
-    let w = n + 1; for k in 0..n { let (a, b) = (1 + k, 2 + k); m.idx.extend([0, b, a, a, b, b + w, a, b + w, a + w]) } m
+    const INNER: f32 = 0.6; const V0: f32 = 0.3; const SOLID: f32 = 0.42; let tau = std::f32::consts::TAU;
+    let n = 28u32; let (p1, p2, a1, a2) = (r.range(0.0, 6.0), r.range(0.0, 6.0), r.range(0.06, 0.13), r.range(0.03, 0.08)); let turns = (tau * 0.5 * (1.0 + INNER) * (1.0 - V0) / (1.0 - INNER)).round();
+    let at = |k: u32, s: f32| { let a = (k % n) as f32 / n as f32 * tau; let w = 1.0 + (a * 2.0 + p1).sin() * a1 + (a * 5.0 + p2).sin() * a2; vec3(a.cos() * rx * w * s, y, a.sin() * rz * w * s) };
+    let mut m = MeshData::new(); let mut put = |p: Vec3, uv: Vec2| { let mut v = Vertex::new(p, Vec3::Y, uv); v.mat = mat as u8; v.col = [col[0], col[1], col[2], 255]; m.verts.push(v) };
+    // the inside: middle and one ring, a little into the rim and uneven, so that no circle shows where the two meet
+    let rough: Vec<f32> = (0..n).map(|_| INNER + r.range(0.02, 0.16)).collect(); let k = SOLID / (rz * (INNER + 0.16) * (1.0 + a1 + a2)); let flat = |p: Vec3| vec2(p.x * k, 0.02 + p.z.abs() * k); let up = Vec3::Y * 0.002;
+    put(Vec3::Y * y + up, flat(Vec3::ZERO)); for i in 0..n { let p = at(i, rough[i as usize]); put(p + up, flat(p)) }
+    for (s, v) in [(INNER, V0), (1.0, 1.0)] { for i in 0..=n { put(at(i, s), vec2(i as f32 / n as f32 * turns, v)) } }
+    for i in 0..n { m.idx.extend([0, 1 + (i + 1) % n, 1 + i]); let a = 1 + n + i; let (b, w) = (a + 1, n + 1); m.idx.extend([a, b, b + w, a, b + w, a + w]) } m
 }
 fn rubble(reg: &MeshRegistry, name: &str) -> Option<MeshData> {
     let whole = reg.asset(reg.get(name)?); let size = whole.max - whole.min; let (rx, rz) = (size.x * 0.5, size.z * 0.5); let mid = (whole.max + whole.min) * 0.5; let snow = name.contains("snow"); let mut r = Rng::new(0x5EED ^ name.len() as u64 * 977 ^ name.as_bytes().last().copied().unwrap_or(0) as u64);
@@ -41,21 +47,31 @@ pub fn register(reg: &mut MeshRegistry) {
     for (n, m) in new { let far = m.simplified(0.35, 0.03); reg.add_lods(&n, vec![(m, 26.0), (far, 120.0)], vec![]); }
 }
 
-pub struct Remains { kinds: Vec<Option<MeshId>>, /// object, mesh, place
+/// Height and slope of the sheet that fits uneven ground best over its whole size (`half`, m): one that only knew the ground at its middle was cut off along straight lines where the ground
+/// rose through it. Of what still stands out most is let through, so that nobody sees under the other side. Next to a cliff the cliff does not count.
+pub fn lie(at: Vec3, turn: Quat, half: Vec2, ground: impl Fn(f32, f32) -> f32) -> (f32, Vec3) {
+    const N: usize = 16; const STEEP: f32 = 0.75; const LIFT: f32 = 0.08; let y0 = ground(at.x, at.z); let mut s = [(Vec2::ZERO, 0.0f32); N * 2];
+    for (k, q) in s.iter_mut().enumerate() { let ring = if k < N { 0.92 } else { 0.55 }; let p = Vec2::from_angle(k as f32 / N as f32 * std::f32::consts::TAU) * half * ring; let w = turn * vec3(p.x, 0.0, p.y); let most = p.length() * STEEP; *q = (p, (ground(at.x + w.x, at.z + w.z) - y0).clamp(-most, most)) }
+    let sum = |f: &dyn Fn(&(Vec2, f32)) -> f32| s.iter().map(f).sum::<f32>(); let mid = sum(&|q| q.1) / s.len() as f32;
+    let slope = vec2(sum(&|q| q.1 * q.0.x) / sum(&|q| q.0.x * q.0.x).max(1e-4), sum(&|q| q.1 * q.0.y) / sum(&|q| q.0.y * q.0.y).max(1e-4));
+    let out = s.iter().map(|q| q.1 - mid - slope.dot(q.0)).fold(-mid, f32::max).max(0.0); (y0 + mid + (out * 0.7).min(LIFT), (turn * vec3(-slope.x, 1.0, -slope.y)).normalize_or(Vec3::Y))
+}
+
+pub struct Remains { kinds: Vec<Option<(MeshId, Vec2)>>, /// object, mesh, place
     pub all: Vec<(u32, MeshId, Vec3, Quat)> }
 impl Remains {
     pub fn new(sim: &Sim, reg: &MeshRegistry) -> Remains {
-        let mut kinds = vec![None; reg.meshes.len()]; for n in ROCKS.into_iter().chain(CARS.iter().map(|c| c.0)) { if let (Some(i), Some(m)) = (reg.get(n), reg.get(&name_of(n))) { kinds[i.0 as usize] = Some(m) } }
+        let mut kinds = vec![None; reg.meshes.len()]; for (i, a) in reg.meshes.iter().enumerate() { let n = crate::undressed(&a.name); if ROCKS.contains(&n) || CARS.iter().any(|c| c.0 == n) { kinds[i] = reg.get(&name_of(n)).map(|m| { let a = reg.asset(m); (m, (a.max - a.min).xz() * 0.5) }) } }
         let n = sim.world.objects.iter().filter(|o| kinds.get(o.mesh.0 as usize).is_some_and(|k| k.is_some())).count(); Remains { kinds, all: Vec::with_capacity(n) }
     }
     /// Once per destroyed object.
     pub(crate) fn add(&mut self, sim: &Sim, object: u32) {
-        let Some(o) = sim.world.objects.get(object as usize) else { return }; let Some(mesh) = self.kinds.get(o.mesh.0 as usize).copied().flatten() else { return }; if self.all.len() >= self.all.capacity() { return }
-        // it lies on what is under it: flat on floors, along the slope outdoors
-        let hit = sim.phys.raycast(o.pos + Vec3::Y * 0.6, Vec3::NEG_Y, 2.5, |w| w == Owner::Object(object)); let (y, soil) = match hit { Some(h) => (h.pos.y, h.owner == Owner::Terrain), None => (sim.phys.ground(o.pos.x, o.pos.z), true) }; let g = |x: f32, z: f32| sim.phys.ground(o.pos.x + x, o.pos.z + z); let e = 0.9;
-        let up = if soil { vec3(g(-e, 0.0) - g(e, 0.0), 2.0 * e, g(0.0, -e) - g(0.0, e)).normalize_or(Vec3::Y) } else { Vec3::Y }; let f = (o.rot * Vec3::NEG_Z).xz(); let yaw = (-f.x).atan2(-f.y);
-        self.all.push((object, mesh, vec3(o.pos.x, y, o.pos.z), Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(yaw)));
+        let Some(o) = sim.world.objects.get(object as usize) else { return }; let Some((mesh, size)) = self.kinds.get(o.mesh.0 as usize).copied().flatten() else { return }; if self.all.len() >= self.all.capacity() { return }
+        let f = (o.rot * Vec3::NEG_Z).xz(); let yaw = (-f.x).atan2(-f.y); let turn = Quat::from_rotation_y(yaw);
+        // it lies on what is under it: flat on floors, on the ground outdoors as well as a flat sheet can
+        let hit = sim.phys.raycast(o.pos + Vec3::Y * 0.6, Vec3::NEG_Y, 2.5, |w| w == Owner::Object(object)); let (y, up) = match hit { Some(h) if h.owner != Owner::Terrain => (h.pos.y, Vec3::Y), _ => lie(o.pos, turn, size * o.scale, |x, z| sim.phys.ground(x, z)) };
+        self.all.push((object, mesh, vec3(o.pos.x, y, o.pos.z), Quat::from_rotation_arc(Vec3::Y, up) * turn));
     }
-    pub fn draw(&self, eye: Vec3, range: f32, mut f: impl FnMut(Drawn)) { let r = range.min(120.0); for &(object, mesh, pos, rot) in &self.all { if pos.distance_squared(eye) < r * r { f(Drawn { object, mesh, pos, rot }) } } }
+    pub fn draw(&self, eye: Vec3, range: f32, mut f: impl FnMut(Drawn)) { let r = range.min(120.0); for &(object, mesh, pos, rot) in &self.all { if pos.distance_squared(eye) < r * r { f(Drawn::new(object, mesh, pos, rot)) } } }
     pub fn hash(&self, u: &mut impl FnMut(u64)) { u(self.all.len() as u64); for a in &self.all { u(a.0 as u64); u(a.2.y.to_bits() as u64) } }
 }

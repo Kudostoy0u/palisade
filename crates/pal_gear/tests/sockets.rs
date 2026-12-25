@@ -13,10 +13,17 @@ fn sockets_sit_on_geometry() {
     for k in ItemKind::ALL.into_iter().filter(|k| k.is_gun() && (k.def().ready || e.iter().any(|e| e.0 == k.mesh_name()))) { // unfinished guns count from the day their model is registered
         let f = e.iter().find(|e| e.0 == k.mesh_name()).expect("registered").1; let m = f().0; let s = pal_gear::sockets(k);
         // muzzle: the foremost ring around the bore axis is centred on the socket
-        // a rocket in the tube is not part of the barrel, so the muzzle is measured on the gun without its moving parts; the minigun's barrels turn, they are one
-        let tube = e.iter().find(|e| k != ItemKind::Minigun && e.0 == format!("{}_body", k.mesh_name())).map_or_else(|| m.clone(), |e| e.1().0);
+        // a rocket in the tube is not part of the barrel, so the muzzle is measured on the gun without its moving parts; the minigun's barrels turn and the heavy sniper's slides back, they are one
+        let tube = e.iter().find(|e| !matches!(k, ItemKind::Minigun | ItemKind::HeavySniper) && e.0 == format!("{}_body", k.mesh_name())).map_or_else(|| m.clone(), |e| e.1().0);
         let ring: Vec<Vec3> = tube.verts.iter().map(|v| v.p()).filter(|p| (p.z - s.muzzle.z).abs() < 0.004 && (*p - s.muzzle).truncate().length() < 0.09).collect();
-        let c = ring.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |a, p| (a.0.min(*p), a.1.max(*p))); let muzzle = if ring.is_empty() { f32::MAX } else { ((c.0 + c.1) * 0.5).distance(s.muzzle) };
+        let off = |ring: &[Vec3]| { let c = ring.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |a, p| (a.0.min(*p), a.1.max(*p))); if ring.is_empty() { f32::MAX } else { ((c.0 + c.1) * 0.5).distance(s.muzzle) } };
+        // these two have a bore that does not sit in the middle of the front face (square slide, ejector housing): there a closed circle round the socket counts, points on one radius in every direction
+        let out = |p: &Vec3| (*p - s.muzzle).truncate().length(); let far: Vec<Vec3> = ring.iter().copied().filter(|p| out(p) > 0.0025).collect(); let inner = far.iter().map(out).fold(f32::MAX, f32::min);
+        let bore: Vec<Vec3> = far.into_iter().filter(|p| out(p) < inner + 0.0008).collect();
+        let mut turn: Vec<f32> = bore.iter().map(|p| (p.y - s.muzzle.y).atan2(p.x - s.muzzle.x)).collect(); turn.sort_by(f32::total_cmp);
+        let gap = turn.iter().zip(turn.iter().cycle().skip(1)).map(|(a, b)| (b - a).rem_euclid(std::f32::consts::TAU)).fold(0.0, f32::max);
+        let closed = turn.len() >= 8 && gap < 1.0;
+        let muzzle = match k { ItemKind::HeavyPistol | ItemKind::Revolver => if closed { off(&bore) } else { f32::MAX }, _ => off(&ring) };
         let front = tube.bounds().0.z; if front < s.muzzle.z - 0.005 { bad.push(format!("{k:?}: geometry {:.3} m in front of the muzzle", s.muzzle.z - front)); }
         for (n, d) in [("muzzle", muzzle), ("left_hand", near(&m, s.left_hand)), ("sight", near(&m, s.sight)), ("eject", near(&m, s.eject))] { println!("{k:?} {n} {:.1} mm", d * 1000.0); if d > 0.005 { bad.push(format!("{k:?}: {n} is {:.1} mm off the mesh", d * 1000.0)); } }
     }

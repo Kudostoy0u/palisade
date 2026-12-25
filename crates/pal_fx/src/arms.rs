@@ -15,7 +15,7 @@ impl Fx {
         let at = if mine { self.to_lens(p - self.cam.pos) } else { p }; let d = if mine { self.to_lens(dir) } else { dir };
         let i = match self.barrels.iter().position(|b| b.actor == actor) { Some(i) => i, None => { if self.barrels.len() >= 32 { self.barrels.remove(0); } self.barrels.push(Barrel { actor, at, dir: d, mine, since: 9.0, burn: 0.0, heat: 0.0, acc: 0.0, shots: 0 }); self.barrels.len() - 1 } };
         let b = &mut self.barrels[i]; (b.at, b.dir, b.mine) = (at, d, mine); if b.since > 0.25 { b.burn = 0.0 } b.since = 0.0; b.heat = (b.heat + 0.03).min(1.0); b.shots = b.shots.wrapping_add(1); let odd = b.shots % 3 == 0;
-        let right = dir.cross(Vec3::Y).normalize_or(Vec3::X); self.casing(port.unwrap_or(p - dir * 0.62 - Vec3::Y * 0.05), right, 0.044, hex(0xE8B65A, 1.1));
+        let right = dir.cross(Vec3::Y).normalize_or(Vec3::X); self.casing(port.unwrap_or(p - dir * 0.62 - Vec3::Y * 0.05), right, 0.045, hex(0xC2924E, 1.05));
         if odd { for _ in 0..self.n(1.0, p) { let v = sim::cone(&mut self.rng, dir, 0.22) * self.r(9.0, 18.0); self.spark(p, v, 0.02, 0.14, hex(0xFFC46A, 8.0), -6.0) } }
     }
     pub(crate) fn has_barrel(&self, actor: ActorId) -> bool { self.barrels.iter().any(|b| b.actor == actor) }
@@ -30,14 +30,16 @@ impl Fx {
         bs.retain_mut(|b| {
             b.since += dt; let (p, dir) = if b.mine { (self.cam.pos + self.from_lens(b.at), self.from_lens(b.dir).normalize_or(self.view.fwd)) } else { (b.at, b.dir) }; let d = self.dist(p); let hot = b.since < HOLD;
             if hot && d < 420.0 {
-                b.burn += dt; let far = (d / 60.0).clamp(1.0, 3.0); let mine = if b.mine { 0.45 + 0.4 * smoothstep(1.6, 4.6, d) } else { 1.0 };
+                b.burn += dt; let far = (d / 60.0).clamp(1.0, 3.0); let mine = if b.mine { 0.6 + 0.4 * smoothstep(1.2, 3.2, d) } else { 1.0 };
                 // smooth noise, faster than the eye follows and slower than the frames, so it burns instead of blinking; it leans back a little between two bullets
                 let w = |f: f32, o: f32| (t * f + o).sin(); let o = b.actor as f32 * 1.7; let beat = 1.0 - 0.28 * smoothstep(0.012, 0.07, b.since); let k = (0.82 + 0.16 * w(71.0, o) + 0.1 * w(113.0, o * 2.0)) * beat * (0.55 + 0.45 * smoothstep(0.0, 0.05, b.burn));
                 let right = dir.cross(Vec3::Y).normalize_or(Vec3::X); let up = right.cross(dir); let col = hex(0xFFC060, 8.0); let l = 0.78 * k * far.min(1.6);
                 self.draw(p + dir * l * 0.46, 0.25 * mine * far, spr::JET, col, 0.95, 1.0, dir * l, 0.0); self.draw(p + dir * l * 0.7, 0.36 * mine * far, spr::JET, hex(0xFF8A3A, 3.0), 0.5, 1.0, dir * l * 1.5, 0.0);
                 // short tongues between the barrels, going round with them
-                for i in 0..3 { let a = t * 31.0 + o + i as f32 * TAU / 3.0; let u = (dir * 0.8 + (right * a.cos() + up * a.sin()) * 0.62).normalize_or(dir); let q = l * (0.42 + 0.14 * w(90.0, i as f32 * 2.1)); self.draw(p + u * q * 0.42, 0.15 * mine * far, spr::JET, col * 0.8, 0.8, 1.0, u * q, 0.0) }
-                self.draw(p + dir * 0.06, 0.34 * mine * far * (0.9 + 0.2 * k), spr::GLOW_CORE, col * 0.8, 0.8 * k, 1.0, Vec3::ZERO, 0.0); self.draw(p + dir * 0.12, 0.95 * mine * far, spr::GLOW, col * 0.07, 0.5 * k, 1.0, Vec3::ZERO, 0.0);
+                for i in 0..3 { let a = t * 31.0 + o + i as f32 * TAU / 3.0; let u = (dir * 0.55 + (right * a.cos() + up * a.sin()) * 0.85).normalize_or(dir); let q = l * (0.62 + 0.16 * w(90.0, i as f32 * 2.1)); self.draw(p + u * q * 0.42, 0.22 * mine * far, spr::JET, col * 0.8, 0.8, 1.0, u * q, 0.0) }
+                // from behind one looks along the fire and sees only its width: a ragged star stands at the mouth and turns with the barrels
+                self.draw(p + dir * 0.08, 0.92 * k * mine * far, spr::STAR_A, col, 0.85, 1.0, Vec3::ZERO, t * 31.0 + o);
+                self.draw(p + dir * 0.06, 0.46 * mine * far * (0.9 + 0.2 * k), spr::GLOW_CORE, col * 0.8, 0.8 * k, 1.0, Vec3::ZERO, 0.0); self.draw(p + dir * 0.12, 0.95 * mine * far, spr::GLOW, col * 0.07, 0.5 * k, 1.0, Vec3::ZERO, 0.0);
                 if d < 160.0 { self.held.push(PointLight { pos: p + dir * 0.4, radius: 4.2, color: hex(0xFFB860, 4.6) * k }) }
             }
             // thin smoke: while firing it is torn forwards and aside, afterwards it climbs from the barrels until they are cold

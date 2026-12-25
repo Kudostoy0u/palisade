@@ -12,6 +12,11 @@ inline float3 person(constant Frame& F, Surf s, float3 v, float sh, float look) 
     else if (look > 0.03) { float f = pow(1 - ndv, 2.6) * look; c += (sun * saturate(ndl * 0.6 + 0.4) * 0.34 + sky * 0.42) * f * mix(s.alb, sqrt(s.alb), 0.6); /* fibres standing up at the silhouette */ }
     return c;
 }
+// Preserve terrain relief in cool shades. Limit the sky and specular highlights to the same cold palette.
+inline float3 thermal_cold(float3 c) {
+    float y = max(luma(c), 0.0f);
+    return mix(float3(0.006, 0.016, 0.076), float3(0.18, 0.66, 1.45), y / (y + 0.48));
+}
 fragment LO light_fs(FsQ in [[stage_in]], half4 hdr [[color(0)]], half4 alb [[color(1)]], half4 nrm [[color(2)]], half4 misc [[color(3)]], half2 mot [[color(4)]], float depth [[color(5)]], constant Frame& F [[buffer(0)]],
     texture2d<half> noise [[texture(2)]], depth2d_array<float> sm [[texture(3)]], depth2d<float> top [[texture(8)]], texture2d<half> cloudA [[texture(9)]], texture2d<half> cloudB [[texture(10)]]) {
     LO o; float3 ray = px_ray(F, in.pos.xy);
@@ -19,16 +24,26 @@ fragment LO light_fs(FsQ in [[stage_in]], half4 hdr [[color(0)]], half4 alb [[co
     if (depth <= 0) { float3 d = normalize(ray); float3 c = sky_grad(F, d); float s = dot(d, F.sun.xyz); float2 cu = oct_hemi(normalize(float3(d.x, max(d.y, 0.0), d.z))); half4 cl = mix(cloudA.sample(s_lin, cu), cloudB.sample(s_lin, cu), half(F.misc.x)); float hz = smoothstep(0.0, 0.05, d.y);
         c += F.disc.xyz * (smoothstep(0.99955, 0.99985, s) * 14.0 + pow(saturate(s), 900.0) * 2.2) * float(cl.a); c = c * mix(1.0, float(cl.a), hz) + float3(cl.rgb) * hz;
         if (F.fog.w > 0) { float cl2 = float(noise.sample(s_rep, d.xz / (abs(d.y) + 0.25) * 0.12 + F.cam.w * 0.006).r); c = mix(c, SQUALL_FOG * F.near.z * (0.70 + 1.1 * cl2), F.fog.w * 0.93); }
+        if (F.cam_f.w > 0) c = mix(c, thermal_cold(c), F.cam_f.w);
         float4 pc = F.prev_vp * float4(F.prev_cam.xyz + d * 1000.0, 1); o.hdr = half4(half3(c), 0); o.mot = motion(F, in.pos.xy, pc.xyw); return o; }
     float vz = F.sun.w / depth; float3 wp = F.cam.xyz + ray * vz; float3 v = -normalize(ray); Surf s; s.alb = float3(alb.rgb); s.n = float3(oct_dec(nrm.xy)); s.rough = clamp(float(nrm.z), 0.08, 1.0); s.metal = misc.x; s.spec = misc.y; s.ao = alb.a; s.cls = uint(nrm.w * 3.0h + 0.5h);
     float nz = ign(in.pos.xy, F.jit.w); float ndl = saturate(dot(s.n, F.sun.xyz)); float sh = (s.cls == 0 && ndl <= 0) ? 0 : shadow_at(F, sm, wp, s.n, ndl, nz, int(F.misc.w)); sh *= cloud_shadow(F, noise, wp); if (wp.y < 0) { float ca = noise.sample(s_rep, wp.xz * 0.11 + F.cam.w * 0.02).g * noise.sample(s_rep, wp.xz * 0.083 - F.cam.w * 0.017).g; sh *= 0.75 + 2.2 * ca * saturate(-wp.y * 2); }
-    float sv = sky_vis(F, top, wp, s.n, nz); Lit l = shade(F, s, wp, v, sh, sv); float3 c = l.c + float3(hdr.rgb); 
+    if (s.cls == 0 && misc.z < 0.4h) s.cls = misc.z > 0.1h ? 3 : misc.w > 0.5h ? 4 : 0;    // the ground, and meshes with a colour of their own (rock, tar, setts): see shade_fill
+    float sv = sky_vis(F, top, wp, s.n, nz, s.cls == 1); Lit l = shade(F, s, wp, v, sh, sv); float3 c = l.c + float3(hdr.rgb); 
     // class mask for the look check: red = what it is, green = sunlit, blue = facing up
     if (F.fog.z > 1.5) { o.hdr = half4(1, 1, 1, 0); o.mot = mot; return o; }
     if (F.fog.z > 0.5) { bool leaf = s.cls == 1; bool rock = misc.z > 0.1h && misc.z < 0.4h && s.n.y < 0.72; float id = leaf ? (misc.z > 0.5h ? 0.8 : 0.4) : misc.z > 0.9h ? 1.0 : rock ? 0.5 : misc.z > 0.1h && misc.z < 0.4h ? 0.6 : 0.2; if (vz > 150) id = 0.1; o.hdr = half4(half(id), half(sh * (leaf ? saturate(ndl * 2) : ndl)), half(s.n.y * 0.5 + 0.5), 0); o.mot = mot; return o; }
     // characters: a soft sky rim plus a small lift that grows with distance, so a figure separates from the ground at 60 m
     if (misc.z > 0.9h && s.cls != 1) { c += person(F, s, v, sh, float(misc.w)); float nv = saturate(dot(s.n, v)); float far = smoothstep(8.0, 60.0, vz); float rim = pow(1 - nv, 3.2) * (0.35 + 0.65 * saturate(s.n.y * 0.6 + 0.55)); c = c * (1.07 + 0.16 * far) + (F.amb_sky.xyz * 0.42 + F.sun_col.xyz * 0.10 * sh) * rim * mix(0.30, 1.0, s.ao) * (0.35 + 0.65 * sqrt(s.alb)); }
     float4 ae = aerial(F, wp); /* far land keeps its hue: what the haze takes in contrast is given back as colour */ float3 lit = max(mix(float3(luma(c)), c, 1 + 1.1 * (1 - ae.w) * (1 - F.fog.w)), 0.0) * ae.w + ae.xyz;
+    if (F.cam_f.w > 0) {
+        float3 image = thermal_cold(lit);
+        if (misc.z > 0.93h && misc.z < 0.97h) {
+            float heat = saturate(dot(s.n, v)) * 0.70 + (s.cls == 2 ? 0.30 : 0.0);
+            image = mix(float3(3.5, 0.14, 0.012), float3(6.0, 3.7, 0.58), heat * heat);
+        }
+        lit = mix(lit, image, F.cam_f.w);
+    }
     o.hdr = half4(half3(lit), half(saturate(l.amb * luma(l.c) * ae.w / max(luma(lit), 1e-4)))); o.mot = mot; return o;
 }
 struct PL { float4 p; float4 c; };

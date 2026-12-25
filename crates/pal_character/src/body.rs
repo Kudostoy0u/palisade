@@ -4,6 +4,7 @@ use pal_core::*;
 #[path = "body_fold.rs"] pub mod fold;
 #[path = "body_form.rs"] pub mod form;
 #[path = "body_hair.rs"] pub mod hair;
+#[path = "body_heads.rs"] pub mod heads;
 #[path = "body_hero.rs"] pub mod hero;
 #[path = "body_hero_kit.rs"] pub mod hero_kit;
 #[path = "body_hero_low.rs"] pub mod hero_low;

@@ -15,10 +15,10 @@ fn island() -> &'static (MeshRegistry, Arc<WorldData>) {
 fn check(s: &Sim) {
     for a in &s.actors {
         assert!(a.mv.pos.is_finite() && a.mv.vel.is_finite() && a.recoil.is_finite() && a.spread.is_finite(), "{} {:?}", a.id, a.mv);
-        assert!((0.0..=100.0).contains(&a.health) && (0.0..=100.0).contains(&a.shield) && a.alive == (a.health > 0.0));
+        assert!((0.0..=100.0).contains(&a.health) && (0.0..=100.0).contains(&a.shield) && a.alive == (a.health > 0.0 || a.down.is_some()));
         assert!(a.ammo.iter().chain(&a.res).all(|n| *n <= BULK_CAP) && a.selected <= 5 && a.interact_t <= 1.0);
         if a.alive && a.mv.mode == MoveMode::Ground { assert!(a.mv.pos.y > s.phys.ground(a.mv.pos.x, a.mv.pos.z) - 0.6, "{} under the terrain at {}", a.id, a.mv.pos) }
-        for q in a.slots.iter().flatten() { assert!(q.count >= 1 && q.count <= stack_max(q.item)); assert!(q.mag <= gun(q.item, q.rarity).map_or(0, |g| g.mag)) }
+        for q in a.slots.iter().flatten() { assert!(q.count >= 1 && q.count <= stack_max(q.item)); assert!(q.mag <= gun(q.item, q.rarity).map_or(q.item.def().charges, |g| g.mag), "{:?} {}", q.item, q.mag) }
         if !a.alive { assert!(a.build_piece.is_none() && a.edit.is_none() && a.interact.is_none()) }
     }
     for p in &s.pickups { assert!(p.pos.is_finite() && p.stack.count > 0 && p.pos.y > s.phys.ground(p.pos.x, p.pos.z) - 0.5, "{p:?}") }

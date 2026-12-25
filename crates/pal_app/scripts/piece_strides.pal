@@ -1,0 +1,5 @@
+# The piece "longer strides" in a preview: a run and a sprint seen from the side, always from the same place as the clips of a release.
+play ground; freeze on; storm off; god on; hud off; wait 0.5
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 4.5; wait 2.4; film run 1.0; wait 1.6; orbit off
+tp -146 -305; face 90 0; press Slot1; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 4.0; hold Sprint 4.0; wait 1.8; film sprint 1.0; wait 1.6; orbit off
+quit

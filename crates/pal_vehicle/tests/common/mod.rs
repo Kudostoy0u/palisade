@@ -12,6 +12,8 @@ pub fn reg() -> MeshRegistry {
     r.add("fence", bbox(vec3(3.0, 1.1, 0.1), 0.0, 1).at(Vec3::Y * 0.55), vec![Shape::boxy(vec3(0.0, 0.55, 0.0), vec3(3.0, 1.1, 0.1))]);
     r
 }
+/// Meshes for the generated island. Plain stand-ins by default, quick but without most of the city; with `PAL_REAL=1` the real ones, as far as `pal_world`'s example `cache_props` has written them.
+pub fn island_meshes() -> MeshRegistry { if std::env::var_os("PAL_REAL").is_some() { pal_world::proxy::dev_registry() } else { let mut r = MeshRegistry::new(); pal_world::proxy::fill(&mut r); r } }
 /// What lies about: mesh, position (y above the ground), yaw, hit points.
 pub type Thing = (&'static str, Vec3, f32, f32);
 /// 2 km of road surface with height `h(x, z)`, one sample every `step` metres.

@@ -17,7 +17,7 @@ const COAST: f32 = 1.5;
 
 /// What the driver wants, after all rules: -1..1 each; `steer` + = left.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub struct Pedals { pub gas: f32, pub steer: f32, pub hand: bool, pub horn: bool, /// jump held: turns a flipped vehicle over
+pub struct Pedals { pub boost: bool, pub gas: f32, pub steer: f32, pub hand: bool, pub horn: bool, /// jump held: turns a flipped vehicle over
     pub lift: bool }
 
 /// `pos` = centre of mass, `ang` = world axis times rad/s.
@@ -159,24 +159,45 @@ pub fn roll(s: &Spec, b: &mut Body, t: &mut [Tyre; 4], d: &Drive, hf: &HeightFie
 /// Points of the hull that carry it, model space, and how deep they lie at rest.
 const HULL: [Vec3; 8] = [vec3(-0.45, 0.06, -1.75), vec3(0.45, 0.06, -1.75), vec3(-0.68, 0.0, -0.45), vec3(0.68, 0.0, -0.45), vec3(-0.68, 0.0, 0.95), vec3(0.68, 0.0, 0.95), vec3(-0.6, 0.0, 2.3), vec3(0.6, 0.0, 2.3)];
 pub const DRAUGHT: f32 = 0.26;
+/// Hold of the screw in water this deep: all of it from 0.4 m, none under 0.1 m.
+fn bite(deep: f32) -> f32 { saturate((deep - 0.10) / 0.30) }
+/// So shallow under the stern that the screw cannot move her: the crew has to shove.
+pub(crate) fn shallow(b: &Body, hf: &HeightField, level: Option<f32>) -> bool { let q = b.at(SCREW); level.is_none_or(|l| bite(l - hf.height(q.x, q.z)) < 0.5) }
+/// Braking of a hull close over the bottom, 1/m: nothing at a crawl, much at speed.
+const SHOAL: f32 = 0.06;
+/// The forefoot, for spray.
+pub const STEM: Vec3 = vec3(0.0, 0.06, -1.75);
 /// Where the screw pushes; it must be under water.
 pub const SCREW: Vec3 = vec3(0.0, 0.05, 2.6);
 /// The hull turns about a point this far ahead of the screw.
 pub const HULL_BASE: f32 = 3.0;
-/// A hull on water, one sub-step. Returns (share of the hull in the water, screw in the water).
-pub fn float(s: &Spec, b: &mut Body, d: &Drive, hf: &HeightField, h: f32) -> (f32, bool) {
-    let Some(level) = d.level else { b.ang -= b.ang * (1.0 * h); return (0.0, false) }; let m = b.mass(); let mut wet = 0.0; let v = b.vel.dot(b.fwd()); let plane = smoothstep(5.0, 13.0, v);
-    for (i, q) in HULL.iter().enumerate() { let p = b.at(*q); let deep = level - p.y; if deep <= 0.0 || hf.height(p.x, p.z) > level { continue }
+/// Fastest turn of the hull, rad/s: beyond it she spins on the spot and slides sideways instead of carving a bend.
+pub const HULL_SWING: f32 = 1.25;
+/// Waves: length m, height above and below still water m, direction (unit vector). Low, because the sea is drawn flat with its waves only shaded: she must not seem to hover or sink.
+const WAVES: [(f32, f32, Vec2); 3] = [(17.0, 0.025, vec2(0.80, 0.60)), (11.0, 0.036, vec2(-0.50, 0.866)), (7.0, 0.015, vec2(0.96, -0.28))];
+/// Surface above the still level at a point, metres, `t` seconds into the match; `deep` = depth of the water there: no waves where it is shallow.
+pub fn swell(x: f32, z: f32, deep: f32, t: f32) -> f32 { let mut y = 0.0; for (l, a, d) in WAVES { let k = std::f32::consts::TAU / l; y += a * (k * (d.x * x + d.y * z) - (k * GRAVITY).sqrt() * t).sin() } y * smoothstep(0.5, 2.5, deep) }
+/// How far the hull lifts its bow, rad: she climbs onto her own bow wave under power, comes down onto the plane, and settles by the head when the gas goes and her wake catches up with the stern.
+fn trim(v: f32, push: f32) -> f32 { let hump = smoothstep(1.0, 4.0, v) * (1.0 - smoothstep(6.0, 12.0, v)); let settle = smoothstep(1.5, 4.0, v) * (1.0 - smoothstep(6.0, 11.0, v)); 0.098 * hump * push + 0.040 * smoothstep(5.0, 13.0, v) - 0.026 * settle * (1.0 - push) }
+/// A hull on still water, one sub-step. Returns (share of the hull in the water, screw in the water).
+pub fn float(s: &Spec, b: &mut Body, d: &Drive, hf: &HeightField, h: f32) -> (f32, bool) { sail(s, b, d, hf, h, None) }
+/// The same with the waves of that moment: seconds into the match, and how high they are (1 = as at sea).
+pub fn sail(s: &Spec, b: &mut Body, d: &Drive, hf: &HeightField, h: f32, waves: Option<(f32, f32)>) -> (f32, bool) {
+    let Some(level) = d.level else { b.ang -= b.ang * (1.0 * h); return (0.0, false) }; let m = b.mass(); let mut wet = 0.0; let mut shoal = 0.0; let v = b.vel.dot(b.fwd()); let plane = smoothstep(5.0, 13.0, v);
+    // the angles she wants: the bow up or down, and leaning into a bend. The water carries her as if she lay level at them
+    let bow = trim(v, d.gas.max(0.0) * d.engine); let roll = (b.ang.y * v * 0.012).clamp(-0.22, 0.22);
+    for (i, q) in HULL.iter().enumerate() { let p = b.at(*q); let bed = level - hf.height(p.x, p.z); shoal += 0.125 * (1.0 - smoothstep(0.05, 0.65, p.y - level + bed)); let deep = level + waves.map_or(0.0, |(t, high)| high * swell(p.x, p.z, bed, t)) - p.y; if deep <= 0.0 || bed < 0.0 { continue }
         wet += 0.125; let vy = b.vel_at(p).y; let lift = if i < 4 { 1.0 + 0.9 * plane } else { 1.0 + 0.25 * plane };
-        let f = m / 8.0 * (GRAVITY / DRAUGHT * deep.min(0.9) * lift - vy * 7.0); b.push(p, Vec3::Y * f.max(0.0) * h) }
-    let q = b.at(SCREW); let screw = level > q.y && hf.height(q.x, q.z) < level;
+        let f = m / 8.0 * (GRAVITY / DRAUGHT * (deep - bow * q.z + roll * q.x).clamp(0.0, 0.9) * lift - vy * 7.0); b.push(p, Vec3::Y * f.max(0.0) * h) }
+    // the screw loses its hold where the water under the stern gets shallow, and the hull drags its own wave over the bottom
+    let q = b.at(SCREW); let bite = if level > q.y { bite(level - hf.height(q.x, q.z)) } else { 0.0 }; let screw = bite > 0.0;
     if wet > 0.0 {
         let f = b.fwd(); let f = vec3(f.x, 0.0, f.z).normalize_or(Vec3::NEG_Z); let side = f.cross(Vec3::Y); let brake = braking(d.gas, v);
-        let mut a = if screw && brake == 0.0 { thrust(s, v, d.gas, 1.0) * d.engine } else { 0.0 }; if brake > 0.0 && screw { a -= v.signum() * s.brake * brake * d.engine } if d.gas == 0.0 { a -= v * 0.45 }
+        let mut a = if screw && brake == 0.0 { thrust(s, v, d.gas, 1.0) * d.engine * bite } else { 0.0 }; if brake > 0.0 && screw { a -= v.signum() * s.brake * brake * d.engine * bite } if d.gas == 0.0 { a -= v * 0.45 } a -= v * v.abs() * SHOAL * shoal;
         let vs = b.vel.dot(side); b.vel += f * a * h - side * vs * (2.6 * wet * h).min(1.0); let sp = b.vel.length(); if sp > 0.1 { b.vel -= b.vel * (drag(s, sp) / sp * h).min(1.0) }
         // the motor swings the stern: at a crawl it still turns a little with the throttle open
-        let go = v + d.gas * 1.2 * (1.0 - saturate(v.abs() / 3.0)) * screw as u8 as f32; let want = go * d.steer.tan() / HULL_BASE; b.ang.y += (want - b.ang.y) * (5.0 * wet * h).min(1.0);
-        let up = b.up(); let lean = (Vec3::Y - side * (b.ang.y * v * 0.012).clamp(-0.22, 0.22)).normalize(); let r = up.cross(lean); b.ang += (r - Vec3::Y * r.y) * 9.0 * wet * h; let a = b.ang; b.ang -= vec3(a.x, 0.0, a.z) * (2.5 * wet * h) }
+        let go = v + d.gas * 1.2 * (1.0 - saturate(v.abs() / 3.0)) * screw as u8 as f32; let want = (go * d.steer.tan() / HULL_BASE).clamp(-HULL_SWING, HULL_SWING); b.ang.y += (want - b.ang.y) * (5.0 * wet * h).min(1.0);
+        let up = b.up(); let lean = (Vec3::Y - side * roll - f * bow).normalize(); let r = up.cross(lean); b.ang += (r - Vec3::Y * r.y) * 9.0 * wet * h; let a = b.ang; b.ang -= vec3(a.x, 0.0, a.z) * (2.5 * wet * h) }
     else { b.ang -= b.ang * (1.2 * h); if b.up().y > 0.1 { b.ang += b.up().cross(Vec3::Y) * 5.0 * h } }
     (wet, screw)
 }

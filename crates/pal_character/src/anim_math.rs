@@ -54,8 +54,23 @@ impl Limb {
         Limb { u0t: f(u / a), l0t: f(l / b), a, b, axis: l / b }
     }
     pub fn reach(&self) -> f32 { self.a + self.b }
+    /// A second hand on a round handle may lie anywhere round it. `tool` = its frame (the handle is +Y) and `o` a point on it, `hold` = wrist and hand in that frame, `was` = the hand against the
+    /// forearm a frame ago. Takes the way round that the arm reaches and the wrist follows with the least turning, or the one given. Returns the wrist from the shoulder `sh`, the hand and the angle.
+    pub fn round(&self, o: Vec3, tool: Quat, hold: (Vec3, Quat), sh: Vec3, pole: Vec3, was: Quat, given: Option<f32>, last: f32) -> (Vec3, Quat, f32) {
+        let full = self.reach() - 0.002; let on = o + tool * (Vec3::Y * hold.0.y); let off = vec3(hold.0.x, 0.0, hold.0.z); let place = |a: f32| { let q = (tool * ry(a)).normalize(); (on + q * off - sh, (q * hold.1).normalize(), a) };
+        let mut best = place(given.unwrap_or(0.0)); if given.is_none() {
+            // all 23 ways round, those next to the last one first: what a way costs by its angle and by its distance alone is known at once, and one that is dearer already needs no arm
+            let mut least = (f32::MAX, i32::MAX); let from = ((last / 0.2).round() as i32).clamp(-11, 11); let angle = |q: Quat| 2.0 * q.w.abs().min(1.0).acos();
+            for k in 0..46 { let n = if k % 2 == 0 { from + k / 2 } else { from - (k + 1) / 2 }; if n.abs() > 11 { continue } let a = n as f32 * 0.2; let (turn, back) = (0.10 * a.abs(), 0.25 * (a - last).abs()); if dearer(turn + back, least.0) { continue }
+                let c = place(a); let far = 12.0 * (c.0.length() - full).max(0.0); if dearer(far + turn + back, least.0) { continue }
+                let (n0, _, l, _, _) = self.bend(sh, sh + c.0.clamp_length_max(full), pole); let w = share_twist(turned(l, n0, &self.l0t), c.1, self.axis, 0.5).conjugate() * c.1; let bent = angle(w);
+                let cost = far + 0.7 * (angle(was.conjugate() * w) - 0.6).max(0.0) + 0.5 * (bent - 1.5).max(0.0) + 3.0 * (bent - 2.1).max(0.0) + turn + back; if (cost, n) < least { least = (cost, n); best = c } } }
+        (best.0.clamp_length_max(full), best.1, best.2)
+    }
     /// Returns (upper rotation, lower rotation, mid position, end position), all model space. Never over-extends: the last 2 cm are approached softly.
-    pub fn solve(&self, root: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat, Vec3, Vec3) {
+    pub fn solve(&self, root: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat, Vec3, Vec3) { let (n, u, l, mid, end) = self.bend(root, target, pole); (turned(u, n, &self.u0t), turned(l, n, &self.l0t), mid, end) }
+    /// The same chain without the turns of its bones, for those who only ask where it lies: normal of the bend, way of the upper and of the lower bone, mid position, end position.
+    pub fn bend(&self, root: Vec3, target: Vec3, pole: Vec3) -> (Vec3, Vec3, Vec3, Vec3, Vec3) {
         const SOFT: f32 = 0.02;
         let d = target - root; let raw = d.length().max(1e-4); let dir = d / raw; let full = self.reach() - 0.0005; let da = full - SOFT;
         let mut len = if raw > da { da + SOFT * (1.0 - (-(raw - da) / SOFT).exp()) } else { raw };
@@ -63,10 +78,14 @@ impl Limb {
         let mut perp = pole - dir * pole.dot(dir); if perp.length_squared() < 1e-6 { perp = dir.any_orthonormal_vector() } let perp = perp.normalize(); let n = dir.cross(perp);
         let c = ((self.a * self.a + len * len - self.b * self.b) / (2.0 * self.a * len)).clamp(-1.0, 1.0); let s = (1.0 - c * c).sqrt();
         let mid = root + (dir * c + perp * s) * self.a; let end = root + dir * len; let u = (mid - root) / self.a; let l = (end - mid) / self.b;
-        let q = |d: Vec3, m0: &Mat3| Quat::from_mat3(&(Mat3::from_cols(d, n.cross(d), n) * *m0));
-        (q(u, &self.u0t), q(l, &self.l0t), mid, end)
+        (n, u, l, mid, end)
     }
 }
+/// The turn of a bone that lies along `d` in a chain that bends about `n`; `m0` = its bind frame.
+fn turned(d: Vec3, n: Vec3, m0: &Mat3) -> Quat { Quat::from_mat3(&(Mat3::from_cols(d, n.cross(d), n) * *m0)) }
+/// In a search for the cheapest: what is known of the price of a try is more than the best one costs. The rest of a price is never below 0, so such a try is lost;
+/// the small margin keeps the order in which the parts were added from deciding.
+pub fn dearer(known: f32, best: f32) -> bool { known > best + best.abs() * 1e-4 + 1e-5 }
 
 pub struct Binds {
     pub arm: [Limb; 2], pub leg: [Limb; 2], hand0t: [Mat3; 2],
@@ -117,17 +136,20 @@ pub struct FootT { /// ankle position
 #[derive(Clone, Copy, Debug)]
 pub struct Rig { /// 0..1: hold the drawn hands to `hand` exactly, past all smoothing (a blow that lands)
     pub pin: f32, /// the point a blow lies on, the maul face as seen from the palm, and how the tool lies at the hit
-    pub hit: Vec3, pub face: Vec3, pub tool: Quat,
+    pub hit: Vec3, pub face: Vec3, pub tool: Quat, pub free: Quat, /// (`free`: how it lies on the free arc it goes back to) and the palm there
+    pub up: Vec3,
     pub hp: Vec3, pub hq: Quat, pub sq: Quat, pub cq: Quat, pub nq: Quat, pub hdq: Quat,
     pub hand: [HandT; 2], pub foot: [FootT; 2],
     /// extra clavicle motion (raise, protract)
     pub shrug: [Vec2; 2],
+    /// thumb (radians, negative stands up, positive closes round something) and pointing finger (on top of `HandT::curl`, negative stretches; only on the right). A gesture sets them
+    pub digits: [Vec2; 2],
     /// weapon rotation / offset in right-hand space
     pub wq: Quat, pub wt: Vec3,
     /// weapon held by something other than the right hand (bolt cycling): model-space pose and weight
     pub wfree: Option<(Vec3, Quat, f32)>,
 }
-impl Default for Rig { fn default() -> Self { let i = Quat::IDENTITY; Rig { pin: 0.0, hit: Vec3::ZERO, face: Vec3::ZERO, tool: Quat::IDENTITY, hp: bp(J::Hips), hq: i, sq: i, cq: i, nq: i, hdq: i, hand: [HandT::default(); 2], foot: [FootT::default(); 2], shrug: [Vec2::ZERO; 2], wq: i, wt: bp(J::Weapon) - bp(J::HandR), wfree: None } } }
+impl Default for Rig { fn default() -> Self { let i = Quat::IDENTITY; Rig { pin: 0.0, hit: Vec3::ZERO, face: Vec3::ZERO, tool: Quat::IDENTITY, free: Quat::IDENTITY, up: Vec3::ZERO, hp: bp(J::Hips), hq: i, sq: i, cq: i, nq: i, hdq: i, hand: [HandT::default(); 2], foot: [FootT::default(); 2], shrug: [Vec2::ZERO; 2], digits: [Vec2::ZERO; 2], wq: i, wt: bp(J::Weapon) - bp(J::HandR), wfree: None } } }
 /// Positions of the torso joints for a rig whose hips/spine/chest/neck/head rotations are already set.
 #[derive(Clone, Copy, Debug)]
 pub struct Torso { pub chest: Vec3, pub sh: [Vec3; 2], pub eye: Vec3 }

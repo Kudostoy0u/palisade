@@ -25,6 +25,12 @@ const GLASS: (f32, f32) = (0.803, 0.849);
 /// Plate: warm dull steel. `GunMetal` because its brushing is fine and even; `MetalBare` has a coarse grain that reflects the sky in patches.
 const PLATE: S = s(Mat::GunMetal, 0x857F76);
 const STEEL_B: S = s(Mat::MetalBare, 0xB3BBBF);
+/// The three plain discs, so that an empty place is read at once on the dark deck. `MetalPainted` although they are bare steel: seen as flat as in the
+/// lobby a real metal mirrors nothing but the evening sky, as the deck does, and both turn equally dark. This one also takes the light of the lamps;
+/// what makes it metal is painted on, see [`fan`].
+const BRIGHT: S = s(Mat::MetalPainted, 0x7E868A);
+/// Their raised rim and the edge of the flange: rubbed bright, the outline that is seen from far away.
+const EDGE: S = s(Mat::MetalPainted, 0xD5DADB);
 /// Flange: blued steel, darker than the plate, so that the notches stand out against it from far away.
 const BLUED: S = s(Mat::GunMetal, 0x66727F);
 const BRASS: S = s(Mat::MetalBare, 0xD8A95A);
@@ -54,26 +60,30 @@ fn inlay(k: &mut K, a: f32, r: f32, up: f32, poly: &[Vec2], p: S) {
 }
 fn bar(w: f32, l: f32) -> [Vec2; 4] { [vec2(-w, -l), vec2(w, -l), vec2(w, l), vec2(-w, l)].map(|v| v * 0.5) }
 
-/// Rim with 36 notches, one every ten degrees, as on the circle of a theodolite.
-fn rim(k: &mut K) {
+/// Sheen of steel that is brushed round the centre: two bright fans across from each other, one broad and one narrow pair, 0 to 1.
+fn fan(a: f32) -> f32 { let lobe = |mid: f32, sharp: f32| (a - mid).cos().abs().powf(sharp); (lobe(0.42, 7.0) + 0.45 * lobe(1.72, 16.0)).min(1.0) }
+
+/// Rim with 36 notches, one every ten degrees, as on the circle of a theodolite. `edge`: its chamfer wider and in a colour of its own.
+fn rim(k: &mut K, p: S, edge: Option<S>) {
     let teeth = 36; let (y0, y1) = (0.030, FLANGE); let mut at = vec![]; for i in 0..teeth { let f = |u: f32| (i as f32 + u) / teeth as f32 * TAU; let deep = if i % 9 == 0 { 0.040 } else { 0.024 }; at.extend([(f(-0.36), RIM), (f(0.36), RIM), (f(0.41), RIM - deep), (f(0.59), RIM - deep)]) }
-    let n = at.len(); let mut m = MeshData::new();
-    let mut quad = |q: [Vec3; 4], ang: [f32; 4], out: Vec3| { let o = m.verts.len() as u32; let mut nn = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(out); let flip = nn.dot(out) < 0.0; if flip { nn = -nn } for (v, a) in q.into_iter().zip(ang) { m.verts.push(Vertex::new(v, nn, vec2(a * ROUND, if nn.y > 0.9 { v.x.hypot(v.z) } else { v.y }))) } if flip { m.idx.extend([o, o + 2, o + 1, o, o + 3, o + 2]) } else { m.idx.extend([o, o + 1, o + 2, o, o + 2, o + 3]) } };
-    let c = 0.007; let ang = |a: f32, b: f32| [a, b, b, a]; for i in 0..n { let ((a, r), (b, s)) = (at[i], at[(i + 1) % n]); let b = if i + 1 == n { b + TAU } else { b }; let out = polar((a + b) * 0.5, 1.0, 0.0);
-        quad([polar(a, r, y0), polar(b, s, y0), polar(b, s, y1 - c), polar(a, r, y1 - c)], ang(a, b), out); quad([polar(a, r, y1 - c), polar(b, s, y1 - c), polar(b, s - c, y1), polar(a, r - c, y1)], ang(a, b), out + Vec3::Y); quad([polar(a, 0.97, y1), polar(b, 0.97, y1), polar(b, s - c, y1), polar(a, r - c, y1)], ang(a, b), Vec3::Y) }
-    k.put(m, BLUED);
+    let n = at.len(); let (mut m, mut bright) = (MeshData::new(), MeshData::new());
+    let quad = |m: &mut MeshData, q: [Vec3; 4], ang: [f32; 4], out: Vec3| { let o = m.verts.len() as u32; let mut nn = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(out); let flip = nn.dot(out) < 0.0; if flip { nn = -nn } for (v, a) in q.into_iter().zip(ang) { m.verts.push(Vertex::new(v, nn, vec2(a * ROUND, if nn.y > 0.9 { v.x.hypot(v.z) } else { v.y }))) } if flip { m.idx.extend([o, o + 2, o + 1, o, o + 3, o + 2]) } else { m.idx.extend([o, o + 1, o + 2, o, o + 2, o + 3]) } };
+    let c = if edge.is_some() { 0.014 } else { 0.007 }; let ang = |a: f32, b: f32| [a, b, b, a]; for i in 0..n { let ((a, r), (b, s)) = (at[i], at[(i + 1) % n]); let b = if i + 1 == n { b + TAU } else { b }; let out = polar((a + b) * 0.5, 1.0, 0.0);
+        quad(&mut m, [polar(a, r, y0), polar(b, s, y0), polar(b, s, y1 - c), polar(a, r, y1 - c)], ang(a, b), out); quad(if edge.is_some() { &mut bright } else { &mut m }, [polar(a, r, y1 - c), polar(b, s, y1 - c), polar(b, s - c, y1), polar(a, r - c, y1)], ang(a, b), out + Vec3::Y); quad(&mut m, [polar(a, 0.97, y1), polar(b, 0.97, y1), polar(b, s - c, y1), polar(a, r - c, y1)], ang(a, b), Vec3::Y) }
+    k.put(m, p); if let Some(e) = edge { k.put(bright, e) }
 }
 fn disc(k: &mut K, lit: bool) {
+    let (steel, flange) = if lit { (PLATE, BLUED) } else { (BRIGHT, BLUED.k(1.3)) };
     let (n, far) = (match k.lod { 0 => 96, 1 => 48, _ => 28 }, k.lod == 2);
     // plinth in shadow, so that the plate seems to float a finger above the ground
-    turned(k, &[(1.045, 0.034), (1.02, 0.0)], n, s(Mat::Rubber, 0x2A2D38), |_, _| 1.0); rim(k);
+    turned(k, &[(1.045, 0.034), (1.02, 0.0)], n, s(Mat::Rubber, 0x2A2D38), |_, _| 1.0); rim(k, flange, if lit { None } else { Some(EDGE) });
     // boots have polished the middle; toward the edge the steel is duller, with a few turned rings that stand out
-    let worn = |a: f32, r: f32| { let p = vec3(a.sin() * r, 0.0, -a.cos() * r); let feet = [-0.17f32, 0.17].iter().map(|x| 1.0 - smoothstep(0.10, 0.44, vec2(p.x - x, p.z * 0.8).length())).fold(0.0, f32::max); let cloud = fbm3(p * 3.1, 3, 41); 0.90 + 0.24 * feet + 0.04 * cloud + 0.03 * (r * 61.0).sin() };
-    let edge = |a: f32, r: f32| 0.96 + 0.05 * fbm3(vec3(a.sin(), r * 2.0, a.cos()) * 2.3, 2, 43);
+    let worn = |a: f32, r: f32| { let p = vec3(a.sin() * r, 0.0, -a.cos() * r); let feet = [-0.17f32, 0.17].iter().map(|x| 1.0 - smoothstep(0.10, 0.44, vec2(p.x - x, p.z * 0.8).length())).fold(0.0, f32::max); let cloud = fbm3(p * 3.1, 3, 41); let sheen = if lit { 0.0 } else { 0.42 * fan(a) * smoothstep(0.03, 0.30, r) - 0.06 + 0.05 * (r * 23.0).sin() }; 0.90 + 0.24 * feet + 0.04 * cloud + 0.03 * (r * 61.0).sin() + sheen };
+    let edge = |a: f32, r: f32| 0.96 + 0.05 * fbm3(vec3(a.sin(), r * 2.0, a.cos()) * 2.3, 2, 43) - if lit { 0.0 } else { 0.10 * (1.0 - fan(a)) };
     let inner: &[f32] = if far { &[0.0, 0.40, CHANNEL.0] } else { &[0.0, 0.08, 0.17, 0.27, 0.37, 0.48, 0.59, 0.69, CHANNEL.0 - 0.004] };
-    let mut top: Vec<(f32, f32)> = inner.iter().map(|r| (*r, TOP)).collect(); if !far { top.push((CHANNEL.0, TOP - 0.004)) } turned(k, &top, n, PLATE, worn);
-    let deep = if lit { TOP - 0.022 } else { TOP - 0.007 }; turned(k, &[(CHANNEL.0, TOP - 0.004), (CHANNEL.0, deep), (CHANNEL.1, deep), (CHANNEL.1, TOP - 0.004)], n, if lit { s(Mat::Rubber, 0x15161A) } else { BLUED.k(0.8) }, |_, _| 1.0);
-    turned(k, &[(CHANNEL.1, TOP - 0.004), (CHANNEL.1 + 0.004, TOP), (0.963, TOP), (0.975, TOP - 0.010), (0.975, FLANGE)], n, PLATE, edge);
+    let mut top: Vec<(f32, f32)> = inner.iter().map(|r| (*r, TOP)).collect(); if !far { top.push((CHANNEL.0, TOP - 0.004)) } turned(k, &top, n, steel, worn);
+    let deep = if lit { TOP - 0.022 } else { TOP - 0.007 }; turned(k, &[(CHANNEL.0, TOP - 0.004), (CHANNEL.0, deep), (CHANNEL.1, deep), (CHANNEL.1, TOP - 0.004)], n, if lit { s(Mat::Rubber, 0x15161A) } else { flange.k(0.8) }, |_, _| 1.0);
+    turned(k, &[(CHANNEL.1, TOP - 0.004), (CHANNEL.1 + 0.004, TOP), (0.963, TOP), (0.975, TOP - 0.010), (0.975, FLANGE)], n, if lit { steel } else { EDGE }, edge);
     if far { return }
     // graduation: a stroke every five degrees, longer every thirty; no numbers, they cannot be read from the camera
     for i in 0..72 { let a = i as f32 / 72.0 * TAU; if i % 18 == 0 { continue } let l = if i % 6 == 0 { 0.044 } else if i % 2 == 0 { 0.026 } else { 0.015 }; inlay(k, a, 0.954 - l * 0.5, 0.0006, &bar(if i % 6 == 0 { 0.0055 } else { 0.0036 }, l), LINE) }
@@ -108,15 +118,37 @@ const DECK: f32 = -0.11;
 const DECK_Z: (f32, f32) = (-4.0, 9.0);
 const DECK_X: f32 = 8.0;
 /// Middles of the four discs in the lobby (sideways, back) and the radius of their feet; the cables start there.
-const FEET: [Vec2; 4] = [Vec2::ZERO, vec2(0.88, 3.55), vec2(-0.88, 3.55), vec2(-1.78, 6.1)];
-const DECK_STEEL: S = s(Mat::GunMetal, 0x5C6675);
+const FEET: [Vec2; 4] = [Vec2::ZERO, vec2(0.82, 3.55), vec2(-0.96, 3.55), vec2(-1.90, 6.1)];
+/// Dark ink blue with hardly any red in it: an evening sky adds that by itself.
+const DECK_STEEL: S = s(Mat::GunMetal, 0x4E6278);
+/// Height of painted marks: above the highest corner of a plate that lies a little askew.
+const PAINTED: f32 = DECK + 0.0035;
 
-/// Deck plate seen only from above: top, chamfers and sides, no underside. `c` is the middle of its top.
-fn plate(k: &mut K, c: Vec3, size: Vec2, tip: Quat, p: S) {
+/// Deck plate seen only from above: top, chamfers and sides, no underside. `c` is the middle of its top. Each corner has
+/// a tone of its own, the front of the deck is darker, and the chamfers are rubbed bright by boots and crates.
+fn plate(k: &mut K, c: Vec3, size: Vec2, tip: Quat, p: S, id: i32) {
     let ring = |inset: f32, y: f32| [vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)].map(|q| (q * (size * 0.5 - Vec2::splat(inset))).extend(y)).map(|q| vec3(q.x, q.z, q.y)); let (top, rim, foot) = (ring(0.007, 0.0), ring(0.0, -0.007), ring(0.0, -0.04)); let mut m = MeshData::new();
     let mut quad = |q: [Vec3; 4], out: Vec3| { let mut n = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y); let flip = n.dot(out) < 0.0; if flip { n = -n } let o = m.verts.len() as u32; for v in q { m.verts.push(Vertex::new(v, n, if n.y > 0.5 { vec2(v.x, v.z) } else { vec2(v.x + v.z, v.y) })) } if flip { m.idx.extend([o, o + 2, o + 1, o, o + 3, o + 2]) } else { m.idx.extend([o, o + 1, o + 2, o, o + 2, o + 3]) } };
     quad(top, Vec3::Y); for i in 0..4 { let j = (i + 1) % 4; let out = (rim[i] + rim[j]) * vec3(1.0, 0.0, 1.0); quad([rim[i], rim[j], top[j], top[i]], out.normalize_or(Vec3::Y) + Vec3::Y); quad([foot[i], foot[j], rim[j], rim[i]], out) }
-    k.put(m.rot(tip).at(c), p)
+    let slide = vec2(h2(id, 89) * 7.0, h2(id, 90) * 7.0); let m = m.map(|v| { v.uv[0] += slide.x; v.uv[1] += slide.y }).rot(tip).at(c).paint(p.m, p.c).map(|v| { let (q, n) = (v.p(), v.n()); let corner = id * 4 + (q.x > c.x) as i32 + 2 * (q.z > c.z) as i32; let rubbed = if n.y > 0.3 && n.y < 0.95 { 1.7 } else { 1.0 };
+        let f = lerp(0.70, 1.0, smoothstep(DECK_Z.0, 3.0, q.z)) * (1.0 + 0.13 * j2(id, 85) + 0.09 * j2(corner, 86)) * rubbed; let c = mul_rgb([v.col[0], v.col[1], v.col[2]], f); v.col[..3].copy_from_slice(&c) });
+    k.raw(m)
+}
+/// Painted bar on the deck, `at` and `size` as (sideways, back) in metres.
+fn stripe(k: &mut K, at: Vec2, size: Vec2, p: S) { inlay(k, 0.0, 0.0, PAINTED - TOP, &bar(size.x, size.y).map(|q| q + vec2(at.x, -at.y)), p) }
+/// What a survey leaves on a deck: a measured line across it with a tick every metre, and one station with cross and number. All of it far from the
+/// player's ring, and long toward the back, because the camera looks along the deck from one metre up.
+fn survey(k: &mut K) {
+    let (cream, amber) = (CREAM.k(0.72), AMBER.k(0.78)); let z = 2.12;
+    // the line is worn away where people walk, and leaves room for the cable channels
+    for i in -7..7 { let gone = 0.10 + 0.22 * h2(i, 87); stripe(k, vec2(i as f32 + 0.5, z), vec2(1.0 - gone, 0.075), cream); if h2(i, 88) > 0.15 { stripe(k, vec2(i as f32, z + 0.17), vec2(0.045, if i % 5 == 0 { 0.52 } else { 0.26 }), amber) } }
+    let c = vec2(-1.66, 1.12); for s in [-1.0f32, 1.0] { stripe(k, c + vec2(0.0, s * 0.27), vec2(0.045, 0.36), amber); stripe(k, c + vec2(s * 0.155, 0.0), vec2(0.19, 0.11), amber) }
+    // station 14, read from the front: right in the picture is -X, up is +Z
+    let n = c + vec2(-0.42, 0.0); stripe(k, n + vec2(0.06, 0.0), vec2(0.042, 0.70), cream); stripe(k, n + vec2(-0.19, 0.0), vec2(0.042, 0.70), cream); stripe(k, n + vec2(-0.045, 0.19), vec2(0.042, 0.32), cream); stripe(k, n + vec2(-0.12, -0.02), vec2(0.19, 0.10), cream);
+}
+/// Long scratches of dragged crates, brighter than the plate.
+fn scuffs(k: &mut K) {
+    for i in 0..46 { let c = vec2(3.6 * j2(i, 71), lerp(-1.6, 5.4, h2(i, 72))); let l = 0.16 + 0.42 * h2(i, 73); let e = Vec2::from_angle(0.5 * j2(i, 74)); if FEET.iter().any(|f| f.distance(c) < 0.92 + l) { continue } let w = e.perp() * 0.014; let q = [e * -l, w, e * l].map(|q| q + vec2(c.x, -c.y)); inlay(k, 0.0, 0.0, PAINTED - TOP - 0.0004, &q, DECK_STEEL.k(1.5)) }
 }
 
 /// `lobby/stage`: a loading jetty of the salvagers. Origin in the middle of the player's disc, front -Z. Broad plates with open seams, cable channels from
@@ -127,18 +159,19 @@ fn stage(k: &mut K) {
     k.jit = 0.0; k.b(vec3(0.0, y - 0.27, mid), vec3(DECK_X * 2.0 - 0.10, 0.46, long - 0.10), 0.0, s(Mat::Rubber, 0x15171D));
     // plates in a running bond, every one a little different in tone and in how flat it lies
     k.jit = 0.13; for r in 0..rows { let z = z0 + (r as f32 + 0.5) * deep; let step = 2.0f32; let shift = if r % 2 == 0 { 0.0 } else { step * 0.5 }; let mut x = -DECK_X - shift; while x < DECK_X - 0.01 { let (a, b) = (x.max(-DECK_X), (x + step).min(DECK_X)); x += step; if b - a < 0.05 { continue }
-        let id = r * 40 + (a * 2.0) as i32 + 20; let c = vec3((a + b) * 0.5, y - 0.02, z); let tip = Quat::from_rotation_x(0.0016 * j2(id, 81)) * Quat::from_rotation_z(0.0016 * j2(id, 82)); plate(k, c + Vec3::Y * 0.02, vec2(b - a - seam, deep - seam), tip, DECK_STEEL);
+        let id = r * 40 + (a * 2.0) as i32 + 20; let c = vec3((a + b) * 0.5, y - 0.02, z); let tip = Quat::from_rotation_x(0.0016 * j2(id, 81)) * Quat::from_rotation_z(0.0016 * j2(id, 82)); plate(k, c + Vec3::Y * 0.02, vec2(b - a - seam, deep - seam), tip, DECK_STEEL, id);
         // countersunk bolts, only where the camera is near enough to see them
-        if k.hi() && r < 2 { for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] { let q = vec3(c.x + sx * ((b - a) * 0.5 - 0.09), y - 0.001, z + sz * (deep * 0.5 - 0.09)); if FEET.iter().any(|f| f.distance(vec2(q.x, q.z)) < 0.90) { continue } let m = cyl(0.024, 0.019, 0.007, 6, 0.0, 2); k.put(m.at(q), STEEL_B.k(0.62)) } } } }
+        if k.hi() && r < 4 && (a + b).abs() < 6.5 { for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] { let q = vec3(c.x + sx * ((b - a) * 0.5 - 0.09), y - 0.001, z + sz * (deep * 0.5 - 0.09)); if FEET.iter().any(|f| f.distance(vec2(q.x, q.z)) < 0.90) { continue } k.at(t(q.x, q.y, q.z), |k| { let m = cyl(0.029, 0.021, 0.008, 8, 0.0, 2); k.put(m, STEEL_B.k(0.52)) }) } } } }
     // front: rubbing timber behind steel straps, a dull painted line on the last plates
     k.jit = 0.08; k.b(vec3(0.0, y - 0.03, z0 - 0.012), vec3(DECK_X * 2.0, 0.07, 0.05), 0.008, BLUED.k(0.8));
     for i in 0..5 { k.b(vec3(-6.4 + 3.2 * i as f32, y - 0.27, z0 - 0.02), vec3(3.17, 0.28, 0.12), 0.02, TIMBER_D.k(0.62)) } for i in 0..9 { k.b(vec3(-7.2 + 1.8 * i as f32, y - 0.27, z0 - 0.088), vec3(0.10, 0.36, 0.022), 0.0, BLUED.k(0.7)) }
     for i in 0..16 { if h2(i, 83) < 0.14 { continue } let w = 0.58 + 0.16 * h2(i, 84); k.b(vec3(-7.5 + i as f32, y + 0.0006, z0 + 0.22), vec3(w, 0.002, 0.055), 0.0, s(Mat::MetalPainted, 0x8F7C4E)) }
     // cable channels: flat covers with clips, from the feet of the discs to one trunk that leaves at the side
-    let cover = s(Mat::GunMetal, 0x4A515E); let trunk = z1 - 0.55; let run = |k: &mut K, a: Vec2, b: Vec2| { let d = b - a; let l = d.length(); let q = Quat::from_rotation_y(d.x.atan2(d.y)); let c = (a + b) * 0.5; k.br(vec3(c.x, y + 0.009, c.y), vec3(0.085, 0.022, l), 0.006, q, cover);
-        for i in 0..(l / 0.62) as i32 { let p = a + d * ((i as f32 + 0.5) * 0.62 / l); k.br(vec3(p.x, y + 0.012, p.y), vec3(0.13, 0.024, 0.030), 0.0, q, BLUED) } };
+    let cover = s(Mat::GunMetal, 0x3C4855); let trunk = z1 - 0.55; let run = |k: &mut K, a: Vec2, b: Vec2| { let d = b - a; let l = d.length(); let q = Quat::from_rotation_y(d.x.atan2(d.y)); let c = (a + b) * 0.5; k.br(vec3(c.x, y + 0.009, c.y), vec3(0.085, 0.022, l), 0.006, q, cover);
+        for i in 0..(l / 1.05) as i32 { let p = a + d * ((i as f32 + 0.5) * 1.05 / l); k.br(vec3(p.x, y + 0.012, p.y), vec3(0.13, 0.024, 0.030), 0.0, q, BLUED) } };
     for (f, out, x) in [(FEET[0], vec2(-0.96, 0.30), -2.95f32), (FEET[1], vec2(0.60, 0.72), 1.86), (FEET[2], vec2(-0.93, -0.30), -2.95), (FEET[3], vec2(0.0, 0.95), -1.78)] { let start = f + out * 0.90; let knee = vec2(x, start.y); if (knee.x - start.x).abs() > 0.05 { run(k, start, knee) } run(k, knee, vec2(x, trunk)) }
     run(k, vec2(-2.99, trunk), vec2(DECK_X - 0.05, trunk)); k.b(vec3(6.9, y + 0.13, trunk), vec3(0.42, 0.26, 0.30), 0.02, INK.k(0.9)); k.b(vec3(6.9, y + 0.17, trunk - 0.152), vec3(0.20, 0.08, 0.008), 0.0, CORAL);
+    survey(k); if k.lod < 2 { scuffs(k) }
     // back: toe board on short feet
     for i in 0..5 { k.b(vec3(-6.4 + 3.2 * i as f32, y + 0.115, z1 - 0.06), vec3(3.16, 0.13, 0.035), 0.0, BLUED) } for i in 0..11 { k.b(vec3(-7.9 + 1.58 * i as f32, y + 0.09, z1 - 0.10), vec3(0.05, 0.18, 0.05), 0.0, BLUED.k(0.8)) }
     // mooring bollards and work lamps far out on both sides, a slack rope between the bollards

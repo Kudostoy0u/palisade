@@ -1,0 +1,7 @@
+# Use --windowed-script to record display intervals via Metal.
+expect screen=Menu
+play ground; freeze on; storm off; god on; wait 0.5
+tp -146 -305; face 90 0; wait 1
+look 1440 0 24; wait 24.5
+expect screen=Playing
+quit

@@ -12,12 +12,16 @@ struct Outlook {
 
 /// The backdrops after the first; None: not there yet. High above the ground, so no grass is in the way.
 const OUTLOOKS: [Option<Outlook>; BACKDROPS.len() - 1] = [
-    Some(Outlook { eye: vec3(-150.0, 38.0, -260.0), yaw: -131.2 }),
-    None,
-    Some(Outlook { eye: vec3(-917.0, 12.0, 387.0), yaw: -173.0 }),
-    Some(Outlook { eye: vec3(-335.0, 116.0, -565.0), yaw: 157.0 }),
+    Some(Outlook { eye: vec3(-370.0, 48.0, 0.0), yaw: -90.8 }),
+    Some(Outlook { eye: vec3(675.0, 14.0, 145.0), yaw: 30.7 }),
+    Some(Outlook { eye: vec3(-917.0, 12.0, 387.0), yaw: -177.0 }),
+    Some(Outlook { eye: vec3(-650.0, 132.7, -555.0), yaw: -123.7 }),
 ];
 
+/// Lanternmouth among the backdrops.
+pub const HARBOUR: u8 = 2;
+/// High Camp among the backdrops.
+pub const CAMP: u8 = 4;
 /// The stage lies so high above the highest ground around it, metres: the view goes over the field, and the nearest
 /// seventy metres of it are hidden behind the edge of the stage.
 const LIFT: f32 = 4.2;
@@ -38,6 +42,8 @@ const TALL: f32 = 1.6;
 /// The horizon shall lie behind the hips: its height over the lens, radians. Trees and houses stay below the heads.
 const HORIZON: f32 = 0.012;
 const HEADS: f32 = 0.045;
+/// So far to the left and right of the player nothing rises above the horizon, radians.
+const BEHIND: f32 = 0.05;
 /// Room the Courier needs: radius that must be level, by how much, and radius without trees.
 const HULL: (f32, f32, f32) = (7.0, 1.8, 11.0);
 /// How far below or above the discs it may stand, metres.
@@ -46,12 +52,14 @@ const SHORE: f32 = 1.2;
 /// Of the Courier everything above this height over the ground must be seen, metres.
 const SEEN: f32 = 0.8;
 /// How much worse things that rise behind the heads are than a wrong horizon.
-const CROWD: f32 = 4.0;
+const CROWD: f32 = 10.0;
 /// The Courier: metres to the right and back as the camera sees it, and how it is turned.
 const COURIER: Vec2 = vec2(-15.5, 125.0);
 const COURIER_TURN: f32 = 0.95;
 /// Angle of its rotors at rest.
 const ROTOR: f32 = 0.4;
+/// They turn slowly while the engines idle, radians per second.
+const IDLE: f32 = 2.2;
 
 /// A place with a wide view: the horizon behind the player's shoulders, nothing tall near by, room for the Courier.
 /// The island keeps changing, so the place is looked for and not written down. Without one it is `spot`.
@@ -116,8 +124,14 @@ fn judge(assets: &Assets, ground: &Ground, tall: &[(Vec2, f32, f32)]) -> Option<
     if blocked || !clear {
         return None;
     }
-    let crowd = tall.iter().filter(|(at, ..)| (*at - eye).dot(ahead) > (*at - eye).length() * SIDEWAYS.cos());
-    let highest = crowd.map(|(at, _, top)| (top - lens.y) / at.distance(eye)).fold(f32::MIN, f32::max);
+    // how far trees and houses rise too high: beside the player above the heads, behind him above his hips
+    let crowd = tall.iter().map(|(at, wide, top)| {
+        let away = *at - eye;
+        let aside = away.normalize_or_zero().angle_to(ahead).abs();
+        let limit = if aside < BEHIND + wide / away.length() { HORIZON } else { HEADS };
+        if aside < SIDEWAYS { (top - lens.y) / away.length() - limit } else { 0.0 }
+    });
+    let highest = crowd.fold(0.0, f32::max);
     let cost = (-2..=2).map(|ray| {
         let way = ahead.rotate(Vec2::from_angle(ray as f32 * SIDEWAYS * 0.45));
         let rise = |step: usize| {
@@ -127,7 +141,7 @@ fn judge(assets: &Assets, ground: &Ground, tall: &[(Vec2, f32, f32)]) -> Option<
         };
         ((0..34).map(rise).fold(f32::MIN, f32::max) - HORIZON).abs()
     });
-    Some(cost.sum::<f32>() + (highest - HEADS).max(0.0) * CROWD)
+    Some(cost.sum::<f32>() + highest * CROWD)
 }
 
 /// Level place for the discs above `spot`.
@@ -144,6 +158,10 @@ fn lifted(assets: &Assets, spot: Vec3) -> Ground {
 
 /// Where the lobby stands in front of a backdrop. None: the first one, or one that is not there yet.
 pub fn outlook(backdrop: u8) -> Option<Ground> {
+    // without the new harbour town there is nothing to look at: the field in the light of that place instead
+    if backdrop == HARBOUR && !pal_world::places::NEW_ON.contains(&"lantern") {
+        return None;
+    }
     let place = OUTLOOKS.get(usize::from(backdrop).checked_sub(1)?)?.as_ref()?;
     Some(before(place.eye, place.yaw))
 }
@@ -155,7 +173,12 @@ pub fn before(eye: Vec3, yaw: f32) -> Ground {
     Ground { floor, yaw: view - std::f32::consts::PI }
 }
 
-pub fn draw(assets: &Assets, ground: &Ground, backdrop: u8, _time: f32, out: &mut FrameScene) {
+/// Neighbouring rotors turn against each other.
+fn turn(index: usize) -> f32 {
+    if index % 2 == 0 { 1.0 } else { -1.0 }
+}
+
+pub fn draw(assets: &Assets, ground: &Ground, backdrop: u8, time: f32, out: &mut FrameScene) {
     if outlook(backdrop).is_some() {
         return;
     }
@@ -167,7 +190,7 @@ pub fn draw(assets: &Assets, ground: &Ground, backdrop: u8, _time: f32, out: &mu
     out.instances.push((courier, Instance::new(place)));
     let Some(rotor) = assets.ids.rotor else { return };
     for (index, hub) in pal_gear::COURIER_HUBS.iter().enumerate() {
-        let spin = Mat4::from_rotation_y(ROTOR + index as f32);
-        out.instances.push((rotor, Instance::new(place * Mat4::from_translation(*hub) * spin)));
+        let spin = Mat4::from_rotation_y(ROTOR + index as f32 + turn(index) * time * IDLE);
+        out.instances.push((rotor, Instance::new(place * pal_gear::props::rotor_mount(*hub) * spin)));
     }
 }

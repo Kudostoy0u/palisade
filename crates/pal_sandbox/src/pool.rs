@@ -18,11 +18,13 @@ pub const DECK: f32 = 2.5;
 const CELLS: u32 = SANDBOX_PROP + (1 << 16);
 const BODY: u32 = SANDBOX_PROP + (2 << 16);
 
-/// Rectangle of brine. `pos` = middle of its floor.
+/// A round pool that is part of a place and drawn there: how far from its middle one still stands in brine, and how high that is above the ground.
+const POND: (f32, f32) = (2.3, 0.07);
+/// Brine. `pos` = middle of its floor, `level` = its surface above that; a rectangle, or the round pool within it.
 #[derive(Clone, Copy, Debug)]
-pub struct Pool { pub pos: Vec3, pub rot: Quat, pub half: Vec2, pub rate: f32 }
+pub struct Pool { pub pos: Vec3, pub rot: Quat, pub half: Vec2, pub rate: f32, pub level: f32, pub round: bool }
 impl Pool { /// Are feet at `p` in the brine?
-    pub fn holds(&self, p: Vec3) -> bool { let q = self.rot.inverse() * (p - self.pos); q.x.abs() < self.half.x && q.z.abs() < self.half.y && (-0.25..LEVEL + 0.05).contains(&q.y) } }
+    pub fn holds(&self, p: Vec3) -> bool { let q = self.rot.inverse() * (p - self.pos); (if self.round { vec2(q.x, q.z).length() < self.half.x } else { q.x.abs() < self.half.x && q.z.abs() < self.half.y }) && (-0.25..self.level + 0.05).contains(&q.y) } }
 pub struct Cell { pub pos: Vec3, pub rot: Quat, pub hp: f32, pub dead: bool, cols: Vec<ColliderId> }
 /// (seconds in brine, shield since the last pulse, was in it)
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,12 +42,14 @@ impl Pools {
     pub fn new(sim: &mut Sim, works: &[(Vec3, f32)]) -> Pools {
         let mut s = Pools { pools: vec![], cells: vec![], still: vec![], who: vec![Soak::default(); sim.actors.len()], busy: vec![] };
         for (c, yaw) in works { let q = Quat::from_rotation_y(*yaw); let at = |x: f32, z: f32| *c + q * vec3(x, 0.0, z); let still = &mut s.still; let mut body = |m: usize, p: Vec3, r: Quat, k: f32, sh: &[Shape]| { let id = Owner::Prop(BODY + still.len() as u32); sim.phys.add_all(sh, p, r, k, id); still.push((m, p, r, k)) };
-            for (m, x, z, w, d) in PANS { body(m, at(x, z), q, 1.0, &pan_shapes(w, d)); s.pools.push(Pool { pos: at(x, z), rot: q, half: vec2(w, d) * 0.5 - 0.5, rate: PAN }) }
-            let d = at(DECK_AT.x, DECK_AT.y); body(models::DECK, d, q, 1.0, &deck_shapes()); s.pools.push(Pool { pos: d + Vec3::Y * DECK, rot: q, half: vec2(VAT_SIZE.0, VAT_SIZE.1) * 0.5 - 0.3, rate: VAT });
+            for (m, x, z, w, d) in PANS { body(m, at(x, z), q, 1.0, &pan_shapes(w, d)); s.pools.push(Pool { pos: at(x, z), rot: q, half: vec2(w, d) * 0.5 - 0.5, rate: PAN, level: LEVEL, round: false }) }
+            let d = at(DECK_AT.x, DECK_AT.y); body(models::DECK, d, q, 1.0, &deck_shapes()); s.pools.push(Pool { pos: d + Vec3::Y * DECK, rot: q, half: vec2(VAT_SIZE.0, VAT_SIZE.1) * 0.5 - 0.3, rate: VAT, level: LEVEL, round: false });
             for (x, z, a, k) in HEAPS { body(models::HEAP, at(x, z), q * Quat::from_rotation_y(a), k, &[Shape::Cyl { c: Vec3::ZERO, r: 1.55, h: 0.45 }, Shape::Cyl { c: Vec3::Y * 0.4, r: 0.95, h: 0.5 }, Shape::Cyl { c: Vec3::Y * 0.85, r: 0.45, h: 0.4 }]) }
             for (i, (x, z)) in CELL_AT.iter().enumerate() { let (p, r) = (at(*x, *z), q * Quat::from_rotation_y(i as f32 * 1.1)); let cols = sim.phys.add_all(&[Shape::Cyl { c: Vec3::ZERO, r: 0.27, h: 0.86 }], p, r, 1.0, Owner::Prop(CELLS + s.cells.len() as u32)); s.cells.push(Cell { pos: p, rot: r, hp: CELL.0, dead: false, cols }) } }
         s.busy = vec![false; s.pools.len()]; s
     }
+    /// Pools that the island draws itself: only what they do comes from here.
+    pub fn with_ponds(mut self, ponds: &[Vec3]) -> Pools { self.pools.extend(ponds.iter().map(|p| Pool { pos: *p, rot: Quat::IDENTITY, half: Vec2::splat(POND.0), rate: PAN, level: POND.1, round: true })); self.busy = vec![false; self.pools.len()]; self }
     pub fn pool_at(&self, p: Vec3) -> Option<usize> { self.pools.iter().position(|q| q.holds(p)) }
     pub fn charging(&self, id: ActorId) -> bool { self.who.get(id as usize).is_some_and(|w| w.charging) }
     /// A cell that broke, as another machine says.
@@ -53,7 +57,7 @@ impl Pools {
     /// Who stands in which pool, for the eye alone: gives nothing.
     pub(crate) fn coast(&mut self, sim: &Sim) {
         self.busy.fill(false); if self.pools.is_empty() { return }
-        for (w, a) in self.who.iter_mut().zip(&sim.actors) { let now = if a.alive && a.mv.mode == MoveMode::Ground { self.pools.iter().position(|q| q.holds(a.mv.pos)) } else { None }; w.t = if now.is_some() && sim.time - a.last_damage_time >= SHOCK { w.t + DT } else { 0.0 }; w.charging = w.t >= SOAK && a.shield < 100.0; if let Some(k) = now { self.busy[k] = true } }
+        for (w, a) in self.who.iter_mut().zip(&sim.actors) { let now = if a.stands() && a.mv.mode == MoveMode::Ground { self.pools.iter().position(|q| q.holds(a.mv.pos)) } else { None }; w.t = if now.is_some() && sim.time - a.last_damage_time >= SHOCK { w.t + DT } else { 0.0 }; w.charging = w.t >= SOAK && a.shield < 100.0; if let Some(k) = now { self.busy[k] = true } }
     }
     pub fn listen(&mut self, sim: &mut Sim, changed: &mut Vec<(Vec3, Vec3)>) {
         if self.cells.iter().all(|c| c.dead) { return }
@@ -62,12 +66,12 @@ impl Pools {
         for (i, by, d) in hit[..n].iter().copied() { let c = &mut self.cells[i]; if c.dead { continue } c.hp -= d; if c.hp > 0.0 { continue } c.dead = true; for k in c.cols.drain(..) { sim.phys.remove(k) }
             let p = c.pos + Vec3::Y * 0.45; if changed.len() < 64 { changed.push((c.pos - 0.4, c.pos + vec3(0.4, 1.0, 0.4))) }
             sim.events.push(GameEvent::Sandbox(SandboxEvent::CellBurst { by, pos: p, radius: CELL.2, amount: CELL.1 }));
-            for a in &mut sim.actors { if a.alive && a.center().distance(p) < CELL.2 && sim.phys.line_clear(p, a.center(), |o| matches!(o, Owner::Prop(_))) { a.shield = a.shield.max((a.shield + CELL.1).min(100.0)) } } }
+            for a in &mut sim.actors { if a.stands() && a.center().distance(p) < CELL.2 && sim.phys.line_clear(p, a.center(), |o| matches!(o, Owner::Prop(_))) { a.shield = a.shield.max((a.shield + CELL.1).min(100.0)) } } }
     }
     pub fn step(&mut self, sim: &mut Sim) {
         if self.pools.is_empty() { return } self.busy.fill(false); let on = matches!(sim.phase, Phase::Playing | Phase::Transport);
         for (i, w) in self.who.iter_mut().enumerate() { let Some(a) = sim.actors.get_mut(i) else { continue }; let p = a.mv.pos; let ev = &mut sim.events; let id = i as u32;
-            let now = if a.alive && on && a.mv.mode == MoveMode::Ground { self.pools.iter().position(|q| q.holds(p)).map(|k| k as u16) } else { None }; w.charging = false;
+            let now = if a.stands() && on && a.mv.mode == MoveMode::Ground { self.pools.iter().position(|q| q.holds(p)).map(|k| k as u16) } else { None }; w.charging = false;
             match (w.pool, now) { (None, Some(_)) => { *w = Soak { pool: now, ..Default::default() }; ev.push(GameEvent::Sandbox(SandboxEvent::PoolEnter { actor: id, pos: p })) } (Some(_), None) => { *w = Soak::default(); ev.push(GameEvent::Sandbox(SandboxEvent::PoolLeave { actor: id, pos: p })) } _ => w.pool = now }
             let Some(k) = now else { continue }; self.busy[k as usize] = true;
             if sim.time - a.last_damage_time < SHOCK { w.t = 0.0; w.sum = 0.0; continue } w.t += DT; if w.t < SOAK || a.shield >= 100.0 { continue }
@@ -80,7 +84,7 @@ impl Pools {
         for s in &self.still { if near(s.1, 6.0) { f(s.0, s.1, s.2, s.3) } }
         for c in &self.cells { if near(c.pos, 2.0) { f(if c.dead { models::CELL_BROKEN } else { models::CELL }, c.pos, c.rot, 1.0) } }
     }
-    pub fn ambience(&self, eye: Vec3, range: f32, f: &mut impl FnMut(Ambience)) { for (i, p) in self.pools.iter().enumerate() { if p.pos.distance(eye) < range + p.half.length() { f(Ambience { key: 0x5000_0000 + i as u32, kind: AmbienceKind::Pool, pos: p.pos + Vec3::Y * LEVEL, dir: Vec3::Y, size: p.half.min_element(), k: if self.busy[i] { 1.0 } else { 0.35 } }) } } }
+    pub fn ambience(&self, eye: Vec3, range: f32, f: &mut impl FnMut(Ambience)) { for (i, p) in self.pools.iter().enumerate() { if p.pos.distance(eye) < range + p.half.length() { f(Ambience { key: 0x5000_0000 + i as u32, kind: AmbienceKind::Pool, pos: p.pos + Vec3::Y * p.level, dir: Vec3::Y, size: p.half.min_element(), k: if self.busy[i] { 1.0 } else { 0.35 } }) } } }
     pub(crate) fn hash(&self, u: &mut impl FnMut(u64)) { for c in &self.cells { u(c.hp.to_bits() as u64) } for w in &self.who { u(w.t.to_bits() as u64 ^ (w.pool.map_or(0, |p| p as u64 + 1) << 40)); } }
 }
 pub const CLIP: f32 = 1.3;

@@ -28,10 +28,14 @@ fn shots(ev: &[GameEvent], who: u32) -> usize { count(ev, |e| matches!(e, GameEv
 }
 #[test] fn the_shockwave_throws_and_hurts_nobody() {
     let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -2.5), vec3(0.0, 0.0, 40.0)]); arm(&mut s, 0, ItemKind::ShockwaveGrenade); run(&mut s, 60, |_, _, _| {}); let (a, b) = (s.actors[0].mv.pos, s.actors[1].mv.pos);
-    let mut top = [0.0f32; 2]; let ev = run(&mut s, 360, |s, t, i| { i[0].pitch = -1.4; i[0].fire = t == 0; for k in 0..2 { top[k] = top[k].max(s.actors[k].mv.pos.y - Y) } });
+    let mut pinned = Vec::new();
+    let mut top = [0.0f32; 2]; let ev = run(&mut s, 360, |s, t, i| {
+        if let Some(p) = s.projectiles.first().filter(|p| p.vel == Vec3::ZERO) { pinned.push(p.pos) }
+        i[0].pitch = -1.4; i[0].fire = t == 0; for k in 0..2 { top[k] = top[k].max(s.actors[k].mv.pos.y - Y) } });
     assert_eq!(count(&ev, |e| matches!(e, GameEvent::Shockwave { .. })), 1); assert_eq!(count(&ev, |e| matches!(e, GameEvent::Damage { .. } | GameEvent::Explosion { .. })), 0);
     let far = [a.distance(s.actors[0].mv.pos), b.distance(s.actors[1].mv.pos)]; println!("shockwave at the feet: thrower {:.1} m up, {:.1} m away; the other 2.5 m ahead {:.1} m up, {:.1} m away", top[0], far[0], top[1], far[1]);
-    assert!(top[0] > 3.5 && far[1] > 10.0); for k in 0..2 { assert_eq!(s.actors[k].health, 100.0); assert!(s.actors[k].mv.grounded) }
+    assert!(pinned.len() >= 10 && pinned.iter().all(|pos| *pos == pinned[0]));
+    assert!(top[0] > 20.0 && far[1] > 20.0); for k in 0..2 { assert_eq!(s.actors[k].health, 100.0); assert!(s.actors[k].mv.grounded) }
     // the mercy is spent: a long fall afterwards hurts as always
     s.actors[1].mv.pos.y = Y + 18.0; s.actors[1].mv.fall_from = Y + 18.0; s.actors[1].mv.grounded = false; run(&mut s, 180, |_, _, _| {}); assert!(s.actors[1].health < 100.0);
 }
@@ -53,7 +57,7 @@ fn shots(ev: &[GameEvent], who: u32) -> usize { count(ev, |e| matches!(e, GameEv
     let r = reg(); let mut w = world(&r, false); for k in 0..900 { w.loot.push(LootSpot { pos: vec3((k % 30) as f32 * 8.0, Y, (k / 30) as f32 * 8.0 - 1.6), yaw: std::f32::consts::PI, kind: [LootKind::Floor, LootKind::Chest, LootKind::AmmoBox][k % 3] }) }
     let w = std::sync::Arc::new(w); let (mut floor, mut open, mut drop) = (0, 0, 0); let ok = |s: &Sim, what: &str| { for p in &s.pickups { assert!(p.stack.item.def().ready, "{:?} {what}", p.stack.item) } s.pickups.len() };
     for seed in 0..4 { let mut s = Sim::new(w.clone(), &r, &SimConfig { seed, bots: 1, ground_start: true }); s.storm.active = false; s.actors[1].mv.pos = vec3(-300., Y, 0.); for x in 0..6 { s.spawn_supply(vec2(x as f32 * 8.0, -30.0)); } run(&mut s, 5, |_, _, _| {}); floor += ok(&s, "on the floor");
-        for k in 0..s.chests.len() { let c = s.chests[k].pos; s.actors[0].mv = pal_move::MoveState::spawn(vec3(c.x, Y, c.z + 1.6), 0.0, MoveMode::Ground); s.pickups.clear(); s.actors[0].slots = [None; 5]; run(&mut s, 42, |s, _, i| { look_at(s, 0, c + Vec3::Y * 0.4, &mut i[0]); i[0].use_held = !s.chests[k].opened; }); open += ok(&s, "out of a locker"); for q in s.actors[0].slots.iter().flatten() { assert!(q.item.def().ready, "{:?} taken", q.item); } }
+        for k in 0..s.chests.len() { let c = s.chests[k].pos; s.actors[0].mv = pal_move::MoveState::spawn(vec3(c.x, Y, c.z + 1.6), 0.0, MoveMode::Ground); s.pickups.clear(); s.actors[0].slots = [None; 5]; run(&mut s, (CHEST_HOLD / DT).ceil() as usize + 2, |s, _, i| { look_at(s, 0, c + Vec3::Y * 0.4, &mut i[0]); i[0].use_held = !s.chests[k].opened; }); open += ok(&s, "out of a locker"); for q in s.actors[0].slots.iter().flatten() { assert!(q.item.def().ready, "{:?} taken", q.item); } }
         s.pickups.clear(); let p = s.actors[0].mv.pos; s.harm(0, None, 999.0, p, None, true); drop += ok(&s, "left behind"); }
     println!("unfinished items: none in {floor} on the floor, {open} out of lockers and cases, {drop} left behind"); assert!(floor > 900 && open > 2000, "{floor} {open}");
 }

@@ -26,6 +26,8 @@ pub struct AirState {
     pub stuck: f32,
     /// the place he has not got away from, and for how many seconds
     pub rest: Vec3, pub rest_for: f32,
+    /// the way out of there goes in a straight line, not up first and then across
+    pub straight: bool,
     /// Running out after a landing: how hard he slows down, m/s per second. 0 = not running out.
     pub out: f32,
 }
@@ -49,11 +51,11 @@ const STEEP: (f32, f32) = (0.62, 1.2);
 const ANSWER: (f32, f32) = (9.0, 4.5);
 
 // ---- glider: (over the ground, down), m/s
-const CRUISE: (f32, f32) = (16.0, 7.0);
-const HANDS_OFF: (f32, f32) = (8.0, 6.0);
-const BRAKE: (f32, f32) = (2.0, 8.0);
+const CRUISE: (f32, f32) = (20.0, 6.5);
+const HANDS_OFF: (f32, f32) = (0.0, 6.0);
+const BRAKE: (f32, f32) = (-18.0, 6.5);
 const NOSE_DOWN: (f32, f32) = (24.0, 13.0);
-const STRAFE: f32 = 12.0;
+const STRAFE: f32 = 18.0;
 /// The nose goes down with the view between these angles.
 const NOSE: (f32, f32) = (0.35, 1.05);
 /// Fastest turn, rad/s, how eagerly the way follows the view, how quickly the turn itself builds up.
@@ -62,7 +64,7 @@ const FOLLOW: f32 = 3.4;
 const ROLL_IN: f32 = 7.0;
 /// Extra sink in a full turn, m/s, and the lift that speed above the trim gives back: m/s for each m/s, at most.
 const TURN_SINK: f32 = 1.5;
-const LIFT: f32 = 0.7;
+const LIFT: f32 = 1.25;
 const LIFT_MAX: f32 = 9.0;
 /// Opening: seconds until both hands hold the bar. Until then he falls on; the pull, its sound and the camera (`GliderOpened`) start together.
 const GRAB: f32 = 0.15;
@@ -115,17 +117,32 @@ fn glide(s: &mut MoveState, mv: Vec2, alt: f32, world: &dyn Fn(Vec2) -> Vec2, dt
     let (go, sink) = glide_goal(mv, -s.pitch); let a = &mut s.air;
     // the last metres: the faster it sinks, the earlier it rounds out
     let start = (4.0 + -s.vel.y * 0.45).clamp(4.0, 11.0); a.flare = damp(a.flare, saturate(1.25 * (1.0 - alt / start)), 14.0, dt);
-    let goal = world(go) * lerp(1.0, TOUCH.0, a.flare); let mut v = vec2(s.vel.x, s.vel.z); let speed = v.length(); let want = goal.length();
+    let goal = world(go) * lerp(1.0, TOUCH.0, a.flare); let mut v = vec2(s.vel.x, s.vel.z); let want = goal.length();
+    let speed = v.length();
     // the way swings round to where he looks; slowly flown it simply follows
     let off = if speed > 1.0 && want > 0.5 { v.angle_to(goal) } else { 0.0 }; let free = smoothstep(1.0, 5.0, speed);
     // (`turn` counts to the left like yaw, angles in the x-z plane to the right)
     a.turn = damp(a.turn, (-off * FOLLOW).clamp(-TURN, TURN) * free, ROLL_IN, dt); if speed > 1.0 { v = Vec2::from_angle(-a.turn * dt).rotate(v) }
     // along the way: quick on the brake, slow to lose what the nose bought, brisk when it goes down; the opening canopy takes the speed of the fall away
     let over = speed - want; let w = if mv.y < -0.1 { lerp(2.0, 4.5, -mv.y) } else if over > 0.0 { lerp(5.0, 1.5, smoothstep(0.4, 0.9, a.open)) } else { 2.6 }; let hard = lerp(9.0, lerp(w, w.max(4.5), a.flare), free);
-    let pull = if speed > 1.0 { let d = v / speed; let on = d * want * lerp(0.7, 1.0, 0.5 + 0.5 * off.cos()); goal.lerp(on, free) } else { goal }; // on its way, not sideways: the turn does that
-    let (mut ax, mut az) = (a.acc.x, a.acc.z); if a.open <= dt * 1.5 { (ax, az) = (0.0, 0.0) } ease(&mut v.x, &mut ax, pull.x, hard, dt); ease(&mut v.y, &mut az, pull.y, hard, dt); a.acc.x = ax; a.acc.z = az; s.vel.x = v.x; s.vel.z = v.y;
+    let pull = if speed > 1.0 { let d = v / speed; let on = d * want * lerp(0.7, 1.0, 0.5 + 0.5 * off.cos()); goal.lerp(on, free * smoothstep(-0.8, 0.0, off.cos())) } else { goal }; // on its way, not sideways: the turn does that
+    if want < 0.001 {
+        // Release preserves inertia without adding any thrust. At cruise,
+        // coast about nine metres before settling to a vertical descent.
+        v *= (-lerp(2.2, 5.0, a.flare) * dt).exp();
+        if v.length_squared() < 0.0004 { v = Vec2::ZERO; }
+        a.acc.x = 0.;
+        a.acc.z = 0.;
+    } else {
+        if a.open <= dt * 1.5 { a.acc.x = 0.; a.acc.z = 0.; }
+        ease(&mut v.x, &mut a.acc.x, pull.x, hard, dt);
+        ease(&mut v.y, &mut a.acc.z, pull.y, hard, dt);
+    }
+    s.vel.x = v.x; s.vel.z = v.y;
     // speed above the trim carries; a turn costs height; the canopy pulls while it opens
-    let t = a.open - GRAB; let lift = (over.max(0.0) * LIFT).min(LIFT_MAX) * (1.0 - a.flare) * smoothstep(PULL.0, PULL.1 * 2.0, t); let turn = (a.turn / TURN).powi(2) * TURN_SINK; let pull = a.kick * (1.0 - smoothstep(PULL.0, PULL.1, t));
+    let t = a.open - GRAB; // Only trade dive speed above cruise for lift. Easing off the stick
+    // must not turn a partial input into free altitude.
+    let lift = ((speed - want.max(CRUISE.0)).max(0.0) * LIFT).min(LIFT_MAX) * (1.0 - a.flare) * smoothstep(PULL.0, PULL.1 * 2.0, t); let turn = (a.turn / TURN).powi(2) * TURN_SINK; let pull = a.kick * (1.0 - smoothstep(PULL.0, PULL.1, t));
     let down = lerp(sink + turn - lift, TOUCH.1, a.flare) - pull; let w = lerp(3.2, 11.0, (1.0 - smoothstep(PULL.0, PULL.1, t)).max(a.flare));
     if t >= 0.0 { ease(&mut s.vel.y, &mut a.acc.y, -down, w, dt) }
 }

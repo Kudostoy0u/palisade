@@ -9,7 +9,8 @@ pub struct Walk { /// world XZ direction, length 0..1
     pub dir: Vec2, pub jump: bool, /// something breakable is in the way: hit it
     pub dig: Option<Dig>, /// nothing works: build up
     pub ramp: bool, pub arrived: bool, /// the goal cannot be reached (best effort ended somewhere else)
-    pub failed: bool }
+    pub failed: bool, /// still on the same spot after several ways out: only another goal helps
+    pub lost: bool }
 #[derive(Clone, Copy, Debug)]
 pub struct Dig { pub at: Vec3, pub owner: Owner, /// edit mask of a piece when we started: a new opening counts as done
     pub mask: u16 }
@@ -21,29 +22,55 @@ pub struct Travel {
     round: bool, /// request outstanding: (its end is the real goal)
     asked: Option<bool>, next_ask: f32, fails: u32,
     // blocked / stuck detection
-    slow: f32, mark: Vec3, mark_t: f32, pub level: u32, side: f32, side_t: f32, dig: Option<Dig>, dig_t: f32, ramp_t: f32, detour: Option<(Vec2, f32)>, hop_t: f32, idle: f32, sealed: bool, swim: (Vec2, f32),
+    slow: f32, mark: Vec3, mark_t: f32, pub level: u32, side: f32, side_t: f32, dig: Option<Dig>, dig_t: f32, /// what is left of the thing in the way, to see whether digging helps
+    dig_hp: f32, ramp_t: f32, detour: Option<(Vec2, f32)>, hop_t: f32, idle: f32, sealed: bool, swim: (Vec2, f32), /// where he could not get out of the water
+    shut_shore: Option<Vec2>,
+    rut: Rut,
     /// seconds spent stuck (statistics)
     pub stuck: f32,
 }
 fn h(v: Vec3) -> Vec2 { vec2(v.x, v.z) }
 
+/// Somebody who wants to be elsewhere and stays within `RUT_SIZE` metres for `RUT` seconds is in a rut.
+const RUT: f32 = 3.5;
+const RUT_SIZE: f32 = 1.8;
+/// A swimmer covers `RUT_SIZE` in less than this. A jump ashore lasts so long. Seconds.
+const AT_THE_BANK: f32 = 1.2;
+const HOP_ASHORE: f32 = 0.9;
+
+/// One spot he does not get away from.
+#[derive(Clone, Copy, Default)]
+struct Rut {
+    at: Vec3,
+    /// since the last thing he tried (seconds), and how many things he has tried
+    time: f32,
+    tries: u32,
+}
+
 impl Travel {
-    pub fn new(who: u32) -> Self { Travel { who, goal: Vec3::ZERO, has: false, coarse: vec![], ci: 0, path: vec![], pi: 0, partial: false, round: false, asked: None, next_ask: 0.0, fails: 0, slow: 0.0, mark: Vec3::ZERO, mark_t: 0.0, level: 0, side: 1.0, side_t: 0.0, dig: None, dig_t: 0.0, ramp_t: 0.0, detour: None, hop_t: 0.0, idle: 0.0, sealed: false, swim: (Vec2::ZERO, 0.0), stuck: 0.0 } }
+    pub fn new(who: u32) -> Self { Travel { who, goal: Vec3::ZERO, has: false, coarse: vec![], ci: 0, path: vec![], pi: 0, partial: false, round: false, asked: None, next_ask: 0.0, fails: 0, slow: 0.0, mark: Vec3::ZERO, mark_t: 0.0, level: 0, side: 1.0, side_t: 0.0, dig: None, dig_t: 0.0, dig_hp: 0.0, ramp_t: 0.0, detour: None, hop_t: 0.0, idle: 0.0, sealed: false, swim: (Vec2::ZERO, 0.0), shut_shore: None, rut: Rut::default(), stuck: 0.0 } }
     pub fn stop(&mut self, me: u32, paths: &mut PathService) { if self.has { self.has = false; self.path.clear(); self.coarse.clear(); self.asked = None; paths.cancel(me); } self.slow = 0.0; self.mark_t = 0.0; self.dig = None; }
     fn clear(&mut self) { self.path.clear(); self.pi = 0; self.coarse.clear(); self.ci = 0; self.partial = false; self.asked = None; self.fails = 0; self.next_ask = 0.0; }
     fn clear_path(&mut self) { let f = self.fails; self.clear(); self.fails = f; }
     /// One line about what the legs are up to, for logs.
     pub fn debug(&self, now: f32) -> String { format!("goal {:.0} coarse {}/{} path {}/{} partial {} asked {:?} next_ask {:+.1} fails {} slow {:.1} idle {:.1} level {} detour {} dig {}", self.goal, self.ci, self.coarse.len(), self.pi, self.path.len(), self.partial, self.asked, self.next_ask - now, self.fails, self.slow, self.idle, self.level, self.detour.is_some(), self.dig.is_some()) }
+    pub fn goal(&self) -> Vec3 { self.goal }
+    /// Has he tried in vain to get away from this spot?
+    pub fn shut_in(&self) -> bool { self.rut.tries > 1 }
     pub fn path_ahead(&self) -> Option<Vec3> { self.path.get(self.pi).map(|p| p.p) }
 
     /// One tick towards `goal`; `near` = arrival radius (horizontal).
     pub fn go(&mut self, sim: &Sim, nav: &NavGrid, paths: &mut PathService, rng: &mut Rng, a: &Actor, goal: Vec3, near: f32) -> Walk {
         let now = sim.time; let p = a.mv.pos; let me = a.id; let to = h(goal - p); let d = to.length();
-        if d < near && (goal.y - p.y).abs() < 2.2 { self.slow = 0.0; self.mark_t = 0.0; self.level = 0; return Walk { arrived: true, ..Default::default() } }
+        // whoever floats is not there yet, even right at the goal: he only swims to get out
+        if !a.mv.swimming && d < near && (goal.y - p.y).abs() < 2.2 { self.slow = 0.0; self.mark_t = 0.0; self.level = 0; self.rut = Rut::default(); return Walk { arrived: true, ..Default::default() } }
         // a moving goal keeps the old path until it is really off
         if !self.has || self.goal.distance(goal) > (d * 0.12).max(1.5) { self.clear(); paths.cancel(me); self.has = true; self.goal = goal; self.mark = p; self.mark_t = 0.0; }
         let mut out = Walk::default();
-        if a.mv.swimming { self.path.clear(); if now > self.swim.1 || h(p).distance(self.swim.0) < 1.0 { self.swim = (nav.shore(&sim.phys, p, to.normalize_or_zero()).unwrap_or(h(goal)), now + 1.5) } out.dir = (self.swim.0 - h(p)).normalize_or_zero(); return self.recover(sim, nav, a, rng, paths, out) }
+        if a.mv.swimming { self.path.clear(); self.other_shore(p); if now > self.swim.1 || h(p).distance(self.swim.0) < 1.0 { self.swim = (nav.shore_except(&sim.phys, p, to.normalize_or_zero(), self.shut_shore).unwrap_or(h(goal)), now + 1.5) } out.dir = (self.swim.0 - h(p)).normalize_or_zero(); self.hop_ashore(out.dir, now); return self.recover(sim, nav, a, rng, paths, out) }
+        // at a bank he floats and stands by turns: only somewhere else is he out of the water
+        if p.distance(self.rut.at) > RUT_SIZE { self.shut_shore = None }
+        if !a.mv.swimming { out.lost = self.climb_out(sim, nav, a, rng, paths) }
         self.plan(sim, nav, paths, p, d);
         // walled in (usually by our own box): open or break a wall on the side we want to leave by
         if self.sealed && self.dig.is_none() && a.mv.grounded { self.sealed = false; let g = to.normalize_or(Vec2::X); for an in [0.0, 1.571, -1.571, 3.142] { self.dig = None; self.dig_ahead(sim, nav, a, snap4(Vec2::from_angle(an).rotate(g))); if self.dig.is_some_and(|d| matches!(d.owner, Owner::Piece(_))) { break } self.dig = None } }
@@ -67,7 +94,60 @@ impl Travel {
             if nav.line_walk(&sim.phys, p, vec3(t.x, p.y, t.z)) || self.level > 0 { out.dir = dir }
         }
         out.failed |= self.fails > 2;
-        self.recover(sim, nav, a, rng, paths, out)
+        let mut out = self.recover(sim, nav, a, rng, paths, out);
+        out.ramp |= now < self.ramp_t && self.dig.is_none();
+        out
+    }
+
+    /// A bank too steep to climb, or something in the way: swim to another one.
+    fn other_shore(&mut self, p: Vec3) {
+        if p.distance(self.rut.at) > RUT_SIZE {
+            self.rut = Rut { at: p, ..Default::default() };
+        }
+        self.rut.time += DT;
+        if self.rut.time > RUT {
+            self.rut.time = 0.0;
+            self.shut_shore = Some(self.swim.0);
+            self.swim.1 = 0.0;
+        }
+    }
+
+    /// Held up in the water: most likely by the edge of the bank. A jump gets him over it, if he keeps his direction in the air.
+    fn hop_ashore(&mut self, dir: Vec2, now: f32) {
+        if self.rut.time > AT_THE_BANK && self.detour.is_none() && now > self.hop_t {
+            self.detour = Some((dir, now + HOP_ASHORE));
+        }
+    }
+
+    /// Walking to and fro on one spot looks like moving to `recover`. Every [`RUT`] seconds of it he tries something else:
+    /// a step anywhere, then to break what is beside him or build up. True from the third time on.
+    fn climb_out(&mut self, sim: &Sim, nav: &NavGrid, a: &Actor, rng: &mut Rng, paths: &mut PathService) -> bool {
+        let (now, p) = (sim.time, a.mv.pos);
+        if p.distance(self.rut.at) > RUT_SIZE {
+            self.rut = Rut { at: p, ..Default::default() };
+        }
+        // breaking a wall takes its time
+        self.rut.time += if self.dig.is_none() { DT } else { DT * 0.5 };
+        if self.rut.time < RUT {
+            return false;
+        }
+        self.rut.time = 0.0;
+        self.rut.tries += 1;
+        let goal = h(self.goal - p).normalize_or(Vec2::X);
+        paths.penalise(p + vec3(goal.x, 0.0, goal.y) * 0.7);
+        self.clear();
+        self.dig = None;
+        if self.rut.tries % 2 == 0 || crate::build::boxed(sim, a) {
+            for quarter in 0..4 {
+                if self.dig.is_none() {
+                    self.dig_ahead(sim, nav, a, Vec2::from_angle(quarter as f32 * std::f32::consts::FRAC_PI_2).rotate(goal));
+                }
+            }
+            self.ramp_t = if self.dig.is_none() { now + 1.6 } else { self.ramp_t };
+        } else {
+            self.detour = Some((Vec2::from_angle(rng.range(-2.6, 2.6)).rotate(goal), now + rng.range(0.9, 1.6)));
+        }
+        self.rut.tries > 2
     }
 
     fn plan(&mut self, sim: &Sim, nav: &NavGrid, paths: &mut PathService, p: Vec3, d: f32) {
@@ -86,14 +166,14 @@ impl Travel {
         let corridor = self.ci < self.coarse.len();
         if left > 12.0 || (left > 0.0 && !corridor && !self.partial_end(d)) { return }
         if !corridor || (d < 38.0 && !self.round) {
-            if d < 30.0 && nav.line_walk(&sim.phys, p, self.goal) { self.path = vec![NavPt { p: self.goal, hop: false }]; self.pi = 0; self.partial = false; self.coarse.clear(); self.next_ask = now + 0.8; return }
+            if d < 30.0 && nav.direct(&sim.phys, p, self.goal) { self.path = vec![NavPt { p: self.goal, hop: false }]; self.pi = 0; self.partial = false; self.coarse.clear(); self.next_ask = now + 0.8; return }
             if left > 0.0 && self.partial { return }
             self.coarse.clear(); paths.request(self.who, p, self.goal); self.asked = Some(true); self.next_ask = now + 0.4;
         } else {
             // farthest corridor point within reach of a fine search
             let mut k = self.ci; let mut l = h(self.coarse[k].p - p).length(); while k + 1 < self.coarse.len() && h(self.coarse[k + 1].p - p).length() < 36.0 { if self.round { l += h(self.coarse[k + 1].p - self.coarse[k].p).length(); if l > 30.0 || (self.coarse[k].p.y - p.y).abs() > 2.2 { break } } k += 1 }
             self.ci = k; let q = self.coarse[k].p;
-            if h(q - p).length() < 30.0 && nav.line_walk(&sim.phys, p, q) { self.path = vec![NavPt { p: q, hop: false }]; self.pi = 0; self.ci = k + 1; self.next_ask = now + 0.3; if self.ci >= self.coarse.len() { self.coarse.clear() } return }
+            if h(q - p).length() < 30.0 && nav.direct(&sim.phys, p, q) { self.path = vec![NavPt { p: q, hop: false }]; self.pi = 0; self.ci = k + 1; self.next_ask = now + 0.3; if self.ci >= self.coarse.len() { self.coarse.clear() } return }
             paths.request(self.who, p, q); self.asked = Some(false); self.ci = k + 1; self.next_ask = now + 0.4;
         }
     }
@@ -104,16 +184,18 @@ impl Travel {
         for y in [1.1, 0.6, 1.6] {
             let Some(hit) = sim.phys.raycast(a.mv.pos + Vec3::Y * y, d3, 5.5, |o| nav.is_door(o)) else { continue };
             let ok = match hit.owner { Owner::Piece(_) => true, Owner::Object(i) => sim.world.objects[i as usize].harvest.is_some(), _ => false };
-            if ok { let mask = if let Owner::Piece(i) = hit.owner { sim.build.pieces.get(&i).map_or(0, |p| p.mask) } else { 0 }; self.dig = Some(Dig { at: hit.pos, owner: hit.owner, mask }); self.dig_t = 7.0; return }
+            if ok { let mask = if let Owner::Piece(i) = hit.owner { sim.build.pieces.get(&i).map_or(0, |p| p.mask) } else { 0 }; self.dig = Some(Dig { at: hit.pos, owner: hit.owner, mask }); self.dig_t = 3.5; self.dig_hp = f32::MAX; return }
         }
     }
     fn dig_alive(&self, sim: &Sim) -> bool { self.dig.is_some_and(|d| match d.owner { Owner::Piece(i) => sim.build.pieces.get(&i).is_some_and(|p| p.mask == d.mask), Owner::Object(i) => sim.objects[i as usize].alive, _ => false }) }
+
+    fn dig_left(&self, sim: &Sim) -> f32 { self.dig.map_or(0.0, |d| match d.owner { Owner::Piece(i) => sim.build.pieces.get(&i).map_or(0.0, |p| p.hp), Owner::Object(i) => sim.objects.get(i as usize).map_or(0.0, |o| o.hp), _ => 0.0 }) }
 
     /// Notice being blocked quickly and being stuck reliably; escalate jump -> sidestep -> new path -> break or build a way out.
     fn recover(&mut self, sim: &Sim, nav: &NavGrid, a: &Actor, rng: &mut Rng, paths: &mut PathService, mut out: Walk) -> Walk {
         let now = sim.time; let p = a.mv.pos; let sp = h(a.mv.vel).length(); let want = out.dir.length() > 0.3 && a.mv.grounded || a.mv.swimming;
         if self.dig.is_some() {
-            self.dig_t -= DT; let at = self.dig.map_or(p, |d| d.at);
+            self.dig_t -= DT; let left = self.dig_left(sim); if left < self.dig_hp { if self.dig_hp < f32::MAX { self.dig_t = self.dig_t.max(2.0) } self.dig_hp = left } let at = self.dig.map_or(p, |d| d.at);
             if self.dig_t <= 0.0 || !self.dig_alive(sim) || h(at - p).length() > 6.5 { self.dig = None; self.path.clear(); self.partial = false; self.fails = 0; self.next_ask = now + 0.35; self.level = 0; self.mark = p; self.mark_t = 0.0; }
             else { let v = h(at - p); out.dig = self.dig; out.dir = if v.length() > 1.3 { v.normalize_or_zero() } else { Vec2::ZERO }; out.failed = false; return out }
         }

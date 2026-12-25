@@ -81,3 +81,14 @@ fn inside(w: &PhysWorld, s: &MoveState) -> f32 { let a = s.pos + Vec3::Y * (STEP
             r.tick(&w); assert!(r.s.pos.is_finite()); assert!(r.s.slide <= 0.0 || (r.s.crouch && !r.s.sprinting)); slides = slides.max(r.starts()) } let ends = r.ev.iter().filter(|e| matches!(e, MoveEvent::SlideEnd)).count(); assert!(r.starts() - ends <= 1); (r.s.pos, slides) };
     let mut all = 0; for seed in 0..12 { let a = go(seed); assert_eq!(a, go(seed)); all += a.1 } println!("{all} slides in 12 minutes of random keys"); assert!(all > 20);
 }
+
+#[test]
+fn slide_coasts_to_standing_without_a_second_sprint_press() {
+    let w = slope(0.);
+    let mut r = Run::new(&w, 60.);
+    r.press(&w);
+    assert!(r.s.slide > 0.);
+    r.i.sprint = false;
+    for _ in 0..90 { r.tick(&w); }
+    assert!(r.s.slide == 0. && !r.s.crouch && !r.s.auto_crouch);
+}

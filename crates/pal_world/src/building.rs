@@ -9,6 +9,8 @@ use pal_core::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
+#[path = "rooms.rs"]
+pub mod rooms;
 
 /// Expected chests per floor cell (5x5 m, all storeys).
 pub const CHESTS_PER_CELL: f32 = 0.075;
@@ -81,7 +83,8 @@ pub struct DoorInfo { /// floor level, middle of the opening
     pub hinge: Vec3, pub style: &'static str, pub finish: u8, /// index into Out::objs of the leaf standing ajar (visual only, not solid), if one was placed
     pub leaf: Option<usize> }
 #[derive(Clone, Debug, Default)]
-pub struct BldInfo { pub rooms: Vec<RoomInfo>, pub doors: Vec<DoorInfo>, /// index ranges into Out::objs / Out::loot
+pub struct BldInfo { /// the household or trade of `rooms.rs`
+    pub tenant: &'static str, pub rooms: Vec<RoomInfo>, pub doors: Vec<DoorInfo>, /// index ranges into Out::objs / Out::loot
     pub objs: std::ops::Range<usize>, pub loot: std::ops::Range<usize>, /// (index into Out::objs, index into rooms)
     pub furniture: Vec<(usize, usize)>, /// highest storey players can walk to (== storeys when the roof is accessible)
     pub top: i32, /// ground taken outside the footprint by stairs, bays and lean-tos (centre, radius)
@@ -100,6 +103,8 @@ const WHITE: [u8; 3] = [255; 3];
 const CLEAR: f32 = 0.42;
 /// Side length of the occupancy grid used to keep rooms walkable.
 const RES: f32 = 0.25;
+/// Whole wall panels of a ruin: side, place along it and storey, with the number of the part and whether it is the door.
+type Whole = std::collections::BTreeMap<(u8, i32, i32), (usize, bool)>;
 const DV: [(i32, i32); 4] = [(0, -1), (-1, 0), (0, 1), (1, 0)];
 /// Outward normal of side q (x, z).
 fn nv(q: u8) -> Vec2 { let d = DV[q as usize & 3]; vec2(d.0 as f32, d.1 as f32) }
@@ -111,11 +116,11 @@ struct Dims(HashMap<String, (Vec3, Vec3)>);
 const PIECES: &[(&str, f32, f32, f32)] = &[("clutter/sofa", 2.1, 0.9, 0.95), ("clutter/armchair", 1.0, 0.95, 0.95), ("clutter/bed", 1.7, 1.1, 2.15), ("clutter/table", 1.7, 0.76, 0.95), ("clutter/chair", 0.5, 0.95, 0.5), ("clutter/fridge", 0.8, 1.8, 0.75), ("clutter/stove", 0.78, 0.92, 0.7), ("clutter/counter", 1.6, 0.92, 0.65), ("clutter/cabinet", 1.1, 1.9, 0.5), ("clutter/bookshelf", 1.1, 2.1, 0.4), ("clutter/tv_stand", 1.6, 1.26, 0.5), ("clutter/toilet", 0.45, 0.8, 0.7), ("clutter/sink", 0.7, 0.9, 0.5), ("clutter/bathtub", 1.75, 0.6, 0.8), ("clutter/floor_lamp", 0.42, 1.7, 0.42), ("clutter/rug", 2.6, 0.02, 1.8), ("clutter/desk", 1.5, 0.78, 0.75), ("clutter/shelf_store", 2.4, 1.8, 0.9),
     ("clutter/crate_wood", 1.0, 1.0, 1.0), ("clutter/crate_stack", 2.1, 2.0, 1.1), ("clutter/pallet", 1.2, 0.15, 1.0), ("clutter/barrel", 0.6, 0.9, 0.6), ("clutter/hay_bale", 1.2, 0.6, 0.6), ("clutter/hay_round", 1.3, 1.4, 1.4), ("clutter/tractor", 2.2, 2.6, 4.0), ("clutter/car_sedan", 1.9, 1.5, 4.5), ("clutter/car_pickup", 2.0, 1.9, 5.3), ("clutter/shipping_container", 2.44, 2.6, 6.06), ("clutter/fence_wood", 5.0, 1.2, 0.15), ("clutter/planter", 1.4, 0.7, 0.6), ("clutter/solar_panel", 2.2, 1.6, 1.8), ("clutter/antenna_dish", 2.4, 3.2, 1.0), ("clutter/bench", 1.8, 0.93, 0.6), ("clutter/trash_can", 0.6, 1.0, 0.6), ("nature/rock_s_a", 1.2, 0.8, 1.1), ("nature/rock_s_b", 1.0, 0.7, 1.3), ("gear/chest_closed", 1.1, 0.75, 0.7), ("gear/ammo_box", 0.5, 0.35, 0.35)];
 impl Dims {
-    fn new(out: &Out) -> Self { Dims(PIECES.iter().map(|p| (p.0.to_string(), out.bounds(p.0).unwrap_or((vec3(-p.1 * 0.5, 0.0, -p.3 * 0.5), vec3(p.1 * 0.5, p.2, p.3 * 0.5))))).chain(KIT_DIMS.iter().flat_map(|n| STYLES.iter().filter_map(move |s| { let full = format!("kit/{s}/{n}"); out.bounds(&full).map(|b| (full, b)) }))).collect()) }
+    fn new(out: &Out) -> Self { Dims(PIECES.iter().chain(rooms::PIECES).map(|p| (p.0.to_string(), out.bounds(p.0).unwrap_or((vec3(-p.1 * 0.5, 0.0, -p.3 * 0.5), vec3(p.1 * 0.5, p.2, p.3 * 0.5))))).chain(KIT_DIMS.iter().flat_map(|n| STYLES.iter().filter_map(move |s| { let full = format!("kit/{s}/{n}"); out.bounds(&full).map(|b| (full, b)) }))).collect()) }
     fn of(&self, n: &str) -> (Vec3, Vec3) { self.0.get(n).copied().unwrap_or((vec3(-0.5, 0.0, -0.5), vec3(0.5, 1.0, 0.5))) }
 }
 const STYLES: [&str; 6] = ["suburb", "brick", "barn", "modern", "industrial", "cabin"];
-const KIT_DIMS: [&str; 21] = ["corner_l", "pilaster", "awning", "sign_blank", "chimney", "porch", "wall_bay", "stairs_ext", "landing", "balcony", "leanto", "dormer", "downpipe", "hood", "awning_small", "cooler", "vent_wall", "vent_roof", "aerial", "ceiling_light", "door_panel"];
+const KIT_DIMS: [&str; 25] = ["wall_drapes", "wall_ruin_a", "wall_ruin_b", "ruin_heap", "corner_l", "pilaster", "awning", "sign_blank", "chimney", "porch", "wall_bay", "stairs_ext", "landing", "balcony", "leanto", "dormer", "downpipe", "hood", "awning_small", "cooler", "vent_wall", "vent_roof", "aerial", "ceiling_light", "door_panel"];
 /// (half width, sill) of wall_window / wall_window2 openings per style.
 fn windows(style: &str) -> [(f32, f32); 2] { match style { "brick" => [(0.8, 0.8), (1.8, 0.7)], "barn" => [(0.75, 1.15), (1.8, 1.15)], "modern" => [(1.75, 0.7), (2.15, 0.7)], "industrial" => [(1.85, 1.75), (2.05, 1.05)], "cabin" => [(0.75, 1.0), (1.75, 1.0)], _ => [(0.85, 0.9), (1.75, 0.9)] } }
 
@@ -148,7 +153,7 @@ impl Party {
 }
 
 /// Wall colour of every finish, to read an authored strong tint as a wish for a finish.
-fn finishes(style: &str) -> [[u8; 3]; 4] { match style { "suburb" => [[250, 238, 210], [138, 174, 200], [246, 190, 154], [178, 214, 186]], "brick" => [[196, 106, 84], [242, 231, 206], [230, 180, 104], [162, 198, 192]], "barn" => [[168, 68, 56], [224, 178, 98], [196, 190, 178], [124, 152, 120]], "modern" => [[244, 238, 224], [224, 166, 134], [104, 122, 152], [194, 206, 184]], "industrial" => [[92, 150, 150], [230, 182, 84], [238, 228, 204], [150, 104, 128]], _ => [[206, 150, 90], [128, 88, 62], [126, 138, 96], [184, 176, 160]] } }
+fn finishes(style: &str) -> [[u8; 3]; 4] { match style { "suburb" => [[250, 238, 210], [138, 174, 200], [246, 190, 154], [178, 214, 186]], "brick" => [[196, 106, 84], [252, 250, 243], [230, 180, 104], [162, 198, 192]], "barn" => [[168, 68, 56], [224, 178, 98], [196, 190, 178], [124, 152, 120]], "modern" => [[244, 238, 224], [224, 166, 134], [104, 122, 152], [194, 206, 184]], "industrial" => [[92, 150, 150], [230, 182, 84], [238, 228, 204], [150, 104, 128]], _ => [[206, 150, 90], [128, 88, 62], [126, 138, 96], [184, 176, 160]] } }
 /// Finish and remaining tint of a building: authored finish, else the finish nearest to a strong tint, else the one least used among neighbours of the same style.
 fn look(all: &[Bld], done: &[(u8, [u8; 3])], b: &Bld) -> (u8, [u8; 3]) { let v = |c: [u8; 3]| vec3(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0; let t = v(b.tint); let strong = t.max_element() - t.min_element() > 0.16; let near = |c: Vec3| { let d = c - t; d.dot(d) };
     let main = if b.style == "suburb" || b.upper == Some("suburb") { "suburb" } else { b.style }; if b.finish < 4 || (b.finish == 4 && b.style == "cabin") { return (b.finish, if strong { WHITE } else { b.tint }) } let c = finishes(main); if strong { let k = (0..4).min_by(|x, y| near(v(c[*x])).total_cmp(&near(v(c[*y])))).unwrap_or(0); return (k as u8, WHITE) }
@@ -245,7 +250,8 @@ impl<'a> Asm<'a> {
 
     fn run(&mut self) {
         if self.b.usage == Use::Ruin { return self.ruin() }
-        self.pick_lane(); self.facade(); self.upgrades(); self.levels(); self.shell(); self.linings(); self.roofing(); self.dressing(); self.extras(); self.furniture(); self.place_loot(); self.anchors(); self.lamps() }
+        self.pick_lane(); self.facade(); self.upgrades(); self.levels(); self.shell(); self.linings(); self.roofing(); self.dressing(); self.extras();
+        if rooms::ROOMS_ON && !self.b.bare { let doors = self.live_in(); self.place_loot(); self.widen(&doors); self.turn_twins(); self.hang(); self.window_states() } else { self.furniture(); self.place_loot() } self.anchors(); self.lamps() }
 
     // ------------------------------------------------------------ stairs
     fn pick_lane(&mut self) {
@@ -367,11 +373,17 @@ impl<'a> Asm<'a> {
         self.fl[f] = fl; }
 
     // ------------------------------------------------------------ shell
+    /// Panel for a wall without an opening. On brick the street sees a closed window there, and neighbours differ; every third house has one that is walled up.
+    fn closed_window(&self, s: i32, q: u8, i: i32) -> &'static str {
+        if self.style(s) != "brick" || !self.has(s, "wall_drapes") { return "wall" } let seed = self.b.seed;
+        if s == 0 && seed % 3 == 0 && q as u64 == seed / 3 % 4 && self.ext[0][q as usize].iter().position(|e| *e == E::Wall) == Some(i as usize) { return "wall_bricked" }
+        ["wall", "wall_drapes", "wall_ajar", "wall_blind"][((seed / 12 % 4) as usize + i as usize + s as usize * 2 + q as usize * 3) % 4]
+    }
     fn shell(&mut self) {
         let (b, w, d) = (self.b, self.w, self.d); let t = self.tint;
         for s in 0..b.storeys { let y = s as f32 * 4.0;
             for z in 0..d { for x in 0..w { if !self.has_floor(s, z) || (s > 0 && s > self.top()) { continue } let c = self.cell_mid(x, z); let p = vec3(c.x, y, c.y); if s == 0 { if !self.b.piles { self.part(0, "foundation", p - Vec3::Y * 0.05, 0, WHITE) } self.part(0, "floor", p, 0, WHITE) } else if let Some(l) = self.well(s).filter(|l| l.cell() == (x, z)) { self.part(s, "floor_stairwell", p, l.dir, WHITE) } else { self.part(s, "floor", p, 0, WHITE) } } }
-            for q in 0..4u8 { for i in 0..side_len(b, q) { let e = self.ext[s as usize][q as usize][i as usize]; let p = panel(b, q, i); let n = match e { E::Party => { if self.party.other_wall(self.n, edge_key(b, q, i, b.lvl() + s)).is_some_and(|o| (o as usize) < self.n) { continue } "inner_wall" } E::Win if s == 0 && q == 0 && self.bay == Some(i) => "wall_bay", E::Win => "wall_window", E::Win2 => "wall_window2", E::Door => "wall_door", E::Wide => "wall_wide", _ => "wall" }; self.part(s, n, vec3(p.x, y, p.y), q, if e == E::Party { WHITE } else { t }) } }
+            for q in 0..4u8 { for i in 0..side_len(b, q) { let e = self.ext[s as usize][q as usize][i as usize]; let p = panel(b, q, i); let n = match e { E::Party => { if self.party.other_wall(self.n, edge_key(b, q, i, b.lvl() + s)).is_some_and(|o| (o as usize) < self.n) { continue } "inner_wall" } E::Win if s == 0 && q == 0 && self.bay == Some(i) => "wall_bay", E::Win => "wall_window", E::Win2 => "wall_window2", E::Door => "wall_door", E::Wide => "wall_wide", _ => self.closed_window(s, q, i) }; self.part(s, n, vec3(p.x, y, p.y), q, if e == E::Party { WHITE } else { t }) } }
             // corner posts, plus pilasters that give long masonry and sheet-metal fronts a rhythm
             for z in 0..=d { for x in 0..=w { let k = vert_key(b, x, z, b.lvl() + s); let corner = (x == 0 || x == w) && (z == 0 || z == d); let own = self.party.post.get(&k); let pil = !corner && own.is_none() && w >= 4 && matches!(self.style(s), "brick" | "industrial" | "modern") && (z == 0 || z == d) && (x % 2 == 0 && w % 2 == 0 || w % 3 == 0 && x % 3 == 0) && [x - 1, x].iter().all(|i| self.ext[s as usize][if z == 0 { 0 } else { 2 }][*i as usize] != E::Party);
                 let at = vec3(x as f32 * 5.0, y, z as f32 * 5.0); if pil && self.has(s, "pilaster") { self.part(s, "pilaster", at, if z == 0 { 0 } else { 2 }, t); continue }
@@ -390,7 +402,7 @@ impl<'a> Asm<'a> {
     // ------------------------------------------------------------ room linings
     /// One lining per wall face and room: position and yaw of the panel seen from this room, so both sides of a partition and of a party wall get their own.
     fn linings(&mut self) {
-        if !self.b.lined { return } let mut nth: HashMap<&'static str, u32> = HashMap::new(); let seed = self.b.seed as u32;
+        if !self.is_lined() { return } let mut nth: HashMap<&'static str, u32> = HashMap::new(); let seed = self.b.seed as u32;
         for f in 0..self.fl.len() { let s = self.fl[f].s; if s >= self.b.storeys || !["suburb", "brick", "modern"].contains(&self.style(s)) { continue }
             let dress: Vec<Option<(&'static str, [u8; 3])>> = self.fl[f].rooms.iter().map(|r| finish_of(r.kind).map(|m| { let n = nth.entry(m).or_insert(0); let t = lining_tint(m, seed.wrapping_add(if m == "bed" { *n } else { *n * 3 })); *n += 1; (m, t) })).collect();
             for z in 0..self.d { for x in 0..self.w { let i = self.at(x, z); if s > 0 && !self.has_floor(s, z) { continue }
@@ -446,7 +458,7 @@ impl<'a> Asm<'a> {
         if n > 1 && self.has(1, "awning_small") && matches!(b.usage, Use::Shop | Use::Inn | Use::House) && self.rng.chance(0.4) { for i in 0..w { if self.ext[1][0][i as usize] == E::Win { self.on(1, "awning_small", 0, i, ac) } } }
         let mut left = 2; for s in (0..n).rev() { for q in [2u8, 1, 3] { for i in 0..side_len(b, q) { if left == 0 || self.ext[s as usize][q as usize][i as usize] != E::Wall || self.outer.is_some_and(|o| o.0 == q) || self.annex.len() > 3 || !self.rng.chance(0.4) { continue } let m = if !homely && self.rng.chance(0.6) { "cooler" } else { "vent_wall" }; if s == 0 && m == "cooler" || !self.has(s, m) { continue } self.on(s, m, q, i, WHITE); left -= 1 } } }
         let (ry, u) = match self.roof { Roof::Flat => (y, 0.0), _ => (y + 2.82, 0.0f32) }; let _ = u; if self.has(n - 1, "aerial") && self.roof != Roof::Shed && self.top() < n && self.rng.chance(0.6) { let k = if self.rng.chance(0.5) { 1.4 } else { self.across_len() - 1.4 }; let (x, z) = if flat { (k, d as f32 * 5.0 - 1.6) } else if self.across { (5.0, k) } else { (k, 5.0) }; self.part(n - 1, "aerial", vec3(x, ry, z), 0, WHITE) }
-        if flat && self.has(n - 1, "vent_roof") && self.top() < n && w * d > 1 { for _ in 0..if w * d > 5 { 2 } else { 1 } { let (x, z) = (self.rng.range(1.6, w as f32 * 5.0 - 1.6), self.rng.range(1.6, d as f32 * 5.0 - 3.0)); self.part(n - 1, "vent_roof", vec3(x, y, z), 0, WHITE) } } }
+        if flat && self.has(n - 1, "vent_roof") && self.top() < n && w * d > 1 { let mut set: Vec<Vec2> = self.parts.iter().filter(|p| p.name.ends_with("/aerial")).map(|p| vec2(p.p.x, p.p.z)).collect(); for _ in 0..if w * d > 5 { 2 } else { 1 } { let mut at = || vec2(self.rng.range(1.6, w as f32 * 5.0 - 1.6), self.rng.range(1.6, d as f32 * 5.0 - 3.0)); let mut c = at(); for _ in 0..12 { if set.iter().all(|o| o.distance(c) > 2.5) { break } c = at() } if set.iter().any(|o| o.distance(c) <= 2.5) { continue } set.push(c); let (x, z) = (c.x, c.y); self.part(n - 1, "vent_roof", vec3(x, y, z), 0, WHITE) } } }
     /// One lamp per room under a real ceiling.
     fn lamps(&mut self) { if self.b.usage == Use::Ruin { return } for f in 0..self.fl.len() { let s = self.fl[f].s; if s >= self.b.storeys || !self.has(s, "ceiling_light") { continue } let top = s + 1 == self.b.storeys; if if top { self.open && self.roof != Roof::Flat } else { !self.has_floor(s + 1, 0) || s + 1 > self.top() } { continue }
         for r in 0..self.fl[f].rooms.len() { let a = self.fl[f].rooms[r].anchor; let c = self.fl[f].rooms[r].cells.iter().copied().filter(|c| !self.is_lane_cell(s, c.0, c.1)).min_by(|p, q| self.cell_mid(p.0, p.1).distance(a).total_cmp(&self.cell_mid(q.0, q.1).distance(a))); if let Some(c) = c { let p = self.cell_mid(c.0, c.1); self.part(s, "ceiling_light", vec3(p.x, s as f32 * 4.0 + if top && self.roof == Roof::Flat { 3.72 } else { 3.75 }, p.y), 0, WHITE) } } } }
@@ -461,11 +473,19 @@ impl<'a> Asm<'a> {
     fn inset(&self, x: i32, z: i32, q: u8, e: E) -> f32 { let v = DV[q as usize]; if e == E::Void { 0.35 } else if e == E::Open { 0.05 } else if self.inside(x + v.0, z + v.1) { 0.125 } else { 0.19 } }
     fn put(&mut self, f: usize, r: usize, name: &'static str, p: Vec2, q: u8, jit: f32, o: Opt) -> Option<usize> {
         let yaw = (q & 3) as f32 * FRAC_PI_2 + jit; let a = self.foot(name, p, yaw); if o.y > 0.0 { self.items.push(Item { name, fl: f, room: r, p, y: o.y, yaw, tint: o.tint, r: a, solid: false, loot: None }); return Some(self.items.len() - 1) }
-        if !self.fits(f, r, &a, if o.gap > 0.1 { o.gap } else { 0.0 }) { return None } let g = a.grow(o.gap); if o.solid && self.fl[f].keep.iter().any(|k| k.hits(&a)) { return None }
-        if self.items.iter().any(|i| i.fl == f && i.y == 0.0 && i.solid == o.solid && i.r.hits(&g)) { return None }
+        if !self.fits(f, r, &a, if o.gap > 0.1 { o.gap } else { 0.0 }) { return None } let g = a.grow(o.gap); if o.solid && self.fl[f].keep.iter().any(|k| k.hits(&a)) || !o.solid && self.pit(self.fl[f].s).is_some_and(|k| k.hits(&a)) { return None }
+        if self.items.iter().any(|i| i.fl == f && i.y == 0.0 && i.solid == o.solid && i.r.hits(&g)) || self.pinched(f, name, &a, yaw) { return None }
         if o.solid { let (gw, gh) = self.gdim(); mark_rect(&mut self.fl[f].grid, gw, gh, a.grow(CLEAR), 1); let n = self.fl[f].rooms[r].must.len(); if o.loot.is_some() { let front = p + nv(q) * (-self.dims.of(name).0.z + CLEAR + 0.15); let ok = snap(&self.fl[f], gw, gh, self.w, r, front).filter(|m| m.distance(p) < 1.2); if let Some(m) = ok { self.fl[f].rooms[r].must.push(m) } else { mark_rect(&mut self.fl[f].grid, gw, gh, a.grow(CLEAR), -1); return None } }
             if !connected(&self.fl[f], gw, gh, self.w, r) { self.fl[f].rooms[r].must.truncate(n); mark_rect(&mut self.fl[f].grid, gw, gh, a.grow(CLEAR), -1); return None } }
         self.items.push(Item { name, fl: f, room: r, p, y: 0.0, yaw, tint: o.tint, r: a, solid: o.solid, loot: o.loot }); Some(self.items.len() - 1) }
+    /// The open stairwell in the floor of storey s, with its rail: no carpet over it.
+    fn pit(&self, s: i32) -> Option<R> { let l = self.well(s)?; let c = self.cell_mid(l.x, l.z); let (n, t) = (nv(l.dir), tv(l.dir)); Some(R::new(c + t * 1.3 - n * 2.4, c - t * 1.3 + n * 2.4)) }
+    /// A lamp post in front of a tall piece, or in the corner beside it: whoever comes down between the two is held there.
+    fn pinched(&self, f: usize, name: &str, a: &R, yaw: f32) -> bool {
+        let lamp = |n: &str| n == "clutter/floor_lamp"; let tall = |n: &str| !lamp(n) && self.dims.of(n).1.y > 1.6;
+        let front = |r: &R, yaw: f32| { let q = (yaw / FRAC_PI_2).round().rem_euclid(4.0) as u8; let (n, t) = (nv(q), tv(q)); let (m, h) = (r.mid(), (r.hi - r.lo) * 0.5); let (deep, wide) = (h.dot(n.abs()), h.dot(t.abs()) + 0.3); R::new(m - n * deep + t * wide, m + n * (deep + 0.9) - t * wide) };
+        let mut near = self.items.iter().filter(|i| i.fl == f && i.solid && i.y == 0.0);
+        if lamp(name) { near.any(|i| tall(i.name) && front(&i.r, i.yaw).hits(a)) } else { tall(name) && { let z = front(a, yaw); near.any(|i| lamp(i.name) && z.hits(&i.r)) } } }
     /// Drop everything placed after the first `n` items.
     fn undo(&mut self, n: usize) { let (gw, gh) = self.gdim(); while self.items.len() > n { let i = self.items.pop().expect("len checked"); if i.solid { mark_rect(&mut self.fl[i.fl].grid, gw, gh, i.r.grow(CLEAR), -1) } } }
     /// Is [t0, t1] along side q of cell c an unbroken stretch of wall that a piece of height h may stand against?
@@ -489,7 +509,7 @@ impl<'a> Asm<'a> {
         let ws: Vec<f32> = names.iter().map(|n| { let (lo, hi) = self.dims.of(n); hi.x - lo.x + 0.03 }).collect(); let tot: f32 = ws.iter().sum(); let v = self.spots(f, r, tot, 0.9); let v = self.rank(v, 1.2, score); let mark = self.items.len();
         for s in v.iter().take(24) { let mut t = s.t - tot * 0.5; let mut ok = true; for (n, w) in names.iter().zip(&ws) { let h = self.dims.of(n).1.y; let (p, q) = self.stand(f, s.c, s.q, t + w * 0.5, n); if self.wall_ok(f, r, s.c, s.q, t, t + w, h).is_none() || self.put(f, r, n, p, q, 0.0, Opt { gap: 0.0, tint, ..O }).is_none() { ok = false; break } t += w } if ok { return true } self.undo(mark) } false }
     /// Open positions of the room on a half-metre lattice, best first (far from walls and other pieces).
-    fn centres(&mut self, f: usize, r: usize) -> Vec<Vec2> { let cells = self.fl[f].rooms[r].cells.clone(); let mut v: Vec<(f32, Vec2)> = vec![]; for c in cells { let m = self.cell_mid(c.0, c.1); for i in -3..=3 { for j in -3..=3 { let p = m + vec2(i as f32, j as f32) * 0.5; let near = self.items.iter().filter(|q| q.fl == f && q.solid).map(|q| (q.r.mid() - p).length()).fold(4.0f32, f32::min); let key = self.fl[f].keep.iter().map(|k| (p - p.clamp(k.lo, k.hi)).length()).fold(2.0f32, f32::min); v.push((near + key - (i * i + j * j) as f32 * 0.04 + self.rng.range(0.0, 1.0), p)) } } } v.sort_by(|a, b| b.0.total_cmp(&a.0)); v.into_iter().map(|x| x.1).collect() }
+    fn centres(&mut self, f: usize, r: usize) -> Vec<Vec2> { let cells = self.fl[f].rooms[r].cells.clone(); let mut v: Vec<(f32, Vec2)> = vec![]; let stand: Vec<Vec2> = self.items.iter().filter(|q| q.fl == f && q.solid).map(|q| q.r.mid()).collect(); for c in cells { let m = self.cell_mid(c.0, c.1); for i in -3..=3 { for j in -3..=3 { let p = m + vec2(i as f32, j as f32) * 0.5; let near = stand.iter().map(|q| (*q - p).length_squared()).fold(16.0f32, f32::min).sqrt(); let key = self.fl[f].keep.iter().map(|k| (p - p.clamp(k.lo, k.hi)).length()).fold(2.0f32, f32::min); v.push((near + key - (i * i + j * j) as f32 * 0.04 + self.rng.range(0.0, 1.0), p)) } } } v.sort_by(|a, b| b.0.total_cmp(&a.0)); v.into_iter().map(|x| x.1).collect() }
 
     // ------------------------------------------------------------ furniture groups
     fn table_set(&mut self, f: usize, r: usize, chairs: usize) -> bool { let (lo, hi) = self.dims.of("clutter/table"); let (cl, ch) = self.dims.of("clutter/chair"); let mark = self.items.len();
@@ -523,7 +543,7 @@ impl<'a> Asm<'a> {
             Bed => { for _ in 0..if n > 4 { 3 } else { n.min(2) } { self.bed_group(f, r) } if n > 4 { self.tv_group(f, r); self.lamp(f, r) } self.against(f, r, "clutter/cabinet", O, plain); if c(&mut self.rng, 0.55) { self.desk_set(f, r, false); } else { let i = self.rng.below(2); self.against(f, r, ["clutter/bookshelf", "clutter/armchair"][i], Opt { tint: if i == 1 { cloth[1] } else { WHITE }, ..O }, plain); } if n > 1 { self.against(f, r, "clutter/bookshelf", O, plain); } }
             Bath => { self.against(f, r, "clutter/bathtub", O, |s, _| -s.end * 0.8); self.against(f, r, "clutter/sink", O, |s, _| s.end.min(1.0) * 0.4 - s.win as u8 as f32); self.against(f, r, "clutter/toilet", O, |s, _| -s.end * 0.3); if c(&mut self.rng, 0.6) { self.against(f, r, "clutter/cabinet", O, plain); } }
             Hall => { let k = self.rng.below(3); self.against(f, r, ["clutter/bookshelf", "clutter/cabinet", "clutter/bench"][k], O, plain); if c(&mut self.rng, 0.6) { self.against(f, r, "clutter/armchair", Opt { tint: cloth[1], ..O }, plain); self.lamp(f, r) } if n > 3 { self.table_set(f, r, 2); self.against(f, r, "clutter/bench", O, |s, _| s.win as u8 as f32); self.against(f, r, "clutter/bookshelf", O, plain); self.against(f, r, "clutter/planter", O, |s, _| -s.end * 0.5); } else if self.b.usage == Use::House && f == 0 { self.against(f, r, "clutter/bench", O, |s, _| s.win as u8 as f32); } }
-            Shop => { let front = self.cell_mid(self.front, 0); self.till(f, r, front); self.gondolas(f, r); let w = 1 + n / 3; for _ in 0..w { self.against(f, r, "clutter/shelf_store", O, |s, p| p.distance(front) * 0.12 - s.win as u8 as f32); } let k = 1 + self.rng.below(2); if !self.row(f, r, &["clutter/fridge", "clutter/fridge", "clutter/fridge"][..k + 1], WHITE, |s, _| -s.end * 0.5) { self.against(f, r, "clutter/fridge", O, plain); } if n < 4 { self.row(f, r, &["clutter/counter", "clutter/counter"], WHITE, |s, _| s.win as u8 as f32); self.against(f, r, "clutter/crate_wood", O, |s, _| -s.end * 0.5); self.cluster(f, r, "clutter/barrel", 2, WHITE); } }
+            Shop => { let front = self.cell_mid(self.front, 0); self.till(f, r, front, "clutter/counter"); self.gondolas(f, r); let w = 1 + n / 3; for _ in 0..w { self.against(f, r, "clutter/shelf_store", O, |s, p| p.distance(front) * 0.12 - s.win as u8 as f32); } let k = 1 + self.rng.below(2); if !self.row(f, r, &["clutter/fridge", "clutter/fridge", "clutter/fridge"][..k + 1], WHITE, |s, _| -s.end * 0.5) { self.against(f, r, "clutter/fridge", O, plain); } if n < 4 { self.row(f, r, &["clutter/counter", "clutter/counter"], WHITE, |s, _| s.win as u8 as f32); self.against(f, r, "clutter/crate_wood", O, |s, _| -s.end * 0.5); self.cluster(f, r, "clutter/barrel", 2, WHITE); } }
             Storage => { self.against(f, r, "clutter/shelf_store", O, plain); if c(&mut self.rng, 0.7) { self.against(f, r, "clutter/crate_stack", O, plain); } let k = 1 + self.rng.below(3); self.cluster(f, r, "clutter/barrel", k, WHITE); self.pallet(f, r); if n > 1 { self.against(f, r, "clutter/shelf_store", O, plain); self.against(f, r, "clutter/crate_wood", O, plain); } if c(&mut self.rng, 0.3) { self.desk_set(f, r, false); } }
             Office => { for _ in 0..n.min(4) + (n == 1) as usize { let fr = n > 1 && c(&mut self.rng, 0.75); self.desk_set(f, r, fr); } self.against(f, r, "clutter/cabinet", O, plain); self.against(f, r, "clutter/bookshelf", O, plain); if n > 2 { self.table_set(f, r, 6); self.against(f, r, "clutter/cabinet", O, plain); } if c(&mut self.rng, 0.5) { self.against(f, r, "clutter/planter", O, |s, _| -s.end); } }
             Work => { self.vehicle(f, r); self.row(f, r, &["clutter/desk", "clutter/cabinet"], WHITE, |s, _| -s.end * 0.4); self.against(f, r, "clutter/shelf_store", O, plain); let k = 2 + self.rng.below(3); self.cluster(f, r, "clutter/barrel", k, WHITE); if n > 1 { self.against(f, r, "clutter/crate_stack", O, plain); self.pallet(f, r); self.row(f, r, &["clutter/counter", "clutter/counter"], WHITE, plain); } if n > 4 { self.against(f, r, "clutter/shelf_store", O, plain); } }
@@ -538,9 +558,9 @@ impl<'a> Asm<'a> {
     fn loose(&mut self, f: usize, r: usize, name: &'static str, gap: f32) -> bool { for p in self.centres(f, r).into_iter().take(14) { let q = self.rng.below(4) as u8; if self.put(f, r, name, p, q, 0.0, Opt { gap, ..O }).is_some() { return true } } false }
     fn tv_or_hearth(&mut self, f: usize, r: usize) { if self.rng.chance(0.5) { self.tv_group(f, r); } else { let t = Opt { tint: self.cloth[0], ..O }; if let Some(i) = self.against(f, r, "clutter/sofa", t, |s, _| s.end.min(1.2)) { let (p, q) = (self.items[i].p, (self.items[i].yaw / FRAC_PI_2).round() as u8 % 4); let u = Opt { tint: self.cloth[2], solid: false, ..O }; self.put(f, r, "clutter/rug", p + nv(q) * 1.4, q, 0.0, u); } } }
     fn pallet(&mut self, f: usize, r: usize) { if let Some(i) = self.against(f, r, "clutter/pallet", O, |s, _| -(s.end - 0.6).abs() * 0.4) { if self.rng.chance(0.75) { let (p, y) = (self.items[i].p, self.dims.of("clutter/pallet").1.y); let q = (self.items[i].yaw / FRAC_PI_2).round() as u8; self.put(f, r, "clutter/crate_wood", p, q, 0.0, Opt { y, ..O }); } } }
-    fn till(&mut self, f: usize, r: usize, front: Vec2) { let (lo, hi) = self.dims.of("clutter/counter"); let w = hi.x - lo.x + 0.02; let mark = self.items.len(); let sd = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
-        for sd in [sd, -sd] { for (ox, oz) in [(3.4f32, 2.6f32), (2.6, 3.0), (3.4, 1.9), (1.9, 3.6)] { for q in [1u8, 0] { let p = vec2(front.x + ox * sd, oz); let q = if q == 1 && sd > 0.0 { 1 } else if q == 1 { 3 } else { 0 }; let ax = tv(q); let a = self.put(f, r, "clutter/counter", p, q, 0.0, Opt { gap: 0.1, ..O }).is_some(); if a { self.put(f, r, "clutter/counter", p + ax * w, q, 0.0, Opt { gap: 0.0, ..O }); return } } } }
-        self.undo(mark); self.row(f, r, &["clutter/counter", "clutter/counter"], WHITE, |s, p| -s.end * 0.1 - p.distance(front) * 0.2); }
+    fn till(&mut self, f: usize, r: usize, front: Vec2, what: &'static str) { let (lo, hi) = self.dims.of(what); let w = hi.x - lo.x + 0.02; let mark = self.items.len(); let sd = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+        for sd in [sd, -sd] { for (ox, oz) in [(3.4f32, 2.6f32), (2.6, 3.0), (3.4, 1.9), (1.9, 3.6)] { for q in [1u8, 0] { let p = vec2(front.x + ox * sd, oz); let q = if q == 1 && sd > 0.0 { 1 } else if q == 1 { 3 } else { 0 }; let ax = tv(q); let a = self.put(f, r, what, p, q, 0.0, Opt { gap: 0.1, ..O }).is_some(); if a { self.put(f, r, what, p + ax * w, q, 0.0, Opt { gap: 0.0, ..O }); return } } } }
+        self.undo(mark); self.row(f, r, &[what, what], WHITE, |s, p| -s.end * 0.1 - p.distance(front) * 0.2); }
     /// Shelf aisles running away from the door.
     fn gondolas(&mut self, f: usize, r: usize) { let cells = self.fl[f].rooms[r].cells.clone(); let (x0, x1, z0, z1) = cells.iter().fold((99, -1, 99, -1), |a, c| (a.0.min(c.0), a.1.max(c.0), a.2.min(c.1), a.3.max(c.1))); let (lo, hi) = self.dims.of("clutter/shelf_store"); let (len, dep) = (hi.x - lo.x, hi.z - lo.z); let deep = self.rng.chance(0.7); let pitch = dep + 1.75; let (a0, a1, b0, b1) = if deep { (x0, x1, z0, z1) } else { (z0, z1, x0, x1) };
         let (a0, a1, b0, b1) = (a0 as f32 * 5.0 + 1.5, a1 as f32 * 5.0 + 3.5, b0 as f32 * 5.0 + 1.6, b1 as f32 * 5.0 + 3.4); let n = ((a1 - a0 - dep) / pitch).floor().max(0.0) as i32; let off = ((a1 - a0) - n as f32 * pitch) * 0.5; let skip = self.rng.range(0.1, 0.22);
@@ -578,20 +598,35 @@ impl<'a> Asm<'a> {
     fn ruin(&mut self) {
         let (b, w, d) = (self.b, self.w, self.d); let corner = (self.rng.below(2) as i32 * w, self.rng.below(2) as i32 * d); let c0 = vec2(corner.0 as f32, corner.1 as f32) * 5.0; let far = (vec2(w as f32, d as f32) * 5.0).length(); let t = self.tint; let mut ground: [Vec<E>; 4] = Default::default(); self.front = (w - 1) / 2;
         for z in 0..d { for x in 0..w { let c = self.cell_mid(x, z); if !b.piles { self.part(0, "foundation", vec3(c.x, -0.05, c.y), 0, WHITE) } self.part(0, "floor", vec3(c.x, 0.0, c.y), 0, WHITE) } }
-        let mut stand: HashMap<(i32, i32), i32> = HashMap::new(); let mut below: [Vec<bool>; 4] = Default::default();
+        let mut stand: HashMap<(i32, i32), i32> = HashMap::new(); let mut below: [Vec<bool>; 4] = Default::default(); let mut whole: Whole = Default::default();
         for s in 0..b.storeys.max(1) { for q in 0..4u8 { for i in 0..side_len(b, q) { let p = panel(b, q, i); let k = p.distance(c0) / far + self.rng.range(-0.12, 0.12) + s as f32 * 0.3; let base = s == 0 || below[q as usize][i as usize]; let door = s == 0 && q == 0 && i == self.front; let free = self.party.wall.get(&edge_key(b, q, i, b.lvl() + s)).is_none(); let full = base && k < 0.5 && free; let half = base && !full && !door && k < 0.78 && free;
             if s == 0 { below[q as usize].push(full); ground[q as usize].push(if !free || full || half { E::Wall } else { E::Open }) } else { below[q as usize][i as usize] = full }
-            let y = s as f32 * 4.0; if full { let n = if door { "wall_door" } else { *self.rng.pick(&["wall_window", "wall", "wall_window", "wall_window2"]) }; if door { ground[0][i as usize] = E::Door } self.part(s, n, vec3(p.x, y, p.y), q, t) } else if half { self.part(s, "wall_half", vec3(p.x, y, p.y), q, t) }
+            let y = s as f32 * 4.0; if full { let n = if door { "wall_door" } else { *self.rng.pick(&["wall_window", "wall", "wall_window", "wall_window2"]) }; if door { ground[0][i as usize] = E::Door } whole.insert((q, i, s), (self.parts.len(), door)); self.part(s, n, vec3(p.x, y, p.y), q, t) } else if half { if crate::places::ruins::RUINS_ON { whole.insert((q, i, s), (self.parts.len(), false)); } self.part(s, "wall_half", vec3(p.x, y, p.y), q, t) }
             if full { let v = tv(q); for e in [-2.5f32, 2.5] { let c = p + v * e; let c = ((c.x / 5.0).round() as i32, (c.y / 5.0).round() as i32); if (c.0 == 0 || c.0 == w) && (c.1 == 0 || c.1 == d) { stand.insert(c, s); } } } } } }
+        self.broken_tops(&whole);
         for z in [0, d] { for x in [0, w] { if let Some(n) = stand.get(&(x, z)) { for s in 0..=*n { if self.party.post.contains_key(&vert_key(b, x, z, b.lvl() + s)) { continue } self.part(s, "corner", vec3(x as f32 * 5.0, s as f32 * 4.0, z as f32 * 5.0), 0, t) } } } }
         self.ext.push(ground); let nc = (w * d) as usize; let mut fl = Fl { s: 0, room: vec![0; nc], edge: vec![[E::Open; 4]; nc], keep: vec![], rooms: vec![Rm { kind: Room::Ruin, cells: (0..nc as i32).map(|i| (i % w, i / w)).collect(), must: vec![], anchor: Vec2::ZERO }], grid: vec![] };
         // open sides count as low walls for placement, but always leave a clear way in
         for z in 0..d { for x in 0..w { for q in 0..4u8 { let v = DV[q as usize]; if !self.inside(x + v.0, z + v.1) { let e = self.ext[0][q as usize][if q % 2 == 0 { x } else { z } as usize]; fl.edge[(z * w + x) as usize][q as usize] = if e == E::Open { E::Door } else { e } } } } }
         self.fl.push(fl); self.prepare(0); let wall = |s: &Ws, _: Vec2| -s.end * 0.3; for n in ["clutter/crate_stack", "clutter/pallet", "clutter/crate_wood", "nature/rock_s_a", "nature/rock_s_b", "clutter/bench"] { if self.rng.chance(0.65) { self.against(0, 0, n, O, wall); } } self.cluster(0, 0, "clutter/barrel", 2, WHITE); if nc > 3 { self.loose(0, 0, "clutter/crate_wood", 0.3); self.loose(0, 0, "nature/rock_s_b", 0.3); } self.place_loot(); self.anchors() }
+    /// The highest whole panel of every stretch of wall is the one that broke. It falls towards a gap; beside a neighbour or a
+    /// corner the bite sits in its middle, so no corner post stands alone. What fell lies outside, below the break.
+    fn broken_tops(&mut self, whole: &Whole) {
+        for (&(q, i, s), &(part, door)) in whole {
+            if !crate::places::ruins::RUINS_ON || door || whole.contains_key(&(q, i, s + 1)) || !self.has(s, "wall_ruin_a") { continue }
+            let next = i + if q == 0 || q == 3 { 1 } else { -1 };
+            let falls = (0..side_len(self.b, q)).contains(&next) && !whole.contains_key(&(q, next, s));
+            self.parts[part].name = format!("kit/{}/{}", self.style(s), if falls { "wall_ruin_a" } else { "wall_ruin_b" });
+            if self.has(0, "ruin_heap") && !self.b.piles {
+                let p = panel(self.b, q, i) + nv(q) * 0.95 + tv(q) * if falls { 1.1 } else { 0.0 };
+                self.part(0, "ruin_heap", vec3(p.x, -0.12, p.y), q, self.tint);
+            }
+        }
+    }
 
     // ------------------------------------------------------------ output
     fn emit(self, out: &mut Out) -> BldInfo {
-        let b = self.b; let (o0, l0) = (out.objs.len(), out.loot.len()); let ya = b.yaw(); let mut info = BldInfo { top: self.top(), ..Default::default() }; let mut base = vec![]; let y_of = |f: usize| self.fl[f].s as f32 * 4.0;
+        let b = self.b; let (o0, l0) = (out.objs.len(), out.loot.len()); let ya = b.yaw(); let mut info = BldInfo { top: self.top(), tenant: if rooms::ROOMS_ON && !b.bare { self.tenant() } else { "" }, ..Default::default() }; let mut base = vec![]; let y_of = |f: usize| self.fl[f].s as f32 * 4.0;
         for (f, fl) in self.fl.iter().enumerate() { base.push(info.rooms.len()); for r in &fl.rooms { info.rooms.push(RoomInfo { storey: fl.s, kind: r.kind, cells: r.cells.iter().map(|c| { let p = b.to_world(c.0 as f32 * 5.0 + 2.5, 0.0, c.1 as f32 * 5.0 + 2.5); (vec2(p.x, p.z) - 2.5, vec2(p.x, p.z) + 2.5) }).collect(), anchor: b.to_world(r.anchor.x, y_of(f), r.anchor.y) }) }
             for z in 0..self.d { for x in 0..self.w { for q in 0..4u8 { let e = fl.edge[self.at(x, z)][q as usize]; let v = DV[q as usize]; let ext = !self.inside(x + v.0, z + v.1); if !matches!(e, E::Door | E::Wide) || fl.room[self.at(x, z)] < 0 || (!ext && q < 2 && fl.s < b.storeys) || (b.usage == Use::Ruin && self.ext[0][q as usize][if q % 2 == 0 { x } else { z } as usize] == E::Open) { continue } let p = self.cell_mid(x, z) + nv(q) * 2.5; let h = p - tv(q) * if e == E::Wide { 1.6 } else { 0.63 }; info.doors.push(DoorInfo { pos: b.to_world(p.x, y_of(f), p.y), yaw: ya + q as f32 * FRAC_PI_2, half: if e == E::Wide { 1.6 } else { 0.65 }, exterior: ext, hinge: b.to_world(h.x, y_of(f), h.y), style: if fl.s < b.storeys { self.style(fl.s) } else { b.style }, finish: self.finish, leaf: None }) } } } }
         for p in &self.parts { let pos = b.to_world(p.p.x, p.p.y, p.p.z); let painted = (self.finish > 0).then(|| format!("{}.{}", p.name, ['a', 'b', 'c', 'd', 'e'][(self.finish as usize).min(4)])).filter(|n| out.reg.get(n).is_some()); let other = b.roof_style.and_then(|st| p.name.strip_prefix("kit/").and_then(|n| n.strip_prefix(st)).and_then(|n| n.strip_prefix('/'))).map(|part| { /* the house finish says nothing about this roof: old reed, or one with a fresh patch */
@@ -613,6 +648,13 @@ fn snap(fl: &Fl, gw: i32, gh: i32, w: i32, r: usize, p: Vec2) -> Option<Vec2> { 
 /// Free grid cells connected to the level's entrances (or to the first exit of one room, staying inside it).
 fn reach(fl: &Fl, gw: i32, gh: i32, w: i32, room: Option<usize>) -> Vec<bool> { let mut seen = vec![false; fl.grid.len()]; let start = match room { Some(r) => fl.rooms[r].must.first().copied(), None => fl.rooms.iter().find_map(|r| r.must.first().copied()) }; let Some(p) = start else { return seen }; let k = ((p.y / RES) as i32 * gw + (p.x / RES) as i32) as usize; let mut st = vec![k]; seen[k] = true;
     while let Some(k) = st.pop() { let (i, j) = (k as i32 % gw, k as i32 / gw); for v in DV { let (x, y) = (i + v.0, j + v.1); if x < 0 || y < 0 || x >= gw || y >= gh { continue } let n = (y * gw + x) as usize; if seen[n] || fl.grid[n] != 0 { continue } let r = room_at(fl, gw, w, n); if r < 0 || room.is_some_and(|q| q as i16 != r) { continue } seen[n] = true; st.push(n) } } seen }
-fn connected(fl: &Fl, gw: i32, gh: i32, w: i32, r: usize) -> bool { let m = &fl.rooms[r].must; if m.is_empty() { return true } let ok = |p: &Vec2| ((p.y / RES) as i32 * gw + (p.x / RES) as i32) as usize; if m.iter().any(|p| fl.grid[ok(p)] != 0) { return false } let s = reach(fl, gw, gh, w, Some(r)); m.iter().all(|p| s[ok(p)]) }
+fn connected(fl: &Fl, gw: i32, gh: i32, w: i32, r: usize) -> bool {
+    let m = &fl.rooms[r].must; let goals: Vec<usize> = m.iter().map(|p| ((p.y / RES) as i32 * gw + (p.x / RES) as i32) as usize).collect(); let Some(&a) = goals.first() else { return true }; if goals.iter().any(|k| fl.grid[*k] != 0) { return false }
+    walk(gw, gh, a, &goals, |n, x, y| fl.grid[n] == 0 && fl.room[(y / 20 * w + x / 20) as usize] == r as i16).is_none() }
+/// Walk the grid from `a` over the cells that are `free(index, x, y)`: None as soon as all `goals` are reached, otherwise (or without goals) every cell seen.
+fn walk(gw: i32, gh: i32, a: usize, goals: &[usize], free: impl Fn(usize, i32, i32) -> bool) -> Option<Vec<bool>> {
+    let mut left = goals.to_vec(); left.retain(|g| *g != a); if left.is_empty() && !goals.is_empty() { return None }
+    let mut seen = vec![false; (gw * gh) as usize]; seen[a] = true; let mut st = vec![(a as i32 % gw, a as i32 / gw)];
+    while let Some((i, j)) = st.pop() { for v in DV { let (x, y) = (i + v.0, j + v.1); if x < 0 || y < 0 || x >= gw || y >= gh { continue } let n = (y * gw + x) as usize; if seen[n] || !free(n, x, y) { continue } seen[n] = true; st.push((x, y)); if left.contains(&n) { left.retain(|g| *g != n); if left.is_empty() { return None } } } } Some(seen) }
 #[cfg(all(test, feature = "props"))]
 mod props_agree { use super::*; #[test] fn lining_tints() { for m in ["bed", "study", "living", "kitchen", "hall", "store"] { for s in 0..40 { let t = pal_props::kit::lining::tint_for(m, s); assert_eq!(lining_tint(m, s), [t[0], t[1], t[2]], "{m} {s}") } } } }

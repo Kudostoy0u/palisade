@@ -4,6 +4,8 @@ use super::*;
 /// The canopy opens in 0.6 s: a snap, then the wind dies while the cloth fills, then it comes back softly (3C's timing).
 const FILL: (f32, f32) = (0.05, 0.28);
 const BACK: (f32, f32) = (0.28, 0.95);
+/// Seconds from the pull until one of the nine gliders stands open (`pal_gear` moves it).
+const STANDS: f32 = 0.41;
 /// How long after the last moment under the canopy a touch-down still counts as a glider landing (seconds).
 const JUST_NOW: f64 = 0.35;
 
@@ -19,12 +21,46 @@ fn fall_rush(v: f32) -> f32 { 0.25 + 0.75 * smooth(15.0, 52.0, v) }
 /// Under the canopy: hardly any wind at 8 m/s, a good deal at 24.
 fn glide_rush(v: f32) -> f32 { 0.02 + 0.42 * smooth(9.0, 25.0, v).powf(1.3) }
 
+/// Body and detail of a glider by its number in `pal_core::Wear::glider`; 0 and what nobody knows is the stock one.
+fn made_of(worn: u8) -> (Sfx, Option<Sfx>) {
+    match worn {
+        1 => (Sfx::GliderRibs, None),
+        2 => (Sfx::GliderOpen, Some(Sfx::GliderTatters)),
+        3 => (Sfx::GliderRibs, Some(Sfx::GliderTiles)),
+        4 => (Sfx::GliderOpen, Some(Sfx::GliderBell)),
+        5 => (Sfx::GliderMetal, Some(Sfx::GliderWheels)),
+        6 => (Sfx::GliderMetal, Some(Sfx::GliderPanes)),
+        7 => (Sfx::GliderRibs, Some(Sfx::GliderChair)),
+        8 => (Sfx::GliderOpen, Some(Sfx::GliderFrost)),
+        9 => (Sfx::GliderRibs, Some(Sfx::GliderFan)),
+        _ => (Sfx::GliderOpen, None),
+    }
+}
+
 impl Audio {
+    /// Which glider somebody wears (`pal_core::Wear::glider`). Call it whenever an outfit is known or changes; every frame does no harm.
+    /// Who was never named opens the stock one.
+    pub fn glider(&mut self, actor: ActorId, worn: u8) {
+        match self.gliders.iter_mut().find(|g| g.0 == actor) {
+            Some(g) => g.1 = worn,
+            None => if self.gliders.len() < 256 { self.gliders.push((actor, worn)) },
+        }
+    }
+    /// Snap, body and detail of an opening glider; `pos` None: the own one.
+    pub(crate) fn unfold(&mut self, actor: ActorId, pos: Option<Vec3>, snap: f32, open: f32, rate: f32, occ: f32) {
+        let worn = self.gliders.iter().find(|g| g.0 == actor).map_or(0, |g| g.1);
+        let (body, detail) = made_of(worn);
+        let delay = (FILL.0 * 48_000.0) as u32;
+        // the stock one cracks open at once; the nine catch the wind, unfold, and snap when the shape stands
+        let caught = if (1..=9).contains(&worn) { 0.5 } else { 1.0 };
+        self.play(Sfx::GliderSnap, Play { pos, gain: snap * caught, rate, occ, ..Play::default() });
+        if caught < 1.0 { self.play(Sfx::GliderSnap, Play { pos, gain: snap, rate, occ, delay: (STANDS * 48_000.0) as u32, ..Play::default() }) }
+        for id in [Some(body), detail].into_iter().flatten() { self.play(id, Play { pos, gain: open, delay, occ, ..Play::default() }) }
+    }
     /// The own glider: the faster the fall, the harder the snap.
-    pub(crate) fn canopy(&mut self) {
+    pub(crate) fn canopy(&mut self, me: ActorId) {
         let hard = smooth(20.0, 50.0, -self.l.vel.y); self.air.opened = self.clock;
-        self.play(Sfx::GliderSnap, Play { gain: 0.6 + 0.6 * hard, rate: 1.06 - 0.12 * hard, ..Play::default() });
-        self.play(Sfx::GliderOpen, Play { gain: 0.85 + 0.35 * hard, delay: (FILL.0 * 48_000.0) as u32, ..Play::default() });
+        self.unfold(me, None, 0.6 + 0.6 * hard, 0.85 + 0.35 * hard, 1.06 - 0.12 * hard, 0.0);
     }
     /// True if the player is coming down from a glide right now.
     pub(crate) fn from_glide(&self) -> bool { self.clock - self.air.glided < JUST_NOW }

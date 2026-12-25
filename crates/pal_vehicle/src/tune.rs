@@ -65,14 +65,14 @@ pub static TRUCK: Spec = Spec {
     exhaust: v(1.02, 0.55, 0.2), bonnet: v(0.0, 1.45, -2.45), fuel_cap: v(-1.12, 1.0, 0.1),
     droop: 0.20, bump: 0.17, damp_in: 0.40, damp_out: 0.55, bar: 0.05,
     push: 6.6, power: 62.0, top: 21.5, back: 7.5, brake: 13.0, lock: 0.58, lock_fast: 0.13, steer_rate: 3.6, grip: 1.08, grip_slide: 0.86, hand_grip: 0.30, tip: 0.50, gears: 4, wade: (0.75, 1.25),
-    health: 1000.0, tank: 300.0, ram: 0.95 };
+    health: 1000.0, tank: 300.0, ram: 1.28 };
 
 pub static BUGGY: Spec = Spec {
     kind: VehicleKind::Buggy, mass: 820.0, com: v(0.0, 0.52, 0.12), size: v(1.98, 1.70, 3.5), mid: v(0.0, 0.98, 0.0),
     wheels: &[w(-0.82, 0.40, -1.28, 0.40, 0.24, true, true), w(0.82, 0.40, -1.28, 0.40, 0.24, true, true), w(-0.83, 0.46, 1.14, 0.46, 0.32, false, true), w(0.83, 0.46, 1.14, 0.46, 0.32, false, true)],
     seats: &[
-        Seat { role: SeatRole::Driver, hip: v(-0.35, 0.66, 0.22), yaw: 0.0, hands: [v(-0.51, 0.98, -0.30), v(-0.19, 0.98, -0.30)], feet: [v(-0.46, 0.42, -0.72), v(-0.24, 0.42, -0.72)], side: -1.0, arc: 0.0 },
-        Seat { role: SeatRole::Cab, hip: v(0.35, 0.66, 0.22), yaw: 0.0, hands: [v(0.20, 0.96, -0.32), v(0.78, 1.10, -0.05)], feet: [v(0.24, 0.42, -0.70), v(0.46, 0.42, -0.70)], side: 1.0, arc: PI }],
+        Seat { role: SeatRole::Driver, hip: v(-0.35, 0.66, 0.22), yaw: 0.0, hands: [v(-0.51, 0.98, -0.30), v(-0.19, 0.98, -0.30)], feet: [v(-0.33, 0.42, -0.70), v(-0.17, 0.42, -0.70)], side: -1.0, arc: 0.0 },
+        Seat { role: SeatRole::Cab, hip: v(0.35, 0.66, 0.22), yaw: 0.0, hands: [v(0.20, 0.96, -0.32), v(0.78, 1.10, -0.05)], feet: [v(0.17, 0.42, -0.70), v(0.33, 0.42, -0.70)], side: 1.0, arc: PI }],
     balls: &[(v(-0.42, 0.66, -1.42), 0.32), (v(0.0, 0.68, -1.46), 0.32), (v(0.42, 0.66, -1.42), 0.32), (v(-0.50, 0.72, 1.42), 0.32), (v(0.0, 0.72, 1.44), 0.32), (v(0.50, 0.72, 1.42), 0.32),
         (v(-0.66, 0.58, -0.62), 0.30), (v(0.66, 0.58, -0.62), 0.30), (v(-0.68, 0.58, 0.0), 0.30), (v(0.68, 0.58, 0.0), 0.30), (v(-0.66, 0.58, 0.58), 0.30), (v(0.66, 0.58, 0.58), 0.30), (v(0.0, 0.56, 0.0), 0.30),
         (v(-0.80, 0.58, -1.28), 0.18), (v(0.80, 0.58, -1.28), 0.18), (v(-0.80, 0.62, 1.14), 0.20), (v(0.80, 0.62, 1.14), 0.20), (v(-0.44, 1.46, 0.30), 0.26), (v(0.44, 1.46, 0.30), 0.26), (v(0.0, 1.42, -0.22), 0.24), (v(0.0, 1.38, 0.72), 0.24)],
@@ -81,21 +81,23 @@ pub static BUGGY: Spec = Spec {
     exhaust: v(0.34, 0.92, 1.72), bonnet: v(0.0, 1.10, 1.25), fuel_cap: v(-0.47, 0.94, 0.82),
     droop: 0.22, bump: 0.24, damp_in: 0.32, damp_out: 0.48, bar: 0.10,
     push: 10.5, power: 128.0, top: 27.0, back: 9.0, brake: 15.0, lock: 0.60, lock_fast: 0.12, steer_rate: 5.5, grip: 1.22, grip_slide: 0.92, hand_grip: 0.38, tip: 0.50, gears: 4, wade: (0.55, 0.95),
-    health: 650.0, tank: 240.0, ram: 0.42 };
+    health: 650.0, tank: 240.0, ram: 0.88 };
 
 pub static SKIFF: Spec = Spec {
     kind: VehicleKind::Skiff, mass: 560.0, com: v(0.0, 0.46, 0.30), size: v(2.0, 1.35, 5.3), mid: v(0.0, 0.66, 0.0), wheels: &[],
     seats: &[
         Seat { role: SeatRole::Driver, hip: v(-0.42, 0.66, 1.62), yaw: 0.0, hands: [v(-0.84, 0.90, 1.34), v(-0.10, 0.92, 1.86)], feet: [v(-0.52, 0.22, 1.02), v(-0.28, 0.22, 1.04)], side: -1.0, arc: 0.0 },
-        Seat { role: SeatRole::Open, hip: v(0.0, 0.64, 0.42), yaw: 0.0, hands: [v(-0.88, 0.90, 0.30), v(0.88, 0.90, 0.30)], feet: [v(-0.16, 0.20, -0.14), v(0.16, 0.20, -0.14)], side: 1.0, arc: PI },
-        Seat { role: SeatRole::Open, hip: v(0.0, 0.66, -0.92), yaw: 0.0, hands: [v(-0.74, 0.96, -1.10), v(0.74, 0.96, -1.10)], feet: [v(-0.14, 0.24, -1.46), v(0.14, 0.24, -1.46)], side: -1.0, arc: PI }],
+        // two side by side on the mid thwart, one alone in the bow: the outer hand holds the rail, the inner one the edge of the thwart
+        Seat { role: SeatRole::Open, hip: v(0.36, 0.64, 0.42), yaw: 0.0, hands: [v(0.10, 0.60, 0.26), v(0.88, 0.90, 0.30)], feet: [v(0.24, 0.20, -0.10), v(0.50, 0.20, -0.10)], side: 1.0, arc: PI },
+        Seat { role: SeatRole::Open, hip: v(0.0, 0.66, -0.92), yaw: 0.0, hands: [v(-0.74, 0.96, -1.10), v(0.74, 0.96, -1.10)], feet: [v(-0.14, 0.24, -1.46), v(0.14, 0.24, -1.46)], side: -1.0, arc: PI },
+        Seat { role: SeatRole::Open, hip: v(-0.36, 0.64, 0.42), yaw: 0.0, hands: [v(-0.88, 0.90, 0.30), v(-0.10, 0.60, 0.26)], feet: [v(-0.50, 0.20, -0.10), v(-0.24, 0.20, -0.10)], side: -1.0, arc: PI }],
     balls: &[(v(0.0, 0.70, -2.25), 0.32), (v(-0.34, 0.60, -1.70), 0.34), (v(0.34, 0.60, -1.70), 0.34), (v(-0.60, 0.46, -0.95), 0.36), (v(0.60, 0.46, -0.95), 0.36), (v(-0.62, 0.42, -0.20), 0.36), (v(0.62, 0.42, -0.20), 0.36), (v(-0.62, 0.42, 0.55), 0.36), (v(0.62, 0.42, 0.55), 0.36),
         (v(-0.60, 0.42, 1.30), 0.36), (v(0.60, 0.42, 1.30), 0.36), (v(-0.54, 0.44, 2.05), 0.36), (v(0.54, 0.44, 2.05), 0.36), (v(0.0, 0.34, -1.0), 0.30), (v(0.0, 0.32, 0.2), 0.32), (v(0.0, 0.32, 1.5), 0.32)],
     boxes: &[(v(0.0, 0.14, 0.6), v(1.1, 0.16, 3.6)), (v(-0.88, 0.52, 0.55), v(0.12, 0.70, 3.7)), (v(0.88, 0.52, 0.55), v(0.12, 0.70, 3.7)), (v(0.0, 0.52, 2.45), v(1.7, 0.70, 0.12)), (v(-0.52, 0.62, -1.50), v(0.30, 0.62, 0.40)), (v(0.52, 0.62, -1.50), v(0.30, 0.62, 0.40)), (v(-0.34, 0.64, -1.95), v(0.36, 0.60, 0.50)), (v(0.34, 0.64, -1.95), v(0.36, 0.60, 0.50)), (v(0.0, 0.70, -2.25), v(0.5, 0.60, 0.5)), (v(0.0, 0.93, 2.60), v(0.30, 0.82, 0.46))],
     exhaust: v(0.0, 0.35, 2.75), bonnet: v(0.0, 1.2, 2.55), fuel_cap: v(0.4, 0.5, 2.1),
     droop: 0.0, bump: 0.0, damp_in: 0.0, damp_out: 0.0, bar: 0.0,
     push: 6.5, power: 66.0, top: 19.0, back: 4.5, brake: 5.0, lock: 0.62, lock_fast: 0.34, steer_rate: 4.0, grip: 0.0, grip_slide: 0.0, hand_grip: 0.0, tip: 0.0, gears: 1, wade: (99.0, 99.0),
-    health: 600.0, tank: 300.0, ram: 0.35 };
+    health: 600.0, tank: 300.0, ram: 0.70 };
 
 pub fn spec(k: VehicleKind) -> &'static Spec { match k { VehicleKind::Truck => &TRUCK, VehicleKind::Buggy => &BUGGY, VehicleKind::Skiff => &SKIFF, VehicleKind::Plane => &PLANE } }
 
@@ -118,4 +120,4 @@ pub static PLANE: Spec = Spec {
     exhaust: v(0.58, 1.29, -0.72), bonnet: v(0.0, 1.95, -2.4), fuel_cap: v(-0.5, 1.7, -1.2),
     droop: 0.0, bump: 0.0, damp_in: 0.0, damp_out: 0.0, bar: 0.0,
     push: 6.0, power: 60.0, top: 38.0, back: 4.0, brake: 7.0, lock: 0.5, lock_fast: 0.2, steer_rate: 3.0, grip: 1.0, grip_slide: 0.8, hand_grip: 0.5, tip: 0.0, gears: 1, wade: (0.9, 1.4),
-    health: 550.0, tank: 150.0, ram: 0.11 };
+    health: 550.0, tank: 150.0, ram: 1.32 };

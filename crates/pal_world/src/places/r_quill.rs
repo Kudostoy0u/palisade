@@ -15,7 +15,7 @@ pub fn region(p: &mut Plan, seed: u64) {
 /// The rebuild, slice by slice. The old Quillhaven is gone from here on; the pit has its new floor and the Balance, not yet its machines.
 #[allow(dead_code)]
 pub fn region_new(p: &mut Plan, seed: u64) {
-    pit(p, seed); street(p, seed); wrong_address(p, seed); promise(p, seed); haul_road(p); square(p); small_places(p, seed); moving_day(p); doorsteps(p); balance(p); wrong_numbers(p); pairs(p);
+    pit(p, seed); street(p, seed); wrong_address(p, seed); promise(p, seed); haul_road(p); square(p); small_places(p, seed); moving_day(p); doorsteps(p); balance(p); stone_yard(p); benches(p); on_the_way(p); wrong_numbers(p); pairs(p); number_9(p, seed); cover(p); sale(p);
 }
 
 /// Glaze of house 8: the same on the empty door frame and on the house, so the eye joins them.
@@ -29,7 +29,7 @@ const STREET: f32 = 20.0;
 /// Half the width of its tar: a village street, so that 2.4 m of flags fit between the kerb and the garden fences.
 const HALF: f32 = 2.9;
 /// Door glaze of houses 1 to 7; each house has its own, as in the drowned street.
-const GLAZES: [u32; 7] = [0xE0A83A, 0x3C8F84, 0xD9604A, 0x35588F, 0x6E9A4A, 0x8A4F78, 0x59B3AE];
+pub(super) const GLAZES: [u32; 7] = [0xE0A83A, 0x3C8F84, 0xD9604A, 0x35588F, 0x6E9A4A, 0x8A4F78, 0x59B3AE];
 /// Houses with a third storey.
 const THREE: [i32; 2] = [1, 6];
 /// North-west corner of a plot (10 x 15 m) in Quillhaven, and whether its street lies to the west.
@@ -45,7 +45,8 @@ const C: u32 = 0xFFFFFF;
 
 /// One dry house: the drowned one as it was before anything broke. Ground floor letter for letter from the table; upstairs, where the drowned house has lost a window, this one still has it.
 fn house(p: &mut Plan, q: &r_north::Plot) {
-    let (nw, west) = plot(q.n); let (x0, z0, x1, z1) = (nw.x, nw.y, nw.x + 10., nw.y + 15.); let t = mesh::rgb(q.tint); let storeys = if THREE.contains(&q.n) { 3 } else { 2 }; let top = STREET + 4. * storeys as f32;
+    let (nw, west) = plot(q.n); let (x0, z0, x1, z1) = (nw.x, nw.y, nw.x + 10., nw.y + 15.); let t = if q.n == 4 { WHITE } else { mesh::rgb(q.tint) }; // 4 has been painted once more than its twin
+    let storeys = if THREE.contains(&q.n) { 3 } else { 2 }; let top = STREET + 4. * storeys as f32;
     let kit = |s: &str| format!("kit/brick/{s}"); let fin = ["", ".b", ".c", ".d"][q.finish as usize & 3]; let wall = |s: &str| format!("kit/brick/{s}{fin}");
     let part = |c: char| match c { 'w' | 'd' | 'o' | 'h' => "wall_window", _ => "wall" }; let low = |c: char| match c { 'w' => "wall_window", 'd' => "wall_door", _ => "wall" };
     let ((xs, ys), (xb, yb)) = if west { ((x0, W), (x1, E)) } else { ((x1, E), (x0, W)) }; let bridge = |k: usize, s: i32, x: f32| s == 1 && x == 402.5 && (q.n == 6 && k == 1 || q.n == 7 && k == 0);
@@ -64,11 +65,13 @@ fn house(p: &mut Plan, q: &r_north::Plot) {
     let g = mesh::rgb(GLAZES[(q.n - 1).clamp(0, 6) as usize]); put(p, &format!("quill/roof_{}", q.n), vec2(if west { x0 + 2.5 } else { x1 - 2.5 }, z0 + 7.5), Y::Abs(top + 1.56), ys, WHITE);
     let nx = q.up[2].find('W').map_or(if west { x0 + 2.5 } else { x1 - 2.5 }, |i| x1 - 2.5 - 5. * i as f32); put(p, &format!("north/no_{}", q.n), vec2(nx, z1 + 0.14), Y::Abs(STREET + 5.6), S, WHITE);
     put(p, "quill/surround", vec2(xs, z0 + 7.5), Y::Abs(STREET), ys, g);
+    put(p, "kit/brick/win_curtain_wall_window_ns", vec2(xs, z0 + 7.5), Y::Abs(STREET + 4.), ys, g); // the curtain over the front door has the colour of the door, here and under water
     // inner walls: a door in the module by the street, a wall or the open landing behind it
     for &(s, v, pat) in rooms(q.n) { for (i, c) in pat.chars().enumerate() { let u = 2.5 + 5. * i as f32; let m = match c { 'd' => "inner_door", 'i' => "inner_wall", _ => continue }; put(p, &kit(m), vec2(if west { x0 + u } else { x1 - u }, z0 + v), Y::Abs(STREET + 4. * s as f32), 0., WHITE) } }
     for &(m, u, v, s, l, tint) in inside(q.n) { let x = if west { x0 + u } else { x1 - u }; let yaw = match l { L::St => ys, L::Bk => yb, L::No => N, L::So => S }; put(p, &format!("clutter/{m}"), vec2(x, z0 + v), Y::Abs(STREET + 4. * s as f32 + 0.01), yaw, mesh::rgb(tint)) }
     // loot: one thing by the hearth, one by the front windows, ammunition under the stairs, the chest at the very top
     let at = |u: f32, v: f32| vec2(if west { x0 + u } else { x1 - u }, z0 + v); let last = storeys - 1; let mut l = |c: Vec2, kind, s: i32| p.loot.push(LootAt { p: c, kind, yaw: ys, y: Some(STREET + 4. * s as f32) });
+    if q.n == 5 { l(at(4.3, 4.1), LootKind::Floor, 1) } // beside the table with the kettle: the one hiding place that exists in both towns
     l(at(8.2, 6.2), LootKind::Floor, 0); l(at(2.2, 13.2), LootKind::Floor, 0); l(at(4.6, 8.8), LootKind::Floor, 1); l(at(2.4, 1.6), LootKind::Floor, last); l(at(1.2, 8.7), LootKind::AmmoBox, last); l(at(5.2, 13.9), LootKind::Chest, last);
 }
 /// Inner walls by house: storey, metres from the north end, panels from the street to the back (d door, i wall, . open).
@@ -82,7 +85,7 @@ fn inside(n: i32) -> &'static [Piece] {
             ("bed", 1.4, 5.2, 1, Bk, 0xE0A83A), ("cabinet", 0.6, 8.8, 1, Bk, C), ("bookshelf", 4.2, 14.6, 1, No, C), ("rug", 3.4, 7.4, 1, No, 0xD9604A), ("chair", 1.5, 7.4, 2, St, 0xE0A83A), ("floor_lamp", 0.7, 8.6, 2, Bk, C)],
         // 2: nothing unpacked but the armchair and the lamp
         2 => &[("crate_stack", 9.0, 1.2, 0, St, C), ("crate_wood", 7.4, 1.0, 0, St, C), ("crate_stack", 2.2, 0.9, 0, So, C), ("crate_wood", 1.0, 2.4, 0, Bk, C), ("armchair", 3.4, 11.6, 0, Bk, 0x3C8F84), ("floor_lamp", 2.4, 12.4, 0, Bk, C), ("crate_wood", 4.4, 13.6, 0, No, C), ("pallet", 8.8, 3.6, 0, St, C), ("stove", 9.4, 7.5, 0, St, C),
-            ("crate_stack", 1.0, 3.0, 1, Bk, C), ("crate_stack", 8.9, 4.0, 1, St, C), ("crate_wood", 7.2, 1.0, 1, So, C), ("crate_wood", 2.8, 0.9, 1, So, C), ("bed", 1.3, 12.6, 1, Bk, 0x3C8F84)],
+            ("crate_stack", 1.0, 3.0, 1, Bk, C), ("crate_stack", 8.9, 4.0, 1, Bk, C), ("crate_wood", 7.2, 1.0, 1, So, C), ("crate_wood", 2.8, 0.9, 1, So, C), ("bed", 1.3, 12.6, 1, Bk, 0x3C8F84)],
         // 3: the movers put everything into the first room they found
         3 => &[("sofa", 0.8, 3.0, 0, Bk, 0xD9604A), ("bed", 3.2, 1.4, 0, So, 0xD9604A), ("bathtub", 5.4, 1.2, 0, So, C), ("cabinet", 7.0, 0.6, 0, So, C), ("fridge", 8.2, 0.7, 0, So, C), ("table", 5.0, 3.6, 0, So, C), ("bookshelf", 9.6, 2.6, 0, St, C), ("toilet", 7.6, 3.4, 0, St, C), ("tv_stand", 6.0, 4.5, 0, No, C), ("desk", 9.4, 4.2, 0, St, C), ("stove", 9.4, 7.5, 0, St, C),
             ("chair", 5.0, 5.0, 1, St, C)],
@@ -207,9 +210,9 @@ fn pit(p: &mut Plan, seed: u64) {
     let mut s = Site::new(p, "Gritstone Cut", 235., -380., 8., 95., true, seed); let amber = 0xF0A92E;
     s.pad_y(0., 0., 30., 24., 6., 8.); s.pad_y(-99., 12., 14., 20., 14., 28.); s.pave(-29., -23., 29., 23., Cover::Gravel); s.put("crane", 21., 12., -0.5, Y::Ground, 0.95, WHITE);
     s.bld(-25., -8., 3, Bld::new("industrial", Use::Garage, 4, 2, 2, Roof::Gable).hall(1).tint(0xFFD8A8)); s.bld(23., -13., 1, Bld::new("industrial", Use::Office, 3, 2, 2, Roof::Flat).roof_access().accent(amber)); s.bld(-20., 17., 3, Bld::new("cabin", Use::Cabin, 3, 2, 1, Roof::Gable)); s.bld(-101., 6., 1, Bld::new("brick", Use::Garage, 3, 3, 2, Roof::Gable).accent(amber)); s.bld(-100., 24., 1, Bld::new("suburb", Use::House, 2, 2, 1, Roof::Gable).tint(0xF1EADA));
-    s.tint("tractor", 8., 14., 2.2, mesh::rgb(amber)); s.tint("car_pickup", -8., 21., 0.2, mesh::rgb(0xD9604A)); s.stores(12., -8.); s.stores(26., 22.); s.prop("dumpster", 13., -13., 0.3); s.loot(LootKind::Chest, 28., 19., W); s.loot(LootKind::Floor, 0., -16., 0.);
+    s.tint("tractor", 8., 14., 2.2, mesh::rgb(amber)); s.tint("car_pickup", -8., 21., 0.2, mesh::rgb(0xD9604A)); s.stores(12., -8.); s.stores(26., 22.); s.loot(LootKind::Chest, 28., 19., W); s.loot(LootKind::Floor, 0., -16., 0.);
     // the sorting row: from a fist to more than a man, each beside its marker stone. Whoever sorted them could not stop
-    for i in 0..9 { let k = i as f32; let size = 0.12 * 1.42f32.powf(k); let x = -16.0 + 0.5 * k + 0.42 * (1.42f32.powf(k) - 1.0); let m = ["rock_m_a", "rock_m_b"][i % 2]; s.put(&format!("nature/{m}"), x, 5.0, 0.7 * k, Y::Ground, size, WHITE); if i % 2 == 0 { s.put("milestone", x, 5.6 + size * 1.3, 0., Y::Ground, 0.7, WHITE) } }
+    for i in 0..9 { let k = i as f32; let size = 0.12 * 1.42f32.powf(k); let x = 2.5 + 0.5 * k + 0.42 * (1.42f32.powf(k) - 1.0); let m = ["rock_m_a", "rock_m_b"][i % 2]; s.put(&format!("nature/{m}"), x, 5.0, 0.7 * k, Y::Ground, size, WHITE); if i % 2 == 0 { s.put("milestone", x, 5.6 + size * 1.3, 0., Y::Ground, 0.7, WHITE) } }
 }
 /// The Balance on the north face of the pit: foot of the line, its slope as in `region_quill` (RUN 46, RISE 20.4), the lower wagon's deck.
 const FOOT: Vec2 = vec2(235.0, -408.5);
@@ -220,20 +223,145 @@ fn balance(p: &mut Plan) {
     put(p, "quill/balance_track", FOOT, Y::Abs(PIT + 0.15), 0.0, WHITE); for i in 0..9 { p.clear.push((FOOT - vec2(-1.0, 6.0 * i as f32), 9.0)) }
     for (x, d) in [(1.9f32, 2.6f32), (-1.9, 40.0)] { put(p, "quill/balance_wagon", FOOT + vec2(x, -d), Y::Abs(PIT + 0.4 + d * SLOPE), 0.0, WHITE) }
     put(p, "quill/cut_block", FOOT + vec2(-1.9, -40.0), Y::Abs(PIT + 0.4 + 40.0 * SLOPE + 1.62), 0.0, WHITE);
-    for (x, z, a) in [(-7.5, 3.0, 0.1), (-10.4, 3.4, -0.08), (-9.0, 6.2, 1.5)] { put(p, "quill/cut_block", FOOT + vec2(x, z), Y::Ground, a, WHITE) }
     put(p, "clutter/crate_wood", FOOT + vec2(1.9, 0.6), Y::Ground, 0.1, WHITE);
 }
-/// Whatever wears the wrong house number leads to a find. One thing out of every house but number 5, and the letter box of number 8; from none of them the next one can be seen.
+/// The yard before the Balance: the wire saw stands across the track to the lower wagon, every house has its row of stones, and the last row is made of what the others left.
+fn stone_yard(p: &mut Plan) {
+    let track = FOOT.x + 1.9; for i in 0..6 { let z = -404.7 + 5.0 * i as f32; put(p, "quill/rail_run", vec2(track, z), Y::Abs(PIT + 0.02), 0.0, WHITE) }
+    put(p, "quill/wire_saw", vec2(track, -388.0), Y::Abs(PIT + 0.05), S, WHITE);
+    // (x of the row, z of its southern stone, numbers from south to north, a second layer on how many)
+    for (x, z0, row, high) in [(219.4, -386.8, "222", 1), (223.8, -385.4, "555", 0), (228.2, -387.6, "66", 2), (242.8, -383.0, "8147", 0)] {
+        for (i, n) in row.chars().enumerate() { let q = vec2(x, z0 - 3.5 * i as f32); let turn = 0.05 * ((i * 7 + x as usize) % 5) as f32 - 0.1; put(p, &format!("quill/stone_{n}"), q, Y::Ground, S + turn, WHITE); if i < high { put(p, &format!("quill/stone_{n}"), q, Y::Abs(PIT + 1.6), S - turn, WHITE) } } }
+    p.loot.push(LootAt { p: vec2(244.9, -393.4), kind: LootKind::Chest, yaw: W, y: None }); // behind the row with the wrong numbers
+    for (m, x, z, a) in [("slab_rack", 231.4, -379.6, 0.2), ("slab_rack", 230.0, -364.6, 1.35), ("stone_sledge", 246.6, -368.8, 2.2), ("stone_spill", 228.6, -352.2, 0.7), ("stone_sledge", 241.6, -355.4, S - 0.2)] { put(p, &format!("quill/{m}"), vec2(x, z), Y::Ground, a, WHITE) }
+}
+/// Distance from the pit's middle at which bench `n` (1 to 4) is flat, looking along `a` (0 = north, positive = east). Mirrors `terrain::quarry_h`: 4 m of rise on the first 2.6 of every 9 m, with its slow and its fast wobble.
+fn bench_at(n: i32, a: f32) -> Vec2 {
+    let (c, dir) = (vec2(235.0, -380.0), vec2(a.sin(), -a.cos())); let want = 38.0 + 9.0 * (n - 1) as f32 + 5.8; let mut best = (f32::MAX, c);
+    for i in 0..240 { let d = 34.0 + 0.25 * i as f32; let q = c + dir * d; let v = d + 7.0 * crate::biome::gn(q / 34.0, 71) * pal_core::math::smoothstep(38.0 * 0.6, 46.0, d) + 0.7 * crate::biome::gn(q / 6.0, 72); if (v - want).abs() < best.0 { best = ((v - want).abs(), q) } } best.1
+}
+/// Every bench is one house: all its stones wear the same number, and they lie together the way a crew leaves them. A pair with slabs beside it, a sledge that lost its load, a dry wall against the wind with the bench behind it.
+/// On the third bench one stone wears somebody else's number. One step or one jump leads around each group; the Balance touches all four benches.
+fn benches(p: &mut Plan) {
+    for (n, no) in [(1, 7), (2, 6), (3, 5), (4, 2)] { let r = 34.8 + 9.0 * n as f32; let step = 34.0 / r; for side in [-1.0f32, 1.0] { for i in 0..((1.85 / step) as i32 + 1) { let a = side * (0.34 + 0.10 * (n % 2) as f32 + step * i as f32); if a.abs() > 2.15 { continue }
+        let kind = (n + i + (side > 0.0) as i32) % 3; let mut lay = |m: String, off: f32, turn: f32| { let b = a + side * off / r; let q = bench_at(n, b); put(p, &m, q, if m.ends_with("wall_dry") { Y::Span } else { Y::Ground }, turn - b, WHITE); p.clear.push((q, 3.2)); q };
+        match kind {
+            0 => { let odd = n == 3 && side > 0.0; lay(format!("quill/stone_{no}"), 0.0, 0.06); let q = lay(format!("quill/stone_{}", if odd { 8 } else { no }), 2.9, -0.09); lay("quill/slab_rack".into(), 6.6, 0.12); if odd { let out = (q - vec2(235.0, -380.0)).normalize_or(vec2(1.0, 0.0)); p.loot.push(LootAt { p: q + out * 2.0, kind: LootKind::Chest, yaw: PI - a, y: None }) } }
+            1 => { lay("quill/stone_sledge".into(), 0.0, PI * 0.5); lay("quill/stone_spill".into(), 6.2, 0.5); }
+            _ => { lay("quill/wall_dry".into(), 0.0, 0.0); lay("quill/wall_dry".into(), 2.5, 0.0); lay(format!("quill/stone_{no}"), 5.4, 0.2); }
+        } } } }
+}
+/// Moves a point away from every road until something of radius `r` stands clear of it.
+fn off_road(p: &Plan, q: Vec2, r: f32) -> Vec2 { let mut q = q; for _ in 0..4 { for (a, b, half) in p_roads(p) { let d = b - a; let on = a + d * ((q - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0); let need = half + r + 0.8; let v = q - on; if v.length() < need { q = on + v.normalize_or(vec2(0.0, 1.0)) * need } } } q }
+/// A walled garden, 10 by 10 m: the drowned houses had one each, so they were moved as well, wall and soil. One panel is missing toward `gate` (0 north, 1 east, 2 south, 3 west).
+fn garden(p: &mut Plan, c: Vec2, gate: usize, grown: bool) {
+    let c = off_road(p, c, 7.4); for (side, (o, yaw)) in [(vec2(0., -5.), 0.0f32), (vec2(5., 0.), W), (vec2(0., 5.), 0.0), (vec2(-5., 0.), W)].into_iter().enumerate() { let u = if side % 2 == 0 { vec2(1., 0.) } else { vec2(0., 1.) };
+        for i in 0..4 { if side == gate && i == 1 + (side % 2) { continue } put(p, "quill/wall_dry", c + o + u * (2.5 * i as f32 - 3.75), Y::Span, yaw, WHITE) } }
+    p.clear.push((c, 8.6));
+    if grown { for (x0, x1, kind, height) in [(-3.7, -0.4, Crop::Sunflower, 1.7), (0.4, 3.7, Crop::Lavender, 0.6)] { let (lo, hi) = (c + vec2(x0, -3.6), c + vec2(x1, 3.6)); p.crops.push(CropField { poly: vec![lo, vec2(hi.x, lo.y), hi, vec2(lo.x, hi.y)], kind, height, rows: 0.0, gaps: vec![] }) } } // no paving under a bed: nothing grows on it
+    else { for x in [-2.9f32, 0.0, 2.9] { p.paves.push(Pave { lo: c + vec2(x - 0.9, -3.6), hi: c + vec2(x + 0.9, 3.6), cover: Cover::Dirt }) } }
+    put(p, if grown { "clutter/scarecrow" } else { "clutter/wheelbarrow_loaded" }, c + vec2(0.0, -0.6), Y::Ground, 0.6 * gate as f32, WHITE);
+}
+/// Cover in the wide open stretches, always something that got this far and no further.
+fn on_the_way(p: &mut Plan) {
+    let thing = |p: &mut Plan, m: &str, x: f32, z: f32, a: f32, tint: u32| { let q = off_road(p, vec2(x, z), 2.4); put(p, m, q, Y::Ground, a, if tint == C { WHITE } else { mesh::rgb(tint) }); p.clear.push((q, 4.0)) };
+    // the haul from the pit to the town: stones that fell off, two gardens on the way up
+    for (m, x, z, a) in [("stone_spill", 238., -548., 0.4), ("stone_sledge", 262., -541., 1.2), ("stone_5", 256., -566., 0.3), ("slab_rack", 284., -548., 0.5), ("stone_spill", 309., -556., 2.0), ("stone_7", 306., -596., 0.8), ("stone_sledge", 330., -601., 1.3), ("stone_2", 336., -556., 0.1), ("stone_spill", 357., -604., 1.0), ("stone_1", 232., -570., 0.9)] { thing(p, &format!("quill/{m}"), x, z, a, C) }
+    // the landing on the bay: boats keel up, stones still in the order they came ashore
+    for (m, x, z, a, tint) in [("boat_up", 142., -722., 0.5, 0x2F86A6), ("boat_up", 150., -717., 0.7, 0xD9604A), ("stone_4", 166., -712., 0.4, C), ("boat_up", 184., -708., 1.2, 0xE0A83A), ("stone_spill", 204., -700., 0.3, C), ("boat_up", 220., -700., 2.6, 0x3C8F84), ("stone_6", 236., -688., 0.2, C), ("stone_sledge", 214., -682., 2.2, C), ("boat_up", 232., -752., 0.2, 0xF6F2E6), ("stone_1", 190., -686., 0.6, C)] { thing(p, &format!("quill/{m}"), x, z, a, tint) }
+    // west of the pit: what was cut and never fetched
+    for (m, x, z, a) in [("stone_spill", 172., -414., 0.4), ("slab_rack", 166., -394., 1.2), ("stone_2", 176., -372., 0.2), ("stone_sledge", 158., -424., 0.9), ("stone_7", 160., -358., 0.5), ("slab_rack", 108., -408., 0.3), ("stone_spill", 92., -392., 1.8), ("stone_sledge", 72., -404., 1.6), ("stone_4", 58., -384., 0.4), ("stone_5", 82., -376., 0.7)] { thing(p, &format!("quill/{m}"), x, z, a, C) }
+    // the moor between the pit and Lanternmouth's hill: turf cut in strips, stacked beside them two and two
+    for j in 0..3 { for i in 0..3 { let (x, z) = (474. + 23.0 * i as f32 + if j % 2 == 0 { 0.0 } else { 11.0 }, -416. + 24.0 * j as f32); if i == 1 && j == 1 { continue } let a = 0.35 + 0.25 * ((i * 3 + j) % 4) as f32; thing(p, "quill/peat_stack", x, z, a, C); thing(p, "quill/peat_stack", x + 3.4, z + 2.6, a + 0.1, C); p.looks.push(Look { lo: vec2(x - 6.5, z - 5.4), hi: vec2(x + 1.0, z - 3.2), fade: 0.5, tint: [0.42, 0.33, 0.28], grass: 0.0 }) } }
+    // what the crews set down where the ground was open for more than fifty metres
+    for (m, x, z, a) in [("stone_sledge", 253., -499., 0.7), ("stone_spill", 222., -538., 1.4), ("slab_rack", 263., -518., 0.3), ("slab_rack", 351., -641., 1.2), ("stone_spill", 361., -613., 0.6), ("stone_sledge", 346., -624., 0.2), ("stone_spill", 353., -408., 0.3), ("slab_rack", 340., -415., 1.0), ("stone_6", 367., -400., 0.5), ("stone_spill", 338., -716., 0.9), ("stone_4", 340., -735., 0.2), ("stone_sledge", 128., -234., 0.3), ("stone_spill", 134., -213., 1.1)] { thing(p, &format!("quill/{m}"), x, z, a, C) }
+    // between the plots a wall reaches back from the houses: that was measured before the houses came
+    for z in [-617.6f32, -637.6, -657.6] { for k in 0..3 { put(p, "quill/wall_dry", vec2(434.25 + 2.5 * k as f32, z), Y::Span, 0.0, WHITE) } p.clear.push((vec2(436.7, z), 4.6)) }
+    for (x, z, gate, grown) in [(290., -582., 2, true), (340., -580., 3, false), (496., -574., 0, true), (475., -642., 3, true), (456., -622., 0, false), (120., -388., 3, true)] { garden(p, vec2(x, z), gate, grown) }
+    for (x, z, k) in [(290., -582., LootKind::Chest), (340., -580., LootKind::Floor), (496., -574., LootKind::Chest), (152., -719., LootKind::AmmoBox), (190., -688.6, LootKind::Floor), (92., -388.6, LootKind::Floor)] { let q = off_road(p, vec2(x, z), if k == LootKind::Chest || x == 340. { 7.4 } else { 2.0 }); p.loot.push(LootAt { p: q - vec2(0., if x == 290. || x == 340. || x == 496. { 2.4 } else { 0. }), kind: k, yaw: 0., y: None }) }
+}
+/// Whatever wears the wrong house number leads to a find. One thing out of every house, and the letter box of number 8; from none of them the next one can be seen.
 /// (mesh, x, z, yaw, tint, number, the plate: right, up, forward and its turn, the find and where it lies)
 type Lost = (&'static str, f32, f32, f32, u32, i32, [f32; 4], LootKind, f32, f32);
-const LOST: [Lost; 7] = [
+const LOST: [Lost; 8] = [
+    ("clutter/bed", 429.2, -619.0, W, 0x6E9A4A, 5, [0.0, 0.36, 1.12, 0.0], LootKind::AmmoBox, 431.5, -619.0), // beside the washing line, between the walls of 1 and 3: it waits until its sheets are dry
     ("quill/wardrobe", 422.9, -672.0, W, C, 3, [-0.7, 1.3, 0.0, W], LootKind::AmmoBox, 424.1, -673.6), // it fitted no door, so it stands before the neighbour's
     ("quill/grand_piano", 399.5, -592.5, S - 0.35, C, 6, [0.0, 1.0, 0.78, 0.0], LootKind::Chest, 397.0, -590.2),
     ("clutter/bathtub", 352.2, -691.2, -2.47, C, 2, [0.0, 0.36, 0.46, 0.0], LootKind::Floor, 353.8, -693.2),
     ("clutter/fridge", 373.2, -629.0, S - 0.6, C, 1, [0.0, 1.25, 0.41, 0.0], LootKind::Floor, 373.6, -626.2), // on the deck: number 1 wants its lunch with a view
-    ("quill/cart_broken", 232.7, -506.9, 4.86, GLAZE_8, 4, [-0.9, 0.6, -0.75, W], LootKind::Chest, 233.4, -510.5),
+    ("quill/cart_broken", 232.7, -506.9, 4.86, GLAZE_8, 4, [-0.9, 0.5, -0.75, W], LootKind::Chest, 233.4, -510.5),
     ("clutter/crate_wood", 176.4, -474.2, 0.6, C, 7, [0.0, 0.5, 0.52, 0.0], LootKind::Floor, 178.3, -473.0),
     ("clutter/mailbox", 237.4, -411.4, S, 0x35588F, 8, [0.0, 0.55, 0.25, 0.0], LootKind::Chest, 236.3, -412.6)]; // rides the lower wagon of the Balance
+/// Number 9 was ordered, delivered to four addresses on the moor and never put together: its front door, its stairs, its bathroom and its fireplace.
+pub const NUMBER_9_ON: bool = true;
+/// Door glaze of number 9, on everything that belongs to it.
+const GLAZE_9: u32 = 0xB23A5E;
+/// (piece, x, z, ground, yaw, things round it: mesh, right, back, height over the ground, turn, tint)
+type Piece9 = (&'static str, f32, f32, f32, f32, &'static [(&'static str, f32, f32, f32, f32, u32)]);
+const NUMBER_9: [Piece9; 4] = [
+    ("quill/door_9", 148., -276., 21.9, -0.65, &[("clutter/planter", -2.4, -1.3, 0.0, 0.0, GLAZE_9), ("clutter/planter", 2.4, -1.3, 0.0, 0.0, GLAZE_9), ("quill/letter_heap", 1.1, -1.7, 0.0, 0.5, C), ("clutter/floor_lamp", 1.4, 1.5, 0.09, 0.0, C), ("clutter/chair", -1.2, 1.5, 0.09, 2.6, GLAZE_9), ("quill/wall_dry", -4.85, -4.2, 0.0, 0.0, C), ("quill/wall_dry", -6.0, -2.75, 0.0, W, C), ("quill/wall_dry", 4.85, -4.2, 0.0, 0.0, C), ("quill/wall_dry", 6.0, -2.75, 0.0, W, C), ("clutter/crate_stack", 4.0, 3.4, 0.0, 0.4, C)]),
+    ("quill/stairs_9", 132., -444., 31.2, 1.57, &[("quill/wardrobe", -3.2, 1.0, 0.0, 0.5, C), ("clutter/armchair", 3.0, 0.6, 0.0, -0.4, GLAZE_9), ("clutter/crate_stack", 2.6, 4.6, 0.0, 0.2, C), ("quill/stone_sledge", -4.4, 5.6, 0.0, 0.7, C)]),
+    ("quill/bath_9", 534., -420., 42.3, 0.9, &[("clutter/bathtub", -1.25, 0.1, 0.12, 1.57, C), ("clutter/sink", 1.2, 1.1, 0.12, 0.0, C), ("clutter/toilet", 0.1, 1.05, 0.12, 0.0, C), ("clutter/crate_wood", 3.4, 1.6, 0.0, 0.5, C)]),
+    ("quill/hearth_9", 492., -516., 36.4, 0.5, &[("clutter/rug", 0.0, -2.6, 0.0, 0.0, GLAZE_9), ("clutter/sofa", 0.0, -4.4, 0.0, 3.14, GLAZE_9), ("clutter/armchair", -2.5, -2.5, 0.0, -1.9, 0xE0A83A), ("clutter/bookshelf", 2.9, 0.1, 0.0, 0.0, C), ("clutter/floor_lamp", 2.3, -3.2, 0.0, 0.0, C), ("clutter/crate_stack", -3.0, 1.2, 0.0, 0.3, C)])];
+pub fn number_9(p: &mut Plan, _seed: u64) {
+    if !NUMBER_9_ON { return }
+    for &(m, x, z, y, a, round) in &NUMBER_9 { let c = vec2(x, z); let (r, back) = (vec2(a.cos(), -a.sin()), vec2(a.sin(), a.cos())); let at = |u: f32, v: f32| c + r * u + back * v;
+        p.pads.push(Pad { c, half: vec2(6.0, 6.0), y, blend: 9.0 }); p.clear.push((c, 11.0)); put(p, m, c, Y::Ground, a, mesh::rgb(GLAZE_9));
+        for &(n, u, v, up, turn, tint) in round { put(p, n, at(u, v), if n.ends_with("wall_dry") { Y::Span } else { Y::Up(up) }, a + turn, if tint == C { WHITE } else { mesh::rgb(tint) }) }
+        let finds: &[(f32, f32, f32, LootKind)] = match m { "quill/door_9" => &[(-0.2, 1.7, 0.1, LootKind::Floor), (-3.0, 2.6, 0.0, LootKind::Chest)], "quill/stairs_9" => &[(0.0, 5.0, 3.5, LootKind::Chest), (2.0, 3.4, 0.0, LootKind::Floor)], "quill/bath_9" => &[(0.4, -0.5, 0.12, LootKind::Floor), (2.9, -0.6, 0.0, LootKind::AmmoBox)], _ => &[(0.0, -1.9, 0.0, LootKind::Floor), (3.2, -1.6, 0.0, LootKind::Chest)] };
+        for &(u, v, up, kind) in finds { p.loot.push(LootAt { p: at(u, v), kind, yaw: a, y: Some(y + up) }) } }
+    // a worn path leads through the gap in the garden wall to the only door on the moor
+    let door = NUMBER_9[0]; let (c, back) = (vec2(door.1, door.2), vec2(door.4.sin(), door.4.cos())); let step = |v: f32| { let q = c + back * v; (q.x, q.y) }; way(p, &[step(-9.0), step(-5.0), step(-1.0)], 0.9);
+    // what fell off between the four: along the way from the fireplace to the bathroom, and south of the pit
+    for (m, x, z, a, tint) in [("clutter/crate_stack", 508., -486., 0.7, C), ("quill/wardrobe", 494., -470., 2.2, C), ("quill/cart_broken", 524., -478., 1.1, C), ("quill/peat_stack", 512., -452., 0.6, C), ("quill/stone_spill", 288., -334., 0.6, C), ("quill/slab_rack", 268., -324., 1.0, C), ("quill/stone_sledge", 300., -318., 0.3, C), ("quill/stone_4", 246., -326., 0.4, C), ("quill/stone_sledge", 452., -448., 1.4, C), ("quill/stone_spill", 416., -440., 0.2, C)] { let q = off_road(p, vec2(x, z), 2.4); put(p, m, q, if m.ends_with("cart_broken") { Y::Tilt } else { Y::Ground }, a, if tint == C { WHITE } else { mesh::rgb(tint) }); p.clear.push((q, 4.0)) }
+}
+/// Cover for whoever crosses open ground on foot, each piece where somebody working there would leave it: logs at the edge of the wood, stones picked off the moor beside the road.
+/// Two equal pieces stand at least 40 m apart. Ground height is given where the slope is too steep for the piece to stand without a level pad.
+pub const COVER_ON: bool = true;
+const COVER: [(&str, f32, f32, f32, Option<f32>); 23] = [
+    ("log_stack", 213.0, -487.5, 0.35, None), ("stone_heap", 174.0, -496.5, 0.9, None), ("stone_heap", 246.0, -508.0, 2.2, None), // the road over the moor
+    ("stone_heap", 206.0, -522.0, 0.2, Some(34.1)), ("log_stack", 228.0, -535.0, -0.4, Some(31.7)),
+    ("log_stack", 500.0, -484.0, 0.6, None), ("stone_heap", 306.0, -550.0, 1.3, None), ("stone_heap", 207.0, -283.0, 0.5, None),
+    ("log_stack", 470.0, -630.0, 1.45, None), ("log_stack", 446.0, -760.0, 0.2, None), ("log_stack", 124.0, -735.0, 1.1, None), ("stone_heap", 356.0, -828.0, 0.7, None), ("stone_heap", 212.0, -698.0, 1.9, None), ("log_stack", 237.0, -721.0, 0.9, None), // the shores
+    ("stone_heap", 325.0, -456.0, 1.6, None), // between moor and town
+    // in town, where twelve metres had nothing: a cart that has just arrived, slabs beside the road, timber for the tower, two low garden walls and what was dug out of the garden
+    ("quill/removal_cart", 408.5, -583.0, 1.25, None), ("quill/slab_rack", 391.0, -587.0, 0.15, None), ("log_stack", 366.0, -606.0, 0.3, None), ("stone_heap", 469.0, -653.0, 0.4, None),
+    ("quill/wall_dry", 455.75, -602.5, 0.0, None), ("quill/wall_dry", 458.25, -602.5, 0.0, None), ("quill/wall_dry", 461.5, -658.5, 0.0, None), ("quill/wall_dry", 464.0, -658.5, 0.0, None)];
+fn cover(p: &mut Plan) {
+    if !COVER_ON { return }
+    for &(m, x, z, a, level) in &COVER { let c = vec2(x, z); let (n, y) = match m { "quill/wall_dry" => (m.to_string(), Y::Span), "quill/removal_cart" => (m.to_string(), Y::Tilt), "quill/slab_rack" => (m.to_string(), Y::Ground), _ => (format!("clutter/{m}"), Y::Ground) };
+        put(p, &n, c, y, a, if m.ends_with("cart") { mesh::rgb(GLAZE_9) } else { WHITE }); p.clear.push((c, 4.0));
+        if let Some(y) = level { p.pads.push(Pad { c, half: vec2(2.6, 2.6), y, blend: 5.0 }) } }
+}
+/// The salvage crew sells what the bay gave back: eight lots round a hollow between Carillon and Lanternmouth, each beside a red and white staff that shows its number from afar.
+/// A staff, its number and nothing else = lot 7. Whoever did not want to bid dragged the safe down the slope; the marks in the grass lead to it, among the ferns at the edge of the wood.
+pub const SALE_ON: bool = true;
+/// Lot number, mesh, x, z, height over the ground, yaw, colour, then where its staff stands.
+type Lot = (i32, &'static str, f32, f32, Y, f32, u32, f32, f32);
+const LOTS: [Lot; 7] = [
+    (1, "quill/boat_up", 233.4, -157.6, Y::Tilt, 0.5, 0x3C8F84, 235.8, -156.2), (2, "clutter/crate_stack", 230.2, -166.0, Y::Ground, W + 0.2, C, 231.6, -164.2), (3, "clutter/container_open", 234.6, -175.4, Y::Ground, -2.2, 0xE0A83A, 238.0, -174.6),
+    (4, "clutter/car_pickup", 257.0, -177.4, Y::Tilt, 0.9, 0xD9604A, 254.4, -176.6), (5, "clutter/statue_surveyor", 261.6, -167.0, Y::Ground, W, C, 258.8, -165.6), (6, "clutter/sofa", 258.6, -157.4, Y::Ground, W + 0.3, 0x35588F, 256.8, -158.8), (8, "clutter/log_stack", 246.4, -181.4, Y::Ground, 0.15, C, 243.6, -180.4)];
+fn sale(p: &mut Plan) {
+    if !SALE_ON { return }
+    let staff = |p: &mut Plan, n: i32, x: f32, z: f32| { let to = vec2(245.4, -162.0) - vec2(x, z); let a = (-to.x).atan2(-to.y); let f = vec2(-a.sin(), -a.cos());
+        put(p, "clutter/survey_staff", vec2(x, z), Y::Ground, a, WHITE);
+        for (side, yaw) in [(0.1, a), (-0.1, a + S)] { p.props.push(Prop { mesh: format!("north/no_{n}"), p: vec2(x, z) + f * side, y: Y::Up(2.35), yaw, scale: 0.55, tint: WHITE, r: 0.0 }) } };
+    for (n, m, x, z, y, a, tint, sx, sz) in LOTS { put(p, m, vec2(x, z), y, a, mesh::rgb(tint)); p.clear.push((vec2(x, z), 5.0)); staff(p, n, sx, sz) }
+    p.pads.push(Pad { c: vec2(261.6, -167.0), half: vec2(2.6, 2.6), y: 30.7, blend: 6.0 }); p.pads.push(Pad { c: vec2(234.6, -175.4), half: vec2(3.6, 3.6), y: 29.1, blend: 6.0 });
+    // the rest of lot 2 and of lot 6: more boxes, a sitting room without a room
+    for (m, x, z, a, tint) in [("crate_stack", 229.6, -168.9, 0.4, C), ("barrel", 231.5, -167.6, 0.0, C), ("crate_wood", 231.9, -169.4, 0.7, C), ("rug", 257.2, -155.9, 0.3, 0xE0A83A), ("armchair", 255.4, -154.4, -2.6, 0x35588F), ("floor_lamp", 259.9, -155.4, 0.0, C), ("bookshelf", 260.6, -159.4, W + 0.3, C)] { put(p, &format!("clutter/{m}"), vec2(x, z), Y::Ground, a, mesh::rgb(tint)) }
+    // the sale itself: a trailer to stand on, benches up the slope, one bidder who stood on his
+    put(p, "clutter/farm_trailer", vec2(245.4, -171.0), Y::Tilt, W, WHITE); put(p, "city/sun_umbrella", vec2(248.6, -172.4), Y::Ground, 0.0, mesh::rgb(0xEE6345)); put(p, "clutter/desk", vec2(249.4, -170.4), Y::Ground, S - 0.2, WHITE); put(p, "clutter/chair", vec2(249.4, -171.5), Y::Ground, S, WHITE);
+    for (x, z, a) in [(241.6, -163.4, 0.08), (245.3, -163.0, 0.0), (249.2, -163.5, -0.1), (242.0, -160.2, 0.05), (249.0, -160.3, -0.06)] { put(p, "clutter/bench", vec2(x, z), Y::Ground, a, WHITE) }
+    // lot 7: bare earth under a staff, drag marks, the safe with the trolley that gave up
+    let safe = vec2(258.9, -193.2); staff(p, 7, 251.6, -181.6); p.looks.push(Look { lo: vec2(248.2, -184.6), hi: vec2(250.6, -182.4), fade: 0.4, tint: [0.72, 0.62, 0.5], grass: 0.0 }); p.paves.push(Pave { lo: vec2(248.4, -184.4), hi: vec2(250.4, -182.6), cover: Cover::Dirt });
+    way(p, &[(249.4, -183.5), (252.0, -187.4), (255.8, -189.4), (258.2, -192.2)], 0.6);
+    for (x, z, a) in [(257.6, -195.0, 0.4), (259.0, -195.9, 2.1), (261.4, -193.2, 3.6), (260.7, -191.6, 5.0), (257.0, -193.4, 1.2), (261.9, -195.4, 0.0)] { put(p, "nature/fern_a", vec2(x, z), Y::Ground, a, WHITE) }
+    put(p, "room/safe", safe, Y::Tilt, 0.9, WHITE); put(p, "clutter/hand_trolley", safe + vec2(-1.3, 0.9), Y::Tilt, 2.4, WHITE); p.clear.push((safe, 1.3));
+    for (x, z, k) in [(260.0, -194.8, LootKind::Chest), (245.4, -167.9, LootKind::Floor), (256.4, -157.0, LootKind::Floor), (232.9, -160.4, LootKind::AmmoBox)] { p.loot.push(LootAt { p: vec2(x, z), kind: k, yaw: 0.0, y: None }) }
+    // cover on the way in: from the north road, from Lanternmouth
+    for (m, x, z, a) in [("stone_heap", 285.0, -146.0, 0.4), ("log_stack", 214.0, -181.0, 1.1), ("stone_heap", 246.0, -141.0, 1.9)] { put(p, &format!("clutter/{m}"), vec2(x, z), Y::Ground, a, WHITE); p.clear.push((vec2(x, z), 4.0)) }
+}
 const DECK: f32 = 35.91;
 fn wrong_numbers(p: &mut Plan) {
     for &(m, x, z, a, tint, n, [right, up, fwd, turn], find, fx, fz) in &LOST { let q = vec2(x, z); let f = vec2(-a.sin(), -a.cos()); let r = vec2(-f.y, f.x);
@@ -286,7 +414,7 @@ const LAWN: &[Piece] = &[("sofa", 3.4, 1.0, 0, L::So, 0xD9604A), ("rug", 3.4, 2.
 fn moving_day(p: &mut Plan) {
     p.claim("quill", vec2(438., -658.), vec2(466., -636.), false); p.pads.push(Pad { c: vec2(451.5, -647.5), half: vec2(13., 9.), y: STREET - 0.1, blend: 9. });
     let nw = |s: i32| vec2(if s == 0 { 440.5 } else { 453.0 }, -655.0);
-    for s in 0..2 { put(p, "quill/string_plan", nw(s) + vec2(5., 7.5), Y::Ground, 0., WHITE); let a = nw(s); p.looks.push(Look { lo: a, hi: a + vec2(10., 15.), fade: 0.4, tint: [1.0, 1.0, 0.96], grass: 0.25 }) }
+    for s in 0..2 { put(p, if s == 0 { "quill/string_plan" } else { "quill/string_plan_up" }, nw(s) + vec2(5., 7.5), Y::Ground, 0., WHITE); let a = nw(s); p.paves.push(Pave { lo: a, hi: a + vec2(10., 15.), cover: Cover::Gravel }); p.looks.push(Look { lo: a, hi: a + vec2(10., 15.), fade: 0.4, tint: [1.0, 1.0, 0.96], grass: 0.25 }) }
     for &(m, u, v, s, l, tint) in LAWN { put(p, &format!("clutter/{m}"), nw(s) + vec2(u, v), Y::Ground, match l { L::St => W, L::Bk => E, L::No => N, L::So => S }, mesh::rgb(tint)) }
     // the windows came along: a curtain wherever the house has one
     for (s, u, v, a, tint) in [(0, 0., 2.5, W, 0xD9604A), (0, 0., 12.5, W, 0xD9604A), (0, 10., 12.5, E, 0xE0A83A), (0, 7.5, 0., N, 0xE0A83A), (1, 0., 7.5, W, 0x35588F), (1, 10., 2.5, E, 0x35588F), (1, 10., 12.5, E, 0x3C8F84), (1, 2.5, 15., S, 0x3C8F84)] { put(p, "quill/curtain", nw(s) + vec2(u, v), Y::Ground, a, mesh::rgb(tint)) }
@@ -303,7 +431,7 @@ fn doorsteps(p: &mut Plan) {
 /// Harvest, surface and solidity of this region's own meshes (`quill/...`, name without the prefix). None = breakable wood of middling strength.
 pub fn info(name: &str) -> Option<Info> {
     use Resource::*; let i = |h: Option<(Resource, f32, u16)>, surface| Some(Info { harvest: h.map(|(res, hp, yield_)| Harvest { res, hp, yield_ }), surface, solid: true });
-    match name { "promise_tower" => i(None, Surface::Wood), "door_8" => i(None, Surface::Brick), "roof_8" => Some(Info { harvest: None, surface: Surface::Concrete, solid: false }), "surround" => i(Some((Brick, 150.0, 18)), Surface::Brick), "brick_cube" => i(Some((Brick, 220.0, 40)), Surface::Brick), "removal_cart" | "cart_broken" => i(Some((Wood, 200.0, 34)), Surface::Wood),
-        n if n.starts_with("roof_") => Some(Info { harvest: None, surface: Surface::Concrete, solid: false }), n if n.starts_with("bond_") => i(Some((Brick, 180.0, 24)), Surface::Brick), "kitchen_bridge" | "boat_shed" => i(None, Surface::Wood), "bathing_hut" => i(Some((Wood, 260.0, 50)), Surface::Wood), "rib_row" => i(Some((Wood, 240.0, 60)), Surface::Wood), "steam_frame" | "crew_table" | "letter_rack" => i(Some((Wood, 160.0, 34)), Surface::Wood), "rope_line" | "string_plan" | "letter_heap" => Some(Info { harvest: None, surface: Surface::Wood, solid: false }), "hewing_bench" => i(Some((Wood, 180.0, 40)), Surface::Wood), "birch_stump" => i(Some((Wood, 90.0, 20)), Surface::Wood),
+    match name { "promise_tower" => i(None, Surface::Wood), "door_8" | "door_9" | "bath_9" | "hearth_9" => i(None, Surface::Brick), "stairs_9" => i(None, Surface::Wood), "roof_8" => Some(Info { harvest: None, surface: Surface::Concrete, solid: false }), "surround" => i(Some((Brick, 150.0, 18)), Surface::Brick), "brick_cube" => i(Some((Brick, 220.0, 40)), Surface::Brick), "removal_cart" | "cart_broken" => i(Some((Wood, 200.0, 34)), Surface::Wood),
+        n if n.starts_with("roof_") => Some(Info { harvest: None, surface: Surface::Concrete, solid: false }), n if n.starts_with("bond_") => i(Some((Brick, 180.0, 24)), Surface::Brick), n if n.starts_with("stone_") => i(Some((Brick, 260.0, 60)), Surface::Concrete), "slab_rack" => i(Some((Brick, 220.0, 40)), Surface::Concrete), "wall_dry" => i(Some((Brick, 220.0, 24)), Surface::Brick), "wire_saw" => i(None, Surface::Metal), "rail_run" | "string_plan_up" => Some(Info { harvest: None, surface: Surface::Metal, solid: false }), "peat_stack" => i(Some((Wood, 220.0, 34)), Surface::Dirt), "boat_up" => i(Some((Wood, 220.0, 44)), Surface::Wood), "kitchen_bridge" | "boat_shed" => i(None, Surface::Wood), "bathing_hut" => i(Some((Wood, 260.0, 50)), Surface::Wood), "rib_row" => i(Some((Wood, 240.0, 60)), Surface::Wood), "steam_frame" | "crew_table" | "letter_rack" => i(Some((Wood, 160.0, 34)), Surface::Wood), "rope_line" | "string_plan" | "letter_heap" => Some(Info { harvest: None, surface: Surface::Wood, solid: false }), "hewing_bench" => i(Some((Wood, 180.0, 40)), Surface::Wood), "birch_stump" => i(Some((Wood, 90.0, 20)), Surface::Wood),
         "balance_track" | "balance_wagon" => i(None, Surface::Wood), "cut_block" => i(Some((Brick, 260.0, 60)), Surface::Concrete), "teaspoon" => Some(Info { harvest: None, surface: Surface::Metal, solid: false }), "kettle" => i(Some((Metal, 30.0, 6)), Surface::Metal), "mantel_clock" => i(Some((Wood, 40.0, 6)), Surface::Wood), "wardrobe" => i(Some((Wood, 120.0, 22)), Surface::Wood), "grand_piano" => i(Some((Wood, 220.0, 44)), Surface::Wood), _ => None }
 }

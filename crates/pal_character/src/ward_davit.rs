@@ -97,6 +97,9 @@ pub fn castings() -> Vec<Casting> {
 }
 
 // ---------- meshes
+/// The colourway group a paint belongs to, as `colourway::hint` marks it: dirt, rubbed edges and soot on a plate then change colour with the plate.
+fn home(c: Rgb) -> u8 { let g = if c == BONE || c == mul_rgb(BONE, 0.95) { 2 } else if c == NAVY { 4 } else { 0 }; g << colourway::GROUP_BITS }
+fn at_home(m: MeshData, c: Rgb) -> MeshData { let g = home(c); m.map(|v| if v.mat == Mat::MetalPainted as u8 { v.flags = v.flags & 3 | g }) }
 /// Box projection per triangle, in tiles of the vertex' material.
 fn boxed(m: MeshData) -> MeshData {
     let mut o = MeshData::new(); let mut seen: std::collections::HashMap<(u32, u8), u32> = Default::default();
@@ -106,7 +109,7 @@ fn boxed(m: MeshData) -> MeshData {
 }
 fn casting(f: &Field, lo: Vec3, hi: Vec3, cell: f32, tris: usize, mat: Mat, col: Rgb, zones: &[Zone]) -> MeshData {
     let m = reduce(&paint_zones(nets(lo, hi, cell, 0.0018, f), mat, col, zones), tris, &|_| 0.30);
-    boxed(m.map(|v| { let e = edge(f, v.p(), 0.011); let c = [v.col[0], v.col[1], v.col[2]]; let c = mix_rgb(c, rgb(0xE9ECEE), 0.30 * smoothstep(0.10, 0.34, e)); v.col[..3].copy_from_slice(&mul_rgb(c, 1.0 - 0.45 * smoothstep(-0.05, -0.35, e))) }))
+    boxed(m.map(|v| { let e = edge(f, v.p(), 0.011); let c = [v.col[0], v.col[1], v.col[2]]; if v.mat == Mat::MetalPainted as u8 { v.flags = v.flags & 3 | home(c) } let c = mix_rgb(c, rgb(0xE9ECEE), 0.30 * smoothstep(0.10, 0.34, e)); v.col[..3].copy_from_slice(&mul_rgb(c, 1.0 - 0.45 * smoothstep(-0.05, -0.35, e))) }))
 }
 /// Age in the paint: hollows dark, a little unevenness, black grease round the joints given as (centre, reach).
 fn aged(m: MeshData, seed: u32, amt: f32, grease: &[(Vec3, f32)]) -> MeshData {
@@ -138,7 +141,7 @@ fn stick(a: Vec3, b: Vec3, ha: Vec2, hb: Vec2, x: Vec3) -> MeshData {
 fn rod(a: Vec3, b: Vec3, r: f32, segs: u32) -> MeshData { tube(&[a, b], &[r], segs) }
 fn drum(c: Vec3, r: f32, h: f32, segs: u32) -> MeshData { cylinder(r, r, h * 2.0, segs, if r > 0.03 { 0.004 } else { 0.0 }).at(vec3(0.0, -h, 0.0)).rz(PI * 0.5).at(c) }
 /// Paint for `bar`s, which carry no UVs of their own.
-fn flat(m: MeshData, mat: Mat, c: Rgb) -> MeshData { boxed(set_paint(m, mat, c)) }
+fn flat(m: MeshData, mat: Mat, c: Rgb) -> MeshData { at_home(boxed(set_paint(m, mat, c)), c) }
 fn hex(p: Vec3, n: Vec3, r: f32, c: Rgb) -> MeshData { dye(lathe(&[vec2(r, -0.003), vec2(r, r * 0.62), vec2(0.0, r * 0.72)], 6).rot(face(n, Vec3::Z)).at(p), Mat::GunMetal, c) }
 /// Bolt heads on a casting, seen from outside along each direction.
 fn bolts(f: &Field, at: &[(Vec3, Vec3)], r: f32, c: Rgb) -> MeshData { let mut m = MeshData::new(); for (p, n) in at { let (p, n) = touch(f, *p, *n); m.append(&hex(p, n, r, c)); } m }
@@ -159,7 +162,7 @@ fn sheet(g: &[Vec<Vec3>], inside: Vec3, t: f32, back: bool, cut: &dyn Fn(Vec3) -
     let e: Vec<Vec3> = (0..p.len()).map(|i| p[i] + out[i].normalize_or(Vec3::ZERO) * BEV).collect(); let v = |q: Vec3| Vertex::new(q, Vec3::Y, Vec2::ZERO); let inner: Vec<Vertex> = (0..p.len()).map(|i| v(e[i] - n[i] * t)).collect();
     m.verts = p.iter().map(|q| v(*q)).chain(inner.iter().copied()).collect(); let mut w = MeshData::new(); w.verts = p.iter().map(|q| v(*q)).chain((0..p.len()).map(|i| v(e[i] - n[i] * BEV))).chain(inner).collect();
     for (a, b) in rim { let (a, b) = (a as u32, b as u32); for k in 0..2 { let (o, u) = (k * nn, (k + 1) * nn); w.idx.extend([b + o, a + o, a + u, b + o, a + u, b + u]) } }
-    flat(m.compact().smooth_normals(24.0), Mat::MetalPainted, col).with(flat(w.compact().smooth_normals(24.0), Mat::MetalPainted, mix_rgb(col, rgb(0xDDE1E4), 0.34)))
+    flat(m.compact().smooth_normals(24.0), Mat::MetalPainted, col).with(at_home(flat(w.compact().smooth_normals(24.0), Mat::MetalPainted, mix_rgb(col, rgb(0xDDE1E4), 0.34)), col))
 }
 /// Paint knocked off along the edges of a sheet and streaks under it: `n` flakes, `runs` streaks, laid just above the metal.
 fn worn(g: &[Vec<Vec3>], inside: Vec3, seed: u64, n: usize, runs: usize) -> MeshData {
@@ -235,10 +238,18 @@ pub fn levels(targets: &[usize]) -> Vec<MeshData> {
         let alone = match b { "boom" | "drum" | "torso" => true, "head" => j == J::Head as u8 && p.m.bounds().1.y > 1.665, "arm_r" => j != J::ClavR as u8, "leg_l" | "leg_r" => p.m.verts.first().is_some_and(|v| v.mat == Mat::MetalBare as u8), _ => false }; if p.last >= 2 && !alone { body.push((v, nv, i, ni)) } v += nv; i += ni;
     }
     let mut o = k.finish(&targets[..targets.len().min(1)]); if targets.len() < 2 { return o }
+    if let Some(m) = o.get_mut(1) { repainted(m) }
     let mut src = MeshData::new(); if let Some(l) = o.first() { for (v, nv, i, ni) in body { if v + nv > l.skin.len() || i + ni > l.idx.len() { continue } src.append(&MeshData { verts: l.verts[v..v + nv].to_vec(), idx: l.idx[i..i + ni].iter().map(|x| x - v as u32).collect(), skin: l.skin[v..v + nv].to_vec() }); } }
     let mut w = super::shell::wrap(&src, 0.0165); plain(&mut w);
     for (n, t) in targets[1..].iter().enumerate() { let e = far(n == 0); if n > 0 { o.push(e); continue } let room = t.saturating_sub(e.tris()); let mut ask = room; let mut m = super::shell::shell_lod(&w, ask); for _ in 0..4 { if m.tris() <= room { break } ask = ask.saturating_sub(m.tris() - room + 2); m = super::shell::shell_lod(&w, ask) } let mut m = borders(&m, &w); m.append(&e); o.push(m) }
     o
+}
+/// Thinned castings keep the points on their edges, and those are the chipped ones: from 11 m on the housing was bare steel. They get their paint back.
+fn repainted(m: &mut MeshData) {
+    let back = Quat::from_rotation_z(AD.x.atan2(-AD.y)); let arm = move |p: Vec3| back * (p - vec3(-SH.x, SH.y, 0.008));
+    for (v, s) in m.verts.iter_mut().zip(&m.skin) { if v.mat != Mat::GunMetal as u8 { continue } let (p, j) = (v.p(), s.joints[0]);
+        let (d, c) = if j == J::Head as u8 { (f_head(p), NAVY) } else if j == J::ClavL as u8 { (if house_ring(p) < 0.004 { 1.0 } else { f_house(p) }, BONE) } else if j == J::ClavR as u8 { (f_cap(p), BONE) } else if j == J::ForeArmL as u8 { (f_fore(arm(p)), BONE) } else { continue };
+        if d.abs() < 0.0075 { v.mat = Mat::MetalPainted as u8; v.col = [c[0], c[1], c[2], v.col[3]]; v.flags = v.flags & 3 | home(c) } }
 }
 const PLAIN: [(Rgb, Mat); 4] = [(NAVY, Mat::MetalPainted), (BONE, Mat::MetalPainted), (IRON, Mat::MetalPainted), (STEEL, Mat::GunMetal)];
 /// Which of the four plain colours a painted, worn, dirty one belongs to: by hue first, then by brightness.
@@ -250,7 +261,7 @@ fn plain(m: &mut MeshData) {
     let mut t: Vec<usize> = m.verts.iter().map(|v| tone(v.col)).collect();
     for _ in 0..3 { let mut n = vec![[0u16; PLAIN.len()]; t.len()]; for (i, k) in t.iter().enumerate() { n[i][*k] += 2 } for c in m.idx.chunks_exact(3) { for a in 0..3 { for b in [1, 2] { n[c[a] as usize][t[c[(a + b) % 3] as usize]] += 1 } } } for (i, k) in t.iter_mut().enumerate() { let top = n[i].iter().copied().max().unwrap_or(0); if n[i][*k] < top { *k = n[i].iter().position(|x| *x == top).unwrap_or(*k) } } }
     for (k, s) in t.iter_mut().zip(&m.skin) { if let Some(c) = one_tone(s) { *k = c } }
-    for (v, k) in m.verts.iter_mut().zip(t) { let (c, mat) = PLAIN[k]; v.col = [c[0], c[1], c[2], v.col[3]]; v.mat = mat as u8 }
+    for (v, k) in m.verts.iter_mut().zip(t) { let (c, mat) = PLAIN[k]; v.col = [c[0], c[1], c[2], v.col[3]]; v.mat = mat as u8; v.flags = v.flags & 3 | home(c) }
     // shins: rams and gaps behind them bend the skin's normals every few centimetres, which glitters from afar; lit like one round post instead
     for (v, s) in m.verts.iter_mut().zip(&m.skin) { let p = v.p(); if (s.joints[0] == J::ShinL as u8 || s.joints[0] == J::ShinR as u8) && (0.11..0.53).contains(&p.y) { let r = vec3(p.x - leg_x(p.y) * p.x.signum(), 0.0, p.z - shin_z(p.y)); let n = v.n(); v.set_n((n * 0.15 + r.normalize_or(n)).normalize_or(n)); v.col[3] = 214 } }
 }
@@ -258,7 +269,7 @@ fn plain(m: &mut MeshData) {
 fn borders(m: &MeshData, w: &MeshData) -> MeshData {
     let mut o = MeshData::new(); let mut seen: std::collections::HashMap<(u32, usize), u32> = Default::default(); if m.skin.len() < m.verts.len() { return m.clone() }
     for c in m.idx.chunks_exact(3) { let v = [0, 1, 2].map(|k| m.verts[c[k] as usize]); let mut k = tone(v[0].col); if v.iter().any(|v| tone(v.col) != k) { let p = v.map(|v| v.p()); let mid = (p[0] + p[1] + p[2]) / 3.0; let mut n = [0u8; PLAIN.len()]; for (q, by) in [(mid, 2u8), (p[0].lerp(mid, 0.6), 1), (p[1].lerp(mid, 0.6), 1), (p[2].lerp(mid, 0.6), 1)] { if let Some(s) = w.verts.iter().min_by(|a, b| a.p().distance_squared(q).total_cmp(&b.p().distance_squared(q))) { n[tone(s.col)] += by } } let top = n.iter().copied().max().unwrap_or(0); k = n.iter().position(|x| *x == top).unwrap_or(k) }
-        for (i, v) in c.iter().zip(v) { let id = *seen.entry((*i, k)).or_insert_with(|| { let (p, mat) = PLAIN[k]; let mut v = v; v.col = [p[0], p[1], p[2], v.col[3]]; v.mat = mat as u8; o.verts.push(v); o.skin.push(m.skin[*i as usize]); o.verts.len() as u32 - 1 }); o.idx.push(id) } }
+        for (i, v) in c.iter().zip(v) { let id = *seen.entry((*i, k)).or_insert_with(|| { let (p, mat) = PLAIN[k]; let mut v = v; v.col = [p[0], p[1], p[2], v.col[3]]; v.mat = mat as u8; v.flags = v.flags & 3 | home(p); o.verts.push(v); o.skin.push(m.skin[*i as usize]); o.verts.len() as u32 - 1 }); o.idx.push(id) } }
     o
 }
 /// Flat convex face through `q`, turned away from `c`.

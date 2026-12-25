@@ -1,0 +1,14 @@
+# What is new in the preview of 00:30, 24 Dec: team sizes on the first screen, Graphics page, marks of mates, ship and beach, farm, bonded locker, birds, a bank, a cliff and the wall on the dam.
+expect screen=Menu; home duo; wait 2.5; shot 60_duo; home trio; wait 2.5; shot 61_trio
+home squad; wait 3.0; shot 62_squad; home squad 3; wait 1.5; shot 63_squad_gap; home squad; wait 0.4
+ui settings; wait 0.4; ui page 0; wait 0.6; shot 64_graphics; ui back; wait 0.4
+play ground; storm off; god on; wait 2.5; shot 65_mates; freeze on
+hud off; cam 742 16 98 800 8 -20; wait 1.6; shot 66_ship_beach; view off
+view Barrowmead 136 152 62 55; wait 1.2; shot 67_farm_above; view off
+bonded; wait 1.0; shot 68_bonded
+tp 440 170; birds gull 13; wait 1.0; shot 69_gulls
+tp 555 -115; face 0 -4; wait 1.2; shot 70_bank
+poi Sluicegate; face 0 0; wait 1.2; shot 71_cliff
+tp -157 -307; face -60 -18; wait 1.2; shot 72_dam_wall
+tp -146 -305; face 90 0; give AssaultRifle Epic 1; press Slot1; wait 0.4; orbit 60 -3 2.6 1.3; wait 1.2; shot 73_m4
+quit

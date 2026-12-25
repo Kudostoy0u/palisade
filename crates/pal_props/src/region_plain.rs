@@ -31,7 +31,7 @@ fn lump(size: Vec3, bev: f32, amt: f32, seed: i32) -> MeshData { cbox(size, bev,
 fn blown(m: MeshData, w: impl Fn(Vec3) -> f32) -> MeshData { m.map(|v| v.wind = (w(v.p()) * 255.0).clamp(0.0, 255.0) as u8) }
 
 /// Cloth seen from both sides, front and back a hand apart so that they never fight for the same pixel.
-fn cloth(m: MeshData) -> MeshData { let b = m.clone().map(|v| { let n = v.n(); v.pos = (v.p() - n * 0.03).into(); v.set_n(-n) }); let mut b = b; for c in b.idx.chunks_mut(3) { c.swap(1, 2) } m.with(b) }
+pub(crate) fn cloth(m: MeshData) -> MeshData { let b = m.clone().map(|v| { let n = v.n(); v.pos = (v.p() - n * 0.03).into(); v.set_n(-n) }); let mut b = b; for c in b.idx.chunks_mut(3) { c.swap(1, 2) } m.with(b) }
 
 // ---------- the lee: a wall that faces away from the wind ----------
 /// One panel. y = 0 is the foot, the wall faces -Z (downwind), the turf of the bank lies behind it at LEE_H.
@@ -79,7 +79,7 @@ fn deck_chair(k: &mut K) {
     for (a, z) in [(0.98f32, 0.46f32), (0.03, -0.4)] { k.rod(vec3(-0.29, a, z), vec3(0.29, a, z), 0.018, 6, f) } for (a, z) in [(0.46f32, -0.38f32), (0.03, 0.41)] { k.rod(vec3(-0.25, a, z), vec3(0.25, a, z), 0.018, 6, f) }
     let path = [(0.98f32, 0.46f32), (0.72, 0.27), (0.46, 0.1), (0.29, -0.06), (0.27, -0.2), (0.35, -0.31), (0.46, -0.38)]; let strips: &[(f32, f32, S)] = if k.lod == 2 { &[(-0.24, 0.24, CANVAS)] } else { &[(-0.24, -0.15, tn), (-0.15, -0.05, CANVAS), (-0.05, 0.05, tn), (0.05, 0.15, CANVAS), (0.15, 0.24, tn)] };
     let ys: Vec<f32> = (0..path.len()).map(|i| i as f32).collect(); for (a, b, p) in strips { let m = grid(&[*a, *b], &ys, 80.0, |x, i| { let q = path[i as usize]; vec3(x, q.0 - 0.02 * (1.0 - (x / 0.24).powi(2)), q.1) }); k.put(cloth(m), *p) }
-    k.sb(vec3(0.0, 0.25, 0.05), vec3(0.56, 0.5, 0.8));
+    k.sb(vec3(0.0, 0.36, 0.05), vec3(0.56, 0.72, 0.8)); // clearly higher than a step (0.5): otherwise he walks up on it and stands with his shins in the cloth
 }
 /// Windsock on a 6.4 m mast. The sleeve streams to -Z: turn -Z downwind.
 fn windsock(k: &mut K) {
@@ -205,9 +205,9 @@ fn waggon(k: &mut K, broken: bool) {
 }
 
 /// Turns a sheet so that it faces up.
-fn outward_up(mut m: MeshData) -> MeshData { if m.verts.iter().map(|v| v.n().y).sum::<f32>() < 0.0 { for t in m.idx.chunks_mut(3) { t.swap(1, 2) } for v in &mut m.verts { let n = -v.n(); v.set_n(n) } } m }
+pub(crate) fn outward_up(mut m: MeshData) -> MeshData { if m.verts.iter().map(|v| v.n().y).sum::<f32>() < 0.0 { for t in m.idx.chunks_mut(3) { t.swap(1, 2) } for v in &mut m.verts { let n = -v.n(); v.set_n(n) } } m }
 /// Turns a closed shell right side out.
-fn outward(mut m: MeshData) -> MeshData { let v: f32 = m.idx.chunks(3).map(|t| { let p = |i: u32| m.verts[i as usize].p(); p(t[0]).dot(p(t[1]).cross(p(t[2]))) }).sum(); if v < 0.0 { for t in m.idx.chunks_mut(3) { t.swap(1, 2) } for v in &mut m.verts { let n = -v.n(); v.set_n(n) } } m }
+pub(crate) fn outward(mut m: MeshData) -> MeshData { let v: f32 = m.idx.chunks(3).map(|t| { let p = |i: u32| m.verts[i as usize].p(); p(t[0]).dot(p(t[1]).cross(p(t[2]))) }).sum(); if v < 0.0 { for t in m.idx.chunks_mut(3) { t.swap(1, 2) } for v in &mut m.verts { let n = -v.n(); v.set_n(n) } } m }
 /// Loft through elliptic sections (z, y, half width, half height).
 fn loft(sec: &[(f32, f32, f32, f32)], n: usize, hard: f32) -> MeshData { let id: Vec<f32> = (0..sec.len()).map(|i| i as f32).collect(); grid(&lin(0.0, TAU, n), &id, hard, |a, i| { let q = sec[i as usize]; let sq = |v: f32| v.signum() * v.abs().powf(0.8); vec3(sq(a.cos()) * q.2, q.1 + sq(a.sin()) * q.3, q.0) }) }
 /// The field's own type of mail plane: tubby body, one wing above it, two fins. Nose -Z, wheels on the ground at y = 0. What is missing has fallen off.

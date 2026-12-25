@@ -1,9 +1,10 @@
 //! Surfaces of the heavy .50 rifle with the eight-sided receiver (x right, y up, forward), metres; places are those of the model's own outlines.
 use super::finish::{dots, dusty, of, parkerised, scraped, soot, worn};
 use super::*;
-/// Steel before any wear, in three steps, so the large plates keep apart: receiver dark, lower housing and well a step lighter, barrel deepest.
-fn coat(l: Look<'static>) -> Look<'static> { l.with(|s, o| { let (f, y) = (-s.p.z, s.p.y); let barrel = f > 0.6400 && vec2(s.p.x, y - 0.0934).length() < 0.0160; let well = s.p.x.abs() < 0.0253 && f > 0.0905; let lower = if y > 0.0880 || f > 0.3000 || barrel { 0.0 } else if well { 1.0 } else { smoothstep(0.280, 0.060, f) };
-    o.col = o.col.lerp(if barrel { hex(0x2D3033) } else { hex(0x383B3E).lerp(hex(0x4B4F53), lower) }, 0.80); o.metal = o.metal.max(0.80); if barrel { o.rough -= 0.08 } }) }
+/// Steel before any wear, in three steps, so the large plates keep apart: receiver lightest, lower housing and well a clear step darker, barrel deepest.
+/// Little metal on the plates on purpose: a phosphate coat is dull, and with more of it the plates go black in the engine (L* 8 measured at 0.80, goal 30). Barrel and muzzle brake keep theirs, like the bare bolt and its handle, or the whole gun turns into one matt grey.
+fn coat(l: Look<'static>) -> Look<'static> { l.with(|s, o| { let (f, y) = (-s.p.z, s.p.y); let barrel = f > 0.6400 && vec2(s.p.x, y - 0.0934).length() < 0.0160; let brake = f > 1.0050; let well = s.p.x.abs() < 0.0253 && f > 0.0905; let lower = if y > 0.0880 || f > 0.3000 || barrel { 0.0 } else if well { 1.0 } else { smoothstep(0.280, 0.060, f) };
+    o.col = o.col.lerp(if brake { hex(0x5C6064) } else if barrel { hex(0x41454A) } else { hex(0x4C5054).lerp(hex(0x2D3033), lower) }, 0.85); o.metal = if barrel || brake { 0.62 } else { 0.18 }; if barrel || brake { o.rough -= 0.08 } }) }
 /// Life on the large plates: corners a shade paler and broken up, a thin film in broad clouds, long shallow scuffs roughly along the gun.
 fn plates(l: Look<'static>, pale: f32, seed: u32) -> Look<'static> { l.with(move |s, o| { let e = smoothstep(0.14, 0.50, s.edge) * smoothstep(0.30, 0.70, fb(s.p * 34.0, 3, seed)); o.col = tint(o.col, pale * e); o.rough -= 0.06 * e;
     let c = smoothstep(0.42, 0.82, fb(s.p * 11.0, 4, seed + 1)); o.col = o.col.lerp(hex(0x57534B), 0.16 * c * (1.0 - e)); o.rough += 0.07 * c; if s.gn.z.abs() > 0.8 { return }
@@ -23,7 +24,7 @@ pub fn look(p: &PaintPart) -> Look<'static> {
                 .hands(vec![(at(0.0, 0.0650, 0.3150), 0.050), (at(0.0, 0.1200, -0.1500), 0.050), (at(0.0, 0.0180, 0.0600), 0.012)], 0.35), 1.0, vec![(0.0160, 0.0560, 0.0014, 0xB03A2A)]) }
         // magazine: a step lighter than the well, its corners rubbed by it, the floor plate by the ground
         0x42464E => { let mut rims = vec![]; for f in [(0.1060, 0.0150, -0.0680), (0.2518, 0.0330, -0.0470)] { rims.extend(both((0.0182, f.1, f.0), (0.0182, f.2, f.0), 0.0020)) } rims.extend(both((0.0184, -0.0745, 0.1080), (0.0184, -0.0520, 0.2500), 0.0018));
-            scraped(plates(parkerised(-0.080, 0.060).with(|_, o| { o.col = o.col.lerp(hex(0x666B6F), 0.80); o.metal = 0.80 }), 0.24, 83), rims, 0.70).hands(vec![(at(0.0185, -0.0400, 0.1790), 0.045), (at(-0.0185, -0.0400, 0.1790), 0.045)], 0.30) }
+            scraped(plates(parkerised(-0.080, 0.060).with(|_, o| { o.col = o.col.lerp(hex(0x5A5E62), 0.85); o.metal = 0.18 }), 0.24, 83), rims, 0.70).hands(vec![(at(0.0185, -0.0400, 0.1790), 0.045), (at(-0.0185, -0.0400, 0.1790), 0.045)], 0.30) }
         // telescope: black anodised, finer than the steel; the rings below it belong to the mount
         0x42464D => dusty(scraped(parkerised(0.140, 0.205).with(|_, o| { o.col = o.col.lerp(hex(0x2B2D30), 0.85); o.metal = 0.25; o.rough = 0.60 }), vec![(at(0.0230, 0.1730, 0.0910), at(0.0230, 0.1730, 0.1070), 0.0014), (at(0.0230, 0.1730, 0.1790), at(0.0230, 0.1730, 0.1950), 0.0014)], 0.40), 0x5E5546, vec![(vec3(-0.030, 0.128, 0.090), vec3(0.030, 0.158, 0.200))], 0.30),
         0x303235 => dulled(of(p, -0.065, 0.040).unwrap_or_else(|| other(p)).hands(vec![(at(0.0, 0.0, 0.0), 0.040), (at(0.0, -0.030, -0.018), 0.030), (at(-0.0495, 0.1280, 0.3070), 0.045)], 0.55), vec![(at(0.0, -0.0610, -0.0330), 0.014), (at(-0.0600, 0.1376, 0.2560), 0.010), (at(-0.0600, 0.1376, 0.3580), 0.010)]),

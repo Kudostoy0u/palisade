@@ -39,13 +39,38 @@ const CRAWL_ARM: K9 = &[
 const CRAWL_ELBOW: K3 = &[(0.02, [0.8, -0.2, 0.2]), (0.16, [1.0, 0.45, 0.0]), (0.32, [1.0, 0.25, 0.1]), (0.50, [0.5, 0.9, 0.3]), (0.68, [0.45, 1.0, 0.0]), (0.85, [0.75, 0.8, 0.0])];
 
 #[derive(Clone, Debug, Default)]
-pub struct Swimmer { /// travel direction against the actor's yaw, + = left
+pub struct Swimmer {
+    pub dolphin: bool,
+    /// travel direction against the actor's yaw, + = left
     pub head: f32, /// 0 upright .. 1 lying on the water
     pub prone: f32, fast: f32, bank: Spring, /// how far a fall still pushes the body under (negative = down)
     dip: Spring, plunge: f32, /// 1 = the held item hangs on the back or belt
     pub sling: f32, still: f32 }
 
 impl Swimmer {
+    /// Streamline along the leap, rotating from ascent through to the entry angle.
+    pub fn dive(&mut self, r: &mut Rig, v: Vec2, vy: f32, dt: f32) {
+        self.sling = damp(self.sling, 1.0, 24.0, dt);
+        self.head = (-v.x).atan2(-v.y);
+        let axis = ry(self.head) * rx(-PI * 0.5 + vy.atan2(v.length().max(0.1)).clamp(-0.70, 0.70));
+        r.hp = vec3(0.0, 0.94, 0.0);
+        r.set_torso(axis * rx(-0.08), axis, axis * rx(0.24));
+        let to = r.torso();
+        for n in 0..2 {
+            let k = sgn(n);
+            r.hand[n] = HandT {
+                p: to.sh[n] + axis * vec3(-k * 0.15, 0.56, -0.06),
+                q: hand_rot(n, axis * Vec3::Y, axis * vec3(-k, 0.0, 0.0)),
+                pole: axis * vec3(k, 0.0, 0.25), curl: 0.04,
+            };
+            r.shrug[n] = vec2(0.32, 0.12);
+            r.foot[n] = FootT {
+                p: hip(r, n) + axis * vec3(-k * 0.044, -0.84, 0.03),
+                q: axis * rx(-1.23), pole: axis * vec3(k * 0.07, 0.0, -1.0), toe: 0.0,
+            };
+        }
+    }
+
     pub fn enter(&mut self, v: Vec2, vy: f32) { self.head = if v.length() > 0.8 { (-v.x).atan2(-v.y) } else { 0.0 }; self.prone = 0.0; self.fast = 0.0; self.bank = Spring::default(); self.still = 0.0; self.plunge = smoothstep(3.0, 13.0, -vy); self.dip = Spring { v: vy.clamp(-16.0, 0.0) * 0.62 * smoothstep(1.5, 5.0, -vy), ..Default::default() }; }
     /// `v` model-space velocity on the water plane, `t` seconds since entering, `armed` 0..1 = the upper body belongs to a weapon or an action.
     #[allow(clippy::too_many_arguments)]

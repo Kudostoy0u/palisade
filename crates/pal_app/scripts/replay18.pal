@@ -1,0 +1,8 @@
+# Use with a disposable PALISADE_HOME, PALISADE_RECORD=1 and --seed 7.
+play ground; hold Forward 4; wait 1; press Jump; wait 1.5; mark; shot live
+wait 2; ui menu; wait 0.25; reel library; wait 0.2; shot library
+reel watch; wait 1; wait 1.5; expect moved<0.001; expect seed=7; shot follow
+reel pause; mark; reel camera; wait 0.1; expect moved<0.001; shot eyes
+reel camera; reel hide; wait 0.1; shot orbit
+reel back; reel pause; wait 2.516667; expect moved<0.001
+reel exit; wait 0.3; quit

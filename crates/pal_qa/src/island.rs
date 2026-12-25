@@ -1,3 +1,4 @@
+//! The real island for tests: built once per process, with every mesh, as the game builds it.
 use pal_core::*;
 use std::sync::{Arc, OnceLock};
 

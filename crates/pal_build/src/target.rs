@@ -61,7 +61,7 @@ impl BuildWorld {
     pub fn target_moving(&self, prev: Option<&Placement>, eye: Vec3, yaw: f32, pitch: f32, feet: Vec3, vel: Vec3, kind: PieceKind, rot: u8, phys: &PhysWorld) -> Placement { self.sticky(prev, eye, yaw, pitch, feet, Some(vel), kind, rot, phys) }
     fn sticky(&self, prev: Option<&Placement>, eye: Vec3, yaw: f32, pitch: f32, feet: Vec3, vel: Option<Vec3>, kind: PieceKind, rot: u8, phys: &PhysWorld) -> Placement {
         let now = self.aim(eye, yaw, pitch, feet, vel, kind, rot, phys); let Some(p) = prev else { return now }; if p.key.kind != kind || !p.valid || (p.key == now.key && p.rot == now.rot) { return now }
-        if !matches!(self.check(&p.key, p.rot, phys), Slot::Free(_)) { return now }
+        if !matches!(self.stands(&p.key, p.rot, phys), Slot::Free(_)) { return now }
         let f = math::yaw_dir(yaw); let near = [(0.1, 0.0, 0.0), (-0.1, 0.0, 0.0), (0.0, 0.07, 0.0), (0.0, -0.07, 0.0), (0.0, 0.0, 0.15), (0.0, 0.0, -0.15)];
         for (dy, dp, df) in near { let q = self.aim(eye, yaw + dy, pitch + dp, feet + f * df, vel, kind, rot, phys); if q.key == p.key && q.rot == p.rot { return *p } } now
     }
@@ -81,7 +81,7 @@ impl BuildWorld {
         View { feet, pitch, dir, step, cell, t, ramp, over, vel: None, raised: feet.y - phys.ground(feet.x, feet.z) > 0.6 }
     }
     /// A wall without a walkable opening on side `dir` of the cell.
-    fn blocked(&self, cell: IVec3, dir: u8) -> bool { self.at(&SlotKey::wall(cell, dir)).is_some_and(|w| !(0..3).any(|c| w.mask >> c & 1 == 1 && w.mask >> (c + 3) & 1 == 1)) }
+    fn blocked(&self, cell: IVec3, dir: u8) -> bool { self.wall_at(&SlotKey::wall(cell, dir)).is_some_and(|w| !(0..3).any(|c| w.mask >> c & 1 == 1 && w.mask >> (c + 3) & 1 == 1)) }
 
     /// Closed in on at least three sides: whoever builds upward here wants a lid, not the next step of a climb.
     fn boxed(&self, cell: IVec3) -> bool { (0..4).filter(|d| self.blocked(cell, *d)).count() >= 3 }
@@ -91,11 +91,11 @@ impl BuildWorld {
         let mut first: Option<SlotKey> = None; let mut last = None;
         // try a slot; Some(verdict) lets the rules below react to why it failed
         let mut go = |k: SlotKey| -> Result<Placement, Slot> { first.get_or_insert(k); match self.check(&k, rot, phys) { Slot::Free(_) => Ok(Placement { key: k, rot, valid: true }), why => { last = Some(k); Err(why) } } };
-        let hit = match kind { Wall => self.wall(v, &mut go), Floor => self.flat(v, Floor, &mut go), Pyramid => self.flat(v, Pyramid, &mut go), Ramp => self.ramp(v, &mut go) };
-        hit.map(|p| Placement { rot, ..p }).unwrap_or_else(|| Placement { key: first.or(last).unwrap_or(SlotKey::flat(kind, v.cell)), rot, valid: false })
+        let hit = match kind { Wall => self.wall(v, phys, &mut go), Floor => self.flat(v, Floor, &mut go), Pyramid => self.flat(v, Pyramid, &mut go), Ramp => self.ramp(v, &mut go) };
+        hit.or_else(|| if kind == Floor { self.first_floor(v, phys) } else { None }).map(|p| Placement { rot, ..p }).unwrap_or_else(|| Placement { key: first.or(last).unwrap_or(SlotKey::flat(kind, v.cell)), rot, valid: false })
     }
 
-    fn wall(&self, v: &View, go: &mut impl FnMut(SlotKey) -> Result<Placement, Slot>) -> Option<Placement> {
+    fn wall(&self, v: &View, phys: &PhysWorld, go: &mut impl FnMut(SlotKey) -> Result<Placement, Slot>) -> Option<Placement> {
         let up = IVec3::Y; let w = |c: IVec3| SlotKey::wall(c, v.dir);
         if let Some((c, _)) = v.ramp.filter(|r| r.1 == v.dir) { // climbing: guard the high end of this ramp, then of the next one; never across the path
             if v.pitch <= UP { let next = c + v.step + up; if let Ok(p) = go(w(c)) { return Some(p) } if let Ok(p) = go(w(next)) { return Some(p) }
@@ -114,6 +114,8 @@ impl BuildWorld {
         let above_ramp = v.ramp.is_some_and(|r| r.0.y == c.y - 1) && !self.slots.contains_key(&SlotKey::flat(Floor, c));
         if v.pitch < UP && (above_ramp || v.feet.y < c.y as f32 * GRID_H) && self.at(&SlotKey::flat(Ramp, c - up + v.step)).is_some_and(|r| r.rot == v.dir) { c -= up }
         if self.at(&SlotKey::flat(Ramp, c + v.step)).is_some_and(|r| r.rot == v.dir) && !self.blocked(c, v.dir) && v.pitch < UP { c += v.step }
+        // built from open ground: the level that covers a standing player, closed down to the ground. Beside a ramp the walls keep to the ramp's level
+        if ground::GROUND_WALLS && !v.raised && v.ramp.is_none() && ![c, c + v.step].iter().any(|k| [0, 1].iter().any(|y| self.at(&SlotKey::flat(Ramp, *k - up * *y)).is_some_and(|r| r.rot == v.dir))) { c.y = self.ground_level(&w(c), phys) }
         let base = w(c); let taken = self.slots.contains_key(&base);
         if v.pitch > UP || (taken && v.pitch > 0.2) { if let Ok(p) = go(w(c + up)) { return Some(p) } }
         if v.pitch < -0.8 && v.raised { if let Ok(p) = go(w(c - up)) { return Some(p) } }
@@ -143,16 +145,27 @@ impl BuildWorld {
         let front = ivec3(v.cell.x, lo, v.cell.z) + v.step; match why { Slot::Buried => go(r(front + up)).ok(), Slot::Unsupported => go(r(front - up)).ok(), _ => None }
     }
 
+    /// The first floor on open ground, where the floor in front of the player would lie completely under the grass: the one exactly a level higher, if it comes
+    /// near enough to the ground (`ground::HANG`). Never in his own cell, where it would go through him, and never for a floor that touches a piece.
+    fn first_floor(&self, v: &View, phys: &PhysWorld) -> Option<Placement> {
+        if v.raised || v.ramp.is_some() { return None }
+        let mut c = v.cell + v.step; c.y = ((v.feet.y + 0.5) / GRID_H).floor() as i32; let (low, key) = (SlotKey::flat(Floor, c), SlotKey::flat(Floor, c + IVec3::Y));
+        let near = match (v.step.x, v.step.z) { (0, 1) => 0, (-1, _) => 1, (0, _) => 2, _ => 3 }; // his side of that floor, in the order of `edge_gaps`
+        if edge_gaps(&key, phys)[near] > HANG_NEAR { return None }
+        (!self.graph.touches_support(&low, 0) && !self.graph.touches_support(&key, 0) && self.hangs_low(&key, phys) && matches!(self.stands(&key, 0, phys), Slot::Free(_))).then_some(Placement { key, rot: 0, valid: true })
+    }
     fn flat(&self, v: &View, kind: PieceKind, go: &mut impl FnMut(SlotKey) -> Result<Placement, Slot>) -> Option<Placement> {
         let up = IVec3::Y; let k = |c: IVec3| SlotKey::flat(kind, c);
         let mut own = v.cell; own.y = ((v.feet.y + 0.5) / GRID_H).floor() as i32; let level = v.pitch > DOWN && v.pitch < UP;
+        // walls that close this level with their legs end one level higher: so does the lid
+        let over = own + if (0..4).any(|d| self.at(&SlotKey::wall(own, d)).is_none() && self.wall_at(&SlotKey::wall(own, d)).is_some()) { up * 2 } else { up };
         if let Some((c, _)) = v.ramp.filter(|r| r.1 == v.dir && level) { let next = c + up; return if self.blocked(next, v.dir) || self.boxed(c) { go(k(next)).ok() } else { go(k(next + v.step)).ok() } }
         let walled = self.blocked(own, v.dir);
-        if v.pitch >= UP { return go(k(own + up)).or_else(|_| go(k(own + up + v.step))).ok() }
+        if v.pitch >= UP { return go(k(over)).or_else(|_| go(k(over + v.step))).ok() }
         if v.pitch <= DOWN { return go(k(own)).or_else(|e| if walled { Err(e) } else { go(k(own + v.step)) }).ok() }
-        if kind == Pyramid { return if walled { go(k(own + up)).or_else(|_| go(k(own))).ok() } else { go(k(own + v.step)).or_else(|_| go(k(own))).ok() } }
+        if kind == Pyramid { return if walled { go(k(over)).or_else(|_| go(k(own))).ok() } else { go(k(own + v.step)).or_else(|_| go(k(own))).ok() } }
         // level view: fill the hole we are standing or jumping over first, then extend forward
-        let hole = v.raised && !self.slots.contains_key(&k(own)); if hole || walled { if let Ok(p) = go(k(own)) { return Some(p) } if walled { return go(k(own + up)).ok() } }
+        let hole = v.raised && !self.slots.contains_key(&k(own)); if hole || walled { if let Ok(p) = go(k(own)) { return Some(p) } if walled { return go(k(over)).ok() } }
         go(k(own + v.step)).or_else(|_| go(k(own))).ok()
     }
 }

@@ -1,0 +1,11 @@
+outfit 6; play transport; hud off; blind on; until phase=transport 40; wait 2; look 30 -10; blind off; wait 1.5; film flight 3.2; wait 3.3
+press Jump; hold Forward 8; look 0 -32; wait 0.65; film drop 2.8; wait 2.9; film glide 3.2; wait 0.35; press Jump; wait 3.0
+ui menu; until screen=Menu 10; wait 0.5; outfit 1; play ground; freeze on; storm off; god on; hud off; wait 1
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 4.8; hold Sprint 4.8; wait 1.2; film slide 3.2; wait 1.5; hold Crouch 1.6; wait 2.1; orbit off
+spot open; give ThermalAR Epic 1; press Slot1; wait 1.3; bot 1 10 0 2; wait 0.5; face bot 1; wait 0.5; film scope 2.4; wait 0.45; hold Ads 2; wait 1.2; hold Fire 0.7; wait 1.25
+spot open; car buggy here; wait 1; hold Use 0.2; wait 1; hold Forward 5; hold Sprint 5; wait 0.35; film boost 3.6; wait 3.7
+ui menu; until screen=Menu 10; wait 0.5; outfit 4; play ground; freeze on; storm off; god on; hud off; wait 1
+near rift 6; wait 1; film rift 3; wait 0.6; hold Forward 3; wait 2.5
+ui menu; until screen=Menu 10; wait 0.5; play ground; storm off; god on; hud off; freeze on; wait 1
+tp -776 363; face -90 0; wait 0.6; car plane here; wait 1.0; press Use; wait 1.4; car show first; wait 6; film plane 5; wait 5.2
+quit

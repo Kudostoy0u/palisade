@@ -43,9 +43,9 @@ impl Ui {
     }
     /// What the shots at one target add up to, in the moment face, at the free side of the head. It grows with every hit and drops away in the end.
     pub(crate) fn hit_sum(&mut self, cx: &mut Cx) {
-        const LIFE: f32 = 0.85; let h = cx.h; let mut live: Vec<&DamageNumber> = h.numbers.iter().filter(|n| (0.0..=LIFE).contains(&n.age) && n.amount.is_finite()).collect(); live.sort_by(|a, b| a.age.total_cmp(&b.age)); let Some(first) = live.first().copied() else { return };
-        // everything that landed without a pause of 0.3 s is one sum
-        let mut n = 1; while n < live.len() && live[n].age - live[n - 1].age <= 0.30 { n += 1 } let sum = live[..n].iter().map(|n| n.amount).sum::<f32>().round().max(0.0) as i32; if sum == 0 { return }
+        const LIFE: f32 = 0.85; let h = cx.h; let mut live: Vec<&DamageNumber> = h.numbers.iter().filter(|n| n.age >= 0.0 && n.age.is_finite() && n.amount.is_finite()).collect(); live.sort_by(|a, b| a.age.total_cmp(&b.age)); let Some(first) = live.first().copied().filter(|n| n.age <= LIFE) else { return };
+        // everything that landed without a pause is one sum, however long ago it began: it must not shrink while it is read
+        let mut n = 1; while n < live.len() && live[n].age - live[n - 1].age <= DamageNumber::PAUSE { n += 1 } let sum = live[..n].iter().map(|n| n.amount).sum::<f32>().round().max(0.0) as i32; if sum == 0 { return }
         let u = cx.p.u; let Some(s) = h.cam.project(first.pos, h.size) else { return }; let near = (22.0 / s.z.max(1.0)).clamp(0.0, 1.0) * 0.22 + 0.80; let head = live[..n].iter().any(|n| n.head); let t = first.age; let out = ((t - 0.60) / (LIFE - 0.60)).clamp(0.0, 1.0);
         let cap = (if head { 33.0 } else { 26.0 } + (sum as f32 / 100.0).min(1.2) * 7.0) * near; let st = if head { Style::gold(cap) } else if first.shield { Style::tint(cap, pal::SHIELD) } else { Style::cream(cap) }.wear(0.0).a(1.0 - out * out); let txt = format!("{sum}"); let w = width(&cx.p, st, &txt);
         let mv = if self.still { 0.0 } else { 1.0 }; let x = (s.x / u + 34.0 * near).min(cx.w - w - 30.0); let y = s.y / u - 14.0 + mv * (16.0 * out * out - 9.0 * ease(t / 0.5)); let pop = 1.0 + mv * 0.42 * (1.0 - land(t, 0.10));
@@ -54,7 +54,7 @@ impl Ui {
     }
     /// Somebody is out, and it was you: one line under the body, on a stroke of paint, once the light in the world has had its first quarter second.
     pub(crate) fn elim_line(&mut self, cx: &mut Cx) {
-        let Some((name, age)) = &cx.h.elim_banner else { return }; let t = *age - 0.12; const HOLD: f32 = 1.85; if t <= 0.0 || t > HOLD + 0.2 { return } let still = self.still; let out = ((t - HOLD) / 0.2).clamp(0.0, 1.0);
+        let Some((name, age)) = &cx.h.elim_banner else { return }; /* the last one: the picture belongs to the winner, who turns to the camera where this line would stand */ if cx.h.ending.as_ref().is_some_and(|e| e.won) { return } let t = *age - 0.12; const HOLD: f32 = 1.85; if t <= 0.0 || t > HOLD + 0.2 { return } let still = self.still; let out = ((t - HOLD) / 0.2).clamp(0.0, 1.0);
         let name = name.to_uppercase(); let (a, b) = (Style::coral(25.0).wear(0.25), Style::cream(25.0).wear(0.25)); let wa = width(&cx.p, a, "ELIMINATED"); let mine = can(&name); let tn = T::label(26.0).world(); let wb = if mine { width(&cx.p, b, &name) } else { cx.p.tw(tn, &name) }; let full = wa + 13.0 + wb; let x = cx.w * 0.5 - full * 0.5; let y = cx.hh * 0.5 + 224.0;
         self.stroke(cx, vec2(x - 34.0, y - 11.0), full + 84.0, 23.0, fade(hex(0x131C33), 0.86 * (1.0 - out)), if still { 1.0 } else { ease(t / 0.22) }, 5.0, 0.9);
         let pose = move |i: usize, from: f32| { let k = t - from - 0.018 * i as f32; if still { Pose { a: 1.0 - out, ..Pose::REST } } else { Pose { off: vec2((1.0 - land(k, 0.11)) * 0.9 + out * out * 1.2, 0.0), a: ease(k / 0.05) * (1.0 - out), ..Pose::REST } } };
@@ -103,10 +103,10 @@ impl Ui {
         let pk = if still { 1.0 } else { land(t - 0.06, 0.16) }; let pa = ease((t - 0.06) / 0.07); let (px, ph) = (x + pic * 0.5 + slide - 40.0 * (1.0 - pk) * mv, 104.0); let l = 0.22 * ph * 0.5; let (a, b, c0) = (px - pic * 0.5, px + pic * 0.5, 20.0);
         let plate = |g: f32, dy: f32| [vec2(a + l - g, y - ph * 0.5 - g + dy), vec2(b + l - c0 + g * 0.4, y - ph * 0.5 - g + dy), vec2(b + l - c0 * 0.22 + g, y - ph * 0.5 + c0 + dy), vec2(b - l + g, y + ph * 0.5 + g + dy), vec2(a - l - g, y + ph * 0.5 + g + dy)];
         cx.p.poly(&plate(2.0, 5.0), fade(pal::DEEP, 0.9 * pa)); let (hi, lo) = (mix(rar, pal::WHITE, 0.28), mix(rar, pal::DEEP, 0.38)); cx.p.poly(&plate(1.8, 0.0), fade(mix(rar, pal::WHITE, 0.62), pa)); cx.p.poly_c(&plate(0.0, 0.0), |i| fade(if i < 2 { hi } else if i == 2 { rar } else { lo }, pa));
-        if let Some(i) = e.item { let k = if still { 1.0 } else { land(t - 0.14, 0.18) }; let ia = ease((t - 0.14) / 0.07); let c = vec2(px + 9.0 * (1.0 - k) * mv, y); let w = 2.0 * 0.71 * ph; cx.p.profile(i, c + vec2(3.0, 5.0), w, fade(pal::DEEP, 0.45 * ia)); cx.p.profile(i, c, w, fade(pal::WHITE, ia)) }
+        if let Some(i) = e.item { let k = if still { 1.0 } else { land(t - 0.06, 0.18) }; let ia = ease((t - 0.06) / 0.07); let c = vec2(px + 9.0 * (1.0 - k) * mv, y); let w = 2.0 * 0.71 * ph; cx.p.profile(i, c + vec2(3.0, 5.0), w, fade(pal::DEEP, 0.45 * ia)); cx.p.profile(i, c, w, fade(pal::WHITE, ia)) }
         else if let Some(i) = match e.cause { EndCause::Squall => Some(Icon::Squall), EndCause::Fall => Some(Icon::Drop), _ => None } { cx.p.icon(i, vec2(px, y), 74.0, fade(pal::CHALK, pa)) }
-        let tx = x + pic + 26.0 + slide; let ta = ease((t - 0.12) / BASE); cx.p.textc(T::label(20.0).col(hex(0xFF8F74)).a(ta), tx + 10.0, y - 47.0, cap);
-        if mine { line(&mut cx.p, sn, tx, y + 18.0, &head, |i| { let k = t - 0.12 - 0.016 * i as f32; if still { Pose { a: ta, ..Pose::REST } } else { Pose { off: vec2(0.8 * (1.0 - land(k, 0.14)), 0.0), a: ease(k / 0.06), ..Pose::REST } } }); } else { cx.p.textc(T::disp(52.0).a(ta), tx, y - 2.0, &head); }
+        let tx = x + pic + 26.0 + slide; let ta = ease((t - 0.06) / BASE); cx.p.textc(T::label(20.0).col(hex(0xFF8F74)).a(ta), tx + 10.0, y - 47.0, cap);
+        if mine { line(&mut cx.p, sn, tx, y + 18.0, &head, |i| { let k = t - 0.06 - 0.016 * i as f32; if still { Pose { a: ta, ..Pose::REST } } else { Pose { off: vec2(0.8 * (1.0 - land(k, 0.14)), 0.0), a: ease(k / 0.06), ..Pose::REST } } }); } else { cx.p.textc(T::disp(52.0).a(ta), tx, y - 2.0, &head); }
         let sa = ease((t - 0.26) / BASE); let mut sx = tx - 4.0; let up = sub.to_uppercase(); if e.item.is_some() && can(&up) { sx += line(&mut cx.p, Style::tint(20.0, rar).wear(0.0).a(sa), sx, y + 50.0, &up, |_| Pose::REST) + 16.0 } else if !sub.is_empty() { sx += cx.p.textc(T::label(18.0).a(sa), sx, y + 41.0, &sub) + 16.0 }
         if far { cx.p.textc(T::label(18.0).a(sa), sx, y + 41.0, &format!("from {} m", e.distance.round().max(0.0) as i32));
             // their count, as heavy as the name
@@ -137,23 +137,46 @@ impl Ui {
         self.stroke(cx, vec2(x - 82.0, y + 24.0), w + 160.0, 50.0, fade(if squall { hex(0xA8323F) } else { hex(0x17233F) }, 0.95), if still { 1.0 } else { ease(t / 0.28) }, 47.0, 0.9); let i = if still { 1.0 } else { land(t - 0.05, 0.14) }; cx.p.icon(if squall { Icon::Squall } else { Icon::Flag }, vec2(x - 32.0, y + 24.0), 26.0 * (1.0 + 0.5 * (1.0 - i)), pal::CHALK);
         line(&mut cx.p, st, x, y + 37.0, &s, |i| { let q = t - 0.08 - 0.010 * i as f32; if still { Pose::REST } else { Pose { off: vec2(0.7 * (1.0 - land(q, 0.12)), 0.0), a: ease(q / 0.05), ..Pose::REST } } }); self.note(cx, vec2(c, y + 66.0), 19.0, b, t - 0.22, 43.0); cx.p.alpha = sv; (if b.is_empty() { 60.0 } else { 100.0 }) * k
     }
+    /// Light runs over the world once, `k` = 0 to 1 of its way: a narrow bright edge and a long warm wake, soft on every side.
+    /// It is born at the edge of the panel and leaves on the right; what is read on the panel stays as it is.
+    pub(crate) fn gleam(&self, cx: &mut Cx, k: f32) {
+        // across, from the end of the wake to the front: distance from the edge in widths of the picture, strength, colour
+        const ACROSS: [(f32, f32, u32); 8] = [(-0.34, 0.0, 0xE0603A), (-0.22, 0.07, 0xE0603A), (-0.12, 0.17, 0xF0A040), (-0.045, 0.30, 0xFFD27A), (-0.010, 0.52, 0xFFF3D2), (0.0, 0.62, 0xFFFBEE), (0.010, 0.20, 0xFFF3D2), (0.045, 0.0, 0xFFF3D2)];
+        const ROWS: usize = 6;
+        let (edge, lean) = (pal_core::math::lerp(0.42, 1.30, k) * cx.w, cx.hh * 0.45);
+        let strength = (k * PI).sin();
+        let corner = |(across, alpha, rgb): (f32, f32, u32), row: usize| {
+            let down = row as f32 / ROWS as f32;
+            let x = edge + across * cx.w + lean * (0.5 - down);
+            let world = ((x / cx.w - 0.52) / 0.10).clamp(0.0, 1.0);
+            // strongest at the height of the plate, never cut off at the top or the bottom
+            let height = 1.0 - 0.75 * ((down - 0.6) / 0.6).powi(2);
+            (vec2(x, down * cx.hh), fade(hex(rgb), alpha * strength * world * height))
+        };
+        for pair in ACROSS.windows(2) {
+            for row in 0..ROWS {
+                let [a, b, c, d] = [corner(pair[0], row), corner(pair[1], row), corner(pair[1], row + 1), corner(pair[0], row + 1)];
+                cx.p.quad4([a.0, b.0, c.0, d.0], [a.1, b.1, c.1, d.1]);
+            }
+        }
+    }
     /// The next rank, `t` seconds after the pole started its last bit; `secs` = how long the moment lasts. The plate comes down 0.37 s in, together with its sound; the ground above it stays free for the reward.
     /// `at` = middle of the plate's foot line, `room` = width it may use, paint included; everything scales to that.
     pub(crate) fn rank_up(&mut self, cx: &mut Cx, t: f32, secs: f32, rank: u32, title: &str, unlock: &str, at: Vec2, room: f32) {
         const HIT: f32 = 0.37; let still = self.still; let q = t - HOLD_BEFORE; if q <= 0.0 && !still { return } let out = ((t - secs + 0.22) / 0.22).clamp(0.0, 1.0); if out >= 1.0 { return } let sv = cx.p.alpha; cx.p.alpha = sv * (1.0 - out);
-        let c = at; let s = format!("RANK {rank}"); let g = (room * 0.78 / width(&cx.p, Style::gold(82.0), &s).max(1.0)).clamp(0.35, 1.0); let st = Style::gold(82.0 * g).wear(0.5).shine(if still { -1.0 } else { (t - HIT - 0.10) / 0.6 }); let w = width(&cx.p, st, &s); let hit = t - HIT; let k = if still { 1.0 } else { (q / (HIT - HOLD_BEFORE)).clamp(0.0, 1.0) }; let fall = k * k;
+        let c = at; let s = format!("LEVEL {rank}"); let g = (room * 0.78 / width(&cx.p, Style::gold(82.0), &s).max(1.0)).clamp(0.35, 1.0); let st = Style::gold(82.0 * g).wear(0.5).shine(if still { -1.0 } else { (t - HIT - 0.10) / 0.6 }); let w = width(&cx.p, st, &s); let hit = t - HIT; let k = if still { 1.0 } else { (q / (HIT - HOLD_BEFORE)).clamp(0.0, 1.0) }; let fall = k * k;
         // struck: chips of paint fly from under the plate
         if hit > 0.0 && hit < 0.42 && !still { let e = ease(hit / 0.42); for i in 0..14 { let m = i as f32 * 2.399 + 0.4; let far = 0.75 + 0.45 * ((i * 7 % 5) as f32 / 4.0); let d = vec2(m.cos() * 1.9, m.sin() * 0.62); let p = c + (vec2(0.0, -34.0) + d * (62.0 + 95.0 * e * far)) * g; let n = d.normalize_or(Vec2::X); let l = 15.0 * g * far * (1.0 - e); let f = vec2(-n.y, n.x) * 3.4 * (1.0 - e); let col = fade(if i % 3 == 0 { pal::CHALK } else if i % 3 == 1 { pal::AMBER } else { hex(0xC8402A) }, 1.0 - e * e); cx.p.quad4([p - n * l - f * 0.2, p - n * l + f * 0.2, p + f, p + n * 5.0 * (1.0 - e) - f], [fade(col, 0.2), fade(col, 0.2), col, col]) } }
         // title and reward never stand bare on the world: they get ink under them
         let a = if still { 1.0 } else { ease((hit - 0.12) / BASE) }; let b = if still { 1.0 } else { ease((hit - 0.26) / BASE) }; let up = title.to_uppercase(); let ts = Style::cream(30.0 * g.max(0.72)).wear(0.2).a(a); let own = can(&up); let tt = T::label(30.0 * g.max(0.72)).world().a(a); let tw = if title.is_empty() { 0.0 } else if own { width(&cx.p, ts, &up) } else { cx.p.tw(tt, title) };
-        let (t1, t2) = (T::label(21.0 * g.max(0.85)).world().col(pal::AMBER).a(b), T::label(21.0 * g.max(0.85)).world().a(b)); let w1 = cx.p.tw(t1, "Unlocked"); let uw = if unlock.is_empty() { 0.0 } else { w1 + 9.0 + cx.p.tw(t2, unlock) }; let (rows, broad) = (if uw > 0.0 { 82.0 } else { 52.0 } * g.max(0.8), tw.max(uw));
+        let (t1, t2) = (T::label(21.0 * g.max(0.85)).world().col(pal::AMBER).a(b), T::label(21.0 * g.max(0.85)).world().a(b)); let w1 = cx.p.tw(t1, "Unlocked"); let uw = if unlock.is_empty() { 0.0 } else { w1 + 9.0 + cx.p.tw(t2, unlock) }; let (rows, broad) = (if uw > 0.0 && tw > 0.0 { 82.0 } else { 52.0 } * g.max(0.8), tw.max(uw)); let uy = c.y + if tw > 0.0 { 79.0 * g.max(0.8) } else { 14.0 * g + rows * 0.5 };
         if broad > 0.0 && (hit > 0.05 || still) { self.stroke(cx, vec2(c.x - broad * 0.5 - 46.0 * g, c.y + 14.0 * g + rows * 0.5), broad + 120.0 * g, rows, fade(hex(0x10182C), 0.94), if still { 1.0 } else { ease((hit - 0.05) / 0.26) }, 51.0, 0.85) }
         if hit > 0.0 || still { self.stroke(cx, vec2(c.x - w * 0.5 - 40.0 * g, c.y - 8.0 * g), w + 104.0 * g, 60.0 * g, hex(0x9A3A1C), if still { 1.0 } else { ease(hit / 0.24) }, 90.0 + (rank % 50) as f32, 1.0) }
         let give = (hit / 0.16).clamp(0.0, 1.0); let after = if still { 1.0 } else { 1.0 - 0.07 * (give * PI).sin() * (1.0 - give) }; let z = if still { 1.0 } else { (1.3 - 0.3 * fall) * after };
         // one plate, not single letters: every letter keeps its place in the line while it falls
         let mid = w * 0.5 / st.cap; let mut pen: Vec<f32> = vec![]; cx.p.font.disp.layout(&s, 0.0, |_, x| pen.push(x)); line(&mut cx.p, st, c.x - w * 0.5, c.y, &s, |i| { let d = pen.get(i).copied().unwrap_or(mid) + 0.3 - mid; Pose { off: vec2(d * (z - 1.0) + 0.5 * out * out, 0.55 * (1.0 - fall)), scale: Vec2::splat(z), turn: 0.0, a: ease(k / 0.5) } });
         if tw > 0.0 && a > 0.0 { if own { line(&mut cx.p, ts, c.x - tw * 0.5, c.y + 57.0 * g.max(0.8), &up, |_| Pose::REST); } else { cx.p.textc(tt, c.x - tw * 0.5, c.y + 43.0 * g.max(0.8), title); } }
-        if uw > 0.0 && b > 0.0 { let x = c.x - uw * 0.5; cx.p.textc(t1, x, c.y + 79.0 * g.max(0.8), "Unlocked"); cx.p.textc(t2, x + w1 + 9.0, c.y + 79.0 * g.max(0.8), unlock); } cx.p.alpha = sv;
+        if uw > 0.0 && b > 0.0 { let x = c.x - uw * 0.5; cx.p.textc(t1, x, uy, "Unlocked"); cx.p.textc(t2, x + w1 + 9.0, uy, unlock); } cx.p.alpha = sv;
     }
     /// The same line once more on the page: settled, no entrance, 480 x 90 units from (x, y).
     pub(crate) fn place_head(&mut self, cx: &mut Cx, x: f32, y: f32, won: bool) {

@@ -5,10 +5,10 @@ hold Forward 1.0; hold Sprint 1.0; wait 0.8; expect speed>=7.4; wait 0.6
 press Jump; wait 0.15; expect grounded=0; wait 1.0; expect grounded=1
 press Crouch; wait 0.2; expect crouch=1; press Crouch; wait 0.2; expect crouch=0
 give AssaultRifle Rare 1; give PumpShotgun Epic 2; ammo 200; res 300
-press Slot1; wait 1.0; expect held=AssaultRifle; expect mag=30
-press Fire; wait 0.2; expect mag=29; hold Fire 1.0; wait 1.1; expect mag<=25
+press Slot1; wait 1.0; expect held=AssaultRifle; expect mag=40
+press Fire; wait 0.2; expect mag=39; hold Fire 1.0; wait 1.1; expect mag<=35
 hold Ads 0.6; wait 0.4; expect ads>=0.95; wait 0.5; expect ads<=0.05
-press Reload; wait 0.1; expect action=Reload; wait 3.5; expect mag=30
+press Reload; wait 0.1; expect action=Reload; wait 3.5; expect mag=40
 press Slot2; wait 1.0; expect held=PumpShotgun; press NextItem; wait 0.8; expect slot=0
 press Slot1; press Pickaxe; wait 0.8; expect held=Pickaxe
 # building: one press, one piece

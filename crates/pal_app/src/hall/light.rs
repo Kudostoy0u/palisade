@@ -1,7 +1,7 @@
 //! Light of the lobby: sun, sky and haze of each backdrop, lamps on the people, and the far blur behind the discs.
 //! Look at it with the lobby capture; the numbers are judged by eye. Colours are linear, not sRGB.
 use super::{discs, Ground};
-use pal_core::{scene::*, *};
+use pal_core::{math::smoothstep, scene::*, *};
 
 /// Metres from the lens where the backdrop begins to blur, and where it is fully soft: behind the last disc.
 /// Goes into `FrameScene::soft` as soon as Rendering's second patch is in this copy.
@@ -13,7 +13,24 @@ const SOFT: [f32; 2] = [14.0, 30.0];
 const RING: Vec3 = vec3(1.20, 0.42, 0.13);
 const RING_OUT: f32 = 0.50;
 const RING_UP: f32 = -0.12;
-const RING_RADIUS: f32 = 0.82;
+const RING_RADIUS: f32 = 0.70;
+
+/// The lamp of a friend, from the middle of his disc: right, back, up, in metres. How far it reaches, and its share of the key lamp.
+const FRIEND_LAMP: Vec3 = vec3(-0.65, -1.20, 2.15);
+const FRIEND_REACH: f32 = 2.9;
+const FRIEND_KEY: f32 = 0.72;
+
+/// A faint light over a disc where nobody stands, so that its bright rim is seen in front of the dark deck. It does not
+/// glow: only the player's own disc does. Metres above its middle, and reach.
+const EMPTY_UP: f32 = 1.6;
+const EMPTY_REACH: f32 = 2.3;
+const EMPTY: Vec3 = vec3(0.9, 0.94, 1.0);
+/// A friend who walks up changes the light on his disc: from this far away on (metres, there and still coming).
+const COMING: (f32, f32) = (0.35, 1.10);
+
+/// The lamps from behind while the player hangs under a glider: metres back, metres higher than usual, and their share of the light.
+/// Where they stand otherwise they would burn the raised arm on their side to white.
+const HANGING: Vec3 = vec3(1.25, 0.45, 0.40);
 
 /// Soft shadows on the disc: where from the middle of a figure (right, front), across in metres, how dark.
 const SHADOWS: [(f32, f32, f32, f32); 3] = [(0.0, 0.0, 1.10, 0.45), (0.17, 0.05, 0.50, 0.60), (-0.17, 0.05, 0.50, 0.60)];
@@ -30,7 +47,7 @@ struct Mood {
     sun_height: f32,
     /// Lamp from the front left and above, on faces.
     key: Vec3,
-    /// Lamps from behind, the strong one on the right: the edge on hair and shoulders.
+    /// Lamps from behind, the strong one on the side of the sun: the edge on hair and shoulders.
     rim: Vec3,
 }
 
@@ -42,11 +59,11 @@ fn mood(backdrop: u8) -> Mood {
         1 => Mood {
             light: SceneLight {
                 sun: vec3(1.0, 0.46, 0.18) * 1.90,
-                sky: vec3(0.52, 0.46, 0.74) * 0.68,
+                sky: vec3(0.38, 0.54, 0.74) * 0.68,
                 ground: vec3(0.40, 0.27, 0.24) * 0.55,
-                zenith: vec3(0.018, 0.055, 0.24),
-                middle: vec3(0.10, 0.10, 0.36),
-                horizon: vec3(0.86, 0.28, 0.10),
+                zenith: vec3(0.020, 0.075, 0.26),
+                middle: vec3(0.09, 0.20, 0.46),
+                horizon: vec3(0.86, 0.40, 0.15),
                 glow: vec3(2.4, 0.80, 0.22),
                 haze: vec3(0.56, 0.25, 0.19),
                 haze_sun: vec3(1.15, 0.48, 0.18),
@@ -57,13 +74,13 @@ fn mood(backdrop: u8) -> Mood {
             sun_at: vec2(0.30, 0.95),
             sun_height: 5.0,
             key: vec3(1.0, 0.82, 0.65) * 5.0,
-            rim: vec3(1.0, 0.52, 0.26) * 9.0,
+            rim: vec3(1.0, 0.52, 0.26) * 20.0,
         },
         // Lanternmouth at blue hour: the lanterns are the warm light
         2 => Mood {
             light: SceneLight {
                 sun: vec3(0.55, 0.70, 1.0) * 0.34,
-                sky: vec3(0.32, 0.46, 0.86) * 0.34,
+                sky: vec3(0.36, 0.48, 0.70) * 0.52,
                 ground: vec3(0.42, 0.32, 0.24) * 0.22,
                 zenith: vec3(0.007, 0.022, 0.085),
                 middle: vec3(0.024, 0.058, 0.16),
@@ -72,7 +89,7 @@ fn mood(backdrop: u8) -> Mood {
                 haze: vec3(0.060, 0.092, 0.17),
                 haze_sun: vec3(0.085, 0.12, 0.20),
                 haze_density: 0.0016,
-                exposure: 1.35,
+                exposure: 1.60,
                 ..day
             },
             sun_at: vec2(0.70, 0.60),
@@ -99,7 +116,7 @@ fn mood(backdrop: u8) -> Mood {
             sun_at: vec2(-0.55, 0.84),
             sun_height: 13.0,
             key: vec3(1.0, 0.85, 0.70) * 4.8,
-            rim: vec3(1.0, 0.64, 0.34) * 9.0,
+            rim: vec3(1.0, 0.64, 0.34) * 20.0,
         },
         // the camp on the heights: a pale sun behind snow in the air
         4 => Mood {
@@ -126,11 +143,11 @@ fn mood(backdrop: u8) -> Mood {
         _ => Mood {
             light: SceneLight {
                 sun: vec3(1.0, 0.58, 0.27) * 3.20,
-                sky: vec3(0.60, 0.50, 0.72) * 0.95,
+                sky: vec3(0.42, 0.56, 0.74) * 0.92,
                 ground: vec3(0.46, 0.33, 0.24) * 0.85,
-                zenith: vec3(0.030, 0.10, 0.42),
-                middle: vec3(0.13, 0.15, 0.46),
-                horizon: vec3(0.92, 0.32, 0.11),
+                zenith: vec3(0.030, 0.12, 0.46),
+                middle: vec3(0.11, 0.23, 0.54),
+                horizon: vec3(0.92, 0.42, 0.15),
                 glow: vec3(2.0, 0.72, 0.20),
                 haze: vec3(0.68, 0.31, 0.20),
                 haze_sun: vec3(1.35, 0.62, 0.25),
@@ -141,13 +158,13 @@ fn mood(backdrop: u8) -> Mood {
             sun_at: vec2(0.48, 0.88),
             sun_height: 10.0,
             key: vec3(1.0, 0.85, 0.70) * 5.0,
-            rim: vec3(1.0, 0.60, 0.30) * 9.0,
+            rim: vec3(1.0, 0.60, 0.30) * 20.0,
         },
     }
 }
 
-/// `ring` = brightness of the player's disc.
-pub fn draw(ground: &Ground, backdrop: u8, ring: f32, out: &mut FrameScene) {
+/// `ring` = brightness of the player's disc. `hangs`: he hangs under a glider, higher up and with raised arms.
+pub fn draw(ground: &Ground, backdrop: u8, ring: f32, hangs: bool, out: &mut FrameScene) {
     let Mood { light, sun_at, sun_height, key, rim } = mood(backdrop);
     let dir = ground.at(sun_at.x, sun_at.y, 0.0) - ground.floor;
     out.light = Some(SceneLight { dir, ..light }.at_height(sun_height));
@@ -156,23 +173,45 @@ pub fn draw(ground: &Ground, backdrop: u8, ring: f32, out: &mut FrameScene) {
     };
     // close to the player and above his eyes: his face is the brightest thing in the picture
     lamp(-0.95, -1.55, 2.35, 3.6, key);
-    lamp(0.85, 0.75, 2.25, 2.4, rim);
-    lamp(-0.85, 0.75, 2.15, 2.4, rim * 0.45);
+    let side = if sun_at.x < 0.0 { -1.0 } else { 1.0 };
+    let (back, up, rim) = if hangs { (HANGING.x, HANGING.y, rim * HANGING.z) } else { (0.75, 0.0, rim) };
+    lamp(0.85 * side, back, 2.25 + up, 2.4, rim);
+    lamp(-0.85 * side, back, 2.15 + up, 2.4, rim * 0.35);
     for (right, back) in [(-RING_OUT, 0.0), (RING_OUT, 0.0), (0.0, -RING_OUT), (0.0, RING_OUT)] {
         lamp(right, back, RING_UP, RING_RADIUS, RING * ring);
     }
-    // the friends at the back: their faces stay readable, but less bright than his
-    lamp(0.0, 1.9, 2.4, 3.6, key * 0.50);
-    lamp(1.25, 4.5, 2.4, 2.8, key * 0.42);
+    // a lamp of their own for the friends, from the front left: eyes and mouth can be read, but he stays the brightest
+    for index in 1..PLACES {
+        let middle = discs::middle(ground, index);
+        let free = smoothstep(COMING.0, COMING.1, nearest(middle, out));
+        if free > 0.0 {
+            out.lights.push(PointLight { pos: middle + Vec3::Y * EMPTY_UP, radius: EMPTY_REACH, color: EMPTY * free });
+        }
+        if free < 1.0 {
+            let pos = middle + ground.at(FRIEND_LAMP.x, FRIEND_LAMP.y, FRIEND_LAMP.z) - ground.floor;
+            out.lights.push(PointLight { pos, radius: FRIEND_REACH, color: key * FRIEND_KEY * (1.0 - free) });
+        }
+    }
     shadows(ground, out);
+}
+
+/// Metres from the middle of a disc to whoever is nearest to it.
+fn nearest(middle: Vec3, out: &FrameScene) -> f32 {
+    let far = |figure: &SkinnedInstance| figure.inst.xform.w_axis.truncate().distance(middle);
+    out.skinned.iter().map(far).fold(f32::MAX, f32::min)
+}
+
+/// Where somebody stands who is on the disc with this middle.
+fn on_disc(middle: Vec3, out: &FrameScene) -> Option<Mat4> {
+    let stands = |figure: &&SkinnedInstance| figure.inst.xform.w_axis.truncate().distance(middle) < ON_DISC;
+    out.skinned.iter().find(stands).map(|figure| figure.inst.xform)
 }
 
 /// Dark under the boots of everybody who stands on a disc. A low sun leaves too little shadow there and they seem to float.
 fn shadows(ground: &Ground, out: &mut FrameScene) {
     for index in 0..PLACES {
         let middle = discs::middle(ground, index);
-        let stands = |figure: &&SkinnedInstance| figure.inst.xform.w_axis.truncate().distance(middle) < ON_DISC;
-        let Some(place) = out.skinned.iter().find(stands).map(|figure| figure.inst.xform) else { continue };
+        let Some(place) = on_disc(middle, out) else { continue };
         for (right, front, size, dark) in SHADOWS {
             let pos = place.transform_point3(vec3(right, 0.0, -front));
             let color = Vec3::ZERO.extend(dark);
@@ -186,12 +225,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_empty_disc_is_lit_from_above() {
+        let ground = Ground { floor: vec3(40.0, 12.0, -90.0), yaw: 0.9 };
+        let mut scene = FrameScene::default();
+        draw(&ground, 0, 1.0, false, &mut scene);
+        for index in 1..PLACES {
+            let above = discs::middle(&ground, index) + Vec3::Y * EMPTY_UP;
+            assert!(scene.lights.iter().any(|lamp| lamp.pos.distance(above) < 1e-3), "{index}");
+        }
+    }
+
+    #[test]
     fn every_backdrop_has_its_own_light() {
         let ground = Ground { floor: vec3(40.0, 12.0, -90.0), yaw: 0.9 };
         let lights: Vec<_> = (0..BACKDROPS.len() as u8)
             .map(|backdrop| {
                 let mut scene = FrameScene::default();
-                draw(&ground, backdrop, 1.0, &mut scene);
+                draw(&ground, backdrop, 1.0, false, &mut scene);
                 scene.light.expect("a light")
             })
             .collect();

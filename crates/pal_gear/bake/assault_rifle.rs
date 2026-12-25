@@ -15,9 +15,9 @@ pub fn look(p: &PaintPart) -> Look<'static> {
         _ => of(p, 0.0, 0.11).unwrap_or_else(|| other(p)),
     }
 }
-/// Dark hard coat of the receivers; the magazine is one step lighter. It lies under all wear, or it would cover the scraped rims again.
+/// Dark hard coat of the receivers, with little metal, or it goes black in the engine (L* 11 measured, goal 30); the magazine is one step lighter. It lies under all wear, or it would cover the scraped rims again.
 fn coat(p: &PaintPart) -> Look<'static> {
     let k = 0.905;
     of(p, -0.02, 0.13).unwrap_or_else(|| other(p)).with(move |s, o| { let (y, f) = (s.p.y / k, -s.p.z / k); let mag = (0.090..0.185).contains(&f) && y < 0.0376 - 0.114 * (f - 0.098);
-        o.col = o.col.lerp(hex(if mag { 0x52565A } else { 0x373B3F }), 0.62); if mag { o.metal = 0.80; o.rough = lerp(o.rough, 0.48, 0.6) } })
+        o.col = if mag { o.col.lerp(hex(0x646A6F), 0.72) } else { o.col.lerp(hex(0x5C6065), 0.85) }; o.metal = 0.18; if mag { o.rough = lerp(o.rough, 0.48, 0.6) } })
 }

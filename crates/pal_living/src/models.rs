@@ -3,7 +3,7 @@ use pal_core::mesh::*;
 use pal_core::*;
 
 const CANVAS: [u8; 3] = [0xC9, 0x9A, 0x4E]; const HIDE: [u8; 3] = [0x6B, 0x42, 0x2A]; const DARK: [u8; 3] = [0x2A, 0x24, 0x22]; const STEEL: [u8; 3] = [0xB4, 0xB8, 0xBA]; const TEAL: [u8; 3] = [0x2B, 0x93, 0x92]; const CREAM: [u8; 3] = [0xEF, 0xE4, 0xCC];
-const CORAL: [u8; 3] = [0xE8, 0x5F, 0x42]; const BRASS: [u8; 3] = [0xC9, 0x9B, 0x45]; const INK: [u8; 3] = [0x25, 0x31, 0x4C]; const WOOD: [u8; 3] = [0xB9, 0x82, 0x4A]; const ICE: [u8; 3] = [0xDC, 0xEC, 0xEE];
+const CORAL: [u8; 3] = [0xE8, 0x5F, 0x42]; const BRASS: [u8; 3] = [0xC9, 0x9B, 0x45]; const INK: [u8; 3] = [0x25, 0x31, 0x4C]; const WOOD: [u8; 3] = [0xB9, 0x82, 0x4A]; const ICE: [u8; 3] = [0xDC, 0xEC, 0xEE]; const STRAW: [u8; 3] = [0xE6, 0xC5, 0x6C];
 
 struct B(MeshData);
 impl B {
@@ -105,7 +105,17 @@ fn fridge_open(m: &MeshData, lod: usize) -> MeshData {
 
 pub const NAMES: [&str; 7] = ["living/tool_bag", "living/tool_bag_open", "living/cool_box", "living/cool_box_open", "living/till", "living/till_open", "living/fridge_open"];
 /// Add our meshes. After `pal_props::register`, before `pal_world::generate`.
+/// Two metres of cut straw as a harvester drops it: a loose low bank along Z whose ends meet the next piece, y = 0 on the ground.
+fn straw_row(lod: usize) -> MeshData {
+    let (nx, nz) = [(10, 9), (6, 3), (4, 1)][lod.min(2)]; let mut m = MeshData::new(); let wave = |a: f32, b: f32| (a * 9.1 + (b * 5.3).sin() * 1.7).sin() * 0.5 + (a * 17.3 - b * 11.0).sin() * 0.5;
+    for j in 0..=nz { let z = j as f32 / nz as f32 * 2.0 - 1.0; let inner = 1.0 - z.powi(6); for i in 0..=nx { let u = i as f32 / nx as f32 * 2.0 - 1.0; let rough = wave(u, z) * inner; let y = 0.27 * (1.0 - u * u).max(0.0).sqrt() * (1.0 + 0.22 * rough) - 0.02; let p = vec3(u * (0.72 + 0.08 * wave(z * 0.7, 3.0) * inner), y, z * 1.05); m.verts.push(Vertex::new(p, Vec3::Y, vec2(p.x, p.z))) } }
+    for j in 0..nz as u32 { for i in 0..nx as u32 { let (a, n) = (j * (nx as u32 + 1) + i, nx as u32 + 1); m.idx.extend([a, a + n, a + 1, a + 1, a + n, a + n + 1]) } } let mut o = B(MeshData::new()); o.put(m.smooth_normals(70.0).paint(Mat::Hay, STRAW));
+    // loose stalks stand out of it, so that it does not end like a carpet
+    let mut r = pal_core::math::Rng::new(91); for k in 0..[64, 18, 0][lod.min(2)] { let u = r.range(-1.0, 1.0); let z = r.range(-0.95, 0.95); let y = 0.27 * (1.0 - u * u).sqrt(); let l = r.range(0.16, 0.36); let c = if k % 3 == 0 { mul_rgb(STRAW, 0.8) } else { STRAW };
+        o.put(bbox(vec3(0.012, 0.012, l), 0.0, 1).paint(Mat::Hay, c).rot(Quat::from_rotation_y(r.range(0.0, 6.28)) * Quat::from_rotation_x(r.range(-0.5, 0.2))).at(vec3(u * 0.76, y + 0.01, z))); } o.0
+}
 pub fn register(reg: &mut MeshRegistry) {
+    reg.add_lods("living/straw_row", (0..3).map(|k| (straw_row(k), [18.0, 45.0, 160.0][k])).collect(), vec![]);
     let box_ = |c: Vec3, s: Vec3| vec![Shape::boxy(c, s)];
     for open in [false, true] { for (name, m, s) in [("tool_bag", tool_bag(open), box_(vec3(0.0, 0.14, 0.0), vec3(0.47, 0.28, 0.26))), ("cool_box", cool_box(open), box_(vec3(0.0, 0.19, 0.0), vec3(0.57, 0.38, 0.35))), ("till", till(open), box_(vec3(0.0, 0.165, 0.0), vec3(0.37, 0.33, 0.35)))] {
         let hi = m.bake_ao(40, 0.22, true).optimized(); let mid = hi.simplified(0.35, 0.02).optimized(); let lo = hi.simplified(0.1, 0.06).optimized(); reg.add_lods(&format!("living/{name}{}", if open { "_open" } else { "" }), vec![(hi, 9.0), (mid, 24.0), (lo, 70.0)], s); } }

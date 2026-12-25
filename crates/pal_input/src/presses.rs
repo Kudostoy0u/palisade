@@ -115,7 +115,7 @@ mod t { use super::*; use crate::actions::{ACTS, Device};
         let s = |ads| Seen { ads, ..Default::default() }; assert_eq!(run(Act::Ads, s(0.6), &[s(0.5), s(0.4), s(0.45)])[0].effect, Some(3)); assert_eq!(run(Act::Ads, s(1.0), &[s(1.0), s(0.9)])[0].effect, Some(2));
     }
     #[test] fn every_action_of_play_is_judged() {
-        let s = Seen::default(); let known = [Act::Fullscreen, Act::Perf, Act::Screenshot]; let mut p = Presses::default();
+        let s = Seen::default(); let known = [Act::Fullscreen, Act::Perf, Act::Screenshot, Act::Gesture]; let mut p = Presses::default();
         for a in ACTS { let judged = shows(*a, &s, &s, &s).is_some(); assert_eq!(judged, a.layers(Device::Keys) & crate::layer::PLAY != 0 && !known.contains(a), "{a:?}"); p.press(*a, 0.0, s) }
         assert_eq!(p.open.len() + p.skipped as usize, ACTS.len());
     }

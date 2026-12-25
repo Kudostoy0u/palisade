@@ -3,10 +3,10 @@ use crate::{sim::*, *};
 use pal_core::{math::{saturate, smoothstep}, sandbox::{Ambience, AmbienceKind, Food, SandboxEvent}};
 use std::f32::consts::TAU;
 
-pub(crate) struct Lasting { a: Ambience, seen: bool, age: f32, acc: [f32; 3], /// phase of the warning beat; summed up, because its speed rises
+pub(crate) struct Lasting { pub(crate) a: Ambience, seen: bool, pub(crate) age: f32, acc: [f32; 4], /// phase of the warning beat; summed up, because its speed rises
     beat: f32 }
 const MAX_LASTING: usize = 64;
-impl Lasting { fn tick(&mut self, i: usize, n: f32) -> usize { self.acc[i] = (self.acc[i] + n.max(0.0)).min(10.0); let k = self.acc[i] as usize; self.acc[i] -= k as f32; k } }
+impl Lasting { pub(crate) fn tick(&mut self, i: usize, n: f32) -> usize { self.acc[i] = (self.acc[i] + n.max(0.0)).min(10.0); let k = self.acc[i] as usize; self.acc[i] -= k as f32; k } }
 #[allow(unreachable_patterns)] // new kinds may arrive in pal_core before they are drawn here
 pub(crate) fn sane(e: &SandboxEvent) -> bool {
     use SandboxEvent as S;
@@ -24,13 +24,14 @@ impl Fx {
     /// Everything of the sandbox that lasts, every frame before `update`. What is no longer in the list stops by itself.
     pub fn sandbox(&mut self, all: &[Ambience]) {
         for a in all { if !(ok(a.pos) && ok(a.dir) && a.size.is_finite() && a.k.is_finite()) { continue } let a = Ambience { size: a.size.clamp(0.0, 40.0), k: saturate(a.k), dir: a.dir.normalize_or(Vec3::Y), ..*a };
-            if let Some(l) = self.lasting.iter_mut().find(|l| l.a.key == a.key && l.a.kind == a.kind) { l.a = a; l.seen = true } else if self.lasting.len() < MAX_LASTING { self.lasting.push(Lasting { a, seen: true, age: 0.0, acc: [0.0; 3], beat: 0.0 }) } }
+            if let Some(l) = self.lasting.iter_mut().find(|l| l.a.key == a.key && l.a.kind == a.kind) { l.a = a; l.seen = true } else if self.lasting.len() < MAX_LASTING { self.lasting.push(Lasting { a, seen: true, age: 0.0, acc: [0.0; 4], beat: 0.0 }) } }
     }
     #[allow(unreachable_patterns)]
     pub(crate) fn step_sandbox(&mut self, dt: f32, ground: &dyn Fn(f32, f32) -> f32) {
         let mut all = std::mem::take(&mut self.lasting); all.retain(|l| l.seen);
-        for l in &mut all { l.seen = false; let d = self.dist(l.a.pos); match l.a.kind { AmbienceKind::Fire => self.burning(l, dt, d), AmbienceKind::FuelLeak => self.leak(l, dt, d, ground), AmbienceKind::FuelAlarm => self.alarm(l, dt, d), AmbienceKind::Hose => self.hose(l, d), AmbienceKind::Pool => self.pool_of_charge(l, dt, d), AmbienceKind::Trolley => self.trolley(l, dt, d),
-            AmbienceKind::Ripple => { if d < 130.0 { let (a, k) = (l.a, 0.45 + 0.55 * l.a.k); let n = [l.tick(0, dt * 0.75 * k), l.tick(1, dt * 1.7 * k), l.tick(2, dt * 0.34 * k)]; self.good_water(a, n, d) } } _ => {} } l.age += dt }
+        for l in &mut all { l.seen = false; let d = self.dist(l.a.pos); match l.a.kind { AmbienceKind::Fire => self.burning(l, dt, d), AmbienceKind::Campfire => self.campfire(l, dt, d), AmbienceKind::FuelLeak => self.leak(l, dt, d, ground), AmbienceKind::FuelAlarm => self.alarm(l, dt, d), AmbienceKind::Hose => self.hose(l, d), AmbienceKind::Pool => self.pool_of_charge(l, dt, d), AmbienceKind::Trolley => self.trolley(l, dt, d),
+            AmbienceKind::Ripple => { if d < 130.0 { let (a, k) = (l.a, 0.45 + 0.55 * l.a.k); let n = [l.tick(0, dt * 0.75 * k), l.tick(1, dt * 1.7 * k), l.tick(2, dt * 0.34 * k)]; self.good_water(a, n, d) } }
+            AmbienceKind::Blowhole => self.wet_rest(l, dt, d, ground), AmbienceKind::TableLamp => self.table_lamp(&l.a, d), _ => {} } l.age += dt }
         self.lasting = all;
     }
     /// Burning ground: the flames fill the circle that hurts and stop at its edge, tall in the middle and low at the rim. One light for the whole patch.
@@ -105,7 +106,13 @@ impl Fx {
             S::CellBurst { pos, radius, .. } => { let r = radius.clamp(0.5, 12.0); self.flash(spr::SHIELD_WEB, pos + up * 0.4, (0.5, 1.5), 0.2, hex(AQUA, 2.4), 0.8); self.lights.add(pos + up * 0.5, r + 2.0, hex(AQUA, 5.0), 0.35); self.ripple(pos + up * 0.03, (0.3, r), 0.13, 0.55, 0.55);
                 for _ in 0..self.n(16.0, pos) { let v = (self.sph() + up * 0.7) * self.r(2.0, 5.5); let z = self.r(0.05, 0.13); self.shard(pos + up * 0.4, v, z, 0.6, 2.4) } for _ in 0..self.n(18.0, pos) { let v = cone(&mut self.rng, up, 0.8) * self.r(2.0, 5.0); let z = self.r(0.03, 0.07); let c = hex(AQUA, 1.2); let s = Spawn { pos: pos + up * 0.3, vel: v, size: (z, z * 0.6), life: 0.8, col: (c, c), sprite: spr::DROPLET, lit: 0.6, soft: 0.0, accel: -11.0, stretch: Stretch::Vel(0.03, z, z * 3.4), hit: Hit::Die, floor: pos.y, ..Default::default() }; self.pool.add(&s) } }
             S::LineAttach { pos, .. } => self.grind(pos, 5.0), S::LineBlocked { pos, .. } => self.grind(pos, 10.0), S::LineSnap { pos, .. } => self.grind(pos, 18.0),
-            S::EatStart { .. } | S::EatStop { .. } | S::FuelAlarm { .. } | S::RefuelStart { .. } | S::RefuelStop { .. } | S::LineRelease { .. } => {}
+            S::EatStart { .. } | S::EatStop { .. } | S::FuelAlarm { .. } | S::RefuelStart { .. } | S::RefuelStop { .. } => {}
+            S::LineRelease { pos, vel, .. } => {
+                let violet = hex(0xB068FF, 1.0);
+                for h in [0.25, 0.85, 1.4] {
+                    self.flash(spr::RING, pos + Vec3::Y * h + vel * 0.03, (0.4, 1.9), 0.42, violet * 2.2, 0.85);
+                }
+            }
             S::LureDown { .. } | S::FishNibble { .. } | S::FishBite { .. } | S::FishHook { .. } | S::FishPull { .. } | S::FishLost { .. } | S::FishLanded { .. } => self.fishing(e),
             _ => {}
         }

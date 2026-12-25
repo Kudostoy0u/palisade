@@ -51,7 +51,7 @@ impl NextMatch {
             return;
         }
         self.discard();
-        match build(assets, cfg) {
+        match spawn_builder(assets, cfg, true) {
             Ok(built) => self.prepared = Some(Prepared { wanted, built }),
             Err(e) => crate::warn!("match", "the next match is not prepared: {e}"),
         }
@@ -87,11 +87,22 @@ fn key(cfg: &MatchCfg) -> String {
 
 /// Build a match on its own thread.
 pub fn build(assets: Assets2, cfg: MatchCfg) -> Result<Built, String> {
+    spawn_builder(assets, cfg, false)
+}
+
+fn spawn_builder(assets: Assets2, cfg: MatchCfg, background: bool) -> Result<Built, String> {
     let (done, built) = channel();
     let work = move || {
         let start = Instant::now();
-        let result = catch_unwind(AssertUnwindSafe(|| Match::new(&assets, cfg)));
-        let result = result.map_err(|e| crate::crash::payload(&*e));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if !background { return Match::open(&assets, cfg) }
+            crate::threads::yield_current_thread();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(2).stack_size(STACK)
+                .start_handler(|_| crate::threads::yield_current_thread())
+                .build().map_err(|e| e.to_string())?;
+            pool.install(|| Match::open(&assets, cfg))
+        }));
+        let result = result.unwrap_or_else(|e| Err(crate::crash::payload(&*e)));
         let (secs, memory) = (start.elapsed().as_secs_f32(), crate::threads::rss_mb());
         crate::info!("match", "built in {secs:.2} s, memory {memory:.0} MB");
         // nobody waits any more when the player went elsewhere: then it is dropped here
@@ -134,7 +145,7 @@ mod tests {
         let (start, autoplay, realtime) = (Start::Ground, false, false);
         let lineup = Lineup { plan: TeamPlan::solo(bots as usize + 1), outfits: vec![] };
         let mode = MatchMode::default();
-        MatchCfg { seed, lineup, mode, skill: 0.5, start, autoplay, outfit: 0, time_scale: 1.0, realtime }
+        MatchCfg { seed, lineup, mode, skill: 0.5, start, autoplay, outfit: 0, time_scale: 1.0, realtime, join: None }
     }
 
     fn actors(built: Option<Built>) -> Option<usize> {
@@ -181,7 +192,7 @@ mod tests {
         let (a, _) = crate::assets::load(&opts, &paths, &Default::default()).expect("assets");
         let (empty, whole) = (crate::threads::rss_mb(), MatchCfg { start: Start::Transport, ..cfg(7, 49) });
         let mut first = Match::new(&Assets2::from(&a), whole.clone());
-        (0..600).for_each(|_| drop(first.sim.step(&vec![Default::default(); 50])));
+        (0..600).for_each(|_| first.sim.step(&vec![Default::default(); 50]));
         let (one, start) = (crate::threads::rss_mb(), Instant::now());
         let mut next = NextMatch::default();
         next.prepare(Assets2::from(&a), whole.clone());

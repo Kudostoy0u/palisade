@@ -13,7 +13,7 @@ const BAR: f32 = 0.150; const MID: f32 = -0.012;
 const TINES: [f32; 6] = [0.268, 0.290, 0.302, 0.299, 0.281, 0.293];
 fn tine_y(i: usize) -> f32 { MID + (i as f32 - 2.5) * 0.0370 }
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_gaff", parts, sockets: sockets(HEAD + MID - 0.0225, 0.300) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_gaff", title: "Gaff", line: "Tarred rope, sharp tines, and a hook for whatever floats past.", parts, sockets: sockets(HEAD + MID - 0.0225, 0.300) };
 
 /// The two arms mirror each other about this height; the curve of the upper one, measured from there.
 const ARM_MID: f32 = MID;

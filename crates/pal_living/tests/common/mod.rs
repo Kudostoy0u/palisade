@@ -6,7 +6,9 @@ pub use pal_sim::*;
 use std::sync::{Arc, OnceLock};
 
 pub const Y: f32 = 5.0;
-pub fn reg() -> &'static MeshRegistry { static R: OnceLock<MeshRegistry> = OnceLock::new(); R.get_or_init(|| { let mut r = MeshRegistry::new(); pal_props::register(&mut r); pal_living::models::register(&mut r); pal_living::shards::register(&mut r); pal_living::trees::register(&mut r); pal_build::register(&mut r); r }) }
+pub fn reg() -> &'static MeshRegistry { static R: OnceLock<MeshRegistry> = OnceLock::new(); R.get_or_init(fresh) }
+/// A registry of one's own, to change it.
+pub fn fresh() -> MeshRegistry { let mut r = MeshRegistry::new(); pal_props::register(&mut r); pal_living::models::register(&mut r); pal_living::shards::register(&mut r); pal_living::trees::register(&mut r); pal_build::register(&mut r); r }
 pub fn obj(m: &str, p: Vec3, yaw: f32) -> WorldObject { let part = m.rsplit('/').next().unwrap_or(""); WorldObject { mesh: reg().id(m), pos: p + Vec3::Y * Y, rot: Quat::from_rotation_y(yaw), scale: 1.0, tint: [255; 4], harvest: Some(Harvest { res: Resource::Wood, hp: if part.starts_with("wall") { 200.0 } else { 60.0 }, yield_: 8 }), surface: Surface::Wood, solid: true } }
 pub fn world(objects: Vec<WorldObject>) -> WorldData {
     WorldData { terrain: Terrain { hf: HeightField::flat(65, 32.0, Y), splat_a: vec![], splat_b: vec![], tint: vec![] }, objects, loot: vec![], pois: (0..5).map(|i| Poi { name: format!("P{i}"), pos: Vec2::from_angle(i as f32 * 1.3) * 300.0, radius: 70.0, named: true }).collect(), water: vec![], map: Image::new(1, 1), lobby: vec3(0.0, Y, 0.0) }

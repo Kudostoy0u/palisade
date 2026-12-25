@@ -1,0 +1,8 @@
+outfit 0; wait 1; shot datum
+outfit 1; wait 1; shot tide
+outfit 3; wait 1; shot weather
+outfit 7; wait 1; shot lead
+play ground; freeze on; god on; storm off; spot open
+orbit 175 0 2.1 1; wait 1; shot leadground
+press Crouch; wait 1; shot leadcrouch
+quit

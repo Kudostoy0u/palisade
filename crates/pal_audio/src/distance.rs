@@ -68,4 +68,4 @@ impl Audio {
     }
 }
 /// Echo of each kind of gun: small, rifle, heavy.
-fn echo(far: Sfx) -> Sfx { use Sfx::*; match far { FarLight | FarPistol | FarCompact => EchoSmall, FarShotgun | FarTac | FarSpas | FarCombat | FarLauncher | FarHeavySniper => EchoBoom, _ => EchoRifle } }
+fn echo(far: Sfx) -> Sfx { use Sfx::*; match far { FarLight | FarPistol | FarCompact | FarLobber => EchoSmall, FarShotgun | FarDouble | FarTac | FarSpas | FarCombat | FarLauncher | FarHeavySniper => EchoBoom, _ => EchoRifle } }

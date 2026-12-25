@@ -11,7 +11,7 @@ const AXIS: f32 = HEAD + 0.004;
 /// Flat worn onto the clapper's nose.
 const NOSE: f32 = 0.303;
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_striker", parts, sockets: sockets(AXIS, NOSE) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_striker", title: "Striker", line: "The clapper of a harbour bell, tuned by the fork behind it.", parts, sockets: sockets(AXIS, NOSE) };
 
 /// Lathe profile along the blow: (distance ahead of the handle, radius), straight between the points.
 const CLAPPER: [(f32, f32); 13] = [(0.040, 0.0270), (0.062, 0.0290), (0.066, 0.0235), (0.110, 0.0185), (0.150, 0.0215), (0.186, 0.0400), (0.206, 0.0590), (0.216, 0.0680), (0.236, 0.0700), (0.246, 0.0640), (0.268, 0.0560), (0.290, 0.0400), (0.304, 0.0260)];

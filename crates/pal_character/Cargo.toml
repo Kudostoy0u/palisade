@@ -10,3 +10,6 @@ rayon.workspace = true
 pal_core.workspace = true
 pal_preview.workspace = true
 meshopt.workspace = true
+
+[dev-dependencies]
+pal_gear = { path = "../pal_gear" }

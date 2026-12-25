@@ -1,0 +1,11 @@
+# Four movements as strips of 12 frames and clips, for every preview (inspector, 24 Dec 00:32): freefall into the glider, the blow, the walk in the crouch, the slide, a squad running.
+expect screen=Menu; play ground; freeze on; storm off; god on; hud off; wait 0.5
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 4.5; wait 2.4; film run_side 1.2; wait 1.6; orbit off
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 4.0; hold Sprint 4.0; wait 1.8; film sprint_side 1.2; wait 1.6; orbit off
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 4.0; hold Sprint 4.0; wait 1.6; hold Crouch 1.6; film slide 1.2; wait 2.4; orbit off
+tp -146 -305; face 90 0; press Pickaxe; wait 0.6; orbit 90 -3 4.2 1.0; hold Fire 2.2; wait 0.6; film blow 1.2; wait 2.0; orbit off
+tp -640 366; face 90 0; press Pickaxe; wait 0.4; orbit 90 -3 4.2 1.0; hold Crouch 4.0; hold Forward 4.0; wait 2.0; film crouch_walk 1.2; wait 2.4; orbit off
+ui menu; until screen=Menu 10; wait 0.5; play air; storm off; god on; hud off; hold Forward 6; look 0 -22; wait 2.0; film glider_open 1.6; wait 0.4; press Jump; wait 2.0
+ui menu; until screen=Menu 10; wait 0.5; home squad; wait 0.6; play ground; storm off; god on; hud off; wait 2.0
+face bot 1; wait 0.5; orbit 180 -10 7.0 1.0; hold Forward 6.0; hold Sprint 6.0; wait 1.4; film squad_run 1.6; wait 1.6
+quit

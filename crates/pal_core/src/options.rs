@@ -39,3 +39,15 @@ pub struct SoundMark { /// radians clockwise from straight ahead
     pub strength: f32, /// -1 below, 0 level, 1 above
     pub level: i8, /// 0 worth knowing, 1 somebody is near, 2 danger
     pub threat: u8 }
+
+/// Part of a hint for newcomers, read from left to right: "[Q] then [LMB] Wall".
+#[derive(Clone, PartialEq, Debug)]
+pub enum LessonPart {
+    /// What is printed on the player's own key or button.
+    Key(String),
+    Text(String),
+}
+/// Where a newcomer without a gun should look for one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LootMark { pub pos: glam::Vec3, pub metres: f32, /// a closed locker within reach: a mark on it; else only the way there
+    pub near: bool }

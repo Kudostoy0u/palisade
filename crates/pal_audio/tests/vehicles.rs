@@ -61,3 +61,23 @@ fn dist(a: &[f32], b: &[f32]) -> f32 { (a.iter().zip(b).map(|(x, y)| (x - y) * (
 }
 /// how much louder the left ear is than the right, in dB
 fn balance(a: &mut Audio, secs: f32) -> f32 { let mut b = [0f32; 1600]; let (mut l, mut r) = (vec![], vec![]); for _ in 0..(secs * 60.0) as usize { a.update_dt(1.0 / 60.0, &ear(), &st(), MusicMood::None, &still()); a.render(&mut b); for c in b.chunks(2) { l.push(c[0]); r.push(c[1]) } } dsp::to_db(rms(&l)) - dsp::to_db(rms(&r)) }
+
+/// From the seat of a plane: slow flight shakes, a bullet rings in the metal, and a crash is not taken for one.
+#[test]
+fn a_plane_warns_of_a_stall_and_tells_of_hits() {
+    let fly = |speed: f32, health: f32| { let mut v = car(VehicleKind::Plane, 0.5, 0.5, 1.0); v.vel = vec3(0.0, 0.0, -speed); v.airborne = true; v.health = health; for w in &mut v.wheels { w.grounded = false } v };
+    let mut a = new();
+    drive(&mut a, 0.2, &still(), |_| vec![fly(30.0, 1.0)]);
+    a.event(&GameEvent::Vehicle(VehicleEvent::Enter { vehicle: 3, actor: 0, seat: 0, pos: vec3(0.0, 1.0, -1.0) }), 0);
+    drive(&mut a, 2.0, &still(), |_| vec![fly(30.0, 1.0)]);
+    let deep = |v: &[f32]| dsp::to_db(rms(&dsp::S(v.to_vec()).lp4(160.0).0));
+    let fast = deep(&drive(&mut a, 2.0, &still(), |_| vec![fly(26.0, 1.0)]));
+    drive(&mut a, 0.6, &still(), |_| vec![fly(12.5, 1.0)]);
+    let slow = deep(&drive(&mut a, 2.0, &still(), |_| vec![fly(12.5, 1.0)]));
+    println!("plane from the seat: shaking below 160 Hz {fast:.1} dB at 26 m/s, {slow:.1} at 12.5");
+    assert!(slow > fast + 3.0);
+    let hits = |a: &mut Audio, health: f32| { a.trace = Some(vec![]); drive(a, 0.4, &still(), |_| vec![fly(26.0, health)]); a.trace.take().unwrap_or_default().iter().filter(|id| **id == Sfx::BodyHit).count() };
+    assert_eq!([hits(&mut a, 1.0), hits(&mut a, 0.96), hits(&mut a, 0.96)], [0, 1, 0]);
+    a.event(&GameEvent::Vehicle(VehicleEvent::Impact { vehicle: 3, pos: vec3(0.0, 1.0, -2.0), nrm: Vec3::Z, speed: 8.0, surface: Surface::Dirt }), 0);
+    assert_eq!(hits(&mut a, 0.8), 0, "a crash has its own sound");
+}

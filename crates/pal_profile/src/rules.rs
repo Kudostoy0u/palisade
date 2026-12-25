@@ -14,7 +14,7 @@ metrics! {
     Elims "elims", CloseElims "close_elims", FarElims "far_elims", HeadHits "head_hits", Damage "damage", Circles "circles",
     Pieces "pieces", Ramps "ramps", BrickPieces "brick_pieces", MetalPieces "metal_pieces", Edits "edits",
     Timber "timber", Brick "brick", Metal "metal", WeakPoints "weak_points", Heals "heals", Cells "cells", Metres "metres", Minutes "minutes",
-    Halves "halves", Tens "tens",
+    Halves "halves", Tens "tens", Walls "walls",
 }
 pub type Tally = [u32; METRICS];
 
@@ -83,12 +83,16 @@ pub enum LineKind { FirstEntry, Crossing, Placement, /// the same for a team: `n
 /// One earned line. `to_string()` is the wording, `marks` goes beside it: "Charted Port Ballast" "+40". Cloning does not allocate.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Line { pub kind: LineKind, /// how many, or the place for Placement
-    pub n: u32, /// players for Placement
+    pub n: u32, /// players for Placement, waiting chits for Quest
     pub of: u32, pub marks: u32, /// place or commission title
     pub name: Option<Arc<str>> }
 impl Line {
     pub fn new(kind: LineKind, n: u32, marks: u32) -> Line { Line { kind, n, of: 0, marks, name: None } }
     pub fn named(kind: LineKind, name: Arc<str>, marks: u32) -> Line { Line { kind, n: 1, of: 0, marks, name: Some(name) } }
+    /// A quest is done, and so many chits wait on the Quests page.
+    pub fn quest(name: Arc<str>, chits: u32) -> Line { Line { of: chits, ..Line::named(LineKind::Quest, name, 0) } }
+    /// Seconds in the match's quiet line. A finished quest is news and has a reward to read.
+    pub fn secs(&self) -> f32 { if self.kind == LineKind::Quest { QUEST_SECS } else { NOTICE_SECS } }
 }
 impl fmt::Display for Line {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -122,6 +126,7 @@ pub struct Notice { pub line: Line, /// seconds on screen
     pub age: f32 }
 /// How long a line stays, fades included.
 pub const NOTICE_SECS: f32 = 1.2;
+pub const QUEST_SECS: f32 = 3.0;
 const WAITING: usize = 4;
 impl Notices {
     pub fn reset(&mut self) { self.shown = None; self.wait.clear(); self.wait.reserve(WAITING); }
@@ -137,7 +142,7 @@ impl Notices {
         else if self.wait.len() < WAITING { self.wait.push_back(l) } else if matches!(l.kind, Commission | Quest) { self.wait.pop_front(); self.wait.push_back(l) }
     }
     pub fn update(&mut self, dt: f32) {
-        if let Some(n) = &mut self.shown { n.age += dt; if n.age >= NOTICE_SECS { self.shown = None } }
+        if let Some(n) = &mut self.shown { n.age += dt; if n.age >= n.line.secs() { self.shown = None } }
         if self.shown.is_none() { self.shown = self.wait.pop_front().map(|line| Notice { line, age: 0.0 }) }
     }
 }

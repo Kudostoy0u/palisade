@@ -92,6 +92,16 @@ fn fuzz_and_determinism() {
 fn bots_get_a_list_that_agrees_with_what_is_offered() {
     let spots = vec![FoodSpot { food: Food::Apple, pos: vec3(0.0, Y, -1.2), yaw: 0.0, scale: 1.0 }, FoodSpot { food: Food::Tincap, pos: vec3(0.0, Y, 30.0), yaw: 0.0, scale: 1.0 }]; let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, 200.0)]); s.actors[0].bot = true; s.actors[0].health = 50.0;
     let mut sb = Sandbox::with_sites(&mut s, Sites { food: spots, ..Default::default() }, 1); let list = |sb: &Sandbox| { let mut v = vec![]; sb.food.uses(|id, p, r, h, sh| v.push((id, p, r, h, sh))); v }; let v = list(&sb); assert_eq!(v.len(), 2); let q = v.iter().find(|q| q.3 > 0.0).unwrap(); assert_eq!(q.3, forage::rule(Food::Apple).amount); let was = sb.food.version;
-    let mut o = vec![]; sb.food.offers(&s.actors[0], &mut o); assert_eq!((o[0].target.id, o[0].pos, o[0].reach), (q.0, q.1, q.2)); s.actors[0].bot = false; play(&mut sb, &mut s, 3, |s, _, _, i| look_at(s, 0, vec3(0.0, Y + 0.1, -1.2), &mut i[0])); let m = s.actors[0].offer.unwrap().pos; assert!(m.x > 0.3 && m.y > q.1.y, "the mark stands beside the fruit: {m}");
+    let mut o = vec![]; sb.food.offers(&s.actors[0], &mut o); assert_eq!((o[0].target.id, o[0].pos, o[0].reach), (q.0, q.1, q.2)); s.actors[0].bot = false; play(&mut sb, &mut s, 3, |s, _, _, i| look_at(s, 0, vec3(0.0, Y + 0.1, -1.2), &mut i[0])); let m = s.actors[0].offer.unwrap().pos; assert!(m.x > 0.2 && m.y > q.1.y, "the mark stands beside the fruit: {m}"); // limit: the mark stands at the edge of the fruit, and apples are drawn 1.5 instead of 2.1 times their real size; what guards it now is the_mark_stands_beside_the_fruit_as_drawn, QA yes
     play(&mut sb, &mut s, 120, |s, _, t, i| { i[0].use_pressed = t == 10; i[0].pitch = math::dir_to_yaw_pitch(vec3(0.0, Y, -1.2) - s.actors[0].mv.eye()).1 }); assert!(s.actors[0].health > 55.0); assert_eq!(list(&sb).len(), 1); assert!(sb.food.version > was);
+}
+
+/// Whatever size a fruit is drawn in, its mark stands beside it: at least half its drawn width from its middle.
+#[test]
+fn the_mark_stands_beside_the_fruit_as_drawn() {
+    let mut r = MeshRegistry::new(); pal_sandbox::register(&mut r); let mut on = vec![];
+    for f in Food::ALL { let (mut s, mut sb) = one(&[(f, APPLE.1)]); play(&mut sb, &mut s, 3, |s, _, _, i| look_at(s, 0, vec3(0.0, Y + 0.1, -1.2), &mut i[0])); let fruit = sb.food.items[0].pos; let m = s.actors[0].offer.unwrap().pos;
+        let mut half = 0.0f32; sb.draw(fruit, 30.0, |k, at, _, scale| if at.distance(fruit) < 0.5 { let b = &r.meshes[r.id(models::NAMES[k]).0 as usize]; half = half.max(b.max.x.max(-b.min.x).max(b.max.z).max(-b.min.z) * scale) });
+        let aside = vec2(m.x - fruit.x, m.z - fruit.z).length(); println!("mark {f:?}: {aside:.2} m aside, fruit {half:.2} m to its edge"); assert!(half > 0.03, "{f:?} is drawn"); if aside < half { on.push((f, aside, half)) } }
+    assert!(on.is_empty(), "the mark stands on the fruit: {on:?}");
 }

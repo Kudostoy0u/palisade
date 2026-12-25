@@ -22,6 +22,9 @@ struct Tally {
     /// samples (4 per second and mate) of the distance to the person while both walk
     near_person: [u32; 3],
     samples: u32,
+    /// samples of two bots of a team, and those with less than 0.8 m between their feet
+    pairs: u32,
+    touching: u32,
     /// the same between bots and the lead of their team
     near_lead: u32,
     lead_samples: u32,
@@ -112,6 +115,11 @@ fn count(t: &mut Tally, sim: &Sim, ai: &AiDirector, plan: &TeamPlan, hit_by: &mu
 
 fn distances(t: &mut Tally, sim: &Sim, ai: &AiDirector, plan: &TeamPlan) {
     for squad in ai.squads().all() {
+        let feet: Vec<Vec3> = squad.members.iter().map(|m| &sim.actors[*m as usize]).filter(|m| on_foot(m)).map(|m| m.mv.pos).collect();
+        for (i, one) in feet.iter().enumerate() {
+            t.pairs += (feet.len() - i - 1) as u32;
+            t.touching += feet[i + 1..].iter().filter(|other| other.distance(*one) < 0.8).count() as u32;
+        }
         let lead = &sim.actors[squad.lead as usize];
         let mates = squad.members.iter().filter(|m| **m != squad.lead).map(|m| &sim.actors[*m as usize]);
         for mate in mates.filter(|m| on_foot(lead) && on_foot(m)) {
@@ -161,6 +169,7 @@ fn main() {
     println!("== hits {}, on a mate {}", sum(&|t| t.hits), sum(&|t| t.hits_on_mate));
     println!("== mates of the person within 25 / 40 / 80 m: {} % of {samples} samples", near.join(" / "));
     println!("== other bots within 40 m of their lead: {:.1} %", share(sum(&|t| t.near_lead), sum(&|t| t.lead_samples)));
+    println!("== two of a team inside one another (under 0.8 m): {:.2} % of the time", share(sum(&|t| t.touching), sum(&|t| t.pairs)));
     println!("== eliminations {}, by two or more of a team {:.1} %", sum(&|t| t.out), share(sum(&|t| t.shared), sum(&|t| t.out)));
     println!("== items handed over {:.1} per match", mean(&|t| t.drops as f64));
     let places: Vec<u32> = all.iter().map(|t| t.person_place).collect();

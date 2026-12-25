@@ -4,8 +4,8 @@ use crate::{models::*, *};
 use pal_core::{math::*, mesh::*, phys::*};
 use std::f32::consts::{PI, TAU};
 
-/// Fires stand on the island. They wait for their flames, smoke and crackle.
-pub const PLACED: bool = false;
+/// Fires stand on the island.
+pub const PLACED: bool = true;
 /// `UseTarget::id` of fire 0.
 pub const USE: u32 = 1 << 26;
 const FIRES: u32 = SANDBOX_PROP + (7 << 16);
@@ -37,7 +37,7 @@ impl Fires {
     pub(crate) fn step(&mut self, sim: &mut Sim) {
         for f in &mut self.list { if f.rest > 0.0 { f.rest -= DT } if f.left <= 0.0 { continue } f.left -= DT; if f.left <= 0.0 { f.left = 0.0; f.rest = COLD; sim.events.push(GameEvent::Sandbox(SandboxEvent::FireDown { pos: f.pos })) } }
         // two fires never add up
-        for a in &mut sim.actors { if a.alive && a.health < 100.0 && self.warms(a.mv.pos) { a.health = (a.health + WARM * DT).min(100.0) } }
+        for a in &mut sim.actors { if a.stands() && a.health < 100.0 && self.warms(a.mv.pos) { a.health = (a.health + WARM * DT).min(100.0) } }
     }
     pub(crate) fn coast(&mut self) { for f in &mut self.list { if f.rest > 0.0 { f.rest -= DT } if f.left > 0.0 { f.left -= DT; if f.left <= 0.0 { f.left = 0.0; f.rest = COLD } } } }
     pub fn warms(&self, p: Vec3) -> bool { self.list.iter().any(|f| f.near(p)) }

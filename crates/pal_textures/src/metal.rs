@@ -38,8 +38,12 @@ pub fn painted() -> Baked {
     let sf = Strokes::get(); let mut cv = Canvas::new(grey(0.84), 0.38);
     cv.each(|x, y, u, v, p| {
         let n = tn(u, v, 2, 3, 821); p.c = warm(grey(0.845 + n * 0.035 + sf.broad(x, y) * 0.016 + sf.fine(x, y) * 0.009), n * 0.014); p.h = n * 2.0 + tn(u, v, 40, 1, 822) * 0.22; p.r = 0.36 + n * 0.08 + sf.broad(x, y) * 0.03;
-        // sparse crisp chips down to primer
-        let c = tn(u, v, 11, 4, 823) - 0.50 + 0.12 * tn(u, v, 2, 2, 824); let m = smoothstep(0.0, 0.018, c); let lip = smoothstep(-0.05, 0.0, c) * (1.0 - m); p.c = mix(p.c * (1.0 + lip * 0.05), vec3(0.60, 0.57, 0.55), m); p.h -= m * 1.6; p.r = lerp(p.r, 0.7, m); let dust = fb(u * 30.0, v * 2.0, 30, 2, 2, 825).max(0.0); p.c *= 1.0 - dust * 0.035;
+        // Chips flake off in whole splinters: cells just under 1 cm that go or stay, so outlines are angular. Many are single splinters down to the pale
+        // primer; only where several go together does bare metal show in the middle. They keep to loose groups with clean paint between: the tile repeats
+        // every 2 m, also over a ship's side, and evenly spread dark chips look like confetti there. Rust at edges and seams belongs to the mesh.
+        let k = vor(u * 230.0, v * 230.0, 230, 230, 0.95, 823); let (cu, cv_) = (u - k.d.x / 230.0, v - k.d.y / 230.0); let grp = smoothstep(0.16, 0.34, tn(cu, cv_, 3, 2, 824));
+        let c = tn(cu, cv_, 19, 3, 827) + (idf(k.id, 3) - 0.5) * 0.22 - 0.83 + 0.42 * grp; let on = (c > 0.0) as u32 as f32; let core = smoothstep(0.11, 0.13, c);
+        p.c = mix(p.c, mix(vec3(0.935, 0.925, 0.905), vec3(0.735, 0.725, 0.715), core), on); p.h -= on * (0.35 + 0.35 * core); p.r = lerp(p.r, 0.62 - 0.17 * core, on); let dust = fb(u * 30.0, v * 2.0, 30, 2, 2, 825).max(0.0); p.c *= 1.0 - dust * 0.035;
     });
     scratches(&mut cv, 826, 40, (20.0, 90.0), None, 0.06); finish(cv, Fin { edge: 0.09, cav: 0.12, light: 0.05, scale: 2.5, er: 2, ..Default::default() })
 }

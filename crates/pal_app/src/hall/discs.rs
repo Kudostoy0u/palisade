@@ -13,8 +13,6 @@ const SCALE: f32 = 0.78;
 /// Brightness of the ring at rest, and of a friend's as a share of it.
 const REST: f32 = 1.7;
 const FRIEND: f32 = 0.35;
-/// The metal of the three others is darker than the player's own disc.
-const METAL: f32 = 0.8;
 /// The slow drift of the light: how much, and how often in a second.
 const DRIFT: (f32, f32) = (0.10, 0.13);
 const PULSE: f32 = 2.6;
@@ -54,11 +52,7 @@ impl Glow {
             let lit = index == 0 || friend;
             let place = Mat4::from_translation(middle(ground, index)) * turned;
             if let Some(mesh) = a.reg.get(if lit { "lobby/disc_own" } else { "lobby/disc" }) {
-                let mut disc = Instance::new(place);
-                if index > 0 {
-                    disc.tint = Vec3::splat(METAL).extend(1.0);
-                }
-                out.instances.push((mesh, disc));
+                out.instances.push((mesh, Instance::new(place)));
             }
             if let Some(ring) = a.reg.get("lobby/disc_ring").filter(|_| lit) {
                 let strength = if index == 0 { self.strength(time) } else { REST * FRIEND };

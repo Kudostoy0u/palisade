@@ -3,7 +3,7 @@
 use super::{util::*, Entry};
 use glam::*;
 use pal_core::{math::*, mesh::*, Mat, Shape};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// Lobe: x, y, z, radius, vertical squash. Before wind shear.
 type Lobe = (f32, f32, f32, f32, f32);
@@ -42,23 +42,33 @@ fn skeleton(s: &Spec) -> Skel {
     let mut full = crown.clone(); for (i, b) in crown.iter().enumerate() { let mut near: Vec<(f32, Vec3)> = crown.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, o)| (o.c.distance(b.c) - o.r.x - b.r.x, o.c)).collect(); near.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((gap, o)) = near.first() { if *gap < b.r.x * 1.1 { let d = (*o - b.c).normalize_or(Vec3::Y); full.push(Blob { c: b.c + d * b.r * 0.80 - Vec3::Y * b.r.y * 0.08, r: b.r * 0.62 }) } }
         let a0 = wob(1.0); let a = a0.z.atan2(a0.x); for q in 0..s.sat { let d = hdir(a + q as f32 * 2.4) + Vec3::Y * [-0.35, 0.45, 0.0][q as usize % 3]; full.push(Blob { c: b.c + d.normalize() * b.r * 0.70, r: b.r * vec3(0.60, 0.54, 0.60) }) } }
-    let crown = full; let mut roots = vec![]; if s.flare > 0.0 { let n = if w > 0.3 { 6 } else { 4 }; let a0 = s.seed as f32; for i in 0..n { let a = a0 + (i as f32 + wob(0.28).x) / n as f32 * TAU; let l = w * (2.1 + wob(0.7).x) * s.flare.max(0.7); let d = hdir(a); let side = hdir(a + 1.57) * wob(l * 0.25).x; roots.push((vec![b + d * w * 0.45 + Vec3::Y * w * 1.55, b + d * w * 1.02 + Vec3::Y * w * 0.62, b + d * (w + l * 0.45) + side * 0.5 + Vec3::Y * w * 0.12, b + d * (w + l) + side - Vec3::Y * w * 0.55], w * 0.40)) } }
+    let crown = full; let mut roots = vec![]; if s.flare > 0.0 { let n = if w > 0.3 { 6 } else { 4 }; let a0 = s.seed as f32; for i in 0..n { let a = a0 + (i as f32 + wob(0.28).x) / n as f32 * TAU; let l = w * (2.1 + wob(0.7).x) * s.flare.max(0.7); let d = hdir(a); let side = hdir(a + 1.57) * wob(l * 0.25).x; roots.push((vec![b + d * w * 0.20 + Vec3::Y * w * 1.30, b + d * w * 0.95 + Vec3::Y * w * 0.40, /* down on the soil soon: a felled tree is cut at 24 cm, and roots still in the air there made its stump a stool (BASICS 141) */ b + d * w * 1.50 + side * 0.25 + Vec3::Y * w * 0.02, b + d * (w + l * 0.50) + side * 0.6 - Vec3::Y * w * 0.06, b + d * (w + l * 0.74) + side - Vec3::Y * w * 0.45, /* on a slope the lower side of the tree stands free: the tip has to reach the ground there too */ b + d * (w + l * 0.92) + side - Vec3::Y * w * 1.75], w * 0.42)) } }
     let top = crown.iter().map(|b| b.c.y + b.r.y).fold(1.0, f32::max); Skel { trunk, tf, stems, limbs, twigs, crown, roots, top }
 }
 /// Trunk plus leader radius at path fraction t.
 fn trunk_r(s: &Spec, k: &Skel, t: f32) -> f32 { let w = s.r * s.scale; let a = 1.12 - 0.27 * (t / k.tf).min(1.0); let b = lerp(1.0, 0.16, saturate((t - k.tf) / (1.0 - k.tf))); w * a * lerp(1.0, 0.86, smoothstep(k.tf - 0.04, k.tf + 0.06, t)) * b }
 
+/// Patch of earth round the foot, all but level with the ground (higher it looked like a plastic dome); its rim dives under, so that on a slope the lower side stands on soil and not on air.
+fn mound(c: Vec3, w: f32, ph: f32, n: usize, near: bool) -> MeshData {
+    let mut m = MeshData::new(); let tile = Mat::Dirt.info().tile_m; let rings = [(0.90f32, 0.07f32, 0.55f32), (1.80, 0.0, 0.85), (2.30, -0.60, 0.9)];
+    for (r, y, ao) in rings { for i in 0..n { let a = i as f32 / n as f32 * TAU; let wob = 1.0 + 0.13 * (a * 3.0 + ph).sin() + 0.08 * (a * 5.0 - ph * 2.0).sin(); let q = c + hdir(a) * r * w * wob; let p = vec3(q.x, y * w * (1.0 + 0.3 * (a * 2.0 + ph).sin()), q.z); let mut v = Vertex::new(p, (hdir(a) * 0.35 + Vec3::Y).normalize(), vec2(p.x, p.z) / tile); v.mat = Mat::Dirt as u8; v.col = [150, 142, 128, (255.0 * ao) as u8]; m.verts.push(v) } }
+    let skip = if near { 1 } else { 2 }; /* far off one band from the trunk to the rim is enough */ for k in 0..3 - skip { for i in 0..n { let (a, b) = ((k * n + i) as u32, (k * n + (i + 1) % n) as u32); let (c, d) = (a + (n * skip) as u32, b + (n * skip) as u32); m.idx.extend([a, b, d, a, d, c]) } } m
+}
 fn wood(s: &Spec, k: &Skel, crown: &Crown, lod: usize) -> MeshData {
     let (ts, tn, ss, sn, ls, ln) = [(16, 20, 9, 10, 6, 7), (9, 11, 6, 6, 4, 4), (6, 7, 4, 4, 3, 3), (3, 5, 0, 0, 0, 0)][lod]; let ph = s.seed as f32 * 1.7; let w = s.r * s.scale; let y0 = k.trunk[0].y;
     let col = bark_col(s.bark, s.moss, ph); let (birch, bk) = (s.birch, s.bark); let colour = move |t: f32, a: f32, p: Vec3, n: Vec3| { let c = col(t, a, p, n); if birch { mix_rgb(mix_rgb(c, bk, 0.6), [96, 84, 80], smoothstep(0.7, 0.0, p.y + 0.22 * (a * 3.0 + ph).sin()) * 0.8) } else { c } };
     let pw = 1.45f32; let path: Vec<Vec3> = (0..tn).map(|i| along(&k.trunk, (i as f32 / (tn - 1) as f32).powf(pw))).collect();
-    let mut m = limb(&path, ts, |t, a| { let t = t.powf(pw); let y = along(&k.trunk, t).y; let ridge = 1.0 + 0.07 * (a * 5.0 + ph + (y - y0) * 0.5).sin() * saturate(1.2 - t) + 0.035 * (a * 3.0 - y * 1.1).sin(); trunk_r(s, k, t) * flare(y, a, w * 2.0, s.flare * 0.42, 5.0, ph) * ridge }, &colour, |_| 0.0);
-    if lod < 2 { for (p, r) in &k.roots { let q = spline(p, if lod == 0 { 6 } else { 4 }); m.append(&limb(&q, if lod == 0 { 7 } else { 4 }, |t, _| r * lerp(1.25, 0.30, t), &colour, |_| 0.0)); } }
+    // the trunk itself swells towards every root, so a root is the end of a ridge in the bark and not a board leaning on it
+    let toes: Vec<f32> = k.roots.iter().map(|(p, _)| { let d = p[1] - p[0]; d.z.atan2(d.x) }).collect(); let toe = move |y: f32, a: f32| { let up = smoothstep(2.3 * w, 0.0, y - y0); toes.iter().map(|c| { let g = (a - c + 3.0 * PI).rem_euclid(TAU) - PI; (-(g / 0.36).powi(2)).exp() }).fold(0.0, f32::max) * 0.72 * up * up };
+    let mut m = limb(&path, ts, |t, a| { let t = t.powf(pw); let y = along(&k.trunk, t).y; let ridge = 1.0 + 0.07 * (a * 5.0 + ph + (y - y0) * 0.5).sin() * saturate(1.2 - t) + 0.035 * (a * 3.0 - y * 1.1).sin(); trunk_r(s, k, t) * (flare(y, a, w * 2.0, s.flare * if lod < 2 { 0.16 } else { 0.42 }, 5.0, ph) + if lod < 2 { toe(y, a) } else { 0.0 }) * ridge }, &colour, |_| 0.0);
+    if lod < 2 { for (p, r) in &k.roots { let q = spline(p, if lod == 0 { 8 } else { 5 }); /* thin inside the trunk, swelling out of its side, thin again in the soil: no end of the root is ever seen */ m.append(&limb(&q, if lod == 0 { 6 } else { 4 }, |t, _| r * smoothstep(-0.04, 0.38, t) * lerp(1.0, 0.10, smoothstep(0.34, 0.74, t)), &colour, |_| 0.0)); }
+        if w > 0.28 && s.pal.snow == 0.0 { m.append(&mound(k.trunk[0], w, ph, if lod == 0 { 10 } else { 6 }, lod == 0)); } }
     if ss > 0 { for (p, r) in &k.stems { let q: Vec<Vec3> = (0..sn).map(|i| along(p, i as f32 / (sn - 1) as f32)).collect(); m.append(&limb(&q, ss, |t, _| r * lerp(1.0, 0.17, t) * lerp(0.55, 1.08, smoothstep(0.0, 0.2, t)), &colour, |_| 0.0)); } }
     if ls > 0 { for (p, r) in &k.limbs { let q: Vec<Vec3> = (0..ln).map(|i| along(p, i as f32 / (ln - 1) as f32)).collect(); m.append(&limb(&q, ls, |t, _| r * lerp(1.0, 0.2, t) * lerp(0.7, 1.12, smoothstep(0.0, 0.12, t)), &colour, |_| 0.0)); } }
     if lod == 0 { for (p, r) in &k.twigs { m.append(&limb(p, 3, |t, _| r * (1.0 - t * 0.75), &colour, |_| 0.0)); } }
     if birch && lod < 2 { m.append(&lenticels(s, k, if lod == 0 { 44 } else { 18 })); }
-    m.map(|v| { let p = v.p(); v.wind = (wind_at(p, k.top, crown.r.x) * smoothstep(0.0, k.top * 0.5, p.y) * 0.8) as u8; let l = crown.light(p); v.col[3] = (255.0 * lerp(0.55, 1.0, saturate(l * 1.2)) * (0.62 + 0.38 * saturate((p.y + 0.1) / 0.7))) as u8; })
+    // The crown's shadow already darkens the wood below it: bark in the open is a little deeper and bark in the crown keeps most of its light, so the shadow's edge is no hard ring (BASICS 87)
+    m.map(|v| { let p = v.p(); v.wind = (wind_at(p, k.top, crown.r.x) * smoothstep(0.0, k.top * 0.5, p.y) * 0.8) as u8; let l = crown.light(p); if !birch { let t = lerp(1.06, 0.84, saturate(l * 1.2)); for c in &mut v.col[..3] { *c = (*c as f32 * t).min(255.0) as u8 } } v.col[3] = (255.0 * lerp(0.80, 1.0, saturate(l * 1.2)) * (0.62 + 0.38 * saturate((p.y + 0.1) / 0.7))) as u8; })
 }
 /// Dark peeling dashes hugging a birch trunk and its stems.
 fn lenticels(s: &Spec, k: &Skel, n: usize) -> MeshData {
@@ -102,8 +112,8 @@ fn grow(specs: &[Spec]) -> Built {
     for s in specs { let k = skeleton(s); let c = Crown::new(k.crown.clone()); let area: f32 = c.blobs.iter().map(|b| 4.19 * (b.r.x * b.r.z + b.r.y * (b.r.x + b.r.z))).sum(); let mean = (s.card.0 + s.card.1) * 0.5;
         // card size grows as sqrt(area per card), so coverage is the same at every LOD
         let area = area * 0.62; let n0 = ((area * 3.1 * s.dens / (mean * mean)) as usize).min(1500 / share); let at = |n: usize, q: f32| { let k = (area * 3.1 * s.dens / n as f32).sqrt() / mean * q; (s.card.0 * k, s.card.1 * k) };
-        lods[0].append(&wood(s, &k, &c, 0)).append(&hearts(&c, s.core, &s.pal, false, 0.13)).append(&foliage(&c, n0, s.card, &s.pal, s.seed));
-        let n1 = (n0 * 2 / 5).min(430 / share); lods[1].append(&wood(s, &k, &c, 1)).append(&hearts(&c, s.core + 0.06, &s.pal, true, 0.16)).append(&foliage(&c, n1, at(n1, 0.92), &s.pal, s.seed));
+        lods[0].append(&wood(s, &k, &c, 0)).append(&hearts(&c, s.core, &s.pal, false, 0.13)).append(&tight(foliage(&c, n0, s.card, &s.pal, s.seed), 0));
+        let n1 = (n0 * 2 / 5).min(430 / share); lods[1].append(&wood(s, &k, &c, 1)).append(&hearts(&c, s.core + 0.06, &s.pal, true, 0.16)).append(&tight(foliage(&c, n1, at(n1, 0.92), &s.pal, s.seed), 1));
         let n2 = 90 / share; let c2 = c.merged(12 / share); lods[2].append(&wood(s, &k, &c, 2)).append(&hearts(&c2, 0.86, &s.pal, true, 0.07)).append(&foliage(&c2, n2, at(n2, 0.56), &s.pal, s.seed));
         // the last LOD fits 120 triangles: trunk first, then the most lobes whose hearts and cards still fit (foliage gives every lobe at least four cards), then more cards
         let w3 = wood(s, &k, &c, 3); let room = (120 / share).saturating_sub(w3.tris()); let mut m = (6 / share).max(1);

@@ -1,6 +1,6 @@
 //! What stands on the four discs: a plate above the head of everybody who is there, and a plus with "Invite"
 //! over a disc that is free. The discs themselves are part of the 3D picture (`LobbyView::discs`).
-use super::shortened;
+use super::{people, shortened, NARROW};
 use crate::draw::*;
 use crate::home::PLACE_COLOURS;
 use crate::icons::Icon;
@@ -12,19 +12,23 @@ use pal_core::{vec2, vec3, Fill, HomeAct, PlaceKind, UiAction, Vec2, Vec3};
 const INVITE_ID: u32 = 8400;
 const FILL_ID: u32 = 8410;
 
-/// Metres from the head to the plate, and from the disc to the middle of the plus.
-const OVER_HEAD: f32 = 0.16;
-const OVER_DISC: f32 = 0.62;
+/// `DiscView::head` lies this far above the hair, metres.
+const ABOVE_HAIR: f32 = 0.07;
+/// Free space between the hair and the plate: the same for everybody, near or far; design units.
+const OVER_HEAD: f32 = 32.0;
+/// From the middle of a disc up to the middle of its plus, design units: the same for all, near or far, so low that one sees on
+/// which disc a friend will stand. A little more if a line about the free place stands under "Invite".
+const OVER_DISC: f32 = 88.0;
+const OVER_NOTE: f32 = 26.0;
 /// Radius of the ring around the plus, metres.
 const RING: f32 = 0.24;
 const PLATE_HEIGHT: f32 = 46.0;
 const NAME_WIDTH: f32 = 118.0;
-/// Letters of the second line, and the space between its pieces.
-const SMALL: f32 = 15.0;
 const BETWEEN: f32 = 8.0;
 const WAITING: Col = hex(0xB9C2D4);
-/// Free space between two plates.
+/// Free space between two plates, and between the last one and the friends at the right edge.
 const PLATE_GAP: f32 = 8.0;
+const COLUMN_GAP: f32 = 14.0;
 
 /// A point of the scene in design units.
 fn on_screen(cx: &Cx, point: Vec3) -> Option<Vec2> {
@@ -52,11 +56,10 @@ fn state(guest: &DiscGuest, party: bool, own: bool) -> Vec<(String, Col)> {
 }
 
 impl Ui {
-    pub(super) fn circles(&mut self, cx: &mut Cx) {
+    pub(super) fn circles(&mut self, cx: &mut Cx, area: R) {
         let view = cx.h;
-        // the ones behind first; without online play nobody can be asked, so nothing is offered
-        let first = if view.social.on { 1 } else { view.lobby.discs.len() };
-        for index in (first..view.lobby.discs.len()).rev() {
+        // the ones behind first
+        for index in (1..view.lobby.discs.len()).rev() {
             if let Some(disc) = view.lobby.discs.get(index).filter(|disc| disc.who.is_none()) {
                 self.free_disc(cx, index, disc);
             }
@@ -65,12 +68,17 @@ impl Ui {
         for (index, disc) in view.lobby.discs.iter().enumerate() {
             let own = index == 0;
             let Some(guest) = disc.who.clone().or_else(|| own.then(|| me(cx))) else { continue };
-            let Some(head) = disc.head.and_then(|head| on_screen(cx, head + vec3(0.0, OVER_HEAD, 0.0))) else {
+            let Some(hair) = disc.head.and_then(|head| on_screen(cx, head - vec3(0.0, ABOVE_HAIR, 0.0))) else {
                 continue;
             };
-            plates.push(Plate::new(cx, index, head, &guest));
+            plates.push(Plate::new(cx, index, hair - vec2(0.0, OVER_HEAD), &guest));
         }
-        apart(&mut plates);
+        let edge = match (cx.h.social.on, cx.h.social.open) {
+            (false, _) => area.r(),
+            (true, false) => people::column(cx, area).x - COLUMN_GAP,
+            (true, true) => Self::party_window(cx).x - COLUMN_GAP,
+        };
+        apart(&mut plates, edge);
         for plate in plates.iter().rev() {
             plate.draw(cx);
         }
@@ -79,11 +87,15 @@ impl Ui {
     /// A plus in a ring, "Invite" under it, and in a team what happens to the place if nobody comes.
     fn free_disc(&mut self, cx: &mut Cx, index: usize, disc: &DiscView) {
         let Some(feet) = disc.feet else { return };
-        let middle = on_screen(cx, feet + vec3(0.0, OVER_DISC, 0.0));
-        let ground = on_screen(cx, feet);
-        let (Some(middle), Some(ground)) = (middle, ground) else { return };
-        let metre = (ground.y - middle.y) / OVER_DISC;
+        let (Some(ground), Some(above)) = (on_screen(cx, feet), on_screen(cx, feet + vec3(0.0, 1.0, 0.0))) else { return };
+        let metre = ground.y - above.y;
+        let noted = cx.h.lobby.discs.iter().any(|disc| !disc.note.is_empty());
+        let middle = vec2(ground.x, ground.y - OVER_DISC - if noted { OVER_NOTE } else { 0.0 });
         let ring = (RING * metre).clamp(20.0, 44.0);
+        let window = Self::party_window(cx);
+        if cx.h.social.on && cx.h.social.open && middle.x + ring * 1.5 > window.x && middle.y - ring * 1.3 < window.b() {
+            return;
+        }
         let id = INVITE_ID + index as u32;
         let area = r(middle.x - ring * 1.5, middle.y - ring * 1.3, ring * 3.0, ring * 2.6 + 26.0);
         let (lit, clicked) = self.hit(cx, id, area);
@@ -96,8 +108,10 @@ impl Ui {
         cx.p.icon(Icon::Plus, at, size * 0.92, pal::WHITE);
         let words = at.y + size + 17.0;
         cx.p.textc(T::label(20.0).mid().col(pal::WHITE).world(), middle.x, words, "Invite");
-        if clicked {
+        if clicked && cx.h.social.on {
             cx.act.push(UiAction::Lobby(LobbyAct::Invite(index as u8)));
+        } else if clicked {
+            self.lobby.offline.open(index);
         }
         if disc.note.is_empty() {
             return;
@@ -107,7 +121,7 @@ impl Ui {
             Some(PlaceKind::Empty) => Some(Fill::Bot),
             _ => None,
         };
-        let style = T::label(15.5).mid().world();
+        let style = T::label(NARROW).mid().world();
         let width = cx.p.tw(style, &disc.note) + if next.is_some() { 36.0 } else { 20.0 };
         let row = r(middle.x - width * 0.5, words + 14.0, width, 24.0);
         let id = FILL_ID + index as u32;
@@ -137,7 +151,7 @@ fn me(cx: &Cx) -> DiscGuest {
 /// Name and state above a head, on the colour of the place.
 struct Plate {
     index: usize,
-    /// The point above the head; the foot of the plate stays there when the plate moves aside.
+    /// The point above the hair; the foot of the plate stays there when the plate moves aside.
     head: Vec2,
     /// Middle of the plate, and its size.
     x: f32,
@@ -153,7 +167,7 @@ impl Plate {
         let line = state(guest, cx.h.social.party.is_some(), own);
         let called = if own && guest.name.is_empty() { "You" } else { &guest.name };
         let name = shortened(&cx.p, T::label(21.0).col(pal::WHITE), called, NAME_WIDTH);
-        let below: f32 = line.iter().map(|(words, _)| cx.p.tw(T::label(SMALL), words) + BETWEEN).sum();
+        let below: f32 = line.iter().map(|(words, _)| cx.p.tw(T::label(NARROW), words) + BETWEEN).sum();
         let wide = (cx.p.tw(name.0, &name.1) + stakes_width(index)).max(below - BETWEEN) + 32.0;
         // without a second line the name stands alone on a lower plate
         let tall = if line.is_empty() { PLATE_HEIGHT - 14.0 } else { PLATE_HEIGHT };
@@ -175,7 +189,7 @@ impl Plate {
         cx.p.textc(self.name.0, area.x + 13.0 + stakes_width(self.index), area.y + 16.5, &self.name.1);
         let mut x = area.x + 13.0;
         for (words, ink) in &self.line {
-            x += cx.p.textc(T::label(SMALL).col(*ink), x, area.y + 33.0, words) + BETWEEN;
+            x += cx.p.textc(T::label(NARROW).col(*ink), x, area.y + 33.0, words) + BETWEEN;
         }
     }
 }
@@ -185,8 +199,8 @@ fn stakes_width(index: usize) -> f32 {
     7.5 * (index + 1) as f32 + 8.0
 }
 
-/// Moves plates sideways until none covers its neighbour. They keep the order of the heads.
-fn apart(plates: &mut [Plate]) {
+/// Moves plates sideways until none covers its neighbour and none passes `edge` on the right. They keep the order of the heads.
+fn apart(plates: &mut [Plate], edge: f32) {
     plates.sort_by(|a, b| a.head.x.total_cmp(&b.head.x));
     for _ in 0..12 {
         for next in 1..plates.len() {
@@ -197,6 +211,11 @@ fn apart(plates: &mut [Plate]) {
                 plates[next].x += missing * 0.5;
             }
         }
+    }
+    let mut free_until = edge;
+    for plate in plates.iter_mut().rev() {
+        plate.x = plate.x.min(free_until - plate.wide * 0.5);
+        free_until = plate.x - plate.wide * 0.5 - PLATE_GAP;
     }
 }
 
@@ -224,11 +243,18 @@ mod tests {
         };
         let mut plates =
             [plate(3, 960.0, 150.0), plate(0, 640.0, 160.0), plate(2, 830.0, 170.0), plate(1, 430.0, 120.0)];
-        apart(&mut plates);
+        apart(&mut plates, 1280.0);
         for pair in plates.windows(2) {
             let free = pair[1].x - pair[0].x - (pair[0].wide + pair[1].wide) * 0.5;
             assert!(free > PLATE_GAP - 1.0, "{free} between {} and {}", pair[0].index, pair[1].index);
         }
         assert_eq!(plates[0].x, 430.0, "nobody moves without need");
+
+        // the friends' column begins further left: the last plate gives way, and its neighbours with it
+        apart(&mut plates, 1000.0);
+        assert!(plates.iter().all(|plate| plate.x + plate.wide * 0.5 <= 1000.0));
+        for pair in plates.windows(2) {
+            assert!(pair[1].x - pair[0].x - (pair[0].wide + pair[1].wide) * 0.5 > PLATE_GAP - 1.0);
+        }
     }
 }

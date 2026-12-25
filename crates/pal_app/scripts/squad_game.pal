@@ -1,0 +1,5 @@
+# One whole squad match flown by the AI (preview.sh with PAL_DOWNS=1): bots go down, help each other up, the match ends by itself. Run with --autoplay.
+expect screen=Menu; wait 2; home squad; wait 0.8; shot 11_squad_menu
+play transport; expect screen=Playing; until phase=transport 40; until grounded=1 120; wait 1; shot 12_squad_landed
+until screen!=Playing 1500; wait 1; expect screen!=Playing; shot 13_squad_results
+ui menu; wait 1; expect screen=Menu; quit

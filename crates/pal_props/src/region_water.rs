@@ -4,11 +4,12 @@ use crate::clutter::{p, px, util::*, Prop};
 use pal_core::math::*;
 use pal_core::mesh::*;
 use pal_core::*;
+use std::f32::consts::TAU;
 
 pub const PROPS: &[Prop] = &[p("withy_a", withy_a, 1.3), p("withy_b", withy_b, 1.3), p("kerb_a", kerb_a, 1.6), p("hurdle", hurdle, 1.4), p("basket_hoist", basket_hoist, 2.0), p("weir_post", weir_post, 1.8),
     px("barge_stern", barge_stern, 6.5, 2.6, false, true), px("barge_hold", barge_hold, 6.5, 2.6, false, true), px("barge_bow", barge_bow, 6.5, 2.6, false, true),
-    px("wheel", wheel, 6.0, 2.6, false, true), px("hall_bay", hall_bay, 9.0, 2.8, false, true), px("hall_end", hall_end, 9.0, 2.8, false, true), px("hall_room", hall_room, 5.0, 2.6, false, true), px("cowl", cowl, 7.0, 3.0, false, true),
-    p("ferry", ferry, 3.2), px("ferry_rope", ferry_rope, 12.0, 2.0, false, true), p("punt_a", punt_a, 2.4), p("punt_b", punt_b, 2.4), p("dye_frame", dye_frame, 2.2), p("root_vault", root_vault, 4.5), p("stilt_tree", stilt_tree, 4.0), p("last_stake", last_stake, 4.0),
+    px("wheel", wheel, 6.0, 2.6, false, true), px("hall_bay", hall_bay, 9.0, 2.8, false, true), px("hall_end", hall_end, 9.0, 2.8, false, true), px("hall_room", hall_room, 5.0, 2.6, false, true), px("cowl", cowl, 7.0, 3.0, false, true), p("stair_foot", stair_foot, 1.6), p("deck_rail", deck_rail, 2.6),
+    p("ferry", ferry, 3.2), px("ferry_rope", ferry_rope, 12.0, 2.0, false, true), p("punt_a", punt_a, 2.4), p("punt_b", punt_b, 2.4), p("punt_caulked", punt_caulked, 2.4), p("dye_frame", dye_frame, 2.2), p("dye_vat_a", dye_vat_a, 1.4), p("dye_vat_b", dye_vat_b, 1.4), px("dye_ground", dye_ground, 4.4, 9.0, false, false), px("dye_run", dye_run, 1.3, 2.0, false, false), px("dye_prints_a", dye_prints_a, 1.3, 1.4, false, false), px("dye_prints_b", dye_prints_b, 1.3, 1.4, false, false), p("net_frame", net_frame, 2.2), p("stook", stook, 1.6), p("root_vault", root_vault, 4.5), p("stilt_tree", stilt_tree, 4.0), p("last_stake", last_stake, 4.0),
     p("strand_tram", strand_tram, 4.0), p("strand_cabin", strand_cabin, 3.0), p("strand_gondola", strand_gondola, 3.0), p("strand_lantern", strand_lantern, 4.0)];
 
 const SILVER: S = s(Mat::WoodRough, 0xB9B4A4);
@@ -141,10 +142,10 @@ fn barge_stern(k: &mut K) { piece(k, -13.0, |k| {
     k.c(vec3(b - 1.2, 3.35, -1.2), 0.10, 0.10, 0.75, 10, 0.0, DARK); k.lathe(vec3(b - 1.2, 4.12, -1.2), &[(0.19, 0.0), (0.17, 0.05), (0.0, 0.16)], 10, DARK); k.bands(vec3(b - 1.2, 3.62, -1.2), vec3(b - 1.2, 3.92, -1.2), 0.108, 10);
     if k.lod < 2 { for x in [-15.4f32, -12.1, -8.3] { let p = side(x, 0.96, 0.10); k.rod(p, p - Vec3::Y * 0.55, 0.016, 4, ROPE); k.lathe(p - Vec3::Y * 1.25, &[(0.05, 0.0), (0.13, 0.08), (0.15, 0.35), (0.12, 0.64), (0.04, 0.72)], 8, ROPE.k(0.82)) } }
     // inside: a bench bed along the north wall
-    k.b(vec3(-14.9, FLOOR + 0.24, -1.78), vec3(2.6, 0.48, 0.85), 0.015, SILVER_D); k.rb(vec3(-14.9, FLOOR + 0.55, -1.78), vec3(2.5, 0.16, 0.80), 0.06, 1, CLOTH.k(1.15));
+    k.b(vec3(-14.9, FLOOR + 0.24, -1.78), vec3(2.6, 0.48, 0.85), 0.015, SILVER_D); k.rb(vec3(-14.9, FLOOR + 0.55, -1.78), vec3(2.5, 0.16, 0.80), 0.06, 1, CLOTH.k(1.15)); k.b(vec3(-16.52, FLOOR + 0.30, -1.78), vec3(0.60, 0.60, 0.85), 0.015, BLUE);
     // colliders
     k.sb(vec3(-13.0, FLOOR - 0.08, 0.0), vec3(13.0, 0.16, 4.7)); k.sb(vec3(-13.0, 0.06, 0.0), vec3(12.4, 0.12, 4.0)); hull_walls(k, -16.25, -6.5, 4.9); k.sb(vec3(mid, 3.36, 0.0), vec3(b - a + 0.6, 0.22, 5.1));
-    k.mir_z(|k| { k.sb(vec3(mid, y0 + 0.14, z), vec3(b - a, 0.30, 0.12)); for x in [a + 0.35, mid - 0.9, mid + 0.9, b - 0.35] { k.sb(vec3(x, 2.73, z), vec3(0.70, 0.98, 0.12)) } for x in [a, b] { k.sb(vec3(x, (FLOOR + y1) * 0.5, 1.50), vec3(0.14, y1 - FLOOR, 1.60)) } }); k.sb(vec3(-14.9, FLOOR + 0.30, -1.78), vec3(2.6, 0.60, 0.85));
+    k.mir_z(|k| { k.sb(vec3(mid, y0 + 0.14, z), vec3(b - a, 0.30, 0.12)); for x in [a + 0.35, mid - 0.9, mid + 0.9, b - 0.35] { k.sb(vec3(x, 2.73, z), vec3(0.70, 0.98, 0.12)) } for x in [a, b] { k.sb(vec3(x, (FLOOR + y1) * 0.5, 1.50), vec3(0.14, y1 - FLOOR, 1.60)) } }); k.sb(vec3(-15.215, FLOOR + 0.30, -1.78), vec3(3.23, 0.60, 0.85)); // bed and locker, up to the wall: no gap to get wedged in
 }) }
 /// The hold: open to the sky, and in one place to the river. Three boards are gone; below them is deep water.
 fn barge_hold(k: &mut K) { piece(k, 0.0, |k| {
@@ -237,6 +238,15 @@ fn wheel(k: &mut K) {
     for i in 0..3 { k.sbr(Vec3::ZERO, vec3(1.45, 9.3, 4.6), Quat::from_rotation_x(i as f32 * std::f32::consts::FRAC_PI_3)) }
 }
 /// Heron-necked draught cowl, 11 m, with a beak and a crest; looks along -Z, stands on the roof's slope.
+/// Five metres of rail for the edge of a deck: three posts pegged to the boards, a top bar worn by hands, and a rope that sags below it. 1.05 m high: one can jump it.
+fn deck_rail(k: &mut K) {
+    for (i, x) in [-2.38f32, 0.0, 2.38].into_iter().enumerate() { let l = 0.03 * j2(131, i as i32); k.rod(vec3(x, -0.04, 0.0), vec3(x + l, 1.12 + 0.05 * h2(132, i as i32), 0.0), 0.065, 8, SILVER_D) }
+    k.rod(vec3(-2.5, 1.0, 0.0), vec3(2.5, 1.0, 0.0), 0.05, 8, SILVER); if k.lod == 2 { k.sb(vec3(0.0, 0.52, 0.0), vec3(5.0, 1.04, 0.12)); return }
+    let n = if k.hi() { 8 } else { 4 }; for s in [-1.0f32, 1.0] { let at = |f: f32| vec3(s * 2.38 * f, 0.60 - 0.13 * (1.0 - (2.0 * f - 1.0).powi(2)), 0.0); for i in 0..n { k.rod(at(i as f32 / n as f32), at((i + 1) as f32 / n as f32), 0.022, 5, CREAM) } }
+    k.sb(vec3(0.0, 0.52, 0.0), vec3(5.0, 1.04, 0.12))
+}
+/// Three worn slabs that a flight of stairs stands on where its foot is in shallow water; the top is 10 cm above the water line, clear of the waves.
+fn stair_foot(k: &mut K) { for (i, z) in [-0.92f32, 0.0, 0.92].into_iter().enumerate() { let o = 0.06 * j2(121, i as i32); k.b(vec3(o, -0.21, z), vec3(2.3, 0.62 - 0.02 * i as f32, 0.88), 0.05, STONE.k(0.92 + 0.12 * h2(122, i as i32))) } k.sb(vec3(0.0, -0.21, 0.0), vec3(2.3, 0.62, 2.72)) }
 fn cowl(k: &mut K) {
     k.b(vec3(0.0, -0.1, 0.0), vec3(2.6, 1.8, 2.6), 0.05, STONE); let n = if k.hi() { 14 } else if k.lod == 1 { 8 } else { 5 }; let pts: Vec<Vec3> = (0..=n).map(|i| { let f = i as f32 / n as f32; vec3(0.0, keys(&[(0.0, 0.6), (0.62, 8.6), (0.85, 10.6), (1.0, 10.0)], f), keys(&[(0.0, 0.0), (0.45, 0.45), (0.72, 0.1), (1.0, -2.3)], f)) }).collect(); let r: Vec<f32> = (0..=n).map(|i| key(&[(0.0, 0.95), (0.3, 0.62), (0.75, 0.60), (1.0, 1.05)], i as f32 / n as f32)).collect(); k.tube(&pts, &r, 14, BLUE.mat(Mat::MetalPainted));
     k.cone(vec3(0.0, 10.05, -2.2), vec3(0.0, 9.2, -4.4), 0.62, 0.06, 10, CREAM); k.ex(&[vec2(0.0, 0.0), vec2(2.3, 0.75), vec2(1.7, 1.25), vec2(0.0, 0.5)], 0.08, 0.0, t(0.0, 10.7, 0.0) * ry(-std::f32::consts::FRAC_PI_2), SLATE); for y in [1.2f32, 4.4, 7.6] { k.ring(vec3(0.0, y, keys(&[(0.6, 0.0), (6.0, 0.45), (8.6, 0.2)], y)), 0.78, 0.07, 14, IRON) }
@@ -257,12 +267,32 @@ fn ferry_rope(k: &mut K) {
     let y = |x: f32| 3.0 + 2.4 * (x / 33.0).powi(2); let n = if k.lod == 2 { 6 } else { 18 }; let v: Vec<Vec3> = lin(-33.0, 33.0, n).iter().map(|x| vec3(*x, y(*x), 0.0)).collect(); k.tube(&v, &[if k.lod == 2 { 0.05 } else { 0.035 }], 5, ROPE);
     k.mir(|k| { k.b(vec3(33.0, 2.6, 0.0), vec3(0.34, 6.8, 0.34), 0.04, SILVER); k.beam(vec3(35.4, -0.2, 0.0), vec3(33.1, 4.6, 0.0), 0.2, 0.2, 0.02, SILVER_D); k.bands(vec3(33.0, 3.6, 0.0), vec3(33.0, 4.7, 0.0), 0.27, 10); k.b(vec3(33.0, 6.1, 0.0), vec3(0.5, 0.14, 0.5), 0.03, BLUE); k.sb(vec3(33.0, 2.6, 0.0), vec3(0.36, 6.8, 0.36)) });
 }
-/// Punt, 6.4 m along X, flat ends. y 0 = the river.
+/// Punt, 6.4 m along X, flat ends closed by a board each; it lies in the water over its whole length. y 0 = the river.
 fn punt(k: &mut K, c: S) {
-    let w = |x: f32| 0.72 - 0.16 * (x / 3.2).abs().powi(3); let y = |x: f32| -0.18 + 0.42 * ((x.abs() - 1.9).max(0.0) / 1.3).powi(2); let xs = lin(-3.2, 3.2, match k.lod { 0 => 12, 1 => 6, _ => 2 });
-    let m = grid(&xs, &[-1.0, 1.0], 40.0, |x, v| vec3(x, y(x), v * w(x))); k.put(face(m.clone(), -Vec3::Y), TAR); let f = grid(&xs, &[-1.0, 1.0], 40.0, |x, v| vec3(x, y(x) + 0.06, v * (w(x) - 0.04))); k.put(face(f, Vec3::Y), SILVER_D);
+    punt_hull(k, c, TAR); k.sb(vec3(0.0, 0.0, 0.0), vec3(5.4, 0.36, 1.4)); k.mir_z(|k| k.sb(vec3(0.0, 0.24, 0.70), vec3(5.6, 0.36, 0.10))); for x in [-2.75f32, 2.75] { k.sb(vec3(x, 0.30, 0.0), vec3(0.95, 0.30, 1.3)) }
+}
+/// The bare boat: sides `c`, underside `under`.
+fn punt_hull(k: &mut K, c: S, under: S) {
+    let w = |x: f32| 0.72 - 0.16 * (x / 3.2).abs().powi(3); let y = |x: f32| -0.18 + 0.13 * ((x.abs() - 1.9).max(0.0) / 1.3).powi(2); let xs = lin(-3.2, 3.2, match k.lod { 0 => 12, 1 => 6, _ => 2 });
+    let m = grid(&xs, &[-1.0, 1.0], 40.0, |x, v| vec3(x, y(x), v * w(x))); k.put(face(m.clone(), -Vec3::Y), under); let f = grid(&xs, &[-1.0, 1.0], 40.0, |x, v| vec3(x, y(x) + 0.06, v * (w(x) - 0.04))); k.put(face(f, Vec3::Y), SILVER_D);
     k.mir_z(|k| { let m = grid(&xs, &[0.0, 1.0], 40.0, |x, v| vec3(x, lerp(y(x), 0.36 + 0.03 * x * x * 0.3, v), w(x) + 0.05 * v)); k.put(face(m, Vec3::Z), c); let m = grid(&xs, &[0.0, 1.0], 40.0, |x, v| vec3(x, lerp(y(x) + 0.05, 0.36 + 0.03 * x * x * 0.3, v), w(x) - 0.05 + 0.05 * v)); k.put(face(m, -Vec3::Z), SILVER); for q in xs.windows(2) { let e = |x: f32| vec3(x, 0.38 + 0.009 * x * x, w(x) + 0.02); k.beam(e(q[0]), e(q[1]), 0.11, 0.06, 0.0, BLUE) } });
-    for x in [-2.75f32, 2.75] { k.b(vec3(x, 0.42, 0.0), vec3(0.9, 0.07, 1.22), 0.01, SILVER) } k.sb(vec3(0.0, 0.0, 0.0), vec3(5.4, 0.36, 1.4)); k.mir_z(|k| k.sb(vec3(0.0, 0.24, 0.70), vec3(5.6, 0.36, 0.10))); for x in [-2.75f32, 2.75] { k.sb(vec3(x, 0.30, 0.0), vec3(0.95, 0.30, 1.3)) }
+    for sg in [-1.0f32, 1.0] { k.b(vec3(sg * 3.19, 0.19, 0.0), vec3(0.08, 0.60, 1.20), 0.01, c); k.b(vec3(sg * 3.20, 0.49, 0.0), vec3(0.14, 0.07, 1.28), 0.01, BLUE) }
+    for x in [-2.75f32, 2.75] { k.b(vec3(x, 0.42, 0.0), vec3(0.9, 0.07, 1.22), 0.01, SILVER) }
+}
+/// The half of the turned punt that is done: tar over underside and sides, in strokes of the brush that end at different lengths.
+fn tarred(k: &mut K) {
+    let w = |x: f32| 0.72 - 0.16 * (x / 3.2).abs().powi(3); let y = |x: f32| -0.18 + 0.13 * ((x.abs() - 1.9).max(0.0) / 1.3).powi(2); let end = |i: i32| 0.15 + 0.38 * j2(i, 81); let n = if k.lod == 2 { 2 } else { 6 };
+    for i in 0..7 { let (a, b) = (-1.0 + 2.0 * i as f32 / 7.0, -1.0 + 2.0 * (i + 1) as f32 / 7.0); let m = grid(&lin(-3.2, end(i), n), &[a, b], 40.0, |x, v| vec3(x, y(x) - 0.006, v * w(x))); k.put(face(m, -Vec3::Y), TAR) }
+    for (sd, mirrored) in [(20, false), (30, true)] { for i in 0..4 { let (a, b) = (i as f32 / 4.0, (i + 1) as f32 / 4.0); let sg = if mirrored { -1.0 } else { 1.0 }; let m = grid(&lin(-3.2, end(sd + i), n), &[a, b], 40.0, |x, v| vec3(x, lerp(y(x), 0.36 + 0.03 * x * x * 0.3, v), sg * (w(x) + 0.05 * v + 0.006))); k.put(face(m, Vec3::Z * sg), TAR) } }
+    k.b(vec3(-3.195, 0.17, 0.0), vec3(0.09, 0.54, 1.22), 0.01, TAR);
+}
+/// The punt of the square: keel up on two trestles, half its seams fresh with tar, planks under it, the pot still warm on its stove. 6.4 x 1.9 m, 1.45 m high: people gather round it, and it is cover.
+fn punt_caulked(k: &mut K) {
+    k.at(Mat4::from_translation(vec3(0.0, 1.27, 0.0)) * Mat4::from_rotation_x(std::f32::consts::PI), |k| { punt_hull(k, SILVER, SILVER); tarred(k) }); k.sb(vec3(0.0, 1.14, 0.0), vec3(6.3, 0.60, 1.42));
+    for x in [-1.9f32, 1.9] { k.b(vec3(x, 0.80, 0.0), vec3(0.14, 0.12, 1.7), 0.01, SILVER_D); k.mir_z(|k| { for q in [-1.0f32, 1.0] { k.beam(vec3(x + 0.30 * q, 0.0, 0.72), vec3(x, 0.80, 0.55), 0.08, 0.08, 0.01, SILVER_D) } }); k.sb(vec3(x, 0.43, 0.0), vec3(0.6, 0.86, 1.6)) }
+    for i in 0..6 { let (r, c) = (i / 3, i % 3); k.b(vec3(0.04 * j2(i, 71), 0.07 + 0.13 * r as f32, -0.32 + 0.32 * c as f32), vec3(2.9 - 0.3 * h2(i, 72), 0.10, 0.27), 0.008, SILVER.k(0.9 + 0.2 * h2(i, 73))) } k.sb(vec3(0.0, 0.14, 0.0), vec3(2.8, 0.28, 0.95));
+    if k.lod < 2 { for (i, z) in [-0.42f32, -0.14, 0.14, 0.42].into_iter().enumerate() { let l = [2.0f32, 1.5, 1.8, 1.1][i]; k.b(vec3(l * 0.5, 1.452, z), vec3(l, 0.012, 0.05), 0.0, TAR) } }
+    let q = vec3(2.55, 0.0, -1.55); k.c(q, 0.24, 0.27, 0.34, 10, 0.02, IRON); k.c(q + Vec3::Y * 0.34, 0.19, 0.23, 0.26, 12, 0.02, TAR); k.sc(q, 0.27, 0.6); if k.lod < 2 { k.rod(q + vec3(0.05, 0.45, 0.0), q + vec3(0.36, 0.92, 0.12), 0.018, 5, SILVER) }
 }
 /// Market punt: trays of green things and roots, scales with the goods still on them, a blue awning on four poles.
 fn punt_a(k: &mut K) {
@@ -281,6 +311,53 @@ fn punt_b(k: &mut K) {
 fn dye_frame(k: &mut K) {
     for x in [-2.3f32, 0.0, 2.3] { k.mir_z(|k| k.beam(vec3(x, -0.2, 0.75), vec3(x, 3.15, 0.0), 0.10, 0.10, 0.01, SILVER)); k.sb(vec3(x, 1.4, 0.0), vec3(0.14, 3.2, 0.5)) } k.b(vec3(0.0, 3.16, 0.0), vec3(5.0, 0.12, 0.12), 0.01, SILVER_D);
     for (i, (x, w, l)) in [(-1.65f32, 1.15f32, 2.5f32), (-0.45, 0.85, 1.9), (1.15, 1.9, 2.75)].iter().enumerate() { let n = if k.hi() { 9 } else { 3 }; for q in [-1.0f32, 1.0] { let m = grid(&lin(-0.5, 0.5, n), &lin(0.0, 1.0, if k.hi() { 6 } else { 2 }), 70.0, |u, v| vec3(x + u * w, 3.24 - v * l * if q > 0.0 { 1.0 } else { 0.7 }, q * (0.07 + 0.10 * v) + 0.045 * (u * 14.0 + i as f32 * 2.0).sin() * v)); k.put(sheet2(m), [CLOTH.k(1.5), CLOTH.k(1.15), CLOTH.k(0.72)][i]) } } 
+}
+/// Dye vat sunk in the ground: a ring of stones 0.3 m high, the liquor a hand under it, a paddle standing in it. 2.6 m across, low enough to step on.
+fn dye_vat(k: &mut K, liquor: S, cloth: bool) {
+    let n = [14, 10, 8][k.lod as usize]; for i in 0..n { let a = i as f32 / n as f32 * TAU; let h = 0.27 + 0.06 * h2(i, 91); k.at(ry(a) * t(1.16, 0.0, 0.0), |k| k.b(vec3(0.0, h * 0.5 - 0.06, 0.0), vec3(0.28, h + 0.12, 1.16 * TAU / n as f32 * 0.97), 0.035, STONE.k(0.86 + 0.2 * h2(i, 92)))) }
+    k.c(vec3(0.0, 0.0, 0.0), 1.04, 1.04, 0.19, 20, 0.0, liquor); k.sc(Vec3::ZERO, 1.28, 0.27);
+    if cloth { let m = grid(&lin(-0.5, 0.5, if k.hi() { 8 } else { 3 }), &lin(0.0, 1.0, if k.hi() { 8 } else { 4 }), 70.0, |u, v| vec3(0.45 + v * 0.95 + 0.04 * (u * 9.0).sin(), 0.20 + 0.20 * (v * 3.0).min(1.0) - (v - 0.72).max(0.0) * 1.15 + 0.015 * (u * 17.0).sin(), u * (0.62 + 0.38 * v) - 0.15)); k.put(sheet2(face(m, Vec3::Y)), CLOTH.k(0.8)) }
+    k.rod(vec3(-0.35, 0.05, 0.25), vec3(-0.98, 1.55, 0.55), 0.026, 6, SILVER); if k.lod < 2 { k.rod(vec3(-0.98, 1.50, 0.40), vec3(-0.98, 1.50, 0.70), 0.022, 5, SILVER_D) }
+}
+fn dye_vat_a(k: &mut K) { dye_vat(k, s(Mat::Flat, 0x2B3F78), true) }
+fn dye_vat_b(k: &mut K) { dye_vat(k, s(Mat::Flat, 0x6F8CBE), false) }
+/// Ground that has drunk dye for years: a wide pale blot, a deeper heart, drops around it. About 8 x 6.4 m, flat.
+fn dye_ground(k: &mut K) {
+    let n = [48usize, 24, 12][k.lod as usize]; let c = |c: u32| s(Mat::Concrete, c); blot(k, n, vec3(0.0, 0.012, 0.0), vec2(3.9, 3.1), 5, c(0x9DB0CC)); blot(k, n, vec3(0.2, 0.024, 0.1), vec2(2.9, 2.3), 8, c(0x6E89B8));
+    if k.lod < 2 { for i in 0..9 { let a = i as f32 * 0.7 + h2(i, 95); let q = 1.12 + 0.22 * h2(i, 96); let w = 0.10 + 0.20 * h2(i, 97); blot(k, 10, vec3(a.cos() * 3.9 * q, 0.014, a.sin() * 3.1 * q), vec2(w, w * 0.8), 20 + i, c(0x7E97C2)) } }
+}
+/// One flat blot with an uneven outline of `n` points, `r` its half axes.
+fn blot(k: &mut K, n: usize, c: Vec3, r: Vec2, sd: i32, col: S) {
+    let q = |m: i32| h2(m, sd) * TAU; let mut m = MeshData::new(); m.verts.push(Vertex::new(c, Vec3::Y, vec2(c.x, c.z)));
+    for i in 0..n { let a = i as f32 / n as f32 * TAU; let w = 1.0 + 0.30 * (0.5 * (2.0 * a + q(1)).sin() + 0.34 * (3.0 * a + q(2)).sin() + 0.24 * (7.0 * a + q(3)).sin() + 0.14 * (13.0 * a + q(4)).sin()); let v = c + vec3(a.cos() * r.x * w, 0.0, a.sin() * r.y * w); m.verts.push(Vertex::new(v, Vec3::Y, vec2(v.x, v.z))) }
+    let n = n as u32; for i in 0..n { m.idx.extend([0, 1 + (i + 1) % n, 1 + i]) } k.put(m, col);
+}
+/// One metre of cloth laid over a slope to bleach, 1.15 m wide; the pieces follow the ground one by one and overlap a little. A stone on each edge.
+fn dye_run(k: &mut K) {
+    let hi = k.hi(); let m = grid(&lin(-0.575, 0.575, if hi { 8 } else { 2 }), &lin(-0.56, 0.56, if hi { 6 } else { 1 }), 70.0, |x, z| vec3(x + 0.02 * (z * 5.6).cos(), 0.045 + 0.016 * (x * 11.0).sin() + 0.012 * (z * 11.2).cos(), z)); k.put(sheet2(face(m, Vec3::Y)), CLOTH.k(1.25));
+    if k.lod < 2 { for (i, x) in [-0.52f32, 0.52].into_iter().enumerate() { k.b(vec3(x, 0.08, 0.1 - 0.2 * i as f32), vec3(0.16, 0.10, 0.20), 0.03, STONE.k(0.9)) } }
+}
+/// Barefoot from the vats, 2.6 m toward -Z: `a` four steps still wet and dark, `b` nearly walked off, one of them gone.
+fn dye_prints(k: &mut K, c: S, gone: i32) {
+    let n = [14usize, 9, 6][k.lod as usize];
+    for i in 0..4 { if i == gone { continue } let o = if i % 2 == 0 { -1.0f32 } else { 1.0 }; // stains, not tiles: a heel and a ball, flat on the ground, no two with the same outline
+        for (part, dz, r) in [(0, -0.06f32, vec2(0.062, 0.098)), (1, 0.11, vec2(0.046, 0.060))] { k.at(t(o * 0.12, 0.0, 0.98 - i as f32 * 0.65 + dz) * ry(o * -0.12), |k| blot(k, n, vec3(0.0, 0.009, 0.0), r, 40 + i * 2 + part + gone * 8, c)) } }
+}
+fn dye_prints_a(k: &mut K) { dye_prints(k, s(Mat::Concrete, 0x35507F), 9) }
+fn dye_prints_b(k: &mut K) { dye_prints(k, s(Mat::Concrete, 0x5C7592), 2) }
+/// A net hung up to dry and to be mended: two trestles, a pole, the net thrown over it with its floats along the foot. 4.4 m along X.
+fn net_frame(k: &mut K) {
+    for x in [-2.0f32, 2.0] { k.mir_z(|k| k.beam(vec3(x, 0.0, 0.62), vec3(x, 2.72, 0.02), 0.09, 0.09, 0.01, SILVER)); k.b(vec3(x, 0.95, 0.0), vec3(0.07, 0.09, 0.86), 0.01, SILVER_D); k.sb(vec3(x, 1.35, 0.0), vec3(0.14, 2.7, 0.6)) } k.rod(vec3(-2.3, 2.76, 0.0), vec3(2.3, 2.70, 0.0), 0.055, 8, SILVER);
+    let at = |x: f32, v: f32, q: f32| vec3(x + 0.05 * (v * 5.0 + x * 2.0).sin(), 2.79 - v * (2.25 + 0.16 * (x * 2.3 + q).sin()), q * (0.05 + 0.52 * v + 0.07 * (v * 3.1).sin() * (x * 1.9).cos())); let (nx, ny, r) = match k.lod { 0 => (17, 9, 0.011), 1 => (9, 5, 0.022), _ => (5, 3, 0.045) }; let tw = s(Mat::Fabric, 0x4F7A74);
+    k.mir_z(|k| { for i in 0..nx { let x = lerp(-1.85, 1.85, i as f32 / (nx - 1) as f32); let v: Vec<Vec3> = lin(0.0, 1.0, if k.hi() { 5 } else { 2 }).iter().map(|v| at(x, *v, 1.0)).collect(); k.tube(&v, &[r], 4, tw) } for j in 1..=ny { let y = j as f32 / ny as f32; let v: Vec<Vec3> = lin(-1.85, 1.85, if k.hi() { 9 } else { 3 }).iter().map(|x| at(*x, y, 1.0)).collect(); k.tube(&v, &[if j == ny { r * 1.7 } else { r }], 4, if j == ny { ROPE } else { tw }) }
+        if k.lod < 2 { for i in 0..8 { k.ball(at(-1.75 + 0.5 * i as f32, 1.0, 1.0), 0.075, if k.hi() { 8 } else { 5 }, if i % 3 == 1 { CREAM.mat(Mat::Plastic) } else { RAG.mat(Mat::Plastic) }) } } });
+    k.sb(vec3(0.0, 1.45, 0.0), vec3(3.8, 2.6, 0.16));
+}
+/// Sheaves of cut reed set up against each other: higher than a man, as deep as two.
+fn stook(k: &mut K) {
+    for i in 0..7 { let a = i as f32 * 0.9 + 0.2 * j2(i, 141); let d = vec3(a.cos() * 0.62, 0.0, a.sin() * 0.44); let h = 1.95 + 0.25 * j2(i, 142); let top = vec3(d.x * 0.28, h, d.z * 0.28); let ax = (top - d).normalize(); let c = if i % 3 == 0 { REED } else { STRAW.k(0.9) };
+        k.at(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, ax), d), |k| { k.lathe(Vec3::ZERO, &[(0.26, -0.02), (0.24, 0.35), (0.15, h * 0.62), (0.22, h * 0.82), (0.27, h * 0.96), (0.0, h * 1.02)], if k.hi() { 10 } else { 6 }, c); if k.lod < 2 { k.c(vec3(0.0, h * 0.60, 0.0), 0.165, 0.162, 0.07, 9, 0.0, ROPE); let n = if k.hi() { 12 } else { 5 }; for q in 0..n { let g = q as f32 / n as f32 * std::f32::consts::TAU; let u = vec3(g.cos(), 0.0, g.sin()); k.cone(u * 0.18 + Vec3::Y * h * 0.80, u * (0.32 + 0.08 * h2(q, 143 + i)) + Vec3::Y * h * (1.02 + 0.10 * h2(q, 150 + i)), 0.030, 0.006, 4, if q % 2 == 0 { REED } else { STRAW }) } } }) }
+    k.sb(vec3(0.0, 0.95, 0.0), vec3(1.5, 1.9, 1.15));
 }
 /// Cloud of leaf cards in an ellipsoid; the light falls on it as on one round body. Fewer, larger cards farther away.
 fn crown(k: &mut K, c: Vec3, r: Vec3, n: i32, sd: i32) { let (n, z) = match k.lod { 0 => (n * 2, 0.95), 1 => (n * 2 / 3, 1.6), _ => (n / 6, 2.9) }; for i in 0..n { let a = i as f32 * 2.399 + sd as f32; let y = 1.0 - 1.7 * (i as f32 + 0.5) / n as f32; let q = (1.0 - y * y).max(0.0).sqrt(); let d = vec3(a.cos() * q, y, a.sin() * q); let p = c + d * r * (0.62 + 0.38 * h2(i, sd)); let t = 0.78 + 0.22 * y + 0.22 * h2(i, sd + 1);

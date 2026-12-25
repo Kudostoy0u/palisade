@@ -14,12 +14,20 @@ fn buildings_stand_on_the_ground() {
     assert!(bad.is_empty(), "{} of {} buildings:\n{}", bad.len(), g.plan.blds.len(), bad.join("\n"));
 }
 
+/// A place that is authored in world metres still stands in the list where it is, not in the middle of the map.
+#[test]
+fn no_place_is_listed_at_zero() { let g = world(); let bad: Vec<_> = g.world.pois.iter().filter(|p| p.pos.length() < 1.0).map(|p| p.name.clone()).collect(); assert!(bad.is_empty(), "{bad:?}") }
+
+/// Food stops stand where one can see them from the road, not in the maize.
+#[test]
+fn food_stops_are_free_of_crops() { let g = world(); let name = |o: &WorldObject| reg().asset(o.mesh).name.as_str(); let mut n = 0; for o in &g.world.objects { let m = &reg().asset(o.mesh).name; if !m.starts_with("clutter/food_truck_") { continue } n += 1; println!("{m} at {}", o.pos); let c = vec2(o.pos.x, o.pos.z); let pump = g.world.objects.iter().filter(|q| name(q) == "clutter/gas_pump").map(|q| vec2(q.pos.x, q.pos.z).distance(c)).fold(f32::MAX, f32::min); assert!(pump > 18.0, "{m} at {} stands {pump:.0} m from a fuel pump", o.pos); assert!(!g.plan.crops.iter().any(|f| f.depth(c) > -5.0), "{m} at {} stands in a field", o.pos) } assert_eq!(n, if pal_world::places::roadside::ROADSIDE { 6 } else { 0 }) }
+
 /// Beach things lie on dry sand: above the water, below the dunes, and no ball or towel inside something solid.
 #[test]
 fn beach_things_lie_on_the_beach() {
     if !places::beaches::BEACHES { return }
     let g = world(); let w = &g.world; let small = ["beach_ball", "football", "bucket", "towel", "sand_castle", "sand_heap", "parasol"]; let (mut n, mut bad) = (0, vec![]); let name = |o: &WorldObject| reg().asset(o.mesh).name.trim_start_matches("clutter/").to_string();
-    for o in &w.objects { let m = name(o); if !small.contains(&m.as_str()) { continue } n += 1; let h = w.terrain.hf.height(o.pos.x, o.pos.z); if !(0.15..4.5).contains(&h) || (o.pos.y - h).abs() > 0.4 { bad.push(format!("{m} at {}: ground {h:.2}", o.pos)) }
+    for o in &w.objects { let m = name(o); if !small.contains(&m.as_str()) { continue } /* the towel beside the tub of a ruin is no beach thing */ let at = vec2(o.pos.x, o.pos.z); if g.plan.claims.iter().any(|c| matches!(c.key, "ruin" | "roadside") && at.cmpge(c.lo).all() && at.cmple(c.hi).all()) { continue } n += 1; let h = w.terrain.hf.height(o.pos.x, o.pos.z); if !(0.15..4.5).contains(&h) || (o.pos.y - h).abs() > 0.4 { bad.push(format!("{m} at {}: ground {h:.2}", o.pos)) }
         if let Some(q) = w.objects.iter().find(|q| q.solid && !small.contains(&name(q).as_str()) && !name(q).starts_with("world/") && vec2(q.pos.x - o.pos.x, q.pos.z - o.pos.z).length() < 0.5) { bad.push(format!("{m} at {} stands in {}", o.pos, name(q))) } }
     println!("{n} beach things"); if n == 0 { println!("NOT CHECKED: no cache of the real meshes"); return } assert!(n > 100 && bad.is_empty(), "{n} things, bad:\n{}", bad.join("\n"));
 }
@@ -55,7 +63,7 @@ fn loot_is_above_ground_and_in_reach() {
     println!("{n} loot spots over 10 seeds, {} failures", bad.len()); assert!(bad.is_empty(), "{} failures:\n{}\n{}", bad.len(), bad.iter().take(60).cloned().collect::<Vec<_>>().join("\n"), proxy::cache_note().unwrap_or_default());
 }
 /// Meshes that hang on purpose, whole names only, each with its reason. A region that hangs something new adds a line here.
-const HANGS: &[(&str, &str)] = &[("clutter/dock", "a pier's deck, carried by posts that are pieces of their own"), ("high/cable_cabin", "hangs from the cable-car rope; the rope is drawn without a collider"), ("high/cable_cabin_steep", "the same cabin on the steep part of the rope"), ("clutter/dock_inner", "the same deck without fender and cleats, for the inside of wide decks"), ("clutter/dock_post", "stands on the bed under water or mud, which the check does not see")];
+const HANGS: &[(&str, &str)] = &[("crane/load", "hangs from the crane's trolley; the rope is part of the jib"), ("clutter/dock", "a pier's deck, carried by posts that are pieces of their own"), ("high/cable_cabin", "hangs from the cable-car rope; the rope is drawn without a collider"), ("high/cable_cabin_steep", "the same cabin on the steep part of the rope"), ("clutter/dock_inner", "the same deck without fender and cleats, for the inside of wide decks"), ("clutter/dock_post", "stands on the bed under water or mud, which the check does not see")];
 /// QA-011: nothing hangs in the air. The lowest point of every object is at the terrain, on another object, or on water.
 #[test]
 fn nothing_floats() {
@@ -71,7 +79,7 @@ fn nothing_floats() {
 fn planned_props_are_placed() {
     let author = pois::author(ISLAND_SEED); let g = world(); let count = |m: &str| g.world.objects.iter().filter(|o| reg().asset(o.mesh).name == m).count(); let mut want = std::collections::BTreeMap::new(); for p in &author.props { *want.entry(p.mesh.clone()).or_insert(0usize) += 1 }
     let mut bad = vec![]; let mut line = vec![]; for (m, n) in &want { let have = count(m); let known = reg().get(m).is_some(); if have < *n { line.push(format!("{m} {have}/{n}")) } if known && dress::fixture(m) && have < *n { bad.push(format!("{m}: planned {n}, placed {have}")) } } println!("fewer than planned (fences open for paths): {line:?}"); println!("lost {} of {}: {:?}", g.plan.lost.len(), author.props.len(), g.plan.lost);
-    assert_eq!(count("clutter/gas_pump"), 10); assert!(bad.is_empty(), "{bad:?}"); assert!(!g.plan.lost.iter().any(|l| dress::fixture(&l.0)), "{:?}", g.plan.lost); assert!(g.plan.lost.len() * 50 < author.props.len(), "{} of {} lost", g.plan.lost.len(), author.props.len());
+    assert_eq!(count("clutter/gas_pump"), 12); assert!(bad.is_empty(), "{bad:?}"); assert!(!g.plan.lost.iter().any(|l| dress::fixture(&l.0)), "{:?}", g.plan.lost); assert!(g.plan.lost.len() * 50 < author.props.len(), "{} of {} lost", g.plan.lost.len(), author.props.len());
 }
 
 /// Asphalt never just stops: at every end that meets no other road or paving it is gone, and it thins out over at least 6 m before that.
@@ -98,7 +106,9 @@ fn crops_can_be_asked_for() {
 /// A region's own footways (`city/pavement`) count for its town as well.
 // limit: Quillhaven 129 -> 30, the new town has one street with seven houses; counted 24 Dec 00:43, World agreed
 // Lanternmouth: slate from wall to wall since 24 Dec, no kerbed streets, QA yes
-const FOOTWAYS: &[(&str, usize)] = &[("Carillon", 164), ("Copperleaf", 86), ("Glasswort Co-op", 38), ("Gritstone Cut", 2), ("Meridian Array", 44), ("Port Ballast", 39), ("Quillhaven", 30), ("Sluicegate", 5), ("The Slipway", 18), ("Windsock Field", 0), ("Zenith Station", 3)];
+// Port Ballast: new port, three houses on the bank street, seen from above 24 Dec, QA yes
+// Port Ballast 30: the ballast road meets the bank street at x 640 since 03:03, its tar covers two pieces (QA yes 24 Dec 03:30).
+const FOOTWAYS: &[(&str, usize)] = &[("Carillon", 164), ("Copperleaf", 86), ("Glasswort Co-op", 38), ("Gritstone Cut", 2), ("Port Ballast", 31), ("Quillhaven", 30), ("Sluicegate", 5), ("The Slipway", 18), ("Windsock Field", 0), ("Zenith Station", 3)];
 #[test]
 fn footways_lie_flat() {
     let g = world(); let w = &g.world; let mut n = 0; let mut bad = vec![]; let mut tris = std::collections::BTreeMap::new();
@@ -163,7 +173,7 @@ fn one_bonded_place_in_every_region() {
 fn strips_touch_the_tar() {
     let g = world(); let t = &g.world.terrain; let n = t.hf.n; let shows = |q: Vec2| { let f = (q + WORLD_HALF).clamp(Vec2::ZERO, Vec2::splat(n as f32 - 1.001)); let (x, z) = (f.x as usize, f.y as usize); let k = f.fract(); let at = |a: usize, b: usize| t.splat_b[(z + b) * n + x + a][2] as f32; let v = math::lerp(math::lerp(at(0, 0), at(1, 0), k.x), math::lerp(at(0, 1), at(1, 1), k.x), k.y); v >= terrain::TAR_SHOWS as f32 };
     let mut bad = vec![]; let cuts = terrain::breaks(&g.plan); let mut worst = 1.0f32; for b in &cuts { let v = b.u.perp(); let (mut hit, mut all, mut loose) = (0, 0, 0); for i in -7..=7 { let q = b.c + v * (i as f32 / 10.0 * b.half); let edge = q - b.u * b.past(q); for back in [0.0f32, 0.6, 1.2, 1.8] { all += 1; hit += shows(edge - b.u * back) as i32 } loose += shows(edge + b.u * 2.6) as i32 } let part = hit as f32 / all as f32; worst = worst.min(part); if part < 0.9 || loose > 0 { bad.push(format!("the end at {} of {:?}: {:.0} % of the tar before the band shows, {loose} of 15 points beyond it", b.c, g.plan.roads[b.road].name, part * 100.0)) } }
-    let (mut strips, mut gaps) = (0usize, vec![]); for o in &g.world.objects { let name = &reg().asset(o.mesh).name; if !name.starts_with("world/edge_tar") { continue } strips += 1; let p = o.pos + o.rot * vec3(0.0, 0.0, 0.25); if !shows(vec2(p.x, p.z)) { gaps.push(o.pos) } }
+    let (mut strips, mut gaps) = (0usize, vec![]); for o in &g.world.objects { let name = &reg().asset(o.mesh).name; if !name.starts_with("world/edge_tar") { continue } strips += 1; /* whole tar already under its straight side, along the whole length: earth wins in the shader until about 240 of 255 */ let full = |x: f32| { let p = o.pos + o.rot * vec3(x, 0.0, 0.1); let k = terrain::Ground::idx(vec2(p.x, p.z)); t.splat_b[k][2] >= 240 }; if ![-1.7, 0.0, 1.7].into_iter().all(full) { gaps.push(o.pos) } }
     println!("{} broken ends, least tar before the band {:.0} %; {} of {strips} strips with earth between them and the tar", cuts.len(), worst * 100.0, gaps.len()); assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), cuts.len(), bad.join("\n")); assert!(strips > 100, "{strips}"); assert!(gaps.len() * 50 < strips, "{} of {strips} strips do not touch the tar, e.g. {:?}", gaps.len(), &gaps[..gaps.len().min(8)]);
 }
 /// Regions cross over at a border instead of switching: one alone in the middle of an area, about half and half on the line, never a jump.
@@ -179,4 +189,88 @@ fn banks_beside_pads() {
     let g = world(); let hf = &g.world.terrain.hf; let mut rows = vec![]; for q in g.plan.pois.iter().filter(|q| q.named) { let r = q.radius + 40.0; let near: Vec<_> = g.plan.pads.iter().filter(|a| (a.c - q.pos).abs().cmplt(a.half + r).all()).collect(); let (mut a35, mut a45, mut worst) = (0usize, 0usize, (0.0f32, Vec2::ZERO)); let n = r as i32;
         for z in -n..=n { for x in -n..=n { let p = q.pos + vec2(x as f32, z as f32); let h = hf.height(p.x, p.y); if h < 0.5 { continue } let d = near.iter().map(|a| ((p - a.c).abs() - a.half).max(Vec2::ZERO).length()).fold(f32::MAX, f32::min); if !(0.5..24.0).contains(&d) { continue } let s = vec2(hf.height(p.x + 1.0, p.y) - hf.height(p.x - 1.0, p.y), hf.height(p.x, p.y + 1.0) - hf.height(p.x, p.y - 1.0)).length() * 0.5; if s > 0.7 { a35 += 1 } if s > 1.0 { a45 += 1 } if s > worst.0 { worst = (s, p) } } }
         rows.push(format!("BANK {:<18} {a35:5} m2 over 35 deg, {a45:5} over 45, steepest {:.0} deg at ({:.0}, {:.0})", q.name, worst.0.atan().to_degrees(), worst.1.x, worst.1.y)) } println!("{}", rows.join("\n"));
+}
+
+/// Loot inside open containers stands on their floor. It used to be planned at ground level, below that floor, and was then pushed out through the wall.
+#[test]
+fn containers_hold_their_loot() {
+    let g = world(); let boxes: Vec<_> = g.world.objects.iter().filter(|o| { let n = &reg().asset(o.mesh).name; n.starts_with("clutter/container_open") || n == "south/box_open" }).collect();
+    let (mut full, mut below) = (vec![false; boxes.len()], vec![]);
+    for l in &g.world.loot { for (i, b) in boxes.iter().enumerate() { let q = b.rot.inverse() * (l.pos - b.pos); if q.x.abs() > 1.1 || q.z.abs() > 2.9 || q.y.abs() > 1.0 { continue } if q.y > 0.1 { full[i] = true } else { below.push(l.pos) } } }
+    let inside = full.iter().filter(|f| **f).count(); println!("{} open containers, {inside} with loot on their floor", boxes.len()); assert!(below.is_empty(), "loot below the floor of a container: {below:?}"); assert!(boxes.len() >= 20, "only {} open containers on the island", boxes.len()); // limit: 40 % is what 10 of 24 was, QA yes 24 Dec
+    assert!(inside * 5 >= boxes.len() * 2, "only {inside} of {} containers hold loot: the others were pushed out, see `into_containers` in place.rs", boxes.len());
+}
+
+/// A car gets up every road: no made road is steeper than a mountain pass, least of all right before a bridge.
+#[test]
+fn roads_can_be_driven() {
+    let g = world(); let hf = &g.world.terrain.hf; let mut bad = vec![];
+    for r in g.plan.roads.iter().filter(|r| matches!(r.cover, plan::Cover::Asphalt | plan::Cover::Gravel)) {
+        let bridge = |p: Vec2| r.bridges.iter().any(|b| { let (d, t) = terrain::seg_dist(p, b.0, b.1); d < 1.5 && t > 0.001 && t < 0.999 });
+        let l = terrain::road_line(r); let mut worst = (0.0f32, Vec2::ZERO); let mut long = 0.0;
+        for i in 3..l.len() { let (a, b) = (l[i - 3], l[i]); if bridge(a) || bridge(b) || bridge(l[i - 1]) { continue } let d = a.distance(b); if d < 1.0 { continue } let k = (hf.height(b.x, b.y) - hf.height(a.x, a.y)).abs() / d; if k > 0.20 { long += l[i].distance(l[i - 1]) } if k > worst.0 { worst = (k, b) } }
+        if worst.0 > 0.20 { println!("STEEP {:<30} {:?} {:.0} % at ({:.0}, {:.0}), {long:.0} m over 20 %, bridges {:?}", r.name, r.cover, worst.0 * 100.0, worst.1.x, worst.1.y, r.bridges) }
+        if worst.0 > MAX_GRADE { bad.push(format!("{} rises {:.0} % at {}", r.name, worst.0 * 100.0, worst.1)) } }
+    assert!(bad.is_empty(), "{} roads too steep to drive:\n{}", bad.len(), bad.join("\n"));
+}
+/// Steepest grade of a made road, over six metres.
+const MAX_GRADE: f32 = 0.30;
+
+/// Behind the storm houses the ground stands a storey higher than their floor. The step belongs inside the walls: open, it is a face nobody can stand on (QA-058).
+#[test]
+fn steps_stay_inside_the_storm_houses() {
+    let hf = &world().world.terrain.hf;
+    let mut bad = vec![];
+    for o in &world().world.objects {
+        let name = &reg().asset(o.mesh).name;
+        if !["high/storm_house", "high/storm_window", "high/storm_blind"].contains(&name.as_str()) { continue }
+        let (mut lowest, mut highest) = (f32::MAX, f32::MIN);
+        for iz in -4..18 {
+            for ix in -9..=9 {
+                let at = |x: f32, z: f32| { let p = o.pos + o.rot * vec3(x, 0.0, z); hf.height(p.x.round(), p.z.round()) };
+                let (x, z) = (ix as f32, iz as f32);
+                let y = at(x, z);
+                lowest = lowest.min(y);
+                highest = highest.max(y);
+                for (nx, nz) in [(x + 1.0, z), (x, z + 1.0)] {
+                    let mid = vec2((x + nx) * 0.5, (z + nz) * 0.5);
+                    // walls: 9.6 m wide, 10.6 m deep, 0.6 m thick, plus half a metre of ground vertices around them
+                    let in_wall = mid.x.abs() < 5.4 && mid.y < 11.2 && (mid.x.abs() > 3.7 || mid.y > 9.4);
+                    if (at(nx, nz) - y).abs() > 2.6 && !in_wall { bad.push(format!("{name}: {:.1} m at {mid:.1} before the house", at(nx, nz) - y)) }
+                }
+            }
+        }
+        println!("{name}: ground from {lowest:.1} to {highest:.1}");
+        assert!(highest - lowest > 3.0, "{name}: no high ground behind it any more, the hatch hangs in the air");
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Whether blades of grass grow at a point: the rule of `grass_vs` in pal_render (density times share of grass and meadow in the ground).
+fn grassy(t: &Terrain, q: Vec2) -> bool {
+    let k = terrain::Ground::idx(q);
+    t.tint[k][3] > 12 && t.splat_a[k][0] as u32 + t.splat_a[k][1] as u32 > 72 && t.hf.h[k] > 0.35
+}
+/// No grass comes through a floor: a point with a floor at most 45 cm above the ground and a roof or a storey over it has no blades.
+#[test]
+fn no_grass_indoors() {
+    let g = world();
+    let t = &g.world.terrain;
+    let mut p = phys::PhysWorld::new(ground(&g.world));
+    for (i, o) in g.world.objects.iter().enumerate().filter(|o| o.1.solid) { p.add_all(&reg().asset(o.mesh).shapes, o.pos, o.rot, o.scale, phys::Owner::Object(i as u32)); }
+    let what = |o: phys::Owner| if let phys::Owner::Object(i) = o { reg().asset(g.world.objects[i as usize].mesh).name.as_str() } else { "" };
+    let mut rooms: std::collections::BTreeMap<String, (usize, Vec2)> = Default::default();
+    for z in -1000..1000 { for x in -1000..1000 {
+        let q = vec2(x as f32, z as f32);
+        if !grassy(t, q) { continue }
+        let h = t.hf.height(q.x, q.y);
+        let Some(floor) = p.raycast(vec3(q.x, h + 0.9, q.y), Vec3::NEG_Y, 1.0, |_| false) else { continue };
+        let up = h + 0.9 - floor.t;
+        if what(floor.owner).is_empty() || !(0.005..0.45).contains(&(up - h)) { continue }
+        let Some(roof) = p.raycast(vec3(q.x, h + 0.9, q.y), Vec3::Y, 9.0, |_| false) else { continue };
+        let e = rooms.entry(format!("{} under {}", what(floor.owner), what(roof.owner))).or_insert((0, q)); e.0 += 1;
+    } }
+    let n: usize = rooms.values().map(|r| r.0).sum();
+    for (k, r) in &rooms { println!("GRASS {:5} m2 on {k}, e.g. {}", r.0, r.1); }
+    assert!(n == 0, "{n} square metres of floor with grass coming through");
 }

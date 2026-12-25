@@ -36,7 +36,7 @@ pub static POOL: [Commission; 33] = [
     c("out_far", "Eliminate a player from beyond forty metres", "Hold your breath, allow for the drop, apologise afterwards.", FarElims, 1, 160).gate(FarElims, 0.2),
     c("damage", "Deal 250 damage", "Shots that miss are free. We are asking about the other kind.", Damage, 250, 120).gate(Damage, 84.0),
     c("damage_more", "Deal 600 damage", "Steady hands. The first shot from a rested gun goes where you look.", Damage, 600, 160).gate(Damage, 210.0),
-    c("heads", "Land three head shots", "Aim a hand higher than feels polite.", HeadHits, 3, 140).gate(HeadHits, 1.0),
+    c("heads", "Land three headshots", "Aim a hand higher than feels polite.", HeadHits, 3, 140).gate(HeadHits, 1.0),
     c("raise", "Build twenty-five pieces", "Walls, floors, ramps, roofs. Straight is good. Quick is better.", Pieces, 25, 120).first(),
     c("raise_more", "Build ninety pieces", "By the end of this one your hands will do it without you.", Pieces, 90, 160).gate(Pieces, 30.0),
     c("ramps", "Build eight ramps", "The view is better from up there. So is the argument.", Ramps, 8, 120).first(),
@@ -93,5 +93,5 @@ pub(crate) fn draw(f: &Facts) -> Slot {
 /// The three open commissions come from three different kinds of play.
 fn family(m: Metric) -> u8 {
     match m { Places | NewPlaces | NamedPlace => 0, Landings => 1, Lockers | AmmoCases | Crates => 2, Elims | CloseElims | FarElims | HeadHits | Damage => 3, Circles | Minutes | Halves | Tens => 4,
-        Pieces | Ramps | BrickPieces | MetalPieces | Edits => 5, Timber | Brick | Metal | WeakPoints => 6, Heals | Cells => 7, Metres => 8 }
+        Pieces | Walls | Ramps | BrickPieces | MetalPieces | Edits => 5, Timber | Brick | Metal | WeakPoints => 6, Heals | Cells => 7, Metres => 8 }
 }

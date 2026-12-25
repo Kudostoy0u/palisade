@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 const BLOCK: u32 = 0x4A5058; const BAND: u32 = 0xE06A2B; const BEAK: u32 = 0x8D979D; const SOCKET: u32 = 0x343B47; const TUBE: u32 = 0x9BA4A8; const RUBBER: u32 = 0x272C36; const WEB: u32 = 0xC9622F; const STEEL: u32 = 0x848C91;
 const FACE: f32 = 0.302;
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_icebeak", parts, sockets: sockets(HEAD - 0.002, FACE) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_icebeak", title: "Icebeak", line: "A heavy block in front, a cold beak behind, a strap for the wrist.", parts, sockets: sockets(HEAD - 0.002, FACE) };
 
 /// Half height of the hammer block at `f` ahead: waist, shoulder, block, slight flare at the beaten face.
 fn block_half(f: f32) -> f32 { lerp(0.0240, 0.0440, smoothstep(0.118, 0.172, f)) + 0.0022 * smoothstep(0.280, 0.302, f) }

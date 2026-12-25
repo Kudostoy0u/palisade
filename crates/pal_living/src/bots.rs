@@ -22,7 +22,10 @@ impl Living {
     /// Between `AiDirector::think` and `before`: bots open the doors in their way. One in six closes the door behind itself, the same ones every time.
     pub fn assist(&mut self, sim: &Sim, inputs: &mut [InputFrame], driven: impl Fn(ActorId) -> bool) {
         for (i, a) in sim.actors.iter().enumerate().take(self.claim.len()) {
-            if !a.alive || a.mv.mode != MoveMode::Ground || !driven(a.id) { continue } let Some(inp) = inputs.get_mut(i) else { continue }; if inp.use_held || inp.use_pressed { continue }
+            if !a.alive || a.mv.mode != MoveMode::Ground || !driven(a.id) { continue } let Some(inp) = inputs.get_mut(i) else { continue };
+            // the harvester sounds her horn at it
+            if let Some(d) = self.movers.aside(sim, a) { inp.mv = vec2(d.dot(math::yaw_right(inp.yaw)), d.dot(math::yaw_dir(inp.yaw))).normalize_or(Vec2::X) }
+            if inp.use_held || inp.use_pressed { continue }
             let mut want = None;
             // a finger needs a moment between two presses; bots do not all press on the same tick
             if (sim.tick + i as u64) % 8 == 0 { want = door_ahead(self, a, inp, HAND); if let Some(door) = want { let h = (door as u64 ^ (i as u64) << 20).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;

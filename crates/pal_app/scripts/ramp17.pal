@@ -1,0 +1,6 @@
+play transport; until phase=transport 40; wait 5
+look 0 0; wait 0.7; shot back0
+look 90 0; wait 0.7; shot back90
+look 180 0; wait 0.7; shot back180
+look 270 0; wait 0.7; shot back270
+quit

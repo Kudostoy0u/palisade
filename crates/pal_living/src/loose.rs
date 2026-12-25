@@ -24,6 +24,10 @@ const SPECS: [Spec; 7] = [
     Spec { r: 0.13, lift: 0.30, touch: 0.58, gravity: 18.0, air: 0.3, roll: 5.0, bounce: 0.22, kick: 1.15, loft: 0.35, punch: 5.5, from: 2.2, lies: Some(-0.24), ..spec("clutter/traffic_cone", LooseKind::Cone) },
     Spec { r: 0.13, lift: 0.13, touch: 0.48, gravity: 18.0, air: 0.3, roll: 2.4, bounce: 0.3, kick: 0.9, loft: 0.3, punch: 7.0, from: 1.5, lies: Some(0.15), ..spec("clutter/bucket", LooseKind::Bucket) },
     Spec { r: 0.35, lift: 0.2, touch: 0.55, ..spec("clutter/sand_castle", LooseKind::Castle) }];
+/// What balls score in: open toward -Z, posts at 1.3 m to both sides, rope at 1.34 m.
+/// Balls over a goal line ring the bell.
+pub const GOALS: bool = true;
+const GOAL: (&str, f32, f32) = ("clutter/oar_goal", 1.3, 1.34);
 /// What is left of a castle.
 pub const HEAP: &str = "clutter/sand_heap";
 /// So many are awake at most; the one that has been rolling longest lies down for the next.
@@ -42,7 +46,8 @@ pub enum State { /// where the world placed it, or where it came to rest
 pub struct Body { pub object: u32, pub kind: LooseKind, pub state: State, /// middle, now and one tick ago
     pub pos: Vec3, was: Vec3, pub rot: Quat, turned: Quat, pub vel: Vec3, spin: Vec3, spec: u8, scale: f32, /// away from its first place
     pub moved: bool, still: f32, age: f32, wait: f32, quiet: f32, /// rests on something that can be destroyed
-    held: bool }
+    held: bool, /// who touched it last
+    by: Option<ActorId> }
 impl Body {
     fn spec(&self) -> &'static Spec { &SPECS[self.spec as usize % SPECS.len()] }
     fn r(&self) -> f32 { self.spec().r * self.scale }
@@ -51,7 +56,10 @@ impl Body {
 }
 pub struct Loose { pub all: Vec<Body>, /// ids of `all` by first place; those that have moved are in `away`
     grid: Vec<Vec<u16>>, away: Vec<u16>, awake: Vec<u16>, seen: Vec<u32>, /// at their first place again, to be shown there
-    back: Vec<u32>, cars: Vec<(Vec3, Quat, Vec3, Option<ActorId>)>, heap: Option<MeshId> }
+    back: Vec<u32>, cars: Vec<(Vec3, Quat, Vec3, Option<ActorId>)>, heap: Option<MeshId>, /// object, foot, turn back into its own frame, size
+    goals: Vec<(u32, Vec3, Quat, f32)> }
+/// Did the way `a`..`b` lead into this goal from its open side?
+fn scored(g: &(u32, Vec3, Quat, f32), a: Vec3, b: Vec3) -> bool { let (a, b) = (g.2 * (a - g.1) / g.3, g.2 * (b - g.1) / g.3); if a.z > 0.0 || b.z <= 0.0 { return false } let q = a.lerp(b, a.z / (a.z - b.z)); q.x.abs() < GOAL.1 && (-0.3..GOAL.2).contains(&q.y) }
 
 fn cell(p: Vec2) -> (i32, i32) { let q = (p / CELL).floor(); (q.x as i32 + SIDE / 2, q.y as i32 + SIDE / 2) }
 /// Distance from `p` to the way `a`..`b`.
@@ -64,8 +72,9 @@ impl Loose {
         let ids: Vec<Option<MeshId>> = SPECS.iter().map(|s| reg.get(s.mesh)).collect(); let mut all = vec![]; let mut grid = vec![vec![]; (SIDE * SIDE) as usize];
         for (i, o) in sim.world.objects.iter().enumerate() { let Some(k) = ids.iter().position(|m| *m == Some(o.mesh)) else { continue }; if all.len() >= u16::MAX as usize { break } let c = cell(o.pos.xz()); if c.0 < 0 || c.1 < 0 || c.0 >= SIDE || c.1 >= SIDE { continue }
             grid[(c.1 * SIDE + c.0) as usize].push(all.len() as u16); let pos = o.pos + o.rot * (Vec3::Y * SPECS[k].lift * o.scale);
-            all.push(Body { object: i as u32, kind: SPECS[k].kind, state: State::Rest, pos, was: pos, rot: o.rot, turned: o.rot, vel: Vec3::ZERO, spin: Vec3::ZERO, spec: k as u8, scale: o.scale, moved: false, still: 0.0, age: 0.0, wait: 0.0, quiet: 0.0, held: false }) }
-        let n = all.len(); Loose { all, grid, away: Vec::with_capacity(n), awake: Vec::with_capacity(MOST + 1), seen: Vec::with_capacity(n), back: vec![], cars: Vec::with_capacity(32), heap: reg.get(HEAP) }
+            all.push(Body { object: i as u32, kind: SPECS[k].kind, state: State::Rest, pos, was: pos, rot: o.rot, turned: o.rot, vel: Vec3::ZERO, spin: Vec3::ZERO, spec: k as u8, scale: o.scale, moved: false, still: 0.0, age: 0.0, wait: 0.0, quiet: 0.0, held: false, by: None }) }
+        let net = reg.get(GOAL.0); let goals = sim.world.objects.iter().enumerate().filter(|(_, o)| GOALS && net == Some(o.mesh) && o.scale > 0.0).map(|(i, o)| (i as u32, o.pos, o.rot.inverse(), o.scale)).collect();
+        let n = all.len(); Loose { goals, all, grid, away: Vec::with_capacity(n), awake: Vec::with_capacity(MOST + 1), seen: Vec::with_capacity(n), back: vec![], cars: Vec::with_capacity(32), heap: reg.get(HEAP) }
     }
     /// Where the vehicles are, before `step`.
     pub fn vehicles(&mut self, v: &[VehicleSnapshot]) { self.cars.clear(); self.cars.extend(v.iter().filter(|c| c.vel.length_squared() > 2.0 && c.pos.is_finite()).take(32).map(|c| (c.pos, c.rot, c.vel, c.driver))) }
@@ -80,7 +89,7 @@ impl Loose {
         let s = b.spec(); let (object, what, pos) = (b.object, b.kind, b.pos);
         if !b.moved { b.moved = true; self.away.push(k); self.seen.push(object); sim.take_colliders(object); }
         if what == LooseKind::Castle { b.state = State::Heap; sim.events.push(GameEvent::Living(LivingEvent::Crumbled { object, what, pos, actor: who })); return }
-        let speed = vel.length(); b.vel = vel; b.wait = AGAIN; b.still = 0.0; b.age = 0.0; b.held = false; let roll = Vec3::Y.cross(vec3(vel.x, 0.0, vel.z)); b.spin = if s.lies.is_some() { roll * 2.2 } else { roll / b.r().max(0.05) * 0.6 };
+        let speed = vel.length(); b.vel = vel; b.by = who.or(b.by); b.wait = AGAIN; b.still = 0.0; b.age = 0.0; b.held = false; let roll = Vec3::Y.cross(vec3(vel.x, 0.0, vel.z)); b.spin = if s.lies.is_some() { roll * 2.2 } else { roll / b.r().max(0.05) * 0.6 };
         if b.state != State::Awake { b.state = State::Awake; b.was = b.pos; b.turned = b.rot; if self.awake.len() >= MOST { let old = &mut self.all[self.awake.remove(0) as usize]; old.state = State::Rest; old.vel = Vec3::ZERO; old.held = true } self.awake.push(k) }
         if speed > 1.0 { sim.events.push(GameEvent::Living(LivingEvent::Knocked { object, what, pos, speed, actor: who })); if let Some(a) = who { if heard.len() < 64 { heard.push((a, pos, if s.lies.is_some() { 14.0 } else { 8.0 })) } } }
     }
@@ -99,6 +108,7 @@ impl Loose {
             GameEvent::PieceDestroyed { pos, half, .. } => self.wake(pos, half), _ => {} } }
         let mut i = 0; while i < self.awake.len() { let b = &mut self.all[self.awake[i] as usize]; let hard = roll(b, &sim.phys, &sim.world);
             if hard > 1.2 && b.quiet <= 0.0 { b.quiet = 0.09; sim.events.push(GameEvent::Living(LivingEvent::Bounced { object: b.object, what: b.kind, pos: b.pos, speed: hard })) }
+            if matches!(b.kind, LooseKind::Football | LooseKind::BeachBall) { if let Some(g) = self.goals.iter().find(|g| scored(g, b.was, b.pos) && sim.objects.get(g.0 as usize).is_some_and(|o| o.alive)) { b.vel *= 0.15; /* the net holds it */ sim.events.push(GameEvent::Living(LivingEvent::Goal { goal: g.0, ball: b.object, pos: b.pos, actor: b.by })) } }
             if b.state == State::Awake { i += 1 } else { self.awake.remove(i); } }
     }
     fn people(&mut self, sim: &mut Sim, heard: &mut Vec<(ActorId, Vec3, f32)>) {
@@ -127,15 +137,15 @@ impl Loose {
             let Some(b) = self.all.get_mut(k as usize) else { continue };
             let Some(o) = w.objects.get(b.object as usize) else { continue };
             let pos = o.pos + o.rot * (Vec3::Y * b.spec().lift * o.scale);
-            *b = Body { state: State::Rest, pos, was: pos, rot: o.rot, turned: o.rot, vel: Vec3::ZERO, spin: Vec3::ZERO, moved: false, still: 0.0, age: 0.0, wait: 0.0, quiet: 0.0, held: false, ..*b };
+            *b = Body { state: State::Rest, pos, was: pos, rot: o.rot, turned: o.rot, vel: Vec3::ZERO, spin: Vec3::ZERO, moved: false, still: 0.0, age: 0.0, wait: 0.0, quiet: 0.0, held: false, by: None, ..*b };
             self.back.push(b.object);
         }
     }
     pub fn drain_visible(&mut self, mut f: impl FnMut(u32, bool)) { for o in self.seen.drain(..) { f(o, false) } for o in self.back.drain(..) { f(o, true) } }
     fn pose(&self, b: &Body, w: &WorldData, alpha: f32) -> Option<Drawn> {
-        let o = w.objects.get(b.object as usize)?; match b.state { State::Gone => None, State::Heap => Some(Drawn { object: b.object, mesh: self.heap?, pos: o.pos, rot: o.rot }),
-            State::Rest => Some(Drawn { object: b.object, mesh: o.mesh, pos: b.origin(b.pos, b.rot), rot: b.rot }),
-            State::Awake => { let a = alpha.clamp(0.0, 1.0); let (p, q) = (b.was.lerp(b.pos, a), b.turned.slerp(b.rot, a)); Some(Drawn { object: b.object, mesh: o.mesh, pos: b.origin(p, q), rot: q }) } } }
+        let o = w.objects.get(b.object as usize)?; match b.state { State::Gone => None, State::Heap => Some(Drawn::new(b.object, self.heap?, o.pos, o.rot)),
+            State::Rest => Some(Drawn::new(b.object, o.mesh, b.origin(b.pos, b.rot), b.rot)),
+            State::Awake => { let a = alpha.clamp(0.0, 1.0); let (p, q) = (b.was.lerp(b.pos, a), b.turned.slerp(b.rot, a)); Some(Drawn::new(b.object, o.mesh, b.origin(p, q), q)) } } }
     pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alpha: f32, mut f: impl FnMut(Drawn)) { for &k in &self.away { let b = &self.all[k as usize]; if b.pos.distance_squared(eye) < range * range { if let Some(d) = self.pose(b, w, alpha) { f(d) } } } }
     /// How this object looks now, if it is one of ours and has moved.
     pub fn look(&self, w: &WorldData, object: u32, alpha: f32) -> Option<Drawn> { let b = self.away.iter().map(|k| &self.all[*k as usize]).find(|b| b.object == object)?; self.pose(b, w, alpha) }

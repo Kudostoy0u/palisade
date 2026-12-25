@@ -1,5 +1,10 @@
 //! Character controller and third-person camera: pure functions over MoveState + PhysWorld.
 //!
+//! **Start with** [`MoveState`] (where a body is and what it is doing), [`step`] (one tick of walking, falling, gliding, swimming), [`CameraRig`]
+//! (the camera behind it).
+//!
+//! **Not here:** health, items and events of the match (pal_sim), poses (pal_character), camera shake and kick (`feel.rs` in pal_app).
+//!
 //! How the body meets the world (why it never catches on edges): walking is driven by a *support* query at the feet (what surface is under the
 //! centre, or under the rim of the feet at a ledge), while a capsule that starts `STEP_UP` above the feet handles walls and ceilings.
 //! Everything the feet can step on is therefore invisible to the wall solver. Physical position is exact and immediate; `step_offset`
@@ -9,13 +14,22 @@
 mod air;
 mod camera;
 mod controller;
+mod downhill;
+mod ladder;
+pub use ladder::Ladder;
+mod crowd;
 mod probe;
+pub use probe::steep_terrain;
+/// The camera passes by this primitive (a post, a rail, a trunk) instead of being pushed in; what is drawn there fades.
+pub fn lens_passes(c: &phys::Near) -> bool { probe::slight(c) }
 mod slide;
 mod swim;
 pub use air::{AirState, NEW_AIR};
 pub use camera::*;
 pub use controller::*;
-pub use slide::{SLIDE, SLIDE_END, SLIDE_FROM, SLIDE_KICK, SLIDE_REST, SLIDE_TOP};
+pub use downhill::{Downhill, DOWNHILL};
+pub use crowd::{apart, nudge, Stander, APART, KEEP};
+pub use slide::{slippery, SLIDE, SLIDE_END, SLIDE_FROM, SLIDE_KICK, SLIDE_REST, SLIDE_TOP};
 pub use swim::{CLIMB_OUT, SWIM_CYCLE, SWIM_HOLD};
 use pal_core::{phys::*, *};
 
@@ -45,6 +59,7 @@ pub struct MoveState { /// feet position
     pub see_over: bool,
     /// On ground too steep to stand on, sliding down (set by `step`).
     pub sliding: bool,
+    pub on_ladder: bool, pub(crate) ladder_rest: f32,
     /// Seconds into a sprint slide (see `slide.rs`), 0 when there is none. Not `sliding`, which is losing hold on a steep slope.
     pub slide: f32,
     /// Seconds until the next slide may start.
@@ -53,6 +68,10 @@ pub struct MoveState { /// feet position
     pub slide_buf: f32, pub slide_air: f32,
     /// How far view and crosshair ray are lifted over that crop right now, metres: eased by `step`, gone while aiming down sights (see `raise`). Body, hit shapes and muzzle stay.
     pub raised: f32,
+    /// Does a player hold a gun ready, neither building nor editing? Whoever knows it sets it before `step`; view and aim then stand farther to his right (`wide`).
+    pub armed: bool,
+    /// How long for, seconds, and how far they have gone there, 0..1: out half a second after he took the gun, back at once.
+    pub armed_for: f32, pub wide: f32,
     /// How far the floor under this actor went in this tick, metres (moving machines, ferries). Add to it before `step`, which takes him along and clears it. Not part of `vel`.
     pub floor_by: Vec3,
     /// How far that floor turned to the left, radians. Taken and cleared by `step`; view and body stay with the player's own hand for now.
@@ -68,8 +87,9 @@ pub struct MoveState { /// feet position
     pub(crate) freeing: Option<Vec3>, /// speed of the floor in this tick
     pub(crate) floor_v: Vec2 }
 #[derive(Clone, Copy, Debug)]
-pub struct MoveMods { pub speed_mul: f32, pub ads: f32, pub can_sprint: bool, pub max_y: f32 }
-impl Default for MoveMods { fn default() -> Self { MoveMods { speed_mul: 1.0, ads: 0.0, can_sprint: true, max_y: 1000.0 } } }
+pub struct MoveMods { pub speed_mul: f32, pub ads: f32, pub can_sprint: bool, pub max_y: f32, /// he stands on a floor that is marked as slippery (`slippery`)
+    pub slick: bool, pub ladder: Option<Ladder> }
+impl Default for MoveMods { fn default() -> Self { MoveMods { speed_mul: 1.0, ads: 0.0, can_sprint: true, max_y: 1000.0, slick: false, ladder: None } } }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MoveEvent { Jumped, Landed { speed: f32, fall_height: f32 }, Footstep { loud: f32 }, GliderOpened, GliderClosed, SlideStart { speed: f32 }, SlideEnd }
 

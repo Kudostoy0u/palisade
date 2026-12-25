@@ -1,0 +1,11 @@
+# New in the fourth preview (24 Dec 03:00): guns in the slots and in the hand, hammer to both sides, a shot wall, the shockwave, a boat, Glasswort and Copperleaf, three gliders, nobody lost from sight after an elimination.
+expect screen=Menu; play ground; freeze on; storm off; god on; ammo 300; wait 0.5
+tp -146 -305; face 90 0; give BullpupRifle Epic 1; give CompactSmg Rare 2; give BurstRifle Rare 3; give ShockwaveGrenade Rare 4; press Slot1; wait 1.0; shot 70_aug_slots; press Slot2; wait 1.0; shot 71_p90; press Slot3; wait 1.0; shot 72_famas
+hud off; press Slot1; wait 0.8; orbit 60 -4 1.8 1.3; wait 0.5; shot 73_aug_near; press Slot2; wait 0.9; shot 74_p90_near; press Slot3; wait 0.9; shot 75_famas_near; orbit off; hud on
+face 90 -35; press Slot4; wait 0.6; hold Fire 0.1; wait 0.7; shot 76_shockwave; wait 0.4; shot 77_shockwave_after; wait 3.0
+hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.6; orbit 180 -8 3.6 1.2; hold Fire 3.0; wait 0.4; film hammer_front 2.0; wait 1.4; orbit off; wait 0.3
+poi Glasswort; wait 2.0; view Glasswort 60 28 50; wait 1.8; shot 81_glasswort; view off; wait 0.05
+poi Copperleaf; wait 2.0; view Copperleaf 60 28 50; wait 1.8; shot 82_copperleaf; view off; wait 0.05
+ui menu; until screen=Menu 10; wait 0.5; glider 1; play air; storm off; god on; hud off; hold Forward 9; look 0 -20; wait 2.4; press Jump; wait 1.6; orbit 150 -4 7.0 1.8; wait 0.4; shot 83_glider_1
+glider 4; wait 1.2; shot 84_glider_4; glider 7; wait 1.2; shot 85_glider_7; orbit off; glider off; hud on
+quit

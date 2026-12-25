@@ -1,0 +1,6 @@
+# The gestures in a match, one after the other on open ground: each seen from the front, then the wheel. Start with --film.
+play ground; freeze on; storm off; god on; hud off; wait 0.5
+tp -146 -305; face 90 0; wait 0.8; orbit 205 -5 4.0 1.0; emote level_best; expect gesture=level_best; film gesture_level_best 5.2; wait 5.6
+orbit 200 -4 4.6 1.0; emote all_clear; film gesture_all_clear 5.4; wait 5.8; orbit off
+hud on; hold Gesture 1.6; wait 0.4; look 12 0; wait 0.5; shot gesture_wheel; wait 1.2
+quit

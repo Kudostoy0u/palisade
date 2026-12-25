@@ -167,6 +167,8 @@ impl Ui {
     /// Called by the menu; `fade_in` is how solid the menu is by now.
     pub(crate) fn chat(&mut self, cx: &mut Cx, fade_in: f32) {
         let view = &cx.h.social;
+        // The party panel covers the chat controls in this layout.
+        if cx.h.lobby.on && view.open { return }
         let Some(party) = view.party.as_ref().filter(|_| view.on) else {
             // who is hidden stays hidden until the game is closed, so his name is kept too
             self.chat = State { muted: std::mem::take(&mut self.chat.muted), ..Default::default() };
@@ -191,7 +193,7 @@ impl Ui {
         if self.chat_button(cx, FIELD_ID, button, Some(Icon::Edit), "Chat") {
             ask(cx, SocialAct::Type(SocialField::Chat));
         }
-        if self.chat_button(cx, PHRASES_ID, r(button.r() + 6.0, button.y, 96.0, 32.0), None, "Phrases") {
+        if self.chat_button(cx, PHRASES_ID, r(button.r() + 6.0, button.y, 96.0, 32.0), None, "Quick chat") {
             self.open_phrases();
         }
         let seen = 1.0 - ((self.chat.age - LINGER) / FADE).clamp(0.0, 1.0);
@@ -347,8 +349,8 @@ impl Ui {
         if letters >= COUNT_FROM {
             let ink = if letters >= CHAT_LETTERS { pal::AMBER } else { pal::DIM };
             let count = format!("{letters}/{CHAT_LETTERS}");
-            room -= cx.p.tw(T::ui(12.0), &count) + PAD;
-            cx.p.textc(T::ui(12.0).right().col(ink), field.r() - CLIPPED, y, &count);
+            room -= cx.p.tw(T::ui(TEXT), &count) + PAD;
+            cx.p.textc(T::ui(TEXT).right().col(ink), field.r() - CLIPPED, y, &count);
         }
         if words.is_empty() {
             cx.p.textc(T::ui(TEXT).col(pal::DIM), x + 5.0, y, "Write to your party");

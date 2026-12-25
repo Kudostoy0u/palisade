@@ -14,7 +14,8 @@ enum Stage { /// loading screen drawn by a tiny renderer while worker threads ge
 struct Host { /// how smooth the frames are, for the log
     frames: crate::frames::Frames,
     opts: Opts, paths: Paths, cfg: Config, win: Option<Window>, stage: Stage, input: Input, pads: Pads, mods: ModifiersState, locked: bool, focused: bool, occluded: bool, last: Instant, start: Instant, fps: f32, bench: Option<Bench>, bench_t: f32, runner: Option<Runner>, code: i32, refresh_ms: f32, last_cursor: Vec2, started: bool, run: Option<crate::perf::MatchRun>, wake: winit::event_loop::EventLoopProxy<()>, /// window and display as last set from the settings
-    shown: (bool, u8), in_settings: bool, best: Level,
+    shown: (bool, u8), in_settings: bool, best: Level, /// when old files leave the cache: a minute after the game became playable, only in a person's own game
+    clean_at: Option<Instant>,
 }
 pub fn run(opts: Opts, paths: Paths) -> i32 {
     let mut cfg = Config::load(&paths.settings()); let auto = opts.bench.is_some() || opts.script.is_some() || opts.autoplay; if auto { cfg = cfg.for_automation(); if let Some(l) = opts.level { cfg.prefs.base.set_level(l) } }
@@ -22,7 +23,7 @@ pub fn run(opts: Opts, paths: Paths) -> i32 {
     let runner = match &opts.script { Some(f) => match std::fs::read_to_string(f) { Ok(s) => Some(Runner::new(&s)), Err(e) => { crate::error!("window", "cannot read {}: {e}", f.display()); return 2 } }, None => None };
     let el = match EventLoop::new() { Ok(e) => e, Err(e) => { crate::error!("window", "no event loop: {e}"); return 1 } }; el.set_control_flow(ControlFlow::Poll);
     let bench = opts.bench.map(|_| Bench::default());
-    let wake = el.create_proxy(); let mut h = Host { frames: Default::default(), run: None, wake, opts, paths, cfg, win: None, stage: Stage::Empty, input: Input::new(), pads: Pads::system(), mods: ModifiersState::empty(), locked: false, focused: true, occluded: false, last: Instant::now(), start: Instant::now(), fps: 60.0, bench, bench_t: 0.0, runner, code: 0, refresh_ms: 16.667, last_cursor: Vec2::ZERO, started: false, shown: (false, 0), in_settings: false, best };
+    let wake = el.create_proxy(); let mut h = Host { frames: Default::default(), run: None, wake, opts, paths, cfg, win: None, stage: Stage::Empty, input: Input::new(), pads: Pads::system(), mods: ModifiersState::empty(), locked: false, focused: true, occluded: false, last: Instant::now(), start: Instant::now(), fps: 60.0, bench, bench_t: 0.0, runner, code: 0, refresh_ms: 16.667, last_cursor: Vec2::ZERO, started: false, shown: (false, 0), in_settings: false, best, clean_at: None };
     if let Err(e) = el.run_app(&mut h) { crate::error!("window", "event loop: {e}"); return 1 } h.code
 }
 /// Make the renderer's CAMetalLayer the view's backing layer; AppKit then keeps its frame in step with the window.
@@ -50,7 +51,7 @@ fn screen_name(s: Screen) -> &'static str { use Screen::*; match s { Menu => "Me
 impl Host {
     fn fatal(&mut self, el: &ActiveEventLoop, m: &str) {
         crate::error!("window", "{m}"); self.code = 1; self.unlock();
-        if self.opts.bench.is_none() && self.opts.script.is_none() && self.opts.exit_after.is_none() { let msg = m.replace(['"', '\\', '\n'], " "); let _ = std::process::Command::new("osascript").args(["-e", &format!("display dialog \"PALISADE could not continue. {msg}\" buttons {{\"Quit\"}} default button 1 with icon stop with title \"PALISADE\"")]).status(); }
+        if self.opts.bench.is_none() && self.opts.script.is_none() && self.opts.exit_after.is_none() { use crate::system::{Here, System}; Here::alert("PALISADE", &format!("PALISADE could not continue. {m}")); }
         el.exit()
     }
     fn unlock(&mut self) { if self.locked { if let Some(w) = &self.win { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true) } self.locked = false } }
@@ -79,8 +80,8 @@ impl Host {
             Stage::Boot { mut r, mut ui, prog, rx, t, mut pics } => {
                 match rx.try_recv() {
                     Ok(Ok(Moved(ready))) => {
-                        let mut g = Box::new(Game::new(self.opts.clone(), self.cfg.clone(), self.paths.clone(), ready.assets, ui, ready.fx)); let mut nr = ready.renderer; nr.resize(sz.width, sz.height); if let Some(d) = &self.opts.match_run { nr.track_shown(); let px = std::sync::Mutex::new(self.wake.clone()); let px = Arc::new(px); match crate::perf::MatchRun::new(&mut nr, d, move || { let _ = px.lock().unwrap_or_else(|e| e.into_inner()).send_event(()); }) { Ok(m) => self.run = Some(m), Err(e) => return self.fatal(el, &e) } } if let Err(e) = attach(w, &nr) { return self.fatal(el, &e) } g.set_safe_area(safe_area(w));
-                        crate::info!("window", "playable after {:.2}s", self.start.elapsed().as_secs_f32()); if self.opts.play && self.runner.is_none() { g.start_match(&mut self.input) } self.started = true; self.stage = Stage::Run { r: nr, g }; self.measure(); self.last = Instant::now(); return
+                        let mut g = Box::new(Game::new(self.opts.clone(), self.cfg.clone(), self.paths.clone(), ready.assets, ui, ready.fx)); let mut nr = ready.renderer; nr.resize(sz.width, sz.height); nr.track_shown(); if let Some(d) = &self.opts.match_run { let px = std::sync::Mutex::new(self.wake.clone()); let px = Arc::new(px); match crate::perf::MatchRun::new(&mut nr, d, move || { let _ = px.lock().unwrap_or_else(|e| e.into_inner()).send_event(()); }) { Ok(m) => self.run = Some(m), Err(e) => return self.fatal(el, &e) } } if let Err(e) = attach(w, &nr) { return self.fatal(el, &e) } g.set_safe_area(safe_area(w));
+                        crate::info!("window", "playable after {:.2}s", self.start.elapsed().as_secs_f32()); if self.opts.play && self.runner.is_none() { g.start_match(&mut self.input) } self.started = true; self.clean_at = (!self.opts.automated()).then(|| Instant::now() + std::time::Duration::from_secs(60)); self.stage = Stage::Run { r: nr, g }; self.measure(); self.last = Instant::now(); return
                     }
                     Ok(Err(e)) => return self.fatal(el, &e), Err(mpsc::TryRecvError::Disconnected) => return self.fatal(el, "Loading stopped unexpectedly"), Err(_) => {}
                 }
@@ -92,18 +93,20 @@ impl Host {
                 { let st = r.stats(); self.frames.next(crate::frames::Did { screen: screen_name(g.screen), away: self.occluded || !self.focused, timing: g.timing, render_ms: st.cpu_ms, gpu_ms: st.gpu_ms, scale: st.scale, tris: st.tris, at: g.last_cam.pos, refresh_ms: self.refresh_ms }) }
                 for n in self.pads.update(&mut self.input, dt) { match n { PadNotice::Connected(n) => crate::info!("input", "controller connected: {n}"), PadNotice::Disconnected { name, in_use } => { crate::info!("input", "controller gone: {name}"); if in_use { g.focus_lost(&mut self.input) } } } }
                 if let Some(rn) = &mut self.runner { rn.step(&mut g, &mut self.input, dt) }
+                if self.run.is_none() { self.frames.presented(r.take_shown()) }
                 let a0 = crate::perf::allocs(); if let Some(m) = &mut self.run { let sh = r.take_shown(); if !m.begin(&mut r, &sh, g.screen == Screen::Playing, dt) { m.end = "hidden"; println!("HIDDEN: the window is covered, run stopped"); self.code = 3; g.quit = true } if let Some(why) = crate::perf::due(self.start.elapsed().as_secs_f32()) { m.end = why; g.quit = true } }
-                let st = r.stats(); g.pace.push(dt * 1e3); g.frame(&mut self.input, FrameIn { dt, size, scale, gpu_ms: st.gpu_ms, fps: self.fps, realtime: true }); g.focused = self.focused; flush(&mut g, &mut r); for x in g.rumbles.drain(..) { self.pads.rumble(x, &self.input) }
-                { let c = g.cfg.prefs.base; let s = r.settings(); s.scale = c.render_scale; s.dynamic = c.dynamic_res; g.show_quality(&mut r); r.set_pacing(c.vsync, c.frame_limit as f32, 1e3 / self.refresh_ms) }
+                let st = r.stats(); g.pace.push(dt * 1e3); if g.screen == Screen::Playing { g.options.drawn(dt, st.scale, &g.cfg.prefs) } g.frame(&mut self.input, FrameIn { dt, size, scale, gpu_ms: st.gpu_ms, fps: self.fps, realtime: true }); g.focused = self.focused; flush(&mut g, &mut r); for x in g.rumbles.drain(..) { self.pads.rumble(x, &self.input) }
+                { let c = g.cfg.prefs.base; let s = r.settings(); s.scale = if g.opts.performance { c.render_scale.min(0.66) } else { c.render_scale }; s.dynamic = c.dynamic_res; g.show_quality(&mut r); r.set_pacing(c.vsync, c.frame_limit as f32, 1e3 / self.refresh_ms) }
                 let a1 = crate::perf::allocs(); r.render(&g.scene); if let Some(m) = &mut self.run { m.done(&g, &r, dt * 1e3, [a0, a1, crate::perf::allocs()], self.focused, self.occluded) } let st = r.stats(); let cpu = g.timing.total_ms + st.cpu_ms;
                 if self.opts.verbose && dt > 0.034 { crate::warn!("perf", "slow frame {:.1} ms: {:?} render {:.1} gpu {:.1}", dt * 1e3, g.timing, st.cpu_ms, st.gpu_ms) }
                 let shot = self.runner.as_mut().and_then(|r| r.shot.take()).map(|n| self.opts.out.clone().unwrap_or_else(|| "shots/pal_app".into()).join(format!("{n}.png"))).or_else(|| std::mem::take(&mut g.want_shot).then(|| self.paths.support.join(format!("screenshots/palisade_{}.png", crate::log::epoch()))));
-                if let Some(p) = shot { let img = r.capture(&g.scene, sz.width, sz.height); match img.save_png(&p) { Ok(_) => crate::info!("shot", "{}", p.display()), Err(e) => crate::warn!("shot", "cannot write {}: {e}", p.display()) } if let Some(rn) = &mut self.runner { rn.shots.push(p.display().to_string()) } r.resize(sz.width, sz.height); self.last = Instant::now() }
+                if let Some(p) = shot { let img = r.capture(&g.scene, sz.width, sz.height); match crate::stamp::save(&img, &p, "window", None) { Ok(_) => crate::info!("shot", "{}", p.display()), Err(e) => crate::warn!("shot", "{e}") } if let Some(rn) = &mut self.runner { rn.shots.push(p.display().to_string()) } r.resize(sz.width, sz.height); self.last = Instant::now() }
                 // --- benchmark bookkeeping ---
                 if let (Some(b), Some(secs)) = (&mut self.bench, self.opts.bench) { if g.screen == Screen::Playing || self.bench_t > self.opts.warmup { self.bench_t += dt; if self.bench_t > self.opts.warmup { b.push(dt * 1e3, cpu, &g.timing, Some(st)) } if b.secs >= secs {
                     let m = g.m.as_ref(); println!("{}", b.json(self.refresh_ms, &format!(",\"headless\":false,\"width\":{},\"height\":{},\"dropped_ticks\":{},\"alive\":{},\"sim_seconds\":{:.1},\"focused\":{}", sz.width, sz.height, m.map_or(0, |m| m.dropped_ticks), m.map_or(0, |m| m.sim.alive()), m.map_or(0.0, |m| m.sim.time), self.focused))); g.quit = true } } }
                 if let Some(rn) = &self.runner { if rn.done { println!("{}", rn.summary()); self.code = if rn.failures.is_empty() { 0 } else { 1 }; g.quit = true } }
                 if self.opts.exit_after.is_some_and(|s| self.start.elapsed().as_secs_f32() > s) { g.quit = true }
+                if self.clean_at.is_some_and(|t| now >= t) { self.clean_at = None; self.paths.prune_cache_later(crate::assets::content_files(self.opts.world_seed)) }
                 if let Some(e) = g.error.take() { crate::error!("game", "{e}") }
                 let (want, quit, fs) = (g.wants_cursor_lock() && !(g.automated()), g.quit, std::mem::take(&mut g.toggle_fullscreen));
                 if quit { if let Some(m) = self.run.as_mut().filter(|m| m.end.is_empty()) { m.end = "match over" } }
@@ -144,12 +147,23 @@ impl ApplicationHandler for Host {
             // Whoever sits at the Mac can end a recorded match at any time; nothing else they press reaches it.
             WindowEvent::KeyboardInput { event, .. } if self.opts.match_run.is_some() => { use winit::keyboard::KeyCode as K; if event.state == ElementState::Pressed && (event.physical_key == PhysicalKey::Code(K::Escape) || event.physical_key == PhysicalKey::Code(K::KeyQ) && self.mods.super_key()) { if let Some(m) = &mut self.run { m.end = "stopped by hand" } el.exit() } }
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(k) = event.physical_key {
-                let down = event.state == ElementState::Pressed; if self.mods.super_key() && down { if k == winit::keyboard::KeyCode::KeyF && !event.repeat { self.toggle_fullscreen() } return }
+                let down = event.state == ElementState::Pressed; if self.mods.super_key() && down { if k == winit::keyboard::KeyCode::KeyF && !event.repeat { self.toggle_fullscreen() } if k == winit::keyboard::KeyCode::KeyV && !event.repeat { if let Stage::Run { g, .. } = &mut self.stage { if g.screen == Screen::Menu { g.social.paste() } } } return }
+                if down { if let Stage::Run{g,..}=&mut self.stage {if g.reel_key(k,event.repeat,&mut self.input){return}} }
                 // the search field takes letters; arrows, Enter and Esc still belong to the menu
                 if let Stage::Run { g, .. } = &mut self.stage { if down && g.screen == Screen::Settings && g.options.typing() { use winit::keyboard::KeyCode as K; if k == K::Backspace { g.options.typed("\u{8}"); return } if let Some(t) = event.text.as_ref().filter(|t| t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c))) { g.options.typed(t); return } } }
-                if let (Stage::Boot { ui, .. }, true, winit::keyboard::KeyCode::Space) = (&mut self.stage, down && !event.repeat, k) { ui.next_tip() }
+                // Submit only the active field. A focused menu button must not start a match.
+                if down && matches!(k, winit::keyboard::KeyCode::Enter | winit::keyboard::KeyCode::NumpadEnter) {
+                    if let Stage::Run { g, .. } = &mut self.stage {
+                        if g.screen == Screen::Menu && g.social.typing() {
+                            if !event.repeat { g.social.act(pal_core::SocialAct::Enter) }
+                            return;
+                        }
+                    }
+                }
+                if let Stage::Run { g, .. } = &mut self.stage { if down && g.screen == Screen::Menu && g.social.typing() { if k == winit::keyboard::KeyCode::Backspace { g.social.typed("\u{8}"); return } if let Some(t) = event.text.as_ref().filter(|t| t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c))) { g.social.typed(t); return } } }
+                if let Stage::Run { g, .. } = &mut self.stage { if down && !event.repeat && g.screen == Screen::Menu && k == winit::keyboard::KeyCode::KeyT && g.social.open_chat() { return } }
                 if !event.repeat { if let Some(k) = Key::parse(&format!("{k:?}")) { self.input.button(Btn::Key(k), down) } } },
-            WindowEvent::MouseInput { state, button, .. } => { let n = match button { MouseButton::Left => 1, MouseButton::Right => 2, MouseButton::Middle => 3, MouseButton::Back => 4, MouseButton::Forward => 5, MouseButton::Other(n) => n.min(250) as u8 + 1 }; if let (Stage::Boot { ui, .. }, ElementState::Pressed) = (&mut self.stage, state) { ui.next_tip() } self.input.button(Btn::Mouse(n), state == ElementState::Pressed) }
+            WindowEvent::MouseInput { state, button, .. } => { let n = match button { MouseButton::Left => 1, MouseButton::Right => 2, MouseButton::Middle => 3, MouseButton::Back => 4, MouseButton::Forward => 5, MouseButton::Other(n) => n.min(250) as u8 + 1 }; self.input.button(Btn::Mouse(n), state == ElementState::Pressed) }
             WindowEvent::MouseWheel { delta, .. } => { let l = match delta { MouseScrollDelta::LineDelta(_, y) => y.clamp(-3.0, 3.0), MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32 }; if let Stage::Run { g, .. } = &mut self.stage { if g.screen == Screen::Playing || self.input.capturing().is_some() { self.input.wheel(l) } else { g.scroll_ui(l) } } }
             WindowEvent::CursorMoved { position, .. } => { self.last_cursor = vec2(position.x as f32, position.y as f32); if !self.locked { self.input.mouse = self.last_cursor } }
             _ => {}
@@ -160,6 +174,8 @@ impl ApplicationHandler for Host {
     fn user_event(&mut self, _: &ActiveEventLoop, _: ()) { if let Some(m) = &mut self.run { m.arrived() } }
     /// Every way out ends here, also Cmd-Q through the menu.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        crate::crash::end(&self.paths);
+        if let Stage::Run { g, .. } = &mut self.stage { g.guide.save() }
         let Some(mut m) = self.run.take() else { return }; if m.end.is_empty() { m.end = "stopped by hand" } let s = self.win.as_ref().map_or((0, 0), |w| { let s = w.inner_size(); (s.width, s.height) });
         if let Stage::Run { r, .. } = &mut self.stage { match m.save(r, self.refresh_ms, s) { Ok(p) => println!("MEASURED {}", p.display()), Err(e) => crate::error!("perf", "{e}") } }
     }

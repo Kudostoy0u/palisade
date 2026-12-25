@@ -14,8 +14,8 @@ pub struct AimCtl { pub yaw: f32, pub pitch: f32, vel: Vec2, last: Vec2, /// aim
     pub on: f32 }
 impl AimCtl {
     pub fn new(yaw: f32, pitch: f32) -> Self { AimCtl { yaw, pitch, vel: Vec2::ZERO, last: vec2(yaw, pitch), err: Vec2::ZERO, on: 0.0 } }
-    /// New target: the first guess is off by a full error again.
-    pub fn acquire(&mut self, rng: &mut Rng) { self.on = 0.0; self.err = gauss2(rng) }
+    /// Start on a target with this error, in units of sigma (see `acquire` in nerve.rs).
+    pub(crate) fn start(&mut self, err: Vec2) { self.on = 0.0; self.err = err }
     /// Wandering error (Ornstein-Uhlenbeck). Returns the offset in radians for a given sigma.
     pub fn error(&mut self, sigma: f32, rng: &mut Rng, dt: f32) -> Vec2 {
         self.on += dt; let k = 2.6; self.err += -self.err * k * dt + gauss2(rng) * (2.0 * k * dt).sqrt(); self.err * sigma

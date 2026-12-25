@@ -11,7 +11,7 @@ pub(crate) fn low_edge(pos: Vec3, half: Vec3, rot: Quat) -> (Vec3, Vec3, Vec3) {
 pub(crate) fn sane(e: &SandboxEvent) -> Option<bool> { use SandboxEvent as S; Some(match *e {
     S::RoofBreak { pos, half, rot, secs } => ok(pos) && ok(half) && rot.is_finite() && secs.is_finite(), S::RoofDown { pos, half, rot } => ok(pos) && ok(half) && rot.is_finite(),
     S::HookShot { pos, vel, .. } | S::HookOff { pos, vel, .. } | S::Launched { pos, vel, .. } => ok(pos) && ok(vel), S::HookBite { pos, nrm, .. } => ok(pos) && ok(nrm),
-    S::HookMiss { pos, .. } | S::PadPlaced { pos, .. } | S::PadBroken { pos } | S::Blowhole { pos, .. } | S::Dig { pos, .. } | S::CacheOpen { pos, .. } => ok(pos), _ => return None }) }
+    S::HookMiss { pos, .. } | S::PadPlaced { pos, .. } | S::PadBroken { pos } | S::FireLit { pos, .. } | S::FireDown { pos } | S::Blowhole { pos, .. } | S::Dig { pos, .. } | S::CacheOpen { pos, .. } => ok(pos), _ => return None }) }
 
 impl Fx {
     pub(crate) fn yard(&mut self, e: &SandboxEvent) -> bool {
@@ -27,9 +27,10 @@ impl Fx {
                 for _ in 0..self.n(7.0, pos) { let v = cone(&mut self.rng, n, 0.8) * self.r(1.5, 4.0) + up; let z = self.r(0.03, 0.07); let c = hex(CONCRETE, self.rng.clone().range(0.6, 0.95)); self.chip(spr::STONE_CHIP, o, v, z, 0.7, c) }
                 for _ in 0..self.n(4.0, pos) { let v = cone(&mut self.rng, n, 0.7) * self.r(0.5, 1.6); self.dust(o, v, (0.08, 0.32), 0.42, hex(CONCRETE, 0.95), 0.4) } }
             // thrown up: the air leaves flat along the ground in uneven tongues, and a few streaks go up with the body. A pad does more than a trampoline
-            S::Launched { pos, vel, pad, .. } => { let k = if pad { 1.0 } else { 0.55 }; let m = 5 + self.rng.below(2) as usize; let a0 = self.r(0.0, TAU); let c = hex(0xE6DFCF, 1.0);
+            S::FireLit { pos, .. } => self.fire_lit(pos), S::FireDown { pos } => self.fire_down(pos),
+            S::Launched { pos, vel, pad, .. } => { if !pad { self.seams(pos) } let k = if pad { 1.0 } else { 0.55 }; let m = 5 + self.rng.below(2) as usize; let a0 = self.r(0.0, TAU); let c = hex(0xE6DFCF, 1.0);
                 for i in 0..self.n(44.0 * k, pos) { let a = a0 + ((i % m) as f32 + self.r(-0.22, 0.22)) * TAU / m as f32; let d = vec3(a.cos(), 0.0, a.sin()); let v = d * self.r(1.5, 6.5) * k + up * self.r(0.1, 0.6); let z = self.r(0.14, 0.36) * (0.7 + 0.5 * k); self.dust(pos + d * 0.45 + up * 0.08, v, (0.08, z), 0.5, c, 0.4) }
-                let d = vel.normalize_or(up); for _ in 0..self.n(13.0 * k, pos) { let a = self.r(0.0, TAU); let t = self.r(0.0, 0.3); let o = vec3(a.cos(), 0.0, a.sin()) * self.r(0.45, 0.8); let l = self.r(0.5, 1.1); let w = self.r(0.03, 0.05); let s = Spawn { pos: pos + o + vel * t * 0.7 + up * self.r(0.3, 0.9), delay: t, vel: vel * self.r(0.5, 0.75), drag: 1.6, life: self.rng.clone().range(0.2, 0.34), size: (w * 2.4, w), col: (Vec3::ONE, Vec3::ONE), alpha: 0.34, sprite: spr::GLOW, additive: 0.15, soft: 0.1, fade: (0.2, 0.3), stretch: Stretch::Fixed(d * l * 1.5), ..Default::default() }; self.pool.add(&s) } }
+                let d = vel.normalize_or(up); for _ in 0..self.n(if pad { 13.0 } else { 4.0 }, pos) { let a = self.r(0.0, TAU); let t = self.r(0.0, 0.3); let o = vec3(a.cos(), 0.0, a.sin()) * self.r(0.45, 0.8); let l = self.r(0.5, 1.1); let w = self.r(0.03, 0.05); let s = Spawn { pos: pos + o + vel * t * 0.7 + up * self.r(0.3, 0.9), delay: t, vel: vel * self.r(0.5, 0.75), drag: 1.6, life: self.rng.clone().range(0.2, 0.34), size: (w * 2.4, w), col: (Vec3::ONE, Vec3::ONE), alpha: 0.34, sprite: spr::GLOW, additive: 0.15, soft: 0.1, fade: (0.2, 0.3), stretch: Stretch::Fixed(d * l * 1.5), ..Default::default() }; self.pool.add(&s) } }
             S::PadPlaced { pos, .. } => { let a0 = self.r(0.0, TAU); for i in 0..self.n(20.0, pos) { let a = a0 + (i % 5) as f32 * 1.257 + self.r(-0.42, 0.42); let d = vec3(a.cos(), 0.0, a.sin()); let v = d * self.r(0.4, 2.6) + up * self.r(0.05, 0.4); let z = self.r(0.1, 0.3); let (o, l) = (self.r(0.35, 0.7), self.r(0.25, 0.5)); self.dust(pos + d * o + up * 0.06, v, (0.06, z), l, hex(0xCDBF9F, 1.0), 0.36) } }
             S::PadBroken { pos } => { for _ in 0..self.n(16.0, pos) { let v = (self.sph() + up * 0.8) * self.r(1.6, 4.6); let z = self.r(0.07, 0.17); let (sp, c) = (*self.rng.pick(&[spr::METAL_SHARD_A, spr::METAL_SHARD_B, spr::FABRIC]), *self.rng.pick(&[0xB9C0C6, 0x25324A, 0xF06A4F, 0xEDE6D8])); let l = self.r(0.7, 1.2); self.chip(sp, pos + up * 0.25, v, z, l, hex(c, 1.0)) }
                 for _ in 0..self.n(9.0, pos) { let v = (self.sph() + up * 0.4) * self.r(2.0, 6.0); self.spark(pos + up * 0.2, v, 0.024, 0.3, hex(HOT, 6.0), -12.0) } for _ in 0..self.n(8.0, pos) { let v = self.sph() * 1.3 + up * 0.5; let z = self.r(0.3, 0.55); self.dust(pos + up * 0.2, v, (0.12, z), 0.6, hex(CONCRETE, 1.0), 0.42) } }
@@ -43,7 +44,7 @@ impl Fx {
     }
     /// The hole fills: rings and foam in it, and spurts that get higher towards the end, so a player sees when to step on or off.
     fn blow_gurgle(&mut self, p: Vec3, secs: f32) {
-        let up = Vec3::Y; let secs = if secs.is_finite() { secs.clamp(0.2, 4.0) } else { 1.4 }; let c = Vec3::splat(1.08);
+        let up = Vec3::Y; let secs = if secs.is_finite() { secs.clamp(0.2, 4.0) } else { 1.4 }; self.rock_shakes(p, secs); let c = Vec3::splat(1.08);
         for i in 0..3 { self.ripple_in(p + up * 0.04, secs * 0.3 * i as f32, (0.2, 1.0), 0.07, 0.4, 0.7) }
         for i in 0..self.n(64.0, p) { let u = self.r(0.0, 1.0).sqrt(); let o = self.rng.in_disc() * 0.5; let h = 1.2 + 3.6 * u * u; let v = up * self.r(0.4, 1.0) * h + vec3(o.x, 0.0, o.y) * 1.2; let z = self.r(0.03, 0.08); let q = p + vec3(o.x, 0.05, o.y);
             if i % 3 == 0 { let z = self.r(0.16, 0.34); let s = Spawn { delay: u * secs, accel: -7.0, drag: 1.0, ..self.puff(q, v * 0.8, (0.1, z), 0.5, (c, c), 0.42) }; self.pool.add(&s) } else { let s = Spawn { pos: q, vel: v, delay: u * secs, size: (z, z * 0.6), life: 0.8, col: (c, c), alpha: 0.9, sprite: spr::DROPLET, lit: 1.0, soft: 0.0, accel: -11.0, stretch: Stretch::Vel(0.03, z, z * 4.0), hit: Hit::Die, floor: p.y, ..Default::default() }; self.pool.add(&s) } }
@@ -62,7 +63,7 @@ impl Fx {
         // drops that fly out of the shaft, and the drizzle from its head
         for i in 0..self.n(150.0, p) { let t = self.rng.f() * secs; let a = self.r(0.0, TAU); let d = vec3(a.cos(), 0.0, a.sin()); let head = i % 2 == 0; let h = if head { self.r(9.0, 19.0) } else { 0.3 }; let v = if head { d * self.r(0.6, 3.4) + up * self.r(-1.0, 3.0) } else { d * self.r(1.0, 3.5) + up * self.r(6.0, 17.0) }; let z = self.r(0.03, 0.075);
             let s = Spawn { pos: p + d * 0.4 + up * h, vel: v, delay: t + if head { h / top * 1.6 } else { 0.0 }, size: (z, z * 0.8), life: 2.4, col: (white, white), alpha: 0.85, sprite: spr::DROPLET, lit: 1.0, soft: 0.0, accel: -G * 0.8, drag: 0.15, stretch: Stretch::Vel(0.028, z, z * 6.0), hit: Hit::Die, floor: p.y, ..Default::default() }; self.pool.add(&s) }
-        for i in 0..4 { self.ripple_in(p + up * 0.04, secs * 0.28 * i as f32, (0.6, 2.6), 0.09, 0.4, 0.9) }
+        self.jet_leaves(p, secs); for i in 0..4 { self.ripple_in(p + up * 0.04, secs * 0.28 * i as f32, (0.6, 2.6), 0.09, 0.4, 0.9) }
     }
     fn earth(&mut self, p: Vec3, k: f32) {
         let up = Vec3::Y; let a0 = self.r(0.0, TAU);

@@ -6,11 +6,14 @@ use pal_core::mesh::*;
 use pal_core::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+/// Dirt of the road on a part: none, by height (metres from the ground to the part's own origin), on the tread and flank of a tyre of this radius, or the dull band at the waterline of a hull (metres over the keel).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Road { Clean, Above(f32), Tyre(f32), Water(f32) }
 /// One registered mesh. `dmg`: 0 whole, 1 battered, 2 smoking, 3 wreck.
 #[derive(Clone, Copy)]
-pub struct Part { pub name: &'static str, pub f: fn(&mut K), pub r: f32, pub far: [f32; 3], pub dmg: u8, pub ground: bool }
-pub const fn part(name: &'static str, f: fn(&mut K), r: f32, far: [f32; 3]) -> Part { Part { name, f, r, far, dmg: 0, ground: false } }
-impl Part { pub const fn dmg(mut self, d: u8) -> Part { self.dmg = d; self } pub const fn ground(mut self) -> Part { self.ground = true; self } }
+pub struct Part { pub name: &'static str, pub f: fn(&mut K), pub r: f32, pub far: [f32; 3], pub dmg: u8, pub ground: bool, pub road: Road }
+pub const fn part(name: &'static str, f: fn(&mut K), r: f32, far: [f32; 3]) -> Part { Part { name, f, r, far, dmg: 0, ground: false, road: Road::Clean } }
+impl Part { pub const fn dmg(mut self, d: u8) -> Part { self.dmg = d; self } pub const fn ground(mut self) -> Part { self.ground = true; self.road = Road::Above(0.0); self } pub const fn road(mut self, r: Road) -> Part { self.road = r; self } }
 pub fn build(p: &Part) -> Vec<(MeshData, f32)> {
     (0..3u8).map(|lod| { let mut k = K::new(lod, p.r); k.dmg = p.dmg; k.thrift = !p.name.starts_with("vehicle/skiff"); (p.f)(&mut k); (finish(k, p), p.far[lod as usize]) }).collect()
 }
@@ -40,7 +43,8 @@ pub const ZINC_D: S = s(Mat::MetalBare, 0x74818C);
 pub const CHROME: S = s(Mat::MetalBare, 0xD6DCE0);
 pub const IRON: S = s(Mat::MetalPainted, 0x4C5569);
 pub const RUST: S = s(Mat::MetalPainted, 0xA9552F);
-pub const TYRE: S = s(Mat::Rubber, 0x3A3C46);
+/// Fine grain without ribs: `Mat::Rubber` has a floor mat's lines, which read as wood on a tyre.
+pub const TYRE: S = s(Mat::GunPolymer, 0x383A43);
 pub const SEAM: S = s(Mat::Rubber, 0x262B3C);
 pub const DASH: S = s(Mat::Plastic, 0x3D4257);
 pub const TIMBER: S = s(Mat::WoodRough, 0xAC8658);
@@ -191,11 +195,15 @@ impl K {
     pub fn both(&mut self, f: impl Fn(&mut K, f32)) { f(self, 1.0); self.at(Mat4::from_scale(vec3(-1.0, 1.0, 1.0)), |k| f(k, -1.0)) }
     pub fn hash(&mut self) -> f32 { self.n += 1; hash2(self.n as i32, 71, 5) }
     /// Paint and append a mesh with uvs in metres. Parts too small to see vanish at LOD1/2.
-    pub fn put(&mut self, m: MeshData, p: S) {
+    pub fn put(&mut self, m: MeshData, p: S) { self.lay(m, p, false) }
+    /// A sheet or sweep of timber (its length runs along U) with the grain along it and its whole width out of one board, so that no seam crosses it.
+    pub fn put_long(&mut self, m: MeshData, p: S) { self.lay(m, p, true) }
+    fn lay(&mut self, m: MeshData, p: S, long: bool) {
         let j = self.hash(); if m.idx.is_empty() { return } let (a, b) = m.bounds(); let mut e = (b - a).to_array(); e.sort_by(|x, y| y.total_cmp(x));
         if self.lod > 0 && !self.keep && (e[0] * e[1].max(e[0] * 0.02)).sqrt() < self.r * if self.lod == 1 { 0.034 } else { 0.085 } { return }
-        let off = vec2(j * 7.3, (j * 91.7).fract() * 5.0); let kk = 1.0 + (j - 0.5) * if p.f != 0 { 0.03 } else { 0.09 };
-        let m = m.map(|v| { v.uv[0] += off.x; v.uv[1] += off.y }).paint(p.m, mul_rgb(p.c, kk)).flag(p.f).emissive(p.e);
+        let (m, off) = if long { (lengthwise(m, p.m, j), vec2(0.0, (j * 91.7).fract() * 5.0)) } else { (m, vec2(j * 7.3, (j * 91.7).fract() * 5.0)) }; let kk = 1.0 + (j - 0.5) * if p.f != 0 { 0.03 } else { 0.09 };
+        let weave = if p.m == Mat::Fabric { 2.6 } else { 1.0 }; // the tile is cut for clothes; canvas on a vehicle is woven finer
+        let m = m.map(|v| v.uv = [(v.uv[0] + off.x) * weave, (v.uv[1] + off.y) * weave]).paint(p.m, mul_rgb(p.c, kk)).flag(p.f).emissive(p.e);
         let x = self.xf[self.xf.len() - 1]; let mut m = m.transform(x);
         if !self.blind.is_empty() { let idx: Vec<u32> = m.idx.chunks(3).filter(|c| { let [a, b, d] = [0, 1, 2].map(|i| m.verts[c[i] as usize].p()); let n = (b - a).cross(d - a).normalize_or_zero(); self.blind.iter().all(|q| q.dot(n) < 0.72) }).flatten().copied().collect(); m.idx = idx; m = m.compact(); if m.idx.is_empty() { return } }
         self.m.append(&m);
@@ -287,12 +295,12 @@ impl K {
     /// Ranging band: coral / cream / ink cuffs, 3:1:1.
     pub fn bands(&mut self, a: Vec3, b: Vec3, r: f32, segs: u32) { for (f0, f1, p) in [(0.0, 0.6, CORAL), (0.6, 0.8, s(Mat::MetalPainted, 0xE9DDC3)), (0.8, 1.0, INK)] { let (p0, p1) = (a.lerp(b, f0), a.lerp(b, f1)); let m = cyl(r, r, p0.distance(p1), self.segs(segs), 0.0, 3); self.put(m.rot(Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y))).at(p0), p) } }
     /// Ragged scrape down to undercoat and metal on surface `f`, centred at c, half length a along the first parameter, half height b.
-    pub fn scrape(&mut self, f: Surf, out: Vec3, c: Vec2, a: f32, b: f32, seed: i32) { self.scrape_in(f, out, c, a, b, seed, [s(Mat::MetalPainted, 0xD8CBB0), ZINC_D]) }
+    pub fn scrape(&mut self, f: Surf, out: Vec3, c: Vec2, a: f32, b: f32, seed: i32) { self.scrape_in(f, out, c, a, b, seed, [s(Mat::MetalPainted, 0x57483F), ZINC]) }
     /// Paint rubbed through along the longer of `a` and `b`: a few overlapping slivers, first the undercoat, then what lies below it.
     pub fn scrape_in(&mut self, f: Surf, out: Vec3, c: Vec2, a: f32, b: f32, seed: i32, coats: [S; 2]) {
-        if self.lod > 1 { return } let (long, wide, turn) = if a >= b { (a, b, false) } else { (b, a, true) }; let wide = wide.min(long * 0.34); let n = self.pick(if self.thrift { 5 } else { 7 }, if self.thrift { 2 } else { 3 }, 0);
-        for (i, p) in coats.into_iter().enumerate() { if self.lod == 1 && i == 1 { continue } let mut m = MeshData::new();
-            for q in 0..n { let h = |s: u32| hash2(q as i32, seed, s); let row = (q as f32 + 0.5) / n as f32 * 2.0 - 1.0; let l = long * (0.45 + 0.55 * h(1)) * (1.0 - 0.45 * row * row) * if i == 0 { 1.0 } else { 0.62 }; let x0 = (h(2) - 0.5) * long * 0.55; let y0 = row * wide * 0.8; let w = wide * (0.13 + 0.17 * h(3)) * if i == 0 { 1.0 } else { 0.5 };
+        if self.lod > 1 { return } let (long, wide, turn) = if a >= b { (a, b, false) } else { (b, a, true) }; let wide = wide.min(long * 0.34); let n = self.pick(if self.thrift { 4 } else { 6 }, if self.thrift { 2 } else { 3 }, 0);
+        for (i, p) in coats.into_iter().enumerate() { if self.lod == 1 && i == 1 { continue } let mut m = MeshData::new(); let n = if i == 0 { n } else { n.min(if self.thrift { 2 } else { 4 }) };
+            for q in 0..n { let h = |s: u32| hash2(q as i32, seed, s); let row = (q as f32 + 0.5) / n as f32 * 2.0 - 1.0; let l = long * (0.45 + 0.55 * h(1)) * (1.0 - 0.45 * row * row) * if i == 0 { 1.0 } else { 0.62 }; let x0 = (h(2) - 0.5) * long * 0.55; let y0 = row * wide * 0.8; let w = wide * (0.09 + 0.11 * h(3)) * if i == 0 { 2.0 } else { 0.8 };
                 let l: Vec<Vec2> = [(-1.0, 0.1), (-0.55, -0.7), (0.05, -1.0), (0.6, -0.55), (1.0, -0.1), (0.5, 0.8), (-0.1, 0.9), (-0.6, 0.6)].iter().enumerate().map(|(e, v)| { let v = vec2(x0 + v.0 * l, y0 + v.1 * w * (0.7 + 0.6 * h(10 + e as u32)) + v.0 * wide * 0.10); if turn { vec2(-v.y, v.x) } else { v } }).collect();
                 let b0 = m.verts.len() as u32; for v in &l { m.verts.push(Vertex::new(v.extend(0.0), Vec3::Z, vec2(v.x, -v.y))) } for e in 1..7u32 { m.idx.extend([b0, b0 + e, b0 + e + 1]) } }
             self.decal(m, f, out, 0.0052 + 0.0014 * i as f32, |q| c + q, p) }
@@ -300,12 +308,14 @@ impl K {
 
     // ---- shared parts
     /// Road wheel about X, outer face toward +X. `n` lugs per side.
-    pub fn wheel(&mut self, r: f32, w: f32, n: u32, rim_r: f32, rim: S, hub: S) {
+    pub fn wheel(&mut self, r: f32, w: f32, n: u32, rim_r: f32, rim: S, hub: S) { self.wheel_round(r, w, n, rim_r, 32, rim, hub) }
+    /// The same with `round` segments on the rim from near by; tyre, hub and holes follow it.
+    pub fn wheel_round(&mut self, r: f32, w: f32, n: u32, rim_r: f32, round: u32, rim: S, hub: S) {
         let lay = |m: MeshData| m.rz(-FRAC_PI_2); let la = |p: &[(f32, f32)], sg: u32| lathe(&p.iter().map(|q| vec2(q.0, q.1)).collect::<Vec<_>>(), sg); let h = w * 0.5; let rr = rim_r;
         if self.lod == 2 { self.put(lay(la(&[(0.0, -h * 0.7), (r * 0.98, -h * 0.9), (r * 0.98, h * 0.9), (rr, h * 0.86)], 9)), TYRE); self.put(lay(la(&[(rr, h * 0.86), (0.0, h * 0.5)], 9)), rim); return }
         if self.thrift && !self.hi() { return self.wheel_mid(r, w, rim_r, rim, hub) }
-        let hi = self.hi(); let sg = if !hi { 14 } else if self.thrift { 20 } else { 24 }; let base = r - 0.024 - r * 0.012;
-        let tyre: Vec<(f32, f32)> = if hi { vec![(rr - 0.01, -h * 0.85), (r * 0.915, -h), (base, -h * 0.80), (base, h * 0.80), (r * 0.915, h * 0.98), (lerp(rr, r, 0.58), h * 1.03), (rr + 0.004, h * 0.96)] } else { vec![(rr, -h * 0.85), (r * 0.93, -h), (r, -h * 0.75), (r, h * 0.75), (r * 0.93, h), (rr, h * 0.88)] };
+        let hi = self.hi(); let fine = round > 24; let sg = if !hi { 14 } else if fine { 28 } else { 20 }; let base = r - 0.024 - r * 0.012;
+        let tyre: Vec<(f32, f32)> = if hi { let mut p = vec![(rr - 0.01, -h * 0.85), (r * 0.915, -h), (base, -h * 0.80), (base, h * 0.80), (r * 0.915, h * 0.98), (r * 0.825, h * 1.005), (r * 0.800, h * 1.005 + 0.010), (r * 0.745, h * 1.02), (rr + 0.004, h * 0.95)]; if !fine { p.remove(5); } /* the ring keeps its inner step */ p } else { vec![(rr, -h * 0.85), (r * 0.93, -h), (r, -h * 0.75), (r, h * 0.75), (r * 0.93, h), (rr, h * 0.88)] };
         self.put(lay(la(&tyre, sg)), TYRE);
         if hi { // staggered shoulder lugs with a wrapped-over toe, and a zig-zag centre rib of blocks
             let mut m = MeshData::new(); let mut block = |x: [f32; 3], rad: [f32; 3], a: f32, hw: f32, skew: f32| { let rib = rad[0] == rad[2]; // x stations from the centre outward, radius at each, half angle, skew over the block
@@ -313,14 +323,14 @@ impl K {
                 let mut q = |p: [Vec3; 4]| { let c = (p[0] + p[2]) * 0.5; let o = m.verts.len() as u32; for v in p { m.verts.push(Vertex::new(v, Vec3::Y, vec2(v.x, v.y + v.z))) } let mid = { let am = a + skew * 0.5; vec3((x[0] + x[2]) * 0.5, (rad[0] - 0.02) * am.cos(), (rad[0] - 0.02) * am.sin()) }; if (p[1] - p[0]).cross(p[2] - p[0]).dot(c - mid) > 0.0 { m.idx.extend([o, o + 1, o + 2, o, o + 2, o + 3]) } else { m.idx.extend([o, o + 2, o + 1, o, o + 3, o + 2]) } };
                 for i in 0..2 { let (s0, s1) = (1.0, 1.0); q([at(i, -1.0, true, s0), at(i, 1.0, true, s0), at(i + 1, 1.0, true, s1), at(i + 1, -1.0, true, s1)]); for s in [-1.0, 1.0] { if rib && i == 1 { continue } if rib { q([at(0, s, true, s0), at(0, s, false, s0), at(2, s, false, s1), at(2, s, true, s1)]) } else { q([at(i, s, true, s0), at(i, s, false, s0), at(i + 1, s, false, s1), at(i + 1, s, true, s1)]) } } }
                 q([at(0, -1.0, true, 1.0), at(0, 1.0, true, 1.0), at(0, 1.0, false, 1.0), at(0, -1.0, false, 1.0)]); };
-            let st = TAU / n as f32; for i in 0..n { let a = i as f32 * st; for (sd, ph) in [(1.0f32, 0.0), (-1.0, 0.5)] { let long = if i % 2 == 0 { 0.20 } else { 0.34 }; block([sd * h * long, sd * h * 0.84, sd * h * 1.02], [r, r - 0.004, r * 0.90], a + ph * st, st * 0.27, 0.10 * sd); } if i % 2 == 0 { block([-h * 0.12, 0.0, h * 0.12], [r, r, r], a + st * 0.25, st * 0.42, 0.12) } }
+            let st = TAU / n as f32; for i in 0..n { let a = i as f32 * st; for (sd, ph) in [(1.0f32, 0.0), (-1.0, 0.5)] { let long = if i % 2 == 0 { 0.20 } else { 0.34 }; block([sd * h * long, sd * h * 0.86, sd * h * 1.012], [r, r - 0.004, r * 0.845], a + ph * st, st * 0.27, 0.10 * sd); } if i % 2 == 0 { block([-h * 0.12, 0.0, h * 0.12], [r, r, r], a + st * 0.25, st * 0.42, 0.12) } }
             self.put(lay_x(m.smooth_normals(28.0)), TYRE.k(1.06));
         }
         // rim: outer lip, barrel, dished disc with oval holes, hub and nuts
         let d0 = h * 0.42; let prof: Vec<(f32, f32)> = if hi { vec![(rr + 0.012, h * 0.86), (rr + 0.006, h * 0.94), (rr - 0.014, h * 0.89), (rr - 0.034, d0 + 0.01), (rr * 0.80, d0 - 0.006), (rr * 0.27, d0 + 0.024)] } else { vec![(rr + 0.004, h * 0.90), (rr - 0.02, h * 0.86), (rr - 0.034, d0), (rr * 0.40, d0 + 0.03), (0.0, d0 + 0.05)] };
-        self.put(lay(la(&prof, if hi { 18 } else { 12 })), rim); if !hi { self.keep = true; self.put(lay(la(&[(rr * 0.31, d0 + 0.02), (rr * 0.26, d0 + 0.07), (0.0, d0 + 0.08)], 7)), hub); self.keep = false } self.put(lay(la(&[(0.0, -h * 0.35), (rr, -h * 0.80)], if hi { 11 } else { 8 })), IRON);
-        if hi { let nh = 8; for i in 0..nh { let a = i as f32 / nh as f32 * TAU; let rad = rr * 0.72; let l: Vec<Vec2> = circle(1.0, 8).iter().map(|q| vec2(q.x * rr * 0.115, q.y * rr * 0.15)).collect(); let mut m = MeshData::new(); for q in &l { m.verts.push(Vertex::new(vec3(0.0, q.x, q.y), Vec3::X, *q)) } for q in 1..7u32 { m.idx.extend([0, q, q + 1]) } let x0 = d0 + 0.0075; self.put(face(m, 30.0, |_| Vec3::X).at(vec3(x0, rad, 0.0)).rx(a), SEAM); }
-            let m = lay(la(&[(rr * 0.30, d0 + 0.012), (rr * 0.29, d0 + 0.055), (rr * 0.20, d0 + 0.072), (0.0, d0 + 0.080)], 9)); self.put(m, hub); for i in 0..6 { let a = i as f32 / 6.0 * TAU; self.bolt(vec3(d0 + 0.015, rr * 0.46 * a.cos(), rr * 0.46 * a.sin()), Vec3::X, rr * 0.055, CHROME) } }
+        self.put(lay(la(&prof, if hi { round } else { 12 })), rim); if !hi { self.keep = true; self.put(lay(la(&[(rr * 0.31, d0 + 0.02), (rr * 0.26, d0 + 0.07), (0.0, d0 + 0.08)], 7)), hub); self.keep = false } self.put(lay(la(&[(0.0, -h * 0.35), (rr, -h * 0.80)], 8)), IRON);
+        if hi { let nh = 8; for i in 0..nh { let a = i as f32 / nh as f32 * TAU; let rad = rr * 0.72; let nc = if fine { 12 } else { 10 }; let l: Vec<Vec2> = circle(1.0, nc).iter().map(|q| vec2(q.x * rr * 0.115, q.y * rr * 0.15)).collect(); let mut m = MeshData::new(); for q in &l { m.verts.push(Vertex::new(vec3(0.0, q.x, q.y), Vec3::X, *q)) } for q in 1..nc as u32 - 1 { m.idx.extend([0, q, q + 1]) } let x0 = d0 + 0.0075; self.put(face(m, 30.0, |_| Vec3::X).at(vec3(x0, rad, 0.0)).rx(a), SEAM); }
+            let m = lay(la(&[(rr * 0.30, d0 + 0.012), (rr * 0.29, d0 + 0.055), (rr * 0.20, d0 + 0.072), (0.0, d0 + 0.080)], round / 2 + 2)); self.put(m, hub); for i in 0..6 { let a = i as f32 / 6.0 * TAU; self.bolt(vec3(d0 + 0.015, rr * 0.46 * a.cos(), rr * 0.46 * a.sin()), Vec3::X, rr * 0.055, CHROME) } }
     }
     /// The wheel from 25 m: the lugs are a toothed shoulder, light on the teeth and dark between them, half a step apart left and right.
     fn wheel_mid(&mut self, r: f32, w: f32, rr: f32, rim: S, hub: S) {
@@ -369,16 +379,50 @@ pub const fn dent(c: [f32; 3], r: f32, d: [f32; 3]) -> Dent { Dent { c: Vec3::fr
 /// Bend the whole mesh by blows. Normals are rebuilt.
 pub fn batter(m: MeshData, ds: &[Dent], crumple: f32) -> MeshData { if ds.is_empty() && crumple <= 0.0 { return m } m.map(|v| { let p0 = v.p(); let mut p = p0; for d in ds { let q = p0.distance(d.c) / d.r; if q < 1.0 { let f = (1.0 - q * q).powi(2); p += d.d * f * (1.0 + 0.55 * noise3(p0 * 6.0, 31)) } } if crumple > 0.0 { p += vec3(noise3(p0 * 3.1, 5), noise3(p0 * 2.7, 6), noise3(p0 * 3.3, 7)) * crumple } v.pos = p.into() }).smooth_normals(42.0) }
 
-/// Vertex mark: the dark bottom of a tyre groove.
-const GROOVE: u8 = 7;
+/// Turn the texture of a sheet by a quarter: boards run along V in pal_textures (8 across the painted tile, 6 across the rough one). `j` picks the board.
+fn lengthwise(m: MeshData, mat: Mat, j: f32) -> MeshData {
+    let n = if mat == Mat::WoodRough { 6.0 } else { 8.0 }; let board = mat.info().tile_m / n; let wide = m.verts.iter().fold(1e-4f32, |w, v| w.max(v.uv[1].abs())); let row = (j * n).floor();
+    m.map(|v| { let [along, across] = v.uv; v.uv = [(row + 0.5 + (across.abs() / wide - 0.5) * 0.84) * board, along] })
+}
+/// Vertex mark: the dark bottom of a tyre groove or of a joint between planks.
+pub const GROOVE: u8 = 7;
 /// Paint drift, road dirt, worn edges, soot for the wreck, then ambient occlusion.
+/// Dust and dried mud: thick at the sills, gone at the belt, in tongues and not as a straight line. Paint cannot turn lighter under its tint, so there the mud is a warm darkening; bare parts take the dust's own colour.
+fn road_dirt(road: Road, p: Vec3, c: [u8; 3], painted: bool) -> [u8; 3] {
+    const DUST: [u8; 3] = [150, 124, 92];
+    const DARK: u8 = 90; // rubber and the holes in the disc stay clean inside the rim
+    let g = match road {
+        Road::Clean => return c,
+        Road::Above(y0) => { let tongue = 0.20 * noise3(p * vec3(1.6, 0.5, 2.6), 13) + 0.09 * noise3(p * 6.5, 14); let g = 1.0 - smoothstep(0.42, 1.12, p.y + y0 + tongue); g * (0.85 + 0.3 * noise3(p * 3.1, 15)) }
+        Road::Water(y0) => { let y = p.y - y0 + 0.030 * noise3(p * vec3(2.0, 0.5, 2.4), 18); smoothstep(-0.12, -0.03, y) * (1.0 - smoothstep(0.0, 0.13, y)) * (0.75 + 0.35 * noise3(p * 5.0, 19)) }
+        // splashed in patches: flank and rim, thickest under the shoulder, the blocks rubbed clean on top
+        Road::Tyre(r) => { let q = vec2(p.y, p.z).length() / r; let patch = smoothstep(-0.42, 0.40, noise3(p * vec3(2.0, 5.5, 5.5), 16) + 0.45 * noise3(p * 15.0, 17)); let flank = smoothstep(0.55, 0.88, q) * (1.0 - 0.50 * smoothstep(0.94, 0.99, q)); let rim = if c[0] < DARK { 0.0 } else { 0.42 } * smoothstep(0.24, 0.56, q) * (1.0 - smoothstep(0.58, 0.64, q)); (flank * (0.30 + 0.70 * patch)).max(rim * patch) }
+    }.clamp(0.0, 1.0);
+    if painted { let d = mul_rgb(c, 1.0 - 0.52 * g); [d[0], (d[1] as f32 * (1.0 - 0.08 * g)) as u8, (d[2] as f32 * (1.0 - 0.28 * g)) as u8] } else { mix_rgb(c, DUST, g * 0.62) }
+}
+/// Shade where the tyre dives behind the rim: the bead sits lower than the flank.
+fn bead_shade(road: Road, p: Vec3, mat: u8) -> f32 { match road { Road::Tyre(r) if mat == TYRE.m as u8 => 1.0 - 0.28 * (1.0 - smoothstep(0.60, 0.72, vec2(p.y, p.z).length() / r)), _ => 1.0 } }
+/// Soot round the engine, so that a hurt vehicle is told from a sound one at 30 m; `size` is the part's radius: a smudge when battered, black over the hood (truck) or the engine and the bars right round it (buggy) when smoking. 0 = clean paint, 0.8 = nearly black.
+fn soot(p: Vec3, heat: Vec3, size: f32, dmg: u8) -> f32 {
+    let (reach, most) = if dmg == 1 { (size * 0.36, 0.62) } else { (size * 0.75 - 0.69, 0.86) }; let q = p - heat; let away = heat.z.signum() * -q.z;
+    // the wind draws it towards the other end
+    let d = vec3(q.x * 0.85, q.y * 0.9, if away > 0.0 { q.z * 0.62 } else { q.z }).length() / reach; let d = d + 0.24 * noise3(p * vec3(4.2, 3.0, 1.5), 61) + 0.10 * noise3(p * 11.0, 62);
+    let near = most * (1.0 - smoothstep(0.35, 1.0, d));
+    if dmg == 1 { // it seeps out at the edges and the grille, in patches: the middle of the bonnet keeps its paint
+        let edge = 0.55 * (q.x.abs() / 0.6).min(1.0).powi(2) + 0.55 * smoothstep(0.05, 0.45, -away) - 0.30; return near * smoothstep(-0.12, 0.26, edge + 0.55 * noise3(p * 3.6, 63) + 0.25 * noise3(p * 9.0, 64)) }
+    // behind a long bonnet the smoke also stains the cab from the shoulder up, out to its rear wall
+    let cab = if size > 2.5 { 0.52 * smoothstep(1.35, 1.95, p.y + 0.25 * noise3(p * 2.4, 65)) * (1.0 - smoothstep(2.15, 2.75, away)) * smoothstep(-0.35, 0.30, noise3(p * vec3(2.6, 1.4, 2.6), 66)) } else { 0.0 }; near.max(cab)
+}
 fn finish(k: K, part: &Part) -> MeshData {
     let (lod, r, dmg) = (k.lod, k.r, k.dmg); let wreck = dmg > 2;
+    // where it burns: the same point the smoke comes from (tune.rs)
+    let heat = (part.ground && (1..=2).contains(&dmg)).then(|| VehicleKind::ALL.into_iter().find(|k| part.name.split('/').nth(1) == Some(super::rig(*k).name))).flatten().map(|k| super::super::tune::spec(k).bonnet);
     let km = k.m; let own = km.verts.len();
     let m = km.map(|v| { let mark = v.wind; v.wind = 0; let fl = Mat::from_u8(v.mat).info().flags; if v.emis > 0 || fl & (M_GLASS | M_CUTOUT) != 0 { return } let p = v.p(); let mut c = [v.col[0], v.col[1], v.col[2]];
         c = mul_rgb(c, 1.0 + 0.10 * fbm3(p * 0.9, 2, 11) + 0.03 * noise3(p * 4.0, 12));
-        if part.ground { let g = (1.0 - p.y / 1.05).clamp(0.0, 1.0); let g = g * g * (0.75 + 0.5 * noise3(p * 2.3, 13)); c = if v.flags & 3 == 0 { mix_rgb(c, [142, 122, 98], g * 0.34) } else { let c = mul_rgb(c, 1.0 - 0.22 * g); [c[0], (c[1] as f32 * (1.0 - 0.02 * g)) as u8, (c[2] as f32 * (1.0 - 0.10 * g)) as u8] } }
-        if mark == GROOVE { c = mul_rgb(c, 0.55) } else if mark > 0 && !wreck { let lvl = mark as f32 / 80.0; let n = noise3(p * 7.0, 21) * 0.6 + noise3(p * 23.0, 22) * 0.55 + noise3(p * 1.3, 23) * 0.35; let th = 0.62 - 0.19 * lvl - 0.10 * dmg as f32; let wood = matches!(Mat::from_u8(v.mat), Mat::WoodRough | Mat::WoodPainted | Mat::WoodPlanks);
+        c = mul_rgb(road_dirt(part.road, p, c, v.flags & 3 != 0), bead_shade(part.road, p, v.mat));
+        if let Some(h) = heat { c = mul_rgb(c, 1.0 - soot(p, h, r, dmg)) }
+        if mark == GROOVE { c = mul_rgb(c, 0.55) } else if mark > 0 && !wreck { let lvl = mark as f32 / 80.0; let n = noise3(p * 7.0, 21) * 0.6 + noise3(p * 23.0, 22) * 0.55 + noise3(p * 1.3, 23) * 0.35; let th = 0.62 - 0.19 * lvl - [0.0, 0.20, 0.26, 0.30][dmg.min(3) as usize]; let wood = matches!(Mat::from_u8(v.mat), Mat::WoodRough | Mat::WoodPainted | Mat::WoodPlanks);
             if n > th + 0.30 && !wood && lvl > 1.5 { c = [150, 160, 166]; v.flags &= !3 } else if n > th + 0.16 && !wood { c = [214, 202, 176]; v.flags &= !3 } else if n > th - 0.12 { c = mul_rgb(c, 1.17) } }
         if wreck { let l = (c[0] as f32 * 0.3 + c[1] as f32 * 0.55 + c[2] as f32 * 0.15) / 255.0; let n = fbm3(p * 1.7, 3, 41); let base = mul_rgb([74, 72, 80], 0.72 + 0.55 * l); let c2 = if n > 0.16 { mix_rgb(base, [139, 84, 58], ((n - 0.16) * 4.5).min(0.85)) } else if n < -0.20 { mix_rgb(base, [152, 148, 146], ((-0.20 - n) * 4.0).min(0.7)) } else { base }; c = c2; v.flags = 0; if matches!(Mat::from_u8(v.mat), Mat::Leather | Mat::Fabric | Mat::MetalBare | Mat::Plastic) { v.mat = Mat::MetalPainted as u8 } }
         v.col[..3].copy_from_slice(&c) });

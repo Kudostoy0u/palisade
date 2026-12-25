@@ -5,11 +5,14 @@ use pal_core::{phys::Owner, *};
 use pal_sim::*;
 use std::sync::Arc;
 
+/// The eye of someone 20 m ahead at the same height. Where a hill is in that place he stands on it, not in it: a line that starts below the ground
+/// does not meet the ground, and counted as open at 41 of 2,000 spots on 24 Dec (QA-069).
+fn enemy(s: &Sim) -> Vec3 { let a = &s.actors[0]; let o = a.mv.pos + math::yaw_dir(a.mv.yaw) * 20.0 + Vec3::Y * 1.62; o.with_y(o.y.max(s.phys.ground(o.x, o.z) + 1.62)) }
 /// Body points of a standing player that someone 20 m ahead at the same height can hit (0 = fully covered), split into (upper, lower).
-fn seen(s: &Sim) -> (u32, u32) { let a = &s.actors[0]; let f = math::yaw_dir(a.mv.yaw); let r = vec3(-f.z, 0.0, f.x); let o = a.mv.pos + f * 20.0 + Vec3::Y * 1.62; let mut n = (0, 0);
+fn seen(s: &Sim) -> (u32, u32) { let a = &s.actors[0]; let f = math::yaw_dir(a.mv.yaw); let r = vec3(-f.z, 0.0, f.x); let o = enemy(s); let mut n = (0, 0);
     for y in [0.15f32, 0.5, 0.9, 1.3, 1.7] { for x in [-0.22f32, 0.0, 0.22] { let t = a.mv.pos + Vec3::Y * y + r * x; let d = t - o; let l = d.length(); if s.phys.raycast(o, d / l, l, |w| !matches!(w, Owner::Piece(_) | Owner::Terrain)).is_none_or(|h| h.t > l) { if y > 1.0 { n.0 += 1 } else { n.1 += 1 } } } } n }
 /// Why a body point is seen: 0 the line passes beside every wall, 1 over the top, 2 under the foot (above the ground there).
-fn why(s: &Sim) -> [bool; 3] { let a = &s.actors[0]; let f = math::yaw_dir(a.mv.yaw); let r = vec3(-f.z, 0.0, f.x); let o = a.mv.pos + f * 20.0 + Vec3::Y * 1.62; let mut out = [false; 3];
+fn why(s: &Sim) -> [bool; 3] { let a = &s.actors[0]; let f = math::yaw_dir(a.mv.yaw); let r = vec3(-f.z, 0.0, f.x); let o = enemy(s); let mut out = [false; 3];
     for y in [0.15f32, 0.5, 0.9, 1.3, 1.7] { for x in [-0.22f32, 0.0, 0.22] { let t = a.mv.pos + Vec3::Y * y + r * x; let d = t - o; let l = d.length(); if s.phys.raycast(o, d / l, l, |w| !matches!(w, Owner::Piece(_) | Owner::Terrain)).is_some_and(|h| h.t <= l) { continue }
         let (mut hit, mut over, mut under) = (false, false, false); for p in s.build.pieces.values() { let k = p.key; let (ax, base) = if k.edge == 0 { (2, k.cell.z as f32 * 5.0) } else { (0, k.cell.x as f32 * 5.0) }; let u = (base - o[ax]) / d[ax]; if !(0.0..=1.0).contains(&u) { continue } let q = o + d * u; let lat = if k.edge == 0 { q.x / 5.0 - k.cell.x as f32 } else { q.z / 5.0 - k.cell.z as f32 }; if !(0.0..=1.0).contains(&lat) { continue } hit = true; if q.y > (k.cell.y + 1) as f32 * 4.0 { over = true } else if q.y < k.cell.y as f32 * 4.0 { under = true } }
         if !hit { out[0] = true } else if under { out[2] = true } else if over { out[1] = true } } } out }

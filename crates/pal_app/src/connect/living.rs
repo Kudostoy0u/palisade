@@ -29,15 +29,27 @@ fn in_the_way(x: Mat4, lo: Vec3, hi: Vec3, eye: Vec3, feet: Vec3) -> bool {
     [1.1, 1.65].into_iter().any(|h| { let d = inv.transform_point3(feet + Vec3::Y * h) - e; let (mut a, mut b) = (0.0f32, 1.0f32);
         for k in 0..3 { if d[k].abs() < 1e-6 { if e[k] < lo[k] || e[k] > hi[k] { return false } continue } let (p, q) = ((lo[k] - e[k]) / d[k], (hi[k] - e[k]) / d[k]); a = a.max(p.min(q)); b = b.min(p.max(q)) } a <= b })
 }
+/// Off: bots search only what they happen to stand beside.
+const PLAN_SEARCH: bool = true;
+/// in the points of `UseSpot`: a locker is about 70, a box of ammunition 14
+const SEARCH_WORTH: f32 = 16.0;
 impl Link {
     pub fn new(sim: &Sim, reg: &MeshRegistry) -> Link { let l = Living::new(sim, reg); crate::info!("living", "{} doors", l.door_ids().len()); Link { live: l, was: Vec::with_capacity(256), now: Vec::with_capacity(256), veils: Vec::with_capacity(8), wrecks: WRECKS.iter().filter_map(|n| reg.get(n)).collect(), flew: Vec::with_capacity(256), fly: Vec::with_capacity(256) } }
+    /// For a match that runs on this Mac: the machines of the world drive.
+    pub fn running(mut self, sim: &Sim, reg: &MeshRegistry) -> Link { self.live.run(sim, reg); self }
     /// Bots walk through closed doors on their map, because they open them on the way.
-    pub fn attach(&self, sim: &Sim, ai: &mut AiDirector) { ai.set_doors(sim, self.live.door_ids()) }
+    pub fn attach(&self, sim: &Sim, ai: &mut AiDirector) { ai.set_doors(sim, self.live.door_ids()); self.tell_spots(ai) }
+    /// Bots walk to what can be searched as they walk to a locker, only for less. Nothing is allocated once the list has had its first length.
+    fn tell_spots(&self, ai: &mut AiDirector) {
+        ai.uses.retain(|u| u.target.owner != UseOwner::Living); if PLAN_SEARCH { self.live.spots(|o| ai.uses.push(pal_ai::UseSpot { target: o.target, pos: o.pos, reach: o.reach, hold: o.hold, loot: SEARCH_WORTH, health: 0.0, shield: 0.0 })) }
+    }
     pub fn think(&mut self, sim: &Sim, inputs: &mut [InputFrame], ai: Option<&AiDirector>) {
         let bot = |id: ActorId| sim.actors.get(id as usize).is_some_and(|a| a.bot); self.live.assist(sim, inputs, bot);
         if let Some(ai) = ai { self.live.assist_search(sim, inputs, |id| bot(id) && ai.is_calm(id)) }
     }
-    pub fn after(&mut self, sim: &mut Sim, ai: Option<&mut AiDirector>) { self.live.after(sim); if let Some(ai) = ai { self.live.noises(|who, pos, r| ai.noise(who, pos, r)) } }
+    pub fn after(&mut self, sim: &mut Sim, ai: Option<&mut AiDirector>) { let n = self.live.spots_left(); self.live.after(sim); if let Some(ai) = ai { if self.live.spots_left() != n { self.tell_spots(ai) } self.live.noises(|who, pos, r| ai.noise(who, pos, r)) } }
+    /// Every frame before `Audio::update`: engines and creaking iron.
+    pub fn sound(&self, a: &mut pal_audio::Audio) { let mut v = vec![]; self.live.movers.sounds(|n| v.push(pal_audio::MoverSound { object: n.object, kind: n.what.into(), pos: n.pos, vel: n.vel, share: n.share, held: n.held })); if !v.is_empty() { a.movers(&v) } }
     /// `shaking`: objects the stage draws itself while they wobble, doors included (it asks `Extra::placed`).
     /// `body`: where the watched player stands, if the picture is his own view.
     pub fn draw(&mut self, w: &WorldData, reg: &MeshRegistry, body: Option<Vec3>, dt: f32, alpha: f32, cam: &Camera, v: &View, shaking: &[u32], out: &mut FrameScene, cmds: &mut Vec<(u32, bool)>) {
@@ -45,7 +57,7 @@ impl Link {
         self.live.drain_visible(|o, show| if !(show && shaking.contains(&o)) { cmds.push((o, show)) });
         std::mem::swap(&mut self.was, &mut self.now); self.now.clear(); let (was, now, falls, veils, wrecks) = (&self.was, &mut self.now, &self.live.trees.falls, &mut self.veils, &self.wrecks);
         for k in veils.iter_mut() { k.1 -= dt / VEIL.2 } veils.retain(|k| k.1 > 0.0);
-        self.live.draw(w, cam.pos, RANGE, alpha, |d| { let (i, p, q) = (d.object, d.pos, d.rot); let Some(o) = w.objects.get(i as usize) else { return }; let x = Mat4::from_scale_rotation_translation(Vec3::splat(o.scale), q, p); now.push((i, d.mesh, x));
+        self.live.draw(w, cam.pos, RANGE, alpha, |d| { let (i, p) = (d.object, d.pos); let Some(o) = w.objects.get(i as usize) else { return }; let x = d.matrix(o.scale); now.push((i, d.mesh, x));
             // a crown is far from the foot of its tree
             let reach = if falls.iter().any(|f| f.object == i) { 25.0 } else { 9.0 }; if shaking.contains(&i) || !v.sees(p, reach) { return }
             let mut n = Instance::new(x); if let Some(k) = was.iter().find(|k| k.0 == i && k.1 == d.mesh) { n.prev = k.2 } if let Some(b) = body.filter(|_| p.distance_squared(cam.pos) < 64.0 && !falls.iter().any(|f| f.object == i)) { let a = reg.asset(d.mesh);
@@ -65,6 +77,17 @@ pub fn cheat(m: &mut Match, a: &Args) -> Result<(), String> {
     // From where one stands now if that works, so a script can choose the side; else the most open side.
     let d = a.opt(1, 1.8)?; let side = (me - p) * vec3(1.0, 0.0, 1.0); let q = p + side.normalize_or(Vec3::Z) * d;
     if side.length() < 9.0 { let y = m.sim.phys.raycast(q + Vec3::Y * 0.5, Vec3::NEG_Y, 4.0, |_| false).map_or(m.sim.phys.ground(q.x, q.z), |h| h.pos.y); cheats::put(m, 0, vec3(q.x, y, q.z)) } else { cheats::stand_before(m, p, d) } cheats::aim_at(m, p); Ok(())
+}
+/// `wheat [METRES]`: the harvester has already driven so far along its way (about 1300 m in all), and the wheat it has passed is cut.
+pub fn wheat(m: &mut Match, a: &Args) -> Result<(), String> { let at = a.opt(1, 0.0)?; let l = m.extra.living.as_mut().ok_or("no living world in this match")?; l.live.movers.jump(at, &m.sim.phys).map(|_| ()).ok_or_else(|| "no harvester drives".into()) }
+/// `ring [N]`: N bells of the city's tower are struck (4 without a number, which opens the strong-room), one step later.
+pub fn ring(m: &mut Match, a: &Args) -> Result<(), String> { let n = a.opt(1, 4.0)?.clamp(0.0, 16.0) as usize; let l = m.extra.living.as_mut().ok_or("no living world in this match")?; if l.live.bells.all.is_empty() { return Err("no bells on this island".into()) } l.live.bells.ask = n; Ok(()) }
+/// `ride NAME [WHO]`: the player (or opponent WHO) stands on top of the first moving machine whose mesh begins with NAME, on its highest flat place.
+pub fn ride(m: &mut Match, a: &Args) -> Result<(), String> {
+    let l = m.extra.living.as_ref().ok_or("no living world in this match")?; let v = l.live.movers.all.iter().find(|v| !a.s(1).is_empty() && v.spec.mesh.starts_with(a.s(1))).ok_or("no such machine moves")?; let (n, object, yaw) = (v.now, v.object, { let f = v.now.rot * Vec3::NEG_Z; (-f.x).atan2(-f.z) });
+    let at = |x: f32, z: f32| m.sim.phys.raycast(n.pos + n.rot * vec3(x, 9.0, z), Vec3::NEG_Y, 8.9, |_| false).filter(|h| h.owner == pal_core::phys::Owner::Object(object)).map(|h| h.pos);
+    let mut best: Option<Vec3> = None; for i in -10..=10 { for j in -6..=6 { let (x, z) = (j as f32 * 0.25, i as f32 * 0.25); let Some(p) = at(x, z) else { continue }; if best.is_none_or(|b| p.y > b.y + 0.05) && (0..8).all(|k| { let u = Vec2::from_angle(k as f32 * 0.785) * 0.45; at(x + u.x, z + u.y).is_some_and(|q| (q.y - p.y).abs() < 0.12) }) { best = Some(p) } } }
+    let p = best.ok_or("no flat place on it")?; let who = (a.opt(2, 0.0)?.max(0.0) as usize).min(m.sim.actors.len().saturating_sub(1)); cheats::put(m, who, p); if who == 0 { m.yaw = yaw; m.settle() } Ok(())
 }
 /// `birds gull|crow|sparrow [DIST] [SIDE]`: stand DIST metres from the nearest flock that sits, crouched steps away, and aim at its first bird, or SIDE metres beside it.
 /// `birds on|off`: with or without them, to measure what they cost.

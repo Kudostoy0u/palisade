@@ -35,7 +35,7 @@ impl Woman {
         let torso = Prof::new(&[
             (0.80, [0.118, 0.074, 0.090, 2.0]),
             (0.86, [0.158, 0.088, 0.110, 2.1]),
-            (0.92, [0.170, 0.094, 0.121, 2.1]),
+            (0.92, [0.177, 0.097, 0.125, 2.1]),
             (0.98, [0.158, 0.096, 0.110, 2.1]),
             (1.04, [0.139, 0.092, 0.089, 2.05]),
             (1.10, [0.123, 0.084, 0.074, 2.05]),
@@ -293,10 +293,18 @@ impl Woman {
         kit.cloth(set_paint(m, Mat::Fabric, col), Mask::Body, 1.2, 3);
         hips_free_of_arms(kit);
         kit.tag(OVER);
-        let m = self.suit_piece(&brief_zone, SUIT_THICK, vec3(-0.24, 0.76, -0.20), vec3(0.24, 1.02, 0.22), 1250);
-        kit.cloth(set_paint(m, Mat::Fabric, col), Mask::Body, 1.2, 3);
+        let m = self.suit_piece(&brief_zone, SUIT_THICK, vec3(-0.24, 0.71, -0.20), vec3(0.24, 1.02, 0.22), 1420);
+        let mut m = set_paint(m,Mat::Fabric,col);
+        for v in &mut m.verts {
+            let p = v.p();
+            let edge = smoothstep(-0.007,-0.002,brief_zone(p));
+            let c = mix_rgb(col, [18,36,68], 0.43*edge);
+            v.col[..3].copy_from_slice(&c);
+        }
+        kit.cloth(m, Mask::Body, 1.2, 3);
         hips_free_of_arms(kit);
         kit.tag(OVER);
+        hip_ties(&skin,kit,col);
         // halter: starts thin inside the cloth below the tip of each cup and comes out of it, over the collar bone and round the back of the neck
         let half = [vec3(0.070, 1.388, -0.113), vec3(0.070, 1.416, -0.104), vec3(0.067, 1.448, -0.080), vec3(0.062, 1.484, -0.045), vec3(0.062, 1.512, 0.000), vec3(0.056, 1.524, 0.040), vec3(0.034, 1.530, 0.074), vec3(0.0, 1.530, 0.086)];
         let over: Vec<Vec3> = half.iter().copied().chain(half[..7].iter().rev().map(|p| vec3(-p.x, p.y, p.z))).collect();
@@ -326,24 +334,34 @@ fn sphere_at(p: Vec3, c: Vec3, r: f32) -> f32 {
 }
 
 
-/// Weights of the part added last: the arm weights of `Mask::Body` reach hips and legs, where nothing may follow an arm. Skin and swimwear
-/// must both get their weights here, otherwise they part in a long stride and skin shows through the cloth.
+/// Skin and cloth share the same hip crease so the hem stays against the body in a stride.
 fn hips_free_of_arms(kit: &mut Kit) {
     let Some(part) = kit.parts.last_mut() else { return };
-    let joints = |p: Vec3| {
-        if p.y >= 1.10 || p.x.abs() >= 0.24 {
-            return attr(p, Mask::Body);
-        }
-        // between the legs both share the pull over 12 cm instead of the mask's 5: the change is then too gentle to tear cloth from skin
-        let mut w = weigh(p, Mask::Leg);
-        let (left, right) = (J::ThighL as usize, J::ThighR as usize);
-        let pull = w[left] + w[right];
-        let wide = smoothstep(0.785, 0.830, p.y);
-        w[right] = lerp(w[right], pull * smoothstep(-0.060, 0.060, p.x), wide);
-        w[left] = pull - w[right];
-        pack(&w)
-    };
-    part.m.skin = part.m.verts.iter().map(|v| joints(v.p())).collect();
+    part.m.skin = part.m.verts.iter().map(|v| swim_weights(v.p())).collect();
+}
+
+fn swim_weights(p: Vec3) -> SkinAttr {
+    if p.y >= 1.10 || p.x.abs() >= 0.24 {
+        return attr(p, Mask::Body);
+    }
+    let mut w = weigh(p, Mask::Leg);
+    let (left, right) = (J::ThighL as usize, J::ThighR as usize);
+    let pull = w[left] + w[right];
+    if pull == 0.0 {
+        return pack(&w);
+    }
+    // The crease rises toward the outside of each hip. Keep the centre panel
+    // with the pelvis instead of twisting it between two opposing thigh rotations.
+    let outer = smoothstep(0.0, 0.135, p.x.abs());
+    let crease = lerp(0.820, 0.963, outer);
+    let flex = pull.min(smoothstep(crease, crease - 0.175, p.y));
+    w[J::Hips as usize] += pull - flex;
+    // Spread the remaining pull across the inseam, retaining the ordinary
+    // single-leg weights below it.
+    let wide = smoothstep(0.742, 0.805, p.y);
+    w[right] = flex * lerp(w[right] / pull, smoothstep(-0.060, 0.060, p.x), wide);
+    w[left] = flex - w[right];
+    pack(&w)
 }
 
 /// Triangle cups, negative inside.
@@ -393,13 +411,17 @@ fn band_zone(p: Vec3) -> f32 {
     ((p.y - 1.240).abs() - 0.0085).max(ax(p).x - 0.17)
 }
 
-/// Bottom: 4 cm at the sides, high but ordinary leg in front, full seat behind.
+/// The lining bridges the inseam. The two curved panels taper into a
+/// narrow tie above the widest part of the hip, without wrapping either leg.
 fn brief_zone(p: Vec3) -> f32 {
-    let x = (ax(p).x - 0.020).max(0.0);
-    let front = 0.830 + 0.122 * (x / 0.158).min(1.0).powf(1.12);
-    let seat = 0.826 + 0.126 * (x / 0.164).min(1.0).powf(1.9);
-    let hem = lerp(front, seat, smoothstep(-0.020, 0.030, p.z));
-    ((hem - p.y) * 0.85).max(p.y - 0.992)
+    let x = p.x.abs();
+    let front = smoothstep(0.013,0.145,x).powf(0.53);
+    let back = smoothstep(0.020,0.163,x).powf(0.77);
+    let rear = smoothstep(-0.036,0.045,p.z);
+    let rise = lerp(front,back,rear);
+    let waist = lerp(0.934,0.951,rear) + lerp(0.044,0.027,rear)*smoothstep(0.0,0.151,x);
+    let leg = 0.789 + 0.010*smoothstep(0.,0.025,x) + 0.166 * rise;
+    ((leg-p.y)*0.72).max(p.y-waist)
 }
 
 // ---------------------------------------------------------------- the two people
@@ -408,7 +430,7 @@ fn brief_zone(p: Vec3) -> f32 {
 pub fn dulse_face() -> Soft {
     let hair = rgb(0xB39A6B);
     Soft {
-        long: 0.930, wide: 1.070, jaw: 0.99, chin: 0.94, cheek: 2.4, bone: 0.4, nose_w: 1.26, nose_len: 0.92, nose_up: 0.0010, bridge: -0.0015,
+        long: 0.930, wide: 1.070, jaw: 0.86, chin: 0.86, cheek: 2.4, bone: 0.4, nose_w: 1.26, nose_len: 0.92, nose_up: 0.0010, bridge: -0.0015,
         lips: 1.18, mouth: 1.14, smile: 0.0042, grin: 0.0, eye: 1.11, lid: 0.68, low: 1.0, tilt: -0.0004, brow: 1.35, arch: 0.0052, brow_lift: [0.0, 0.0],
         freckles: 0.55, skin: rgb(0xC08C66), blush: rgb(0xBC7658), lip_col: rgb(0xBC7A69), iris: rgb(0x4A7D68), brow_col: mul_rgb(hair, 0.62),
         hairline: Some((DULSE_LINE, mul_rgb(hair, 0.72))),
@@ -419,8 +441,8 @@ pub fn dulse_face() -> Soft {
 pub fn leadline_face() -> Soft {
     let hair = rgb(0x6A4A33);
     Soft {
-        long: 1.060, wide: 0.945, jaw: 0.90, chin: 0.79, cheek: 0.5, bone: 1.5, nose_w: 0.76, nose_len: 1.10, nose_up: 0.0, bridge: 0.0035,
-        lips: 0.92, mouth: 1.06, smile: 0.0030, grin: 0.0070, eye: 1.00, lid: 0.68, low: 0.82, tilt: 0.0022, brow: 1.25, arch: 0.0050, brow_lift: [-0.0010, 0.0065],
+        long: 0.965, wide: 0.975, jaw: 0.72, chin: 0.72, cheek: 1.35, bone: 0.72, nose_w: 0.76, nose_len: 1.10, nose_up: 0.0, bridge: 0.0035,
+        lips: 0.92, mouth: 1.06, smile: 0.0030, grin: 0.0030, eye: 1.09, lid: 0.68, low: 0.82, tilt: 0.0022, brow: 1.25, arch: 0.0050, brow_lift: [-0.0010, 0.0065],
         freckles: 0.0, skin: rgb(0xD2A07A), blush: rgb(0xCB8468), lip_col: rgb(0xC98674), iris: rgb(0x5A7A56), brow_col: mul_rgb(hair, 0.80),
         hairline: Some((LEADLINE_LINE, mul_rgb(hair, 0.85))),
     }
@@ -463,6 +485,27 @@ pub fn bald(mut face: Soft, skin: Rgb) -> Kit {
 mod tests {
     use super::*;
     use pal_core::skeleton::J;
+
+    #[test]
+    fn pelvis_holds_the_panels_while_the_thighs_flex() {
+        let hip = |p| {
+            let s = swim_weights(p);
+            s.joints.iter().zip(s.weights).find(|(j, _)| **j == J::Hips as u8).map_or(0, |(_, w)| w)
+        };
+        for side in [-1.0, 1.0] {
+            for z in [-0.080, 0.105] {
+                for (x, y) in [(0.012, 0.810), (0.040, 0.852), (0.075, 0.910)] {
+                    let p = vec3(side * x, y, z);
+                    assert!(brief_zone(p) <= 0.0);
+                    assert!(hip(p) >= 245);
+                }
+            }
+            assert_eq!(hip(vec3(side * 0.165, 0.971, -0.025)), 255);
+            let leg = swim_weights(vec3(side * 0.105, 0.740, 0.0));
+            assert_eq!(leg.joints[0], if side < 0.0 { J::ThighL } else { J::ThighR } as u8);
+            assert_eq!(leg.weights[0], 255);
+        }
+    }
 
     /// Budget of an outfit and the room it may take (docs/WARDROBE.md): near mesh under 25k triangles; away from
     /// the arms 0.42 m to each side (hair 0.50), 0.32 m to the back; nothing more than 4 cm above the bare skull.

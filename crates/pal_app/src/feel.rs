@@ -14,7 +14,15 @@ const fn pulse(push_cm: f32, roll_deg: f32, zoom_pct: f32, trauma: f32, ms: f32)
 // ---------------- the table: push cm (+ = back), roll deg, zoom % (+ = closer), trauma, ms until 95 % gone
 /// WPN-1..7. The roll alternates from shot to shot.
 fn shot(k: ItemKind) -> Option<Pulse> { let k = k.borrows().unwrap_or(k); use ItemKind::*; Some(match k {
-    AssaultRifle => pulse(1.8, 0.12, -0.30, 0.0, 150.0), BattleRifle => pulse(2.3, 0.14, -0.38, 0.0, 170.0), Smg => pulse(1.0, 0.07, -0.15, 0.0, 110.0), Pistol => pulse(1.6, 0.10, -0.20, 0.0, 150.0),
+    BullpupRifle => pulse(1.6, 0.10, -0.26, 0.0, 130.0),
+    CompactSmg => pulse(0.9, 0.06, -0.12, 0.0, 100.0),
+    BurstRifle => pulse(1.7, 0.11, -0.28, 0.0, 130.0),
+    HeavyShotgun => pulse(7.0, 0.60, -1.20, 0.0, 300.0),
+    CombatShotgun => pulse(3.6, 0.30, -0.60, 0.0, 200.0),
+    Minigun => pulse(0.8, 0.09, -0.08, 0.0, 90.0),
+    HeavyPistol => pulse(3.4, 0.24, -0.50, 0.0, 210.0),
+    HeavySniper => pulse(11.0, 0.64, -1.70, 0.0, 410.0),
+    Revolver | AssaultRifle => pulse(1.8, 0.12, -0.30, 0.0, 150.0), BattleRifle => pulse(2.3, 0.14, -0.38, 0.0, 170.0), Smg => pulse(1.0, 0.07, -0.15, 0.0, 110.0), Pistol => pulse(1.6, 0.10, -0.20, 0.0, 150.0),
     TacShotgun => pulse(4.5, 0.35, -0.80, 0.0, 230.0), PumpShotgun => pulse(8.5, 0.70, -1.40, 0.0, 330.0), Sniper => pulse(10.0, 0.60, -1.60, 0.0, 380.0), Launcher => pulse(9.0, 0.50, -1.20, 0.0, 380.0), _ => return None }) }
 const HARVEST: Pulse = pulse(-1.5, 0.15, 0.0, 0.0, 140.0); // CMB-9
 const WEAK_POINT: Pulse = pulse(-2.5, 0.20, 0.4, 0.0, 180.0); // CMB-10
@@ -26,6 +34,9 @@ const FELL: Pulse = pulse(4.0, 0.0, -1.0, 0.55, 500.0); // CMB-12
 const HURT: Pulse = pulse(1.0, 0.8, 0.0, 0.35, 260.0);
 const LEAVE_COURIER: Pulse = pulse(3.0, 0.0, -1.0, 0.15, 500.0); // DRP-1
 const GLIDER: Pulse = pulse(10.0, 0.0, -2.0, 0.32, 600.0); // DRP-3; the big movement is the camera's own (it sinks past as the canopy pulls him up)
+/// The second pull, when the frame of a glider made of pieces stands (its snap in pal_audio air.rs and the bar in the hands come at the same moment).
+const GLIDER_STANDS: Pulse = pulse(5.0, 0.0, -1.0, 0.16, 400.0);
+const STANDS_AFTER: f32 = 0.41;
 const LOCKER: Pulse = pulse(-1.0, 0.0, 0.5, 0.0, 300.0); // ITM-2
 const HEALED: Pulse = pulse(-0.6, 0.0, 0.4, 0.0, 300.0); // ITM-3
 const SQUALL_WARNS: Pulse = pulse(0.0, 0.0, -0.8, 0.20, 900.0); // SQL-1
@@ -53,16 +64,34 @@ pub struct Body { pub on_foot: bool, pub crouch: bool, pub aim: bool, pub slidin
 pub struct Cue { /// direction the hit travels (world), strength 0..1
     flinch: Option<(Vec3, f32)>, /// a swing connected; true = weak point
     contact: Option<bool>, /// direction of the killing hit (world)
-    fall: Option<Vec3> }
+    fall: Option<Vec3>, /// he set a launch pad down: from him to the spot, world axes
+    lay: Option<Vec3> }
 impl Cue {
     pub fn is_empty(&self) -> bool { *self == Cue::default() }
     /// Call right before `Animator::update`. `yaw` is the yaw the body is drawn with.
     pub fn drive(&mut self, anim: &mut Animator, yaw: f32, held: Option<ItemKind>) {
         anim.set_item(held); if self.is_empty() { return } let c = std::mem::take(self); let local = |d: Vec3| vec3(d.dot(yaw_right(yaw)), d.y, d.dot(yaw_dir(yaw)));
-        if let Some(crit) = c.contact { anim.contact(crit) } if let Some((d, k)) = c.flinch { anim.flinch(local(d), k) } if let Some(d) = c.fall { anim.set_hit(local(d)) }
+        if let Some(crit) = c.contact { anim.contact(crit) } if let Some((d, k)) = c.flinch { anim.flinch(local(d), k) } if let Some(d) = c.fall { anim.set_hit(local(d)) } if let Some(d) = c.lay { let d = local(d); anim.set_down(vec3(d.x, d.y, -d.z)) }
     }
     fn hit(&mut self, dir: Vec3, k: f32) { if self.flinch.map_or(true, |f| k >= f.1) { self.flinch = Some((dir, k)) } }
 }
+/// Height of the ground at (x, z) in a figure's own frame, from knee height down. For somebody who has gone down (`lying`) a wall between him and that
+/// place counts as high ground: the ray down starts inside the wall and would find the floor below it, and he would fall into the wall.
+pub(crate) fn ground_at(phys: &pal_core::phys::PhysWorld, root: Mat4, inv: Mat4, lying: bool, x: f32, z: f32) -> f32 {
+    const KNEE: f32 = 0.7;
+    let at = root.transform_point3(vec3(x, 0.0, z));
+    if lying {
+        let (from, to) = (root.w_axis.truncate() + Vec3::Y * KNEE, at + Vec3::Y * KNEE);
+        let far = from.distance(to);
+        let hit = if far > 0.01 { phys.raycast(from, (to - from) / far, far, |_| false) } else { None };
+        if hit.is_some_and(|h| h.nrm.y.abs() < 0.5 && !matches!(h.owner, pal_core::phys::Owner::Terrain)) { return 1.2 }
+    }
+    // a steep rise is higher than his knees: there the ray starts below the ground and meets nothing
+    let rise = || if lying { phys.ground(at.x, at.z).clamp(at.y, at.y + 1.6) } else { at.y };
+    let y = phys.raycast(at + Vec3::Y * KNEE, Vec3::NEG_Y, 1.6, |_| false).map_or_else(rise, |h| h.pos.y);
+    inv.transform_point3(vec3(at.x, y, at.z)).y
+}
+
 /// What the table needs to know about somebody.
 #[derive(Clone, Copy, Debug)]
 pub struct Who { pub pos: Vec3, pub swinging: bool }
@@ -72,8 +101,13 @@ pub struct Feel { /// the last hit: who, where, by whom, how strong. One bullet 
     last: Option<(ActorId, Vec3, Option<ActorId>, f32)>, /// the last blast, so that what it throws falls away from it and not from the thrower
     blast: Option<(Vec3, f32)>, side: bool, cues: Vec<(ActorId, Cue)>, /// crouched and aiming when last heard, per actor (None: not on foot)
     was: Vec<Option<(bool, bool)>>, /// the tree that was cut through a moment ago
-    cut: Option<u32> }
+    cut: Option<u32>, /// seconds since the player's own glider opened, until its frame stands
+    opened: Option<f32> }
 impl Feel {
+    /// Once a frame, after its events.
+    pub fn tick(&mut self, dt: f32, m: &mut Match, stage: &Stage) { let framed = stage.framed(m.view_of); self.stands(dt, framed, &mut m.rig) }
+    /// The stock canopy cracks open at once and gets no second pull.
+    fn stands(&mut self, dt: f32, framed: bool, rig: &mut CameraRig) { let Some(t) = &mut self.opened else { return }; *t += dt; if *t >= STANDS_AFTER { self.opened = None; if framed { rig.pulse(&GLIDER_STANDS) } } }
     /// Answer one event. Call for every event of the frame, in order, before the actors are posed and the camera is updated.
     pub fn event(&mut self, e: &GameEvent, m: &mut Match, stage: &mut Stage) {
         let sim = &m.sim; let who = |i: ActorId| sim.actors.get(i as usize).map(|a| Who { pos: a.mv.pos, swinging: a.action.kind == ActionKind::Swing });
@@ -81,7 +115,7 @@ impl Feel {
         let near = |p: Vec3| sim.actors.iter().filter(|a| a.alive && a.action.kind == ActionKind::Swing && a.mv.pos.distance_squared(p) < 16.0).min_by(|a, b| a.mv.pos.distance_squared(p).total_cmp(&b.mv.pos.distance_squared(p))).map(|a| a.id);
         let yaw = if m.live_view() { m.yaw } else { m.viewed().mv.yaw }; let me = m.view_of;
         self.respond(e, me, yaw, &who, &near, &mut m.rig);
-        for (i, c) in self.cues.drain(..) { if let Some(a) = stage.actors.get_mut(i as usize) { if let Some((d, k)) = c.flinch { a.cue.hit(d, k) } if let Some(x) = c.contact { a.cue.contact = Some(x || a.cue.contact == Some(true)) } if c.fall.is_some() { a.cue.fall = c.fall } } }
+        for (i, c) in self.cues.drain(..) { if let Some(a) = stage.actors.get_mut(i as usize) { if let Some((d, k)) = c.flinch { a.cue.hit(d, k) } if let Some(x) = c.contact { a.cue.contact = Some(x || a.cue.contact == Some(true)) } if c.fall.is_some() { a.cue.fall = c.fall } if c.lay.is_some() { a.cue.lay = c.lay } } }
     }
     /// The table itself, free of the match so that it can be tested. Body answers are left in `self.cues`.
     pub fn respond(&mut self, e: &GameEvent, me: ActorId, yaw: f32, who: &dyn Fn(ActorId) -> Option<Who>, swinger: &dyn Fn(Vec3) -> Option<ActorId>, rig: &mut CameraRig) {
@@ -116,11 +150,12 @@ impl Feel {
             // a collapse is one rumble, not the sum of its pieces
             GameEvent::PieceDestroyed { pos, .. } => shake_to(rig, BREAK_TRAUMA * saturate(1.0 - pos.distance(here) / BREAK_REACH)),
             // a tree that is cut through only starts to lean here: the shake comes when it lands
+            GameEvent::Sandbox(pal_core::sandbox::SandboxEvent::PadPlaced { actor, pos }) => if let Some(w) = who(actor) { self.cue(actor).lay = Some(pos - w.pos) },
             GameEvent::Living(LivingEvent::TreeCrack { object, .. }) => self.cut = Some(object),
             GameEvent::Living(LivingEvent::TreeDown { from, to, crown, speed, .. }) => { let d = to - from; let near = from + d * saturate((here - from).dot(d) / d.length_squared().max(1e-4)); let k = saturate(1.0 - (near.distance(here) - crown).max(0.0) / TREE_REACH) * saturate(speed / 30.0); if k > 0.0 { shake_to(rig, TREE_TRAUMA * k); rig.pulse(&Pulse { push: TREE.push * k, zoom: TREE.zoom * k, ..TREE }) } }
             GameEvent::ObjectDestroyed { object, pos, half, .. } => { let cut = self.cut.take() == Some(object); let k = saturate(half.y / 3.0) * saturate(1.0 - pos.distance(here) / TREE_REACH) * if cut { CUT } else { 1.0 }; if k > 0.0 { shake_to(rig, TREE_TRAUMA * k); rig.pulse(&Pulse { push: TREE.push * k, zoom: TREE.zoom * k, ..TREE }) } }
             GameEvent::TransportJump { actor, .. } if actor == me => rig.pulse(&LEAVE_COURIER),
-            GameEvent::GliderOpen { actor, .. } if actor == me => rig.pulse(&GLIDER),
+            GameEvent::GliderOpen { actor, .. } if actor == me => { rig.pulse(&GLIDER); self.opened = Some(0.0) }
             GameEvent::ConsumeEnd { actor, .. } if actor == me => rig.pulse(&HEALED),
             GameEvent::ChestOpened { pos } if pos.distance(here) < 3.5 => rig.pulse(&LOCKER),
             GameEvent::StormWarning { .. } => rig.pulse(&SQUALL_WARNS),
@@ -226,6 +261,12 @@ mod t {
         let down = |x: f32, speed: f32| GameEvent::Living(LivingEvent::TreeDown { object: 4, from: vec3(x, 0.0, 0.0), to: vec3(x, 0.0, -9.0), crown: 2.0, speed, surface: Surface::Grass, leaf: None }); let gone = GameEvent::ObjectDestroyed { object: 4, pos: vec3(0.0, 4.0, -2.0), half: vec3(1.0, 4.0, 1.0), surface: Surface::Wood }; let crack = GameEvent::Living(LivingEvent::TreeCrack { object: 4, pos: vec3(0.0, 1.0, -2.0), dir: Vec3::X, height: 9.0, radius: 0.3 });
         let size = |r: (f32, f32, f32, f32)| r.0 + r.1 + r.2; let land = size(answer(false, |r| r.event(&down(3.0, 30.0)))); let cut = size(answer(false, |r| { r.event(&crack); r.event(&gone) })); let plain = size(answer(false, |r| r.event(&gone))); let far = size(answer(false, |r| r.event(&down(40.0, 30.0))));
         println!("landing {land:.3}, last blow {cut:.3}, other object {plain:.3}, far away {far:.3}"); assert!(land > cut * 1.5 && plain > cut * 1.5 && far < 0.01, "{land} {cut} {plain} {far}") }
+    /// Only a glider with a frame pulls twice, and once per opening.
+    #[test] fn the_frame_of_a_glider_pulls_a_second_time() {
+        for framed in [false, true] { let mut r = Rigged::new(false); r.event(&GameEvent::GliderOpen { actor: 0, pos: Vec3::ZERO }); r.rig.shake = 0.0; let mut hits = vec![];
+            for n in 0..120 { r.rig.shake = 0.0; r.feel.stands(1.0 / 60.0, framed, &mut r.rig); if r.rig.shake > 0.0 { hits.push(n) } }
+            assert!(if framed { hits.len() == 1 && (23..26).contains(&hits[0]) } else { hits.is_empty() }, "framed {framed}: {hits:?}") }
+    }
     #[test] fn others_do_not_move_the_camera() {
         for e in [GameEvent::Shot { actor: 1, item: ItemKind::PumpShotgun, muzzle: AT[1], dir: Vec3::Z }, GameEvent::Land { actor: 1, pos: AT[1], speed: 25.0, surface: Surface::Grass }, GameEvent::GliderOpen { actor: 1, pos: AT[1] }, GameEvent::Eliminated { actor: 1, by: None, item: None, pos: AT[1] }] { let r = answer(false, |r| r.event(&e)); assert!(r.0 < 0.01 && r.1 < 0.03 && r.2 < 0.01, "{e:?}: {r:?}") }
     }
@@ -240,3 +281,6 @@ mod t {
         assert!(on(&mut f, 0, Body { grounded: false, ..wheat }).is_empty()); assert_eq!(on(&mut f, 0, Body { grounded: false, sliding: true, speed: 9.0, ..b }), [Slide { speed: 9.0 }]);
     }
 }
+
+#[cfg(test)]
+mod fallen_tests;

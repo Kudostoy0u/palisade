@@ -1,0 +1,10 @@
+# New regions, first time in the engine (24 Dec 00:46), each as a player sees it: salvage rig, air station with the plane, beaches, Port Ballast yard, heights with the camp.
+expect screen=Menu; play ground; storm off; god on; wait 1.0; freeze on; hud off
+cam -873.0 11.75 622.0 -888 12.2 606.5 62; wait 2.0; shot 34_rig_deck
+cam -800 12 560 -880 18 615; wait 1.6; shot 36_rig_from_sea; view off
+tp -600 366; face 90 2; wait 1.8; shot 37_air_runway; tp -660 330; face 20 4; wait 1.6; shot 38_air_buildings
+tp -700 363; car plane; wait 1.2; shot 39_plane_runway; hud on; press Use; wait 1.2; car show first; wait 7; shot 40_plane_air; wait 3; shot 41_plane_air_later; hud off; car show off; press Use; wait 1.0
+tp 429 144; face 196 -7; wait 1.8; shot 42_beach_1
+cam 622 12 772 601 4 746; wait 1.6; shot 46_port_yard; view off
+tp -352 -505; face 60 0; wait 1.8; shot 47_camp; cam -330 110 -470 -367 94 -515; wait 1.6; shot 48_camp_above; view off
+quit

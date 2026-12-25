@@ -4,7 +4,7 @@
 //! speeding up are felt as inertia, and coordinates stay small anywhere on the map. Output is one matrix per node in model space, i.e. a bone palette.
 use crate::{body::{Capsule, ARMS, LEGS}, look::Look, pattern::*, solver::*, wind::*};
 use glam::*;
-use pal_core::{scene::*, skeleton::J, MeshData, MeshId, MeshRegistry};
+use pal_core::{scene::*, math::smoothstep, skeleton::{J, JOINTS}, MeshData, MeshId, MeshRegistry};
 use std::sync::Arc;
 
 /// Most colliders one garment meets.
@@ -15,9 +15,10 @@ const GIVE: f32 = 0.075;
 const HIPS: f32 = 0.5;
 /// Seconds in which `STEADY` follows the chest.
 /// How firmly forearm and hand, and the upper arm, move cloth per pass: it slides off them outward instead of riding up. Less than this and the sleeve shows.
-const CALM: f32 = 0.35; const FORE: f32 = 0.15; const UPPER: f32 = 0.3;
+const CALM: f32 = 0.35; const SHELTER: f32 = 0.9; const FORE: f32 = 0.15; const UPPER: f32 = 0.3;
 pub struct Garment { pub cloth: Cloth, /// (mesh, distance at which the next one takes over)
-    pub lods: Vec<(MeshData, f32)>, fine: Net, coarse: Net, bind: Vec<(Mat3A, Vec3A, f32)>, hang: Vec<Vec3A>, under: Option<usize>, /// nothing hangs further than a hand from its seam: it swings too little to need the full rate
+    pub lods: Vec<(MeshData, f32)>, fine: Net, coarse: Net, bind: Vec<(Mat3A, Vec3A, f32)>, hang: Vec<Vec3A>, under: Option<usize>, /// per node how much of it the garment over it covers, 0..1
+    pub(crate) cover: Vec<f32>, /// nothing hangs further than a hand from its seam: it swings too little to need the full rate
     short: bool }
 /// Immutable; build once per outfit while loading and share through `Arc`.
 pub struct Rig { pub garments: Vec<Garment>, pub body: Vec<Capsule>, nodes: usize }
@@ -41,12 +42,28 @@ pub struct Inputs<'a> {
 }
 struct Part { fine: State, coarse: State, bones: Vec<Mat4>, prev: Vec<Mat4>, x0: Vec<Vec3A> }
 pub struct ClothSim { rig: Arc<Rig>, parts: Vec<Part>, caps: Vec<(Cap, u8)>, root: Mat4, vel: Vec3, fresh: bool, level: Detail, sway: (Vec3, Vec3), resets: u32, water: Option<f32>, /// the chest's bone, slowly followed
-    steady: (Quat, Vec3) }
+    steady: (Quat, Vec3), /// the chest's bone in the last frame
+    trunk: Mat4 }
 
 fn finite(m: &Mat4) -> bool { m.to_cols_array().iter().all(|x| x.is_finite()) }
 fn blend(f: &Follow, bones: &[Mat4], steady: &Mat4) -> Mat4 { let mut m = Mat4::ZERO; for (j, w) in f.0 { if w > 0.0 { m += *if j as usize == STEADY { steady } else { bones.get(j as usize).unwrap_or(&Mat4::IDENTITY) } * w } } m }
 /// A pin goes along with its other joints, but only `GIVE` away from where its first joint holds it: a seam gives a little, it does not move to the arm.
 fn stay(m: &mut Mat4, n: &Node, bones: &[Mat4]) { let Some(b) = bones.get(n.follow.0[0].0 as usize) else { return }; let d = m.transform_point3(n.pose) - b.transform_point3(n.pose); let l = d.length(); if l > GIVE { m.w_axis -= (d * (1.0 - GIVE / l)).extend(0.0) } }
+/// How much of the trunk's own movement in this frame is given to the cloth for free, 0..1, and that movement (model space). Somebody who throws
+/// himself into a slide drops half a metre in a tenth of a second and turns on his back: cloth that had to follow by itself would stay hanging over his head.
+fn carried(now: Mat4, last: Mat4, dt: f32) -> (f32, Mat4) {
+    let step = now * last.inverse();
+    if !finite(&step) { return (0.0, Mat4::IDENTITY) }
+    let speed = now.transform_point3(TRUNK).distance(last.transform_point3(TRUNK)) / dt;
+    let turn = Quat::from_mat4(&step).normalize();
+    let spin = 2.0 * turn.w.abs().min(1.0).acos() / dt;
+    ((1.0 - DROP / speed.max(1e-3)).max(1.0 - ROLL / spin.max(1e-3)).max(0.0), step)
+}
+/// The middle of the trunk, bind pose.
+const TRUNK: Vec3 = vec3(0.0, 1.25, 0.05);
+/// The fastest the trunk may move (m/s) and turn (rad/s) against the wearer's root with the cloth following by itself.
+const DROP: f32 = 2.5;
+const ROLL: f32 = 7.0;
 fn chest(bones: &[Mat4]) -> Mat4 { bones.get(J::Chest as usize).copied().unwrap_or(Mat4::IDENTITY) }
 
 impl Rig {
@@ -57,9 +74,10 @@ impl Rig {
             let (fine, coarse) = (Net::new(&cloth.panels, &cloth.fabric, 1), Net::new(&cloth.panels, &cloth.fabric, 2));
             let x0: Vec<Vec3A> = cloth.panels.iter().flat_map(|p| (0..p.nodes.len()).map(|k| { let (u, v) = p.at(k); Vec3A::from((p.cut)(u, v)) })).collect();
             let bind = (0..fine.len()).map(|i| { let b = frame(&fine, &x0, i, None); (b.inverse(), x0[i], (x0[fine.nb[i][1] as usize] - x0[fine.nb[i][0] as usize]).length().max(1e-4)) }).collect();
-            let hang = fine.node.iter().map(|n| Vec3A::from(n.pose)).collect(); let lods = look.build(&cloth); let short = fine.arc.iter().all(|a| *a < 0.22); Garment { cloth, lods, fine, coarse, bind, hang, under: None, short }
+            let hang = fine.node.iter().map(|n| Vec3A::from(n.pose)).collect(); let lods = look.build(&cloth); let short = fine.arc.iter().all(|a| *a < 0.22); let cover = vec![0.0; fine.len()]; Garment { cloth, lods, fine, coarse, bind, hang, under: None, cover, short }
         }).collect();
         g.sort_by_key(|g| g.cloth.layer); for i in 1..g.len() { g[i].under = (0..i).rev().find(|j| g[*j].cloth.layer < g[i].cloth.layer) }
+        for i in 1..g.len() { if let Some(u) = g[i].under { let (low, high) = g.split_at_mut(i); shelter(&mut low[u], &high[0]) } }
         let nodes = g.iter().map(|g| g.fine.len()).sum(); let mut rig = Arc::new(Rig { garments: g, body, nodes });
         let mut s = ClothSim::new(rig.clone()); let i = Inputs { bones: stand, root: Mat4::IDENTITY, time: 0.0, wind: Wind::CALM, ground: None, extra: &[] }; for _ in 0..300 { s.update(&i, 1.0 / 60.0, Detail::Full) }
         let set: Vec<Vec<Vec3A>> = s.parts.iter().zip(&s.rig.garments).map(|(p, g)| p.fine.x.iter().zip(&g.fine.node).map(|(x, n)| Vec3A::from(blend(&n.follow, stand, &chest(stand)).inverse().transform_point3(Vec3::from(*x)))).collect()).collect(); drop(s);
@@ -72,6 +90,13 @@ impl Rig {
     pub fn ids(&self, reg: &MeshRegistry) -> Vec<Option<MeshId>> { self.garments.iter().map(|g| reg.get(&g.cloth.name)).collect() }
     pub fn nodes(&self) -> usize { self.nodes }
 }
+/// Marks the nodes of `low` that hang under `high`: within a hand of it all of the way, at two hands no more.
+fn shelter(low: &mut Garment, high: &Garment) {
+    for (cover, n) in low.cover.iter_mut().zip(&low.fine.node) {
+        let near = high.fine.node.iter().map(|h| h.pose.distance(n.pose)).fold(f32::MAX, f32::min);
+        *cover = cover.max(1.0 - smoothstep(0.08, 0.16, near));
+    }
+}
 /// Node frame [across, down, out], columns as long as the threads they span. `rest` = resting length across: then the outward column carries fold
 /// depth, so cloth that is pushed together folds deeper. Kept slight, because the renderer sends normals through the same matrix.
 #[inline]
@@ -83,7 +108,7 @@ fn frame(n: &Net, x: &[Vec3A], i: usize, rest: Option<f32>) -> Mat3A {
 impl ClothSim {
     pub fn new(rig: Arc<Rig>) -> ClothSim {
         let parts = rig.garments.iter().map(|g| { let n = g.fine.len(); Part { fine: State::new(&g.fine), coarse: State::new(&g.coarse), bones: vec![Mat4::IDENTITY; n], prev: vec![Mat4::IDENTITY; n], x0: vec![Vec3A::ZERO; n] } }).collect();
-        ClothSim { rig, parts, caps: vec![], root: Mat4::IDENTITY, vel: Vec3::ZERO, fresh: true, level: Detail::Full, sway: (Vec3::ZERO, Vec3::ZERO), resets: 0, water: None, steady: (Quat::IDENTITY, Vec3::ZERO) }
+        ClothSim { rig, parts, caps: vec![], root: Mat4::IDENTITY, vel: Vec3::ZERO, fresh: true, level: Detail::Full, sway: (Vec3::ZERO, Vec3::ZERO), resets: 0, water: None, steady: (Quat::IDENTITY, Vec3::ZERO), trunk: Mat4::IDENTITY }
     }
     pub fn rig(&self) -> &Arc<Rig> { &self.rig }
     /// Forget all motion (respawn, teleport, camera cut, a change of outfit): the next update starts from the settled drape with no motion vectors.
@@ -107,15 +132,20 @@ impl ClothSim {
         // --- a mouse flick turns the body faster than any cloth could follow: past 7 rad/s the rest is given to the cloth for free
         let e = if fresh { Quat::IDENTITY } else { let d = q * q0.conjugate(); let a = (if d.w < 0.0 { -d } else { d }).to_scaled_axis(); let l = a.length(); let m = 7.0 * dt; if l > m && l.is_finite() { Quat::from_scaled_axis(a * ((l - m) / l)) } else { Quat::IDENTITY } };
         let turn = e != Quat::IDENTITY; let e3 = Mat3A::from_quat(e);
-        let steady = { let hips = i.bones.get(J::Hips as usize).copied().unwrap_or(Mat4::IDENTITY); let c = chest(i.bones) * (1.0 - HIPS) + hips * HIPS; let to = (Quat::from_mat4(&c).normalize(), c.w_axis.truncate()); let k = 1.0 - (-dt / CALM).exp(); let (q, p) = self.steady; self.steady = if fresh || !(q.is_finite() && p.is_finite()) { to } else { (q.slerp(to.0, k), p.lerp(to.1, k)) }; Mat4::from_rotation_translation(self.steady.0, self.steady.1) };
+        let (free, step) = if fresh { (0.0, Mat4::IDENTITY) } else { carried(chest(i.bones), self.trunk, dt) }; self.trunk = chest(i.bones);
+        let steady = { let hips = i.bones.get(J::Hips as usize).copied().unwrap_or(Mat4::IDENTITY); let c = chest(i.bones) * (1.0 - HIPS) + hips * HIPS; let to = (Quat::from_mat4(&c).normalize(), c.w_axis.truncate()); let k = (1.0 - (-dt / CALM).exp()).max(free); let (q, p) = self.steady; self.steady = if fresh || !(q.is_finite() && p.is_finite()) { to } else { (q.slerp(to.0, k), p.lerp(to.1, k)) }; Mat4::from_rotation_translation(self.steady.0, self.steady.1) };
         // --- colliders
         let count = rig.body.len() + i.extra.len(); let chest = i.bones.get(J::Chest as usize).copied().unwrap_or(Mat4::IDENTITY); let (rear, right) = ((r * chest.transform_vector3a(Vec3A::Z)).normalize_or(Vec3A::Z), (r * chest.transform_vector3a(Vec3A::X)).normalize_or(Vec3A::X)); let side_of = |j: u8| if j < J::ClavR as u8 { -right } else { right }; let fore = |j: u8| (J::ForeArmL as u8..J::ClavR as u8).contains(&j) || (J::ForeArmR as u8..J::ThighL as u8).contains(&j);
+        // an arm that swings back does so above the seam of a cape: it passes over the cloth, which stays on the back
+        let swung = |j: u8| { let (a, b) = if j < J::ClavR as u8 { (J::UpArmL, J::ForeArmL) } else { (J::UpArmR, J::ForeArmR) }; let at = |j: J| r * i.bones.get(j as usize).copied().unwrap_or(Mat4::IDENTITY).transform_point3a(JOINTS[j as usize].2.into()); smoothstep(0.50, 0.70, (at(b) - at(a)).normalize_or(Vec3A::NEG_Y).dot(rear)) };
         for (k, c) in rig.body.iter().chain(i.extra).enumerate() {
             let m = if k < rig.body.len() { i.bones.get(c.joint as usize).copied().unwrap_or(Mat4::IDENTITY) } else { Mat4::IDENTITY }; let (a, b) = (r * m.transform_point3a(c.a.into()), r * m.transform_point3a(c.b.into()));
-            if !(a.is_finite() && b.is_finite() && c.ra.is_finite() && c.rb.is_finite()) { self.freeze(); return false } let tag = if c.gear { 62 } else { c.joint }; let limb = 1u64 << c.joint.min(61); let from = if k >= rig.body.len() { 0.0 } else if ARMS & limb != 0 { 0.06 } else if LEGS & limb != 0 { 0.06 } else { 0.0 }; let new = Cap { a0: a, b0: b, a, b, ra: c.ra, rb: c.rb, from, leg: k < rig.body.len() && LEGS & limb != 0, arm: k < rig.body.len() && ARMS & limb != 0, way: if fore(c.joint) { (rear + side_of(c.joint) * 1.2).normalize_or(rear) } else { (rear + side_of(c.joint) * 0.6).normalize_or(rear) }, push: if fore(c.joint) { FORE } else { UPPER } };
+            if !(a.is_finite() && b.is_finite() && c.ra.is_finite() && c.rb.is_finite()) { self.freeze(); return false } let tag = if c.gear { 62 } else { c.joint }; let limb = 1u64 << c.joint.min(61); let from = if k >= rig.body.len() { 0.0 } else if ARMS & limb != 0 { 0.14 } else if LEGS & limb != 0 { 0.06 } else { 0.0 }; let new = Cap { a0: a, b0: b, a, b, ra: c.ra, rb: c.rb, from, leg: k < rig.body.len() && LEGS & limb != 0, arm: k < rig.body.len() && ARMS & limb != 0, way: { let out = if fore(c.joint) { 1.2 } else { 0.6 }; (rear + side_of(c.joint) * out).normalize_or(rear) }, push: (if fore(c.joint) { FORE } else { UPPER }) * if ARMS & limb != 0 { 1.0 - swung(c.joint) } else { 1.0 } };
             match self.caps.get_mut(k) { Some((o, j)) if !fresh && *j == tag => { let (a0, b0) = (e3 * o.a, e3 * o.b); *o = if a0.distance_squared(a) > 1.0 { new } else { Cap { a0, b0, ..new } } } Some(s) => *s = (new, tag), None => self.caps.push((new, tag)) }
         }
         self.caps.truncate(count);
+        // his back faces the ground: he lies on the cloth, and no wind gets under it
+        let lie = smoothstep(0.15, 0.50, -rear.y);
         // --- felt acceleration: capped, because a landing at 20 m/s must slam the cloth down, not turn it inside out
         let dv = if fresh { Vec3A::ZERO } else { let d = self.vel - vel0; Vec3A::from(d / (1.0 + d.length() / 3.5)) };
         let flow = soften(i.wind.at(p, i.time) - self.vel); let speed = flow.length(); let along = Vec3A::from(flow.normalize_or(Vec3::X)); let flow3 = Vec3A::from(flow);
@@ -132,14 +162,16 @@ impl ClothSim {
                 let (net, s) = if full { (&g.fine, &mut p.fine) } else { (&g.coarse, &mut p.coarse) }; let anew = fresh || was != level; s.resume(anew);
                 for k in 0..net.len() {
                     let nd = &net.node[k]; let mut m = blend(&nd.follow, i.bones, &steady); if nd.pin { stay(&mut m, nd, i.bones) } let now = (r * m.transform_point3a(nd.pose.into()), (r * m.transform_vector3a(nd.out.into())).normalize_or(Vec3A::Y)); let old = s.ref1[k]; s.ref0[k] = if anew { now } else { (e3 * old.0, e3 * old.1) }; s.ref1[k] = now;
-                    if fresh { s.x[k] = r * m.transform_point3a(g.hang[net.fine[k] as usize]); s.v[k] = Vec3A::ZERO; s.n[k] = now.1 } else { if turn { s.x[k] = e3 * s.x[k]; s.v[k] = e3 * s.v[k] } s.v[k] -= dv }
-                    s.air[k] = (flow3 + eddy(s.x[k], along, speed, i.time) * (speed * g.cloth.fabric.flutter)) * (0.45 + 0.55 * nd.open);
+                    if fresh { s.x[k] = r * m.transform_point3a(g.hang[net.fine[k] as usize]); s.v[k] = Vec3A::ZERO; s.n[k] = now.1 } else { if turn { s.x[k] = e3 * s.x[k]; s.v[k] = e3 * s.v[k] } if free > 0.0 { let at = s.x[k]; s.x[k] = at.lerp(r * step.transform_point3a(r.transpose() * at), free) } s.v[k] -= dv }
+                    s.air[k] = (flow3 + eddy(s.x[k], along, speed, i.time) * (speed * g.cloth.fabric.flutter)) * ((0.45 + 0.55 * nd.open) * (1.0 - lie));
+                    // in a fall the air comes from below and presses the upper cloth onto the lower one: it cannot blow that one up through it
+                    s.air[k].y -= s.air[k].y.max(0.0) * SHELTER * g.cover[net.fine[k] as usize];
                 }
                 for k in 0..net.len() { let b = net.nb[k]; s.up[k] = (s.ref1[b[2] as usize].0 - s.ref1[b[3] as usize].0).normalize_or(Vec3A::Y); s.side[k] = ((s.ref1[b[3] as usize].0 - s.ref1[b[2] as usize].0).cross(s.ref1[k].1) * net.sign[k]).normalize_or(Vec3A::X) }
                 let under = g.under.map(|u| { let (gu, pu) = (&rig.garments[u], &below[u]); let (net, st) = if full { (&gu.fine, &pu.fine) } else { (&gu.coarse, &pu.coarse) }; Under { net, x0: &pu.x0, x: &st.x, n: &st.n, gap: g.cloth.fabric.gap + 0.009 } }); if anew { if let Some(u) = &under { s.find_near(u) } }
-                let mut caps = [Cap::default(); CAPS]; let mut nc = 0; for (c, j) in &self.caps { if nc < CAPS && (g.cloth.touch >> (*j).min(63)) & 1 == 1 { caps[nc] = *c; nc += 1 } }
+                let mut caps = [Cap::default(); CAPS]; let mut nc = 0; for (c, j) in &self.caps { if nc < CAPS && (g.cloth.touch >> (*j).min(63)) & 1 == 1 { caps[nc] = Cap { push: 1.0 - (1.0 - c.push).max(0.0).powf(h * 180.0), ..*c }; nc += 1 } } // as firm at any frame rate
                 if g.cloth.web { let th = |j: J| self.caps.iter().find(|c| c.1 == j as u8).map(|c| c.0); if let (Some(l), Some(r)) = (th(J::ThighL), th(J::ThighR)) { for s in [0.08f32, 0.26] { if nc < CAPS { caps[nc] = Cap { a0: l.a0.lerp(l.b0, s), b0: r.a0.lerp(r.b0, s), a: l.a.lerp(l.b, s), b: r.a.lerp(r.b, s), ra: l.ra + (l.rb - l.ra) * s, rb: r.ra + (r.rb - r.ra) * s, from: l.from, leg: false, arm: false, way: Vec3A::Z, push: 1.0 }; nc += 1 } } } }
-                p.x0[..net.len()].copy_from_slice(&s.x); let env = Env { fabric: &g.cloth.fabric, caps: &caps[..nc], ground, under, lift: g.cloth.lift, water: self.water.map(|y| (y - p1.y, Vec3A::from(-self.vel))) };
+                p.x0[..net.len()].copy_from_slice(&s.x); let env = Env { fabric: &g.cloth.fabric, caps: &caps[..nc], ground, under, lift: g.cloth.lift, lie, water: self.water.map(|y| (y - p1.y, Vec3A::from(-self.vel))) };
                 s.gather(net, &env, dt); let (steps, h) = if g.short { let n = steps.div_ceil(2); (n, dt / n as f32) } else { (steps, h) }; for k in 0..steps { s.step(net, &env, h, k as f32 / steps as f32, (k + 1) as f32 / steps as f32) } s.finish(net, &env, if full { 4 } else { 2 });
                 net.normals(&s.x, &mut s.n); if !s.sound(5.0) { return true } if !full { upsample(g, &p.coarse, &mut p.fine) }
             }

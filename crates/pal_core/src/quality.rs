@@ -7,8 +7,8 @@
 pub enum Level { Low, Medium, High, Ultra }
 impl Level { pub const ALL: [Level; 4] = [Level::Low, Level::Medium, Level::High, Level::Ultra]; pub fn label(self) -> &'static str { ["Low", "Medium", "High", "Ultra"][self as usize] }
     /// Internal resolution of the level (upper limit while the dynamic resolution is on). Only Low goes under 0.67, where the picture gets soft.
-    pub fn scale(self) -> f32 { [0.5, 0.67, 0.67, 0.85][self as usize] }
-    pub fn quality(self) -> Quality { let q = Quality::default(); match self { Level::Low => Quality { detail: 0, shadows: 0, grass: 0, textures: 0, effects: 0, ambient: 0, water: 0, sky: 0, upscaler: 0, ..q }, Level::Medium => Quality { detail: 1, grass: 1, effects: 1, ambient: 0, sky: 0, upscaler: 0, ..q }, Level::High => q, Level::Ultra => Quality { detail: 3, shadows: 2, grass: 3, effects: 3, ambient: 2, ..q } } } }
+    pub fn scale(self) -> f32 { [0.5, 0.67, 0.80, 0.85][self as usize] }
+    pub fn quality(self) -> Quality { let q = Quality::default(); match self { Level::Low => Quality { detail: 0, shadows: 0, grass: 0, textures: 0, effects: 0, ambient: 0, water: 0, sky: 0, upscaler: 0, ..q }, Level::Medium => Quality { detail: 1, grass: 1, effects: 1, ambient: 0, sky: 0, upscaler: 0, ..q }, Level::High => q, Level::Ultra => Quality { detail: 3, shadows: 2, grass: 3, effects: 3, ambient: 2, upscaler: 1, ..q } } } }
 
 /// One step per item, 0 = least. The last four are taste, not cost: no level changes them.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,7 +26,7 @@ pub struct Quality { /// 0..=3, how far fine shapes and small things are drawn
     pub vignette: bool, /// 1 = as designed
     pub sharpness: f32, /// 1 = as designed
     pub brightness: f32 }
-impl Default for Quality { fn default() -> Self { Quality { detail: 2, shadows: 1, grass: 2, textures: 1, effects: 2, ambient: 1, water: 1, sky: 1, upscaler: 1, glow: true, vignette: true, sharpness: 1.0, brightness: 1.0 } } }
+impl Default for Quality { fn default() -> Self { Quality { detail: 2, shadows: 1, grass: 2, textures: 1, effects: 2, ambient: 1, water: 1, sky: 1, upscaler: 0, glow: true, vignette: true, sharpness: 1.0, brightness: 1.0 } } }
 impl Quality {
     pub fn steps(&self) -> [u8; 9] { [self.detail, self.shadows, self.grass, self.textures, self.effects, self.ambient, self.water, self.sky, self.upscaler] }
     pub fn tuning(&self) -> Tuning {
@@ -51,6 +51,10 @@ pub struct Tuning { /// factor on the distances at which houses and clutter chan
     pub gamma: f32 }
 impl Tuning { /// most blades of any step, for buffer sizes
     pub const BLADES_MAX: f32 = 1.3; }
+/// The softest picture (share of the width drawn) the dynamic resolution may use for a setting. High stops early: below 0.76 a quick turn looks too soft for it
+/// (judged blind, 24 Dec); a Mac that needs less is better off with Medium. Ultra asks for more and needs the room down to 0.67. Under 0.67 only by choice.
+pub fn softest_scale(setting: f32) -> f32 { let s = setting.clamp(0.34, 1.0); if s < 0.665 { s.min(0.50) } else if (0.795..0.845).contains(&s) { 0.76 } else { s.min(0.67) } }
+
 impl Default for Tuning { fn default() -> Self { Quality::default().tuning() } }
 
 impl crate::Settings {
@@ -60,22 +64,47 @@ impl crate::Settings {
     pub fn set_level(&mut self, l: Level) { let q = self.quality; self.quality = Quality { glow: q.glow, vignette: q.vignette, sharpness: q.sharpness, brightness: q.brightness, ..l.quality() }; self.render_scale = l.scale() }
 }
 
-/// The level this Mac should start with, from the chip's name and its memory. Only the M4 with ten graphics cores was measured; the others are estimates,
-/// so the dynamic resolution stays on everywhere. Unknown chips count as newer ones.
+/// The level this Mac should start with, from the chip's name and its memory. Measured with 11 ms as the limit for the slowest 5 % of frames: the M4 (High)
+/// and the M2 with ten graphics cores (24 Dec, 2560x1664: Medium 10.4 in the forest, High 13.7). The others are scaled from these by graphics strength, so the
+/// dynamic resolution stays on everywhere. Unknown chips count as newer ones.
 pub fn recommend(chip: &str, memory_gb: f32) -> Level {
     let c = chip.trim(); let c = c.strip_prefix("Apple ").unwrap_or(c); let (strong, pro) = (c.contains("Max") || c.contains("Ultra"), c.contains("Pro")); let gen = c.split(' ').next().and_then(|g| g.strip_prefix('M')).and_then(|n| n.parse::<u32>().ok());
     let l = match gen { Some(1) => if strong || pro { Level::High } else { Level::Low }, Some(2) => if strong || pro { Level::High } else { Level::Medium }, Some(3) => if strong { Level::Ultra } else if pro { Level::High } else { Level::Medium }, Some(_) => if strong { Level::Ultra } else { Level::High }, None => if c.starts_with('A') || c.contains("Intel") { Level::Low } else { Level::High } };
     if memory_gb > 0.0 && memory_gb < 12.0 { l.min(Level::Medium) } else { l }
 }
 
+/// Graphics strength of one core by generation, the M2's = 1. From the makers' figures for arithmetic, not from the game.
+const CORE: [f32; 5] = [0.9, 1.0, 1.14, 1.28, 1.4];
+/// Slowest 5 % of frames in the forest on ten cores of the M2, ms (24 Dec, 2560x1664). Changes with the game: measure again now and then.
+const COST: [(Level, f32); 2] = [(Level::High, 13.7), (Level::Medium, 10.4)];
+/// What a frame may cost at the start, ms: 11 is the goal, a little above it the dynamic resolution still holds.
+const MAY_COST: f32 = 11.5;
+/// Like `recommend`, but knows how many graphics cores the chip has: the smallest of a name are a fifth weaker than the name says.
+/// The number can only lower the level, never raise it. None = not known.
+pub fn recommend_for(chip: &str, memory_gb: f32, gpu_cores: Option<u32>) -> Level {
+    let by_name = recommend(chip, memory_gb);
+    let gen = chip.trim().trim_start_matches("Apple ").split(' ').next().and_then(|g| g.strip_prefix('M')).and_then(|n| n.parse::<usize>().ok());
+    let (Some(gen @ 1..), Some(cores @ 1..)) = (gen, gpu_cores) else { return by_name };
+    let strength = CORE[(gen - 1).min(CORE.len() - 1)] * cores as f32 / 10.0;
+    let most = match COST.iter().find(|(_, ms)| ms / strength <= MAY_COST) { Some((Level::High, _)) => Level::Ultra, Some((l, _)) => *l, None => Level::Low };
+    by_name.min(most)
+}
+
 #[cfg(test)]
 mod t { use super::*; use crate::Settings;
-    #[test] fn high_is_the_default_and_changes_nothing() { let s = Settings::default(); assert_eq!(s.level(), Some(Level::High)); let t = Tuning::default(); assert_eq!((t.lod, t.blades, t.particles, t.gamma, t.vignette, t.sharpen), (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)); assert_eq!((t.shadow_res, t.shadow_taps, t.lights, t.ao, t.cloud_rows), (2048, 8, 32, [2, 4], 4)); assert!(t.metalfx && t.glow && t.rich_water && !t.half_textures) }
+    #[test] fn high_is_the_default_and_changes_nothing() { let s = Settings::default(); assert_eq!(s.level(), Some(Level::High)); let t = Tuning::default(); assert_eq!((t.lod, t.blades, t.particles, t.gamma, t.vignette, t.sharpen), (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)); assert_eq!((t.shadow_res, t.shadow_taps, t.lights, t.ao, t.cloud_rows), (2048, 8, 32, [2, 4], 4)); assert!(!t.metalfx && t.glow && t.rich_water && !t.half_textures) }
     #[test] fn levels_are_told_apart_and_leave_taste_alone() {
         let mut s = Settings::default(); s.quality.brightness = 1.2; s.quality.glow = false;
         for l in Level::ALL { s.set_level(l); assert_eq!(s.level(), Some(l)); assert!(s.quality.brightness == 1.2 && !s.quality.glow); assert!(l == Level::Low || l.scale() >= 0.67) } s.quality.grass = 0; assert_eq!(s.level(), None);
         for (a, b) in [(Level::Low, Level::Medium), (Level::Medium, Level::High), (Level::High, Level::Ultra)] { assert!(a.quality().steps().iter().zip(b.quality().steps()).all(|(x, y)| *x <= y)) }
     }
     #[test] fn nonsense_steps_are_harmless() { let q = Quality { detail: 200, shadows: 99, grass: 9, textures: 7, effects: 255, ambient: 9, water: 9, sky: 9, upscaler: 9, sharpness: f32::NAN, brightness: 0.0, ..Default::default() }; let t = q.tuning(); assert!(t.gamma == 2.0 && t.sharpen == 1.0 && t.blades <= Tuning::BLADES_MAX) }
+    #[test] fn the_smallest_chips_of_a_name_start_lower() {
+        for (chip, cores, want) in [("M1", 7, Level::Low), ("M1", 8, Level::Low), ("M2", 8, Level::Low), ("M2", 10, Level::Medium), ("M3", 8, Level::Medium), ("M3", 10, Level::Medium), ("M4", 8, Level::Medium), ("M4", 10, Level::High),
+            ("M1 Pro", 14, Level::High), ("M2 Pro", 16, Level::High), ("M3 Pro", 14, Level::High), ("M4 Max", 32, Level::Ultra), ("M5", 10, Level::High)] {
+            assert_eq!(recommend_for(&format!("Apple {chip}"), 16.0, Some(cores)), want, "{chip} with {cores}");
+        }
+        for chip in ["Apple M2", "Apple M4 Max", "Intel", "", "M0", "Mx"] { assert_eq!(recommend_for(chip, 16.0, None), recommend(chip, 16.0)); assert_eq!(recommend_for(chip, 16.0, Some(0)), recommend(chip, 16.0)) }
+    }
     #[test] fn weak_machines_start_lower() { assert_eq!(recommend("Apple M4", 16.0), Level::High); assert_eq!(recommend("Apple M1", 8.0), Level::Low); assert_eq!(recommend("Apple M2", 16.0), Level::Medium); assert_eq!(recommend("Apple M4 Max", 36.0), Level::Ultra); assert_eq!(recommend("Apple M4", 8.0), Level::Medium); assert_eq!(recommend("", 0.0), Level::High); assert_eq!(recommend("Apple M12", 32.0), Level::High) }
 }

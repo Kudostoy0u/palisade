@@ -1,0 +1,10 @@
+# What is new in the preview of 01:45, 24 Dec: painted brick with softer joints, gulls that fly up from a shot, a lamp that a shot puts out.
+expect screen=Menu; play ground; storm off; god on; wait 2.0; freeze on
+hud off; tp -782.5 -611; face 0 0; wait 1.6; shot 20_brick_limewash
+tp -177.5 -304; face 180 0; wait 1.6; shot 21_brick_yellow
+tp 9 -342.5; face 90 0; wait 1.6; shot 22_brick_bluegreen; hud on
+give AssaultRifle Epic 1; ammo 300; press Slot1; wait 0.5
+tp 440 170; hold Ads 3; wait 0.6; birds gull 13; wait 0.6; shot 23_gulls; hold Fire 0.05; wait 0.25; shot 24_gulls_burst; wait 0.6; shot 25_gulls_fly; wait 2.0
+tp 415 -612; wait 0.4; lamp 7; hold Ads 3; wait 0.8; shot 26_lamp_on; hold Fire 0.05; wait 1.0; shot 27_lamp_off; wait 2.0
+bonded 2.6; wait 0.8; shot 28_bonded
+quit

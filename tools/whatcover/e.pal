@@ -1,0 +1,5 @@
+outfit 6; play ground; god on; freeze on; storm off; hud off; wait 1; spot open; face 0 0; give HeavySniper Legendary 1; ammo 100; press Slot1; wait 1; bot 1 19 0 1; aim 1 on; wait 0.5; face bot 1; orbit 133 -2 1.57 1.46; wait 0.5; film hold 2.4; wait 0.41; hold Ads 3; wait 1.45; press Fire; wait 2; orbit off
+outfit 0; tp -326 175; near farm/great_mill 16; give Launcher Legendary 2; press Slot2; wait 1; look 0 20; orbit 79 0 3.5 1.45 0.8; wait 0.5; film rocket 1.2; wait 0.27; press Fire; wait 1; orbit off
+outfit 4; near rift 6; wait 1; hold Forward 3; wait 0.24; film rift 2.3; wait 2.6
+ui menu; until screen=Menu 10; wait 0.5; outfit 4; play transport; storm off; god on; hud off; blind on; until phase=transport 40; wait 16; look 170 -18; blind off; wait 1.2; press Jump; hold Forward 8; look 90 -50; wait 0.85; film dive 2.1; wait 2.3
+quit

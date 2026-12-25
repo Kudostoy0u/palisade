@@ -1,5 +1,6 @@
 //! Fills the Profile page of the lobby (`pal_core::ProfileView`).
 use crate::log::{Fate, MatchResult, Profile};
+use crate::pieces::{Earn, PIECES};
 use crate::rules::{rank_start, teams_of, Metric, RANKS};
 use crate::unlocks::unlock_at;
 use pal_core::{ItemKind, PastMatch, ProfileView, RoadStep};
@@ -20,7 +21,7 @@ impl Profile {
             into: rank.into,
             need: rank.need,
             bars: rank.bars,
-            road: (rank.rank + 1..=RANKS).filter_map(|level| self.step(level)).take(ROAD).collect(),
+            road: (rank.rank + 1..=RANKS).flat_map(|level| self.steps(level)).take(ROAD).collect(),
             matches: self.matches(),
             wins: self.wins(),
             eliminations: self.total(Metric::Elims),
@@ -40,15 +41,26 @@ impl Profile {
         guns.rev().max_by_key(|(_, count)| *count).map(|(item, count)| (*item, count))
     }
 
-    fn step(&self, level: u32) -> Option<RoadStep> {
-        let unlock = unlock_at(level).filter(|unlock| unlock.kind.drawn())?;
-        Some(RoadStep {
+    /// What a level brings: a piece, a canvas, both or nothing.
+    fn steps(&self, level: u32) -> impl Iterator<Item = RoadStep> {
+        let marks_to_go = rank_start(level).saturating_sub(self.marks());
+        let piece = PIECES.iter().find(|piece| piece.ready && piece.earn == Earn::Level(level)).map(|piece| RoadStep {
             level,
+            key: piece.picture,
+            kind: piece.kind.into(),
+            name: piece.name.into(),
+            marks_to_go,
+            ..Default::default()
+        });
+        let canvas = unlock_at(level).filter(|unlock| unlock.kind.drawn()).map(|unlock| RoadStep {
+            level,
+            key: unlock.id,
             kind: unlock.kind.label().into(),
             name: unlock.name.into(),
             colours: [unlock.main, unlock.accent],
-            marks_to_go: rank_start(level).saturating_sub(self.marks()),
-        })
+            marks_to_go,
+        });
+        piece.into_iter().chain(canvas)
     }
 }
 

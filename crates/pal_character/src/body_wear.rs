@@ -87,9 +87,13 @@ fn both_paint(m: MeshData, mat: Mat, c: Rgb) -> MeshData { m.paint(mat, c) }
 
 /// Laced work boots, both feet.
 pub struct BootLook { pub upper: Rgb, pub mat: Mat, pub toe: Option<Rgb>, pub sole: Rgb, pub lace: Option<Rgb>, pub collar: Rgb, pub tris: usize }
+/// Leather of the right boot with its padded collar and the seam above the welt.
+pub fn boot_leather(b: &Boot, p: Vec3) -> f32 {
+    let mut d = b.upper(p); let c = p - foot_pt(0.0, b.top - 0.012, 0.020); let r = vec2(c.x, c.z).length(); d = su(d, torus(p, foot_pt(0.0, b.top - 0.010, 0.020), Vec3::Y, 0.044 * b.shaft, 0.0095), 0.006); let _ = r; // padded collar
+        d += 0.0014 * bump(p.y - b.sole - 0.022 - 0.10 * (p.z + 0.05).max(0.0), 0.0022) * (p.z > -0.09) as i32 as f32; d
+}
 pub fn boots(kit: &mut Kit, b: &Boot, l: &BootLook) {
-    let f = |p: Vec3| { let mut d = b.upper(p); let c = p - foot_pt(0.0, b.top - 0.012, 0.020); let r = vec2(c.x, c.z).length(); d = su(d, torus(p, foot_pt(0.0, b.top - 0.010, 0.020), Vec3::Y, 0.044 * b.shaft, 0.0095), 0.006); let _ = r; // padded collar
-        d += 0.0014 * bump(p.y - b.sole - 0.022 - 0.10 * (p.z + 0.05).max(0.0), 0.0022) * (p.z > -0.09) as i32 as f32; d };
+    let f = |p: Vec3| boot_leather(b, p);
     let lo = vec3(0.045, -0.005, -0.225); let hi = vec3(0.195, b.top + 0.02, 0.115);
     let m = reduce(&nets(lo, hi, 0.0048, 0.0028, &f), l.tris, &|_| 0.22);
     let mut z = vec![]; if let Some(t) = l.toe { z.push(zone(l.mat, t, |p: Vec3| p.z + 0.128 - 0.5 * (p.y - 0.03).max(0.0))); z.push(zone(l.mat, t, |p: Vec3| (0.048 - p.z).max(p.y - 0.10 - 0.3 * (p.z - 0.048)))) } let top = b.top; z.push(zone(Mat::Fabric, l.collar, move |p: Vec3| top - 0.020 - p.y));

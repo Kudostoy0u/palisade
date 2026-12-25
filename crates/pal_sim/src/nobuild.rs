@@ -106,7 +106,7 @@ impl Sim {
             return;
         }
         let (now, full) = (self.time, self.no_build.rules.buffer);
-        for a in self.actors.iter_mut().filter(|a| a.alive && now - a.buffer_hit >= BUFFER_WAIT) {
+        for a in self.actors.iter_mut().filter(|a| a.stands() && now - a.buffer_hit >= BUFFER_WAIT) {
             a.buffer = (a.buffer + full / BUFFER_FILL * DT).min(full);
         }
     }

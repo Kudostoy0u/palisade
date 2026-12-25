@@ -19,7 +19,7 @@ pub mod num {
     pub const TURN: [(f32, f32); 4] = [(20.0, 70.0), (28.0, 58.0), (38.0, 42.0), (52.0, 36.0)];
     /// loop, degrees per second; roll trick, ticks for the whole turn; second tap at the latest after this many ticks
     pub const LOOP: f32 = 75.0; pub const ROLL: u16 = 60; pub const TAP: u8 = 15; /// ticks without moving, high up, until it slides off
-    pub const PINNED: u16 = 30;
+    pub const PINNED: u16 = 18;
     /// boost: seconds it lasts, seconds to cool
     pub const HOT: f32 = 5.0; pub const COOL: f32 = 8.0;
     /// down to here a landing costs nothing; down to here it hops; beyond it is a crash (m/s downwards)
@@ -96,7 +96,7 @@ pub struct Air { pub mode: Mode, /// model origin
     pub t: u16, pub since: u16, pub wet: u16, /// the last tap: side and age
     pub tap: (i8, u8), side: i8, /// after a loop the nose stays until the view has come round
     pub keep: u16, course: Vec3, stalled: bool, /// pinned high up on something: ticks without moving, ticks of sliding off, which way
-    pinned: u16, slip: u16, away: Vec3 }
+    braking: bool, pinned: u16, slip: u16, away: Vec3 }
 
 fn rate_at(v: f32) -> f32 { let v = v.clamp(TURN[0].0, TURN[3].0); let i = TURN.windows(2).position(|w| v <= w[1].0).unwrap_or(2); let (a, b) = (TURN[i], TURN[i + 1]); lerp(a.1, b.1, (v - a.0) / (b.0 - a.0)).to_radians() }
 /// Push along the nose minus drag, m/s2, in level flight.
@@ -106,7 +106,7 @@ fn rolling(s: Surface) -> f32 { use Surface::*; match s { Concrete | Brick | Met
 
 impl Air {
     /// Standing on its wheels; `pos` on the ground.
-    pub fn parked(pos: Vec3, yaw: f32) -> Air { Air { mode: Mode::Ground, pos: pos - Vec3::Y * (look_rot(yaw, SIT) * vec3(0.0, 0.0, SOLES[0].z)).y, rot: look_rot(yaw, SIT), speed: 0.0, vel: Vec3::ZERO, sink: 0.0, turn: Vec3::ZERO, spin: 0.0, throttle: 0.0, heat: 0.0, hot: false, trick: Trick::None, t: 0, since: 0, wet: 0, tap: (0, 255), side: 0, keep: 0, course: yaw_dir(yaw), stalled: false, pinned: 0, slip: 0, away: Vec3::ZERO } }
+    pub fn parked(pos: Vec3, yaw: f32) -> Air { Air { mode: Mode::Ground, pos: pos - Vec3::Y * (look_rot(yaw, SIT) * vec3(0.0, 0.0, SOLES[0].z)).y, rot: look_rot(yaw, SIT), speed: 0.0, vel: Vec3::ZERO, sink: 0.0, turn: Vec3::ZERO, spin: 0.0, throttle: 0.0, heat: 0.0, hot: false, trick: Trick::None, t: 0, since: 0, wet: 0, tap: (0, 255), side: 0, keep: 0, course: yaw_dir(yaw), stalled: false, braking: false, pinned: 0, slip: 0, away: Vec3::ZERO } }
     /// Already flying, for cheats and tests.
     pub fn flying(pos: Vec3, yaw: f32, speed: f32) -> Air { Air { mode: Mode::Air, pos, rot: look_rot(yaw, 0.0), speed, vel: yaw_dir(yaw) * speed, throttle: 1.0, since: 999, ..Air::parked(pos, yaw) } }
     pub fn nose(&self) -> Vec3 { self.rot * Vec3::NEG_Z }
@@ -116,37 +116,66 @@ impl Air {
     pub fn bank(&self) -> f32 { let f = self.nose(); let l = Vec3::Y - f * f.y; if l.length_squared() < 0.01 { 0.0 } else { let l = l.normalize(); (-f.dot(l.cross(self.up()))).atan2(l.dot(self.up())) } }
     /// During a loop and for a moment after it the player's view follows the nose: the caller sets his angles to this.
     pub fn view(&self) -> Option<(f32, f32)> { (self.mode == Mode::Air && (self.trick == Trick::Loop || self.keep > 0)).then(|| { let f = self.nose(); let (y, p) = dir_to_yaw_pitch(f); if self.up().y < 0.0 || f.y.abs() > 0.97 { (dir_to_yaw_pitch(self.course).0, p) } else { (y, p) } }) }
+    /// Heading the pilot is taken to have while the nose points up, down or backwards; for the network.
+    pub fn course_yaw(&self) -> f32 { dir_to_yaw_pitch(self.course).0 }
+    pub fn set_course(&mut self, yaw: f32) { self.course = yaw_dir(yaw) }
     pub fn sane(&self) -> bool { self.pos.is_finite() && self.rot.is_finite() && self.vel.is_finite() && self.speed.is_finite() && self.turn.is_finite() && self.spin.is_finite() }
     fn spun(&mut self, axis: Vec3, a: f32) { if a != 0.0 { self.rot = (Quat::from_axis_angle(axis, a) * self.rot).normalize() } }
 
     /// One tick. `gone(touch)` = that thing gives way (a light prop, a timber wall): it is ignored for the rest of the tick, also when the plane already moves away from it (look at `Hit::vn`); what happened is in `out`.
     pub fn tick(&mut self, stick: &Stick, a: &Around, phys: &PhysWorld, me: Option<Owner>, near: &mut Vec<Near>, gone: &mut dyn FnMut(&Hit) -> bool, out: &mut Vec<Fly>) {
+        self.advance(stick,a,phys,me,near,gone,out,false)
+    }
+    pub(crate) fn advance(&mut self, stick: &Stick, a: &Around, phys: &PhysWorld, me: Option<Owner>, near: &mut Vec<Near>, gone: &mut dyn FnMut(&Hit) -> bool, out: &mut Vec<Fly>, rotor: bool) {
         if self.mode == Mode::Sunk { return } let k = stick.sane(); let from = *self;
         let reach = Vec3::splat(5.4 + self.vel.length() * DT); phys.gather(self.pos - reach, self.pos + reach + Vec3::Y, near); near.retain(|n| Some(n.owner) != me);
         self.engine(&k, a);
         let mut worst: Option<Hit> = None; let n = (((self.speed.max(self.vel.length()) + (self.spin.abs() + self.turn.length()) * WING) * DT / STRIDE).ceil() as usize).clamp(2, 12); let h = DT / n as f32;
         for _ in 0..n {
-            match self.mode { Mode::Ground => self.roll(&k, a, &phys.hf, near, h, out), Mode::Air => { let low = self.pos.y - phys.hf.height(self.pos.x, self.pos.z).max(a.level.unwrap_or(f32::MIN)); self.fly(&k, a, low, h, out) }, Mode::Float => self.float(a, &phys.hf, h, out), Mode::Sunk => break }
+            if rotor && matches!(self.mode,Mode::Air|Mode::Ground) {
+                let active = k.pilot && a.power>0.0;
+                let yaw = self.course_yaw();
+                let heading = if active && !k.look { yaw + wrap_angle(k.yaw-yaw).clamp(-1.9,1.9)*h } else { yaw };
+                self.set_course(heading);
+                self.throttle = if active { 0.84 } else { 0.0 };
+                let side = k.side;
+                let walk = (yaw_dir(heading)*k.gas + yaw_right(heading)*side).clamp_length_max(1.0);
+                let climb: f32 = if !active { -6.0 } else if k.pull { 9.0 } else if k.pitch < -0.22 { -7.0 } else { 0.0 };
+                let lift = climb.min((a.ceiling-self.pos.y)*2.0);
+                let goal = if active { walk * (if k.boost && !self.hot { 35.0 } else { 24.0 }) * a.power } else { Vec3::ZERO };
+                self.vel = damp3(self.vel, goal + Vec3::Y * lift, 3.8, h);
+                self.rot = self.rot.slerp(look_rot(heading, -0.13*k.gas) * Quat::from_rotation_z(-0.17*side), 5.0*h);
+                self.pos += self.vel*h;
+                let floor = phys.raycast(self.pos+Vec3::Y*0.6,Vec3::NEG_Y,1.0,|owner| Some(owner)==me).map_or(phys.hf.height(self.pos.x,self.pos.z),|hit|hit.pos.y);
+                if self.pos.y <= floor+0.04 && lift<=0.0 {
+                    self.pos.y = floor+0.04; self.vel.y=0.0; self.mode=Mode::Ground;
+                } else { self.mode=Mode::Air; }
+                self.speed = self.vel.length();
+            } else { match self.mode { Mode::Ground => self.roll(&k, a, &phys.hf, near, h, out), Mode::Air => { let low = self.pos.y - phys.hf.height(self.pos.x, self.pos.z).max(a.level.unwrap_or(f32::MIN)); self.fly(&k, a, low, h, out) }, Mode::Float => self.float(a, &phys.hf, h, out), Mode::Sunk => break } }
             self.meet(a.level, phys, near, gone, &mut worst, out);
         }
         if let Some(w) = worst { out.push(Fly::Hit { p: w.p, n: w.n, speed: w.vn, owner: w.owner }) }
         // the middle never changes sides of anything solid, whatever the wings did
         let (o, e) = (from.at(MIDDLE), self.at(MIDDLE)); let d = e - o; let l = d.length();
         if self.sane() && l > 1e-4 && near.iter().any(|q| !(q.lo.cmpgt(o.max(e) + 0.1).any() || q.hi.cmplt(o.min(e) - 0.1).any()) && ray_shape(&q.shape, o, d / l, l + 0.05).is_some()) { self.pos = from.pos; self.rot = from.rot; self.speed = 3.0; self.vel = from.vel * -0.1; self.turn = Vec3::ZERO; self.spin = 0.0; self.trick = Trick::None }
-        self.pinned_off(from.pos, worst, &phys.hf);
+        if !rotor { self.pinned_off(from.pos, worst, &phys.hf); }
         if !self.sane() { *self = Air { speed: 0.0, vel: Vec3::ZERO, turn: Vec3::ZERO, spin: 0.0, sink: 0.0, ..from } }
         let e = WORLD_HALF - 8.0; for i in [0, 2] { if self.pos[i].abs() > e { self.pos[i] = self.pos[i].clamp(-e, e) } }
     }
 
     /// Nothing holds a plane up but its wings and the ground: pinned in a crown or on a mast for `PINNED` ticks it slides off, away from what holds it; if that does not free it, to the next side.
     fn pinned_off(&mut self, was: Vec3, hit: Option<Hit>, hf: &HeightField) {
-        self.slip = self.slip.saturating_sub(1); let high = self.pos.y - hf.height(self.pos.x, self.pos.z) > 3.0; let held = high && self.pos.distance_squared(was) < 1e-4 && (self.mode == Mode::Air || self.mode == Mode::Ground && (self.speed.abs() > 0.25 || self.throttle > 0.5)); self.pinned = if held { self.pinned + 1 } else { self.pinned.saturating_sub(2) }; if self.pinned < PINNED { return }
+        self.slip = self.slip.saturating_sub(1); let high = self.pos.y - hf.height(self.pos.x, self.pos.z) > 3.0; let held = high && self.pos.distance_squared(was) < 4e-4 && (self.mode == Mode::Air || self.mode == Mode::Ground && (self.speed.abs() > 0.25 || self.throttle > 0.5)); self.pinned = if held { self.pinned + 1 } else { self.pinned.saturating_sub(2) }; if self.pinned < PINNED { return }
         let f = self.nose(); let back = vec3(-f.x, 0.0, -f.z).normalize_or(Vec3::Z); self.away = if self.slip > 0 { vec3(self.away.z, 0.0, -self.away.x) } else { hit.map_or(back, |h| vec3(h.n.x, 0.0, h.n.z).normalize_or(back)) };
         self.pinned = 0; self.leave(); self.speed = 3.0; self.throttle = 0.0; self.slip = 90;
     }
     /// Throttle, heat, clocks, taps: once per tick.
     fn engine(&mut self, k: &Stick, a: &Around) {
         self.since = self.since.saturating_add(1); self.tap.1 = self.tap.1.saturating_add(1); self.keep = self.keep.saturating_sub(1); if self.mode == Mode::Float { self.wet = self.wet.saturating_add(1) }
+        // Holding the brake through landing must leave the plane parked.
+        // Releasing it arms a new reverse request from a standstill.
+        self.braking = k.pilot && k.gas < -0.1
+            && (self.braking || self.mode != Mode::Ground || self.speed > 0.1);
         if k.pilot { self.throttle = saturate(self.throttle + k.gas * DT / if k.gas > 0.0 { 1.2 } else { 0.8 }) } else { self.throttle = (self.throttle - DT).max(0.0) }
         let burn = k.pilot && k.boost && !self.hot && a.power > 0.3 && self.throttle > 0.5; self.heat = saturate(self.heat + if burn { DT / HOT } else { -DT / COOL }); if self.heat >= 1.0 { self.hot = true } else if self.heat <= 0.0 { self.hot = false }
         // two taps to the same side: a roll
@@ -205,7 +234,9 @@ impl Air {
     /// On wheels. The nose follows the view, slower the faster it rolls.
     fn roll(&mut self, k: &Stick, a: &Around, hf: &HeightField, near: &[Near], h: f32, out: &mut Vec<Fly>) {
         let (yaw, _) = dir_to_yaw_pitch(self.nose()); let v = self.speed; let see = if k.pilot && !k.look { (wrap_angle(k.yaw - yaw) * 2.0).clamp(-1.0, 1.0) } else { 0.0 };
-        let steer = (see - k.side).clamp(-1.0, 1.0) * smoothstep(0.0, 4.0, v) * lerp(1.2, 0.35, saturate(v / LIFT_OFF)); self.turn = Vec3::Y * damp(self.turn.y, steer, 8.0, h); let yaw = yaw + self.turn.y * h;
+        // Reverse taxi after the throttle has closed. Wheel steering reverses with travel.
+        let reverse = k.pilot && !self.braking && !k.pull && k.gas < -0.1 && self.throttle < 0.02 && v <= 0.1 && a.power > 0.0;
+        let steer = (see - k.side).clamp(-1.0, 1.0) * v.signum() * smoothstep(0.0, 3.0, v.abs()) * lerp(1.2, 0.35, saturate(v / LIFT_OFF)); self.turn = Vec3::Y * damp(self.turn.y, steer, 8.0, h); let yaw = yaw + self.turn.y * h;
         // ---- three soles on whatever is under them
         let d = yaw_dir(yaw); let side = yaw_right(yaw); let foot = |s: Vec3| self.pos + side * s.x - d * s.z; let f = SOLES.map(|s| under(foot(s), self.pos.y, 4.5, hf, near));
         let (l, r) = match (f[0], f[1]) { (None, None) => return self.leave(), (a, b) => { let m = a.or(b).unwrap_or(self.pos.y); (a.unwrap_or(m), b.unwrap_or(m)) } }; let mid = (l + r) * 0.5; let crashed = self.since < 40; let toe = (self.rot * vec3(0.0, 0.0, SOLES[0].z)).y; // nose up it turns over its wheels, not over the point between them: they stay down
@@ -213,7 +244,7 @@ impl Air {
         let tail = f[2].unwrap_or(mid).max(mid - 1.5); let slope = ((mid - tail) / (SOLES[2].z - SOLES[0].z)).clamp(-0.8, 0.8).atan(); let lift = smoothstep(9.0, 15.0, v); let climb = slope + SIT * (1.0 - lift); let lean = ((r - l) / (SOLES[1].x - SOLES[0].x)).clamp(-0.8, 0.8).atan();
         let want = look_rot(yaw, climb) * Quat::from_rotation_z(lean); self.rot = look_rot(yaw, dir_to_yaw_pitch(self.nose()).1) * Quat::from_rotation_z(self.bank().clamp(-1.4, 1.4)); if self.rot.dot(want) < 0.0 { self.rot = -self.rot } self.rot = self.rot.lerp(want, 1.0 - (-9.0 * h).exp()).normalize(); self.spin = 0.0;
         // ---- speed
-        let brake = if !k.pilot || k.pull || k.gas < 0.0 { BRAKE } else if self.throttle < 0.02 { 1.6 } else { 0.0 } + rolling(a.ground); let push = if self.throttle > 0.01 { thrust(v, self.throttle, self.boosting(k, a), a.power) } else { -DRAG * v * v } - slope.sin() * GRAVITY * 0.5;
+        let brake = if reverse { 0.0 } else if !k.pilot || k.pull || k.gas < 0.0 { BRAKE } else if self.throttle < 0.02 { 1.6 } else { 0.0 } + rolling(a.ground); let push = if reverse { -6.0 * a.power } else if self.throttle > 0.01 { thrust(v, self.throttle, self.boosting(k, a), a.power) } else { -DRAG * v * v.abs() } - slope.sin() * GRAVITY * 0.5;
         self.speed = v + push * h; let b = brake * h; self.speed = if self.speed.abs() <= b { 0.0 } else { self.speed - self.speed.signum() * b }.clamp(-4.0, BOOST);
         let go = (d * slope.cos() + Vec3::Y * slope.sin()) * self.speed; self.vel = go; self.pos += vec3(go.x, 0.0, go.z) * h; let low = mid - (self.rot * vec3(0.0, 0.0, SOLES[0].z)).y; let y = lerp(self.pos.y + go.y * h, low, 1.0 - (if crashed { -7.0 } else { -16.0 } * h).exp()); self.pos.y = if y < low - 0.12 { low - 0.12 } else { y }; self.sink = 0.0;
         if a.level.is_some_and(|l| l - mid > 0.9) { self.mode = Mode::Float; self.wet = 0; out.push(Fly::Splash { speed: self.speed.abs() * 0.3 }); return }

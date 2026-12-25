@@ -1,0 +1,7 @@
+# The city (24 Dec 00:46), alone and first: three times as a player sees it on the tram street, once from above.
+expect screen=Menu; play ground; storm off; god on; wait 1.0; freeze on; hud off
+tp -14 -27; face 270 5; wait 1.8; shot 30_city_street_foot
+tp 62 -33; face 270 4; wait 1.6; shot 31_city_second_terrace
+tp 97 -27; face 90 2; wait 1.6; shot 32_city_back_down
+cam -150 26 -40 0 36 -40; wait 1.6; shot 33_city_from_afar; view off
+quit

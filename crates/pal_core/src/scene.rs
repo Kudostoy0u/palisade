@@ -22,7 +22,7 @@ pub struct Instance {
     pub tint: Vec4,
     /// applied to vertices with flags bit1
     pub tint2: Vec4,
-    /// x: build-in 0..1 (1 = complete; below that dissolves/assembles from bottom up), y: hologram 0 none / 1 valid / 2 invalid / 3 edit-highlight,
+    /// x: 2 on warm skinned actors in thermal view, otherwise build-in 0..1 (1 = complete; below that dissolves/assembles from bottom up), y: hologram 0 none / 1 valid / 2 invalid / 3 edit-highlight,
     /// z: damage 0..1 (cracks, darkening); below 0 = see-through, -0.3 lets 30 % of the background in (camera close to the player: use this, never x), w: white hit-flash 0..1
     pub fx: Vec4,
 }
@@ -64,7 +64,8 @@ pub enum UiTex { None, /// R8 signed distance field glyph atlas (0.5 = edge)
     Items, /// RGBA8 world map
     Map, /// RGBA8 pictures of the loading screen, see pal_ui loading.rs; white until the app sets them
     PictureA, /// the second one, for cross-fades
-    PictureB }
+    PictureB, /// RGBA8 pictures of what can be worn, places in ware_atlas.rs; white until the app sets them
+    Wares }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct UiVertex {
@@ -125,8 +126,31 @@ impl SceneLight {
         self.dir = vec3(flat.x * along, up, flat.y * along); self
     }
 }
+/// A blow of air on grass and crops (explosion, shockwave, landing). `strength` 1 = as hard as a runner right beside the plant; the strongest wins, they do not add up.
+/// `time`: seconds until the edge reaches `radius` (0 = at once). `dir`: direction on the ground (x, z); zero = outward.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlantPush { pub pos: Vec3, pub radius: f32, pub strength: f32, pub time: f32, pub dir: Vec2 }
+/// Somebody in a crop: feet as drawn, and speed (0 = he stands there); a vehicle leaves its lane for longer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlantMover { pub pos: Vec3, pub vel: Vec3, pub vehicle: bool }
+impl FrameScene {
+    /// Is this place outside, between the lens and a wall that the view passes through (`holes`), at least `by` metres past it? The wall would hide it.
+    pub fn past_wall(&self, at: Vec3, by: f32) -> bool {
+        let [a, b, ball] = self.holes; ball.w > 0.0 && at.distance_squared(ball.truncate()) < ball.w * ball.w
+            && [a, b].iter().any(|p| { let n = p.truncate().length(); n > 1e-3 && p.truncate().dot(at) + p.w > by * n })
+    }
+    /// Nothing out there may be seen through the hole: shots, smoke, vehicles, things on the ground. The world itself is left out by the shader.
+    pub fn close_holes(&mut self) {
+        if self.holes[2].w <= 0.0 { return } let holes = FrameScene { holes: self.holes, ..Default::default() };
+        self.particles.retain(|p| !holes.past_wall(Vec3::from(p.pos), 0.0)); self.instances.retain(|i| !holes.past_wall(i.1.xform.w_axis.truncate(), 0.45));
+    }
+}
 #[derive(Clone, Default)]
 pub struct FrameScene {
+    /// blows of air that start in this frame; plants lean away and swing back by themselves. Hand each one over once
+    pub pushes: Vec<PlantPush>,
+    /// everybody (and every vehicle) moving within 62 m of the camera where `CropMap::height` > 0, drawn or not: the crop bends around them
+    pub movers: Vec<PlantMover>,
     pub cam: Camera, pub time: f32, pub dt: f32,
     /// true on camera cuts/teleports: reset temporal history
     pub cut: bool,
@@ -134,9 +158,14 @@ pub struct FrameScene {
     pub instances: Vec<(MeshId, Instance)>,
     pub skinned: Vec<SkinnedInstance>, pub bones: Vec<Mat4>, pub prev_bones: Vec<Mat4>,
     pub particles: Vec<Particle>, pub decals: Vec<Decal>, pub lights: Vec<PointLight>,
+    /// open boats, from the world to boat space (see `hull`): no sea is drawn inside them. Empty = sea everywhere
+    pub hulls: Vec<Mat4>,
     pub storm: Option<StormViz>,
+    pub storm_focus: Option<Vec3>,
+    /// Fraction of the squall visible during its arrival. Absent means fully formed.
+    pub storm_opacity: Option<f32>,
     /// 0..1 full-screen effects
-    pub hurt: f32, pub heal: f32, pub scope: f32, pub saturation_loss: f32,
+    pub hurt: f32, pub heal: f32, pub scope: f32, pub thermal: bool, pub saturation_loss: f32,
     /// pressure of a hit on the picture: screen direction it came from (xy, unit, +y down; zero = all round), strength 0..1 already faded, kind as in `BlowKind`
     pub blow: [f32; 4],
     pub ui: UiDrawList,
@@ -144,6 +173,10 @@ pub struct FrameScene {
     pub clear: f32,
     /// radius around whoever is watched of the cone from the lens that holds nothing solid: lamps, rails and posts in it fade out. 0 = off
     pub open: f32,
+    /// half the width of the vehicle that is watched: leaves and crops make room for all of it. 0 = a person, who stands left of the view line
+    pub girth: f32,
+    /// house walls the view passes through (`CameraRig::holes`): two planes, and the ball in which they count. Zero = off
+    pub holes: [Vec4; 3],
     /// light of a staged picture; None = the day of a match
     pub light: Option<SceneLight>,
 }

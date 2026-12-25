@@ -1,0 +1,8 @@
+# Verify practice weapons, departure, and manual early deployment.
+play transport; expect screen=Playing; wait 1.5; shot practice
+press Use; wait 1; expect held=AssaultRifle; hold Fire 0.5; wait 0.6; expect mag<40; shot practice_fire
+until phase=transport 40; wait 2; press Use; wait 0.25; shot thanks
+wait 4; shot courier16
+press Jump; wait 0.6; expect mode=Skydive; shot jump16
+press Jump; wait 1.3; expect mode=Glide; shot glide16
+quit

@@ -18,6 +18,8 @@ impl Fx {
             LivingEvent::TreeBreak { from, to, crown, leaf, .. } => if ok(from) && ok(to) && crown.is_finite() { self.tree_break(from, to, crown, leaf) },
             LivingEvent::BirdHit { pos, dir, .. } => if ok(pos) && ok(dir) { self.feathers(pos, dir) },
             LivingEvent::LampOut { pos, .. } => if ok(pos) { self.lamp_out(pos) },
+            LivingEvent::Goal { pos, .. } => if ok(pos) { self.goal(pos) },
+            LivingEvent::Mown { pos, dir, wide, .. } => if ok(pos) && ok(dir) && wide.is_finite() { self.chaff(pos, dir, wide.clamp(0.5, 6.0)) },
             LivingEvent::Crumbled { pos, .. } => if ok(pos) { self.crumble(pos) },
             LivingEvent::Knocked { what, pos, speed, .. } => if ok(pos) && speed > 4.0 && what != LooseKind::BeachBall { self.scuff(pos - Vec3::Y * 0.1, 5.0) },
             LivingEvent::Bounced { pos, speed, .. } => if ok(pos) && speed > 3.0 { self.scuff(pos - Vec3::Y * 0.1, 3.0) },
@@ -27,13 +29,25 @@ impl Fx {
     /// A bird is gone in a puff of down; long feathers rock to the ground after it. White, a few slate and ink like the wings. Never blood.
     fn feathers(&mut self, p: Vec3, dir: Vec3) {
         if self.dist(p) > 140.0 { return } let push = dir.clamp_length_max(1.0);
-        for _ in 0..self.n(5.0, p) { let v = self.sph() * 0.9 + push * 1.2; let s = Spawn { lit: 1.0, ..self.puff(p, v, (0.14, 0.62), 0.55, (hex(0xF6F1E6, 1.0), hex(0xF6F1E6, 1.0)), 0.55) }; self.pool.add(&s) }
-        for i in 0..self.n(34.0, p) {
-            let long = i % 3 == 0; let v = self.sph() * self.r(0.8, if long { 3.2 } else { 2.2 }) + push * self.r(0.5, 3.4) + Vec3::Y * self.r(0.2, 1.4); let z = if long { self.r(0.07, 0.12) } else { self.r(0.03, 0.06) };
+        // birds sit on roofs, so most are hit from far away: down and feathers grow a little with the distance, or nobody sees them
+        let far = (self.dist(p) / 12.0).clamp(1.0, 2.2);
+        for _ in 0..self.n(11.0, p).max(7) { let v = self.sph() * 1.7 + push * 1.2; let s = Spawn { lit: 1.0, ..self.puff(p, v, (0.24 * far, 0.95 * far), 0.75, (hex(0xFFFAF0, 1.15), hex(0xE6E8EC, 1.0)), 0.85) }; self.pool.add(&s) }
+        for i in 0..self.n(48.0, p).max(30) {
+            let long = i % 3 == 0; let v = self.sph() * self.r(0.8, if long { 3.2 } else { 2.2 }) + push * self.r(0.5, 3.4) + Vec3::Y * self.r(0.2, 1.4); let z = far * if long { self.r(0.10, 0.17) } else { self.r(0.045, 0.085) };
             let c = hex(*self.rng.pick(&[0xF6F1E6u32, 0xF6F1E6, 0xF6F1E6, 0xE9E2D4, 0x7D8EA5, 0x2F3850]), 1.0) * self.r(0.92, 1.05); let life = if long { self.r(2.2, 4.0) } else { self.r(1.2, 2.4) };
-            let s = Spawn { pos: p + self.sph() * 0.09, vel: v, size: (z, z), life, col: (c, c), sprite: if long { spr::LEAF_B } else { spr::SNOW_CLUMP }, rot: self.r(0.0, TAU), spin: self.r(-3.5, 3.5), lit: 1.0, soft: 0.0, fade: (0.0, 0.8), drag: 3.4, accel: -1.5, swirl: 1.7, wind: 0.5, hit: Hit::Bounce(0.0), ..Default::default() }; self.pool.add(&s)
+            let s = Spawn { pos: p + self.sph() * 0.09, vel: v, size: (z, z), life, col: (c, c), sprite: if long { spr::LEAF_B } else { spr::SNOW_CLUMP }, rot: self.r(0.0, TAU), spin: self.r(-3.5, 3.5), lit: 1.0, soft: 0.0, fade: (0.0, 0.8), drag: 3.4, accel: -3.0, swirl: 1.1, wind: 0.2, hit: Hit::Bounce(0.0), ..Default::default() }; self.pool.add(&s)
         }
     }
+    /// Wheat goes into a harvester, four times a second: broken stalks jump at the reel, chaff and dust blow out behind the machine and drift off.
+    fn chaff(&mut self, p: Vec3, dir: Vec3, wide: f32) {
+        if self.dist(p) > 160.0 { return } let side = dir.cross(Vec3::Y).normalize_or(Vec3::X); let gold = hex(0xE6C56C, 1.0);
+        for _ in 0..self.n(16.0, p) { let q = p + side * self.r(-wide, wide) - Vec3::Y * self.r(0.0, 0.5); let v = dir * self.r(-0.4, 1.0) + Vec3::Y * self.r(1.6, 3.4) + self.sph() * 0.6; let (z, l, k) = (self.r(0.08, 0.17), self.r(0.7, 1.4), self.r(0.85, 1.1)); self.leaf_as(spr::LEAF_B, q, v, z, l, gold * k) }
+        for _ in 0..self.n(5.0, p) { let q = p + side * self.r(-wide, wide) - Vec3::Y * 0.2; self.dust(q, -dir * 0.6 + Vec3::Y * 0.9, (0.6, 2.3), 1.8, hex(0xD2AE66, 1.0), 0.38) }
+        let back = p - dir * 9.0 + Vec3::Y * 0.9; for _ in 0..self.n(15.0, p) { let v = -dir * self.r(1.4, 3.0) + Vec3::Y * self.r(0.0, 0.9) + side * self.r(-0.9, 0.9); let (z, l) = (self.r(0.07, 0.15), self.r(1.2, 2.6)); self.leaf_as(spr::LEAF_B, back, v, z, l, gold * 1.05) }
+        /* the colour of straw, not of steam */ for _ in 0..self.n(4.5, p) { let v = -dir * self.r(1.2, 2.4) + side * self.r(-0.7, 0.7) + Vec3::Y * self.r(0.0, 0.4); self.dust(back, v, (0.8, 3.4), 2.8, hex(0xCFA75A, 1.0), 0.42) }
+    }
+    /// A ball in the net: a handful of paper goes up.
+    fn goal(&mut self, p: Vec3) { if self.dist(p) > 80.0 { return } for i in 0..self.n(30.0, p) { let v = Vec3::Y * self.r(2.0, 5.0) + self.sph() * 1.8; let (z, l) = (self.r(0.03, 0.06), self.r(0.9, 1.7)); self.chip(spr::STONE_CHIP, p, v, z, l, hex([0xE8603C, 0xE8B03C, 0x2B9A98, 0xF1EADB][i % 4], 1.0)) } }
     /// A sand castle falls apart: lumps roll out, dry sand hangs in the air for a moment.
     /// A bulb goes: one white flash, a handful of sparks that fall, splinters of glass and a wisp of smoke.
     fn lamp_out(&mut self, p: Vec3) {

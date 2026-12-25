@@ -11,12 +11,16 @@ pub mod example;
 pub mod extra;
 #[path = "kit_geo.rs"]
 pub mod geo;
+#[path = "kit_closed.rs"]
+pub mod closed;
 #[path = "kit_lining.rs"]
 pub mod lining;
 #[path = "kit_misc.rs"]
 pub mod misc;
 #[path = "kit_roof.rs"]
 pub mod roof;
+#[path = "kit_room.rs"]
+pub mod room;
 #[path = "kit_shophouse.rs"]
 pub mod shophouse;
 #[path = "kit_kiln.rs"]
@@ -97,13 +101,16 @@ pub fn register(reg: &mut MeshRegistry) {
         (0..style::FINISHES).chain((n == "cabin").then_some(style::RIVER)).filter(|f| *f == 0 || repaints(n, p)).map(|f| { let v = l.iter().zip(d).enumerate().map(|(lod, (m, d))| { let mut m = if f == 0 { m.clone() } else { style::repaint(m, s, f).unwrap_or_else(|| m.clone()) }; style::strip_roles(&mut m); if let Some(h) = dress::hung(s, p, f, lod as u8) { m.append(&h); } (m, d) }).collect::<Vec<_>>(); (part_name(n, p, f), v, sh.clone()) }).collect::<Vec<_>>() }).collect();
     for (name, l, sh) in built.into_iter().flatten() { reg.add_lods(&name, l, sh); }
     dress::register(reg);
+    closed::register(reg);
     shophouse::register(reg);
     kiln::register(reg);
     thatch::register(reg);
     ruin::register(reg);
+    room::register(reg);
+    misc::register_inner_doors(reg);
     extra::register_roof_units(reg);
     let jobs: Vec<(St, &str, &str, &str)> = style::STYLES.iter().filter(|s| lining::LINED.contains(&s.1)).flat_map(|(s, n)| lining::LINED_PARTS.iter().flat_map(move |p| lining::ROOMS.iter().map(move |r| (*s, *n, *p, *r)))).collect();
-    let built: Vec<_> = jobs.par_iter().map(|&(s, n, p, r)| { let l: Vec<(MeshData, f32)> = [(0u8, 32.0), (1, 95.0)].into_iter().filter_map(|(k, d)| lining::mesh(s, k, p, r).map(|mut m| { style::strip_roles(&mut m); (m, d) })).collect(); (format!("kit/{n}/lining_{r}_{p}"), l) }).collect();
+    let built: Vec<_> = jobs.par_iter().map(|&(s, n, p, r)| { let l: Vec<(MeshData, f32)> = [(0u8, 20.0), (1, 42.0)].into_iter().filter_map(|(k, d)| lining::mesh(s, k, p, r).map(|mut m| { style::strip_roles(&mut m); (m, d) })).collect(); (format!("kit/{n}/lining_{r}_{p}"), l) }).collect();
     for (name, l) in built { if !l.is_empty() { reg.add_lods(&name, l, vec![]); } }
 }
 

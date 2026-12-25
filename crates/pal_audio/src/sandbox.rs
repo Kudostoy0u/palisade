@@ -28,7 +28,10 @@ impl Audio {
                 AmbienceKind::Trolley => { let own = self.own(&a); (Sfx::LoopTrolley, (0.25 + 0.75 * q.powf(0.7)) * if own { 0.24 } else { 1.0 }, 0.55 + 0.75 * q, if own { 0.0 } else { 0.6 }) } AmbienceKind::FuelLeak => (Sfx::LoopLeak, 0.35 + 0.65 * q, 0.85 + 0.2 * q, 0.0), AmbienceKind::FuelAlarm => (Sfx::LoopBoil, 0.4 + 0.6 * q, 0.85 + 0.6 * q, 1.0), AmbienceKind::Fire => (Sfx::VehicleFire, (0.6 + 0.25 * a.size.clamp(0.0, 4.0)) * q.sqrt(), 0.92, 0.0), AmbienceKind::Hose => (Sfx::LoopHose, 1.0, 1.0, 0.0), AmbienceKind::Pool => (Sfx::LoopPool, (0.45 + 0.12 * a.size.clamp(0.0, 4.0)) * (0.4 + 0.6 * q), 1.12 - 0.06 * a.size.clamp(0.0, 4.0), 0.0), AmbienceKind::Reel => (Sfx::LoopReel, 0.5 + 0.5 * q, 0.55 + 1.15 * q.powf(1.4), 0.0), AmbienceKind::Ripple => (Sfx::LoopRipple, 0.5 + 0.5 * q, 1.0, 0.0), 
                 // one's own motor is a hand's breadth away and stays under steps and shots; somebody else's says that a player is flying in
                 AmbienceKind::Winch => if self.own(&a) { (Sfx::LoopWinch, 0.20 + 0.10 * q, 0.62 + 0.50 * q, 0.0) } else { (Sfx::LoopWinch, 0.70 + 0.30 * q, 0.62 + 0.50 * q, 0.6) },
-                AmbienceKind::Campfire => (Sfx::LoopCampfire, q.sqrt(), 1.0, 0.0),
+                // a barrel instead of an open fire: the size tells
+                AmbienceKind::Campfire if a.size > 0.0 && a.size < 0.35 => (Sfx::LoopDrumFire, q.sqrt() * if self.in_storm { 0.5 } else { 1.0 }, if self.in_storm { 0.92 } else { 1.0 }, 0.0),
+                // rain beats it down: duller, half as loud, a hiss instead of a crackle
+                AmbienceKind::Campfire => (Sfx::LoopCampfire, q.sqrt() * if self.in_storm { 0.5 } else { 1.0 }, if self.in_storm { 0.88 } else { 1.0 }, 0.0),
                 #[allow(unreachable_patterns)] _ => continue };
             self.send(Cmd::Loop(LoopSet { slot: L_SPOT + k as u8, id: id as u16, gain, rate, lp: 20_000.0, pos: Some(a.pos), occ: 0.38 * self.indoors, wide: false, threat: thr }));
             // the bell strikes faster and faster until it blows; the event has struck it once already, and two strokes at once would only be louder
@@ -80,6 +83,8 @@ impl Audio {
             Launched { actor, pos, pad, .. } => { if !pos.is_finite() || (self.clock - self.thrown.0 < 0.10 && self.thrown.1.distance(pos) < 4.0) { return } self.thrown = (self.clock, pos); self.who(if pad { Sfx::PadThrow } else { Sfx::Trampoline }, me(actor), pos, if me(actor) { 0.8 } else { 1.0 }, occ) }
             PadPlaced { actor, pos } => self.who(Sfx::PadSet, me(actor), pos, if me(actor) { 0.8 } else { 1.0 }, occ), PadBroken { pos } => self.play(Sfx::PadBreak, Play { pos: Some(pos), occ, ..Play::default() }),
             Blowhole { pos, jet, .. } => { if pos.is_finite() { let delay = travel(pos.distance(self.l.pos)); self.play(if jet { Sfx::HoleJet } else { Sfx::HoleGurgle }, Play { pos: Some(pos), delay, occ, ..Play::default() }) } }
+            // only for the one who read it; nobody else learns that he knows
+            SquallSeen { actor, .. } => if me(actor) { self.ui(Sfx::SquallRead, 1.0) },
             #[allow(unreachable_patterns)] _ => {}
         }
     }

@@ -15,7 +15,7 @@ fn part(v: f32, i: usize, of: f32) -> f32 { ((v - i as f32 * of) / of).clamp(0.,
 const FULL: u32 = 500;
 fn hexa(c: Vec2, s: f32) -> [Vec2; 6] { std::array::from_fn(|i| { let a = TAU * (i as f32 + 0.5) / 6.0; c + vec2(a.sin(), -a.cos()) * s }) }
 /// The one colour of a slot (docs/POLISH.md, "Slot row", 4).
-pub(crate) fn field(v: &SlotView) -> Col { match (v.item, v.rarity) { (Some(ItemKind::Pickaxe), _) => hex(0x7F8A94), (_, Some(q)) => [hex(0x7F8A94), hex(0x62C236), hex(0x3DAEEA), hex(0xAE5AE0), hex(0xF2A233)][q as usize], _ => hex(0x9AA9BD) } }
+pub(crate) fn field(v: &SlotView) -> Col { match (v.item, v.rarity) { (Some(ItemKind::Pickaxe), _) => crate::hud::rar(Some(Rarity::Common)), (_, Some(q)) => crate::hud::rar(Some(q)), _ => hex(0x9AA9BD) } }
 
 /// Column widths of the six tiles. They always add up to five small ones and the held one, so the row's ends stay put while one tile shrinks and another grows.
 fn columns(raise: &[f32; 6]) -> [f32; 6] { let sum: f32 = raise.iter().map(|v| ease(*v)).sum(); std::array::from_fn(|i| SLOT + (HELD - SLOT) * if sum > 1e-4 { ease(raise[i]) / sum } else { 1.0 / 6.0 }) }
@@ -68,14 +68,17 @@ impl Ui {
         let show = (1.0 - spec) * (1.0 - air) * (1.0 - gone); if show < 0.01 { return } let by = by + (1.0 - show) * 26.0 * mv; let b = ease(self.an.build_k); let hints = self.key_hints; let up = by - HELD - LIFT - FOOT - if hints { 21.0 } else { 9.0 };
         // one wide fall of ink out of the corner keeps cream text readable on snow; it has no edge of its own
         cx.p.alpha = sv * show; cx.p.shape(r(rr - 380.0, by - 130.0, 640.0, 330.0), Bx { rad: 165.0, soft: 320.0, top: fade(pal::DEEP, 0.20), bot: fade(pal::DEEP, 0.27), ..Bx::S });
-        let (seat, drive) = (ease(self.wh.k), ease(self.wh.drive)); cx.p.alpha = sv * show * (1.0 - 0.30 * drive); let x0 = self.slots(cx, rr, by, hints); cx.p.alpha = sv * show * (1.0 - end) * (1.0 - seat); if end < 0.99 && seat < 0.99 { self.materials(cx, rr, up) } if seat > 0.01 { cx.p.alpha = sv * show * (1.0 - end); self.wheel(cx, rr, up) }
+        let (seat, drive) = (ease(self.wh.k), ease(self.wh.drive)); // the pilot of a plane cannot use them, and they would lie over the tail; whoever drives a car sees them dimmed
+        let hide = if self.wh.in_plane() { 1.0 } else { 0.30 };
+        cx.p.alpha = sv * show * (1.0 - hide * drive); let x0 = self.slots(cx, rr, by, hints); cx.p.alpha = sv * show * (1.0 - end) * (1.0 - seat); if end < 0.99 && seat < 0.99 && !cx.h.build_off { self.materials(cx, rr, up) } if seat > 0.01 { cx.p.alpha = sv * show * (1.0 - end); self.wheel(cx, rr, up) }
         if b < 0.99 && drive < 0.99 { cx.p.alpha = sv * show * (1.0 - b) * (1.0 - drive); let raised = cx.h.scope; let x = crate::scope::beside_glass(vec2(cx.w, cx.hh), x0, up - 38.0, raised); self.ammo(cx, x, up); if raised < 0.5 { self.held_name(cx, x0, up - 48.0) } } if b > 0.01 && seat < 0.99 { cx.p.alpha = sv * show * b * (1.0 - end) * (1.0 - seat); self.pieces(cx, rr, up - 74.0 + (1.0 - b) * 14.0 * mv, hints) } cx.p.alpha = sv;
     }
 
     // ---------------------------------------------------------------- health and shield
     /// Four stakes of 25 with cut tops and a thinner row of glass above them, held by one ranging pole. The gaps are the scale.
     fn vitals(&mut self, cx: &mut Cx, x: f32, by: f32) {
-        let low = self.an.low_k; let k = ease(low * 2.2); let pu = if low > 0.01 { self.pulse(cx.h.time, 1.15) * k } else { 0.0 }; let m = |a, b, w: f32| mix(mix(a, b, k), pal::CHALK, w * pu); let (hi, mid, lo) = (m(LEAF_L, CO_L, 0.4), m(LEAF, CO, 0.25), m(LEAF_D, CO_D, 0.0));
+        self.track_buffer(cx.h.buffer, cx.dt);
+        let low = self.an.low_k; let k = ease(low * 2.2); let pu = if low > 0.01 { self.pulse(cx.h.time, crate::low_health::BEAT) * k } else { 0.0 }; let m = |a, b, w: f32| mix(mix(a, b, k), pal::CHALK, w * pu); let (hi, mid, lo) = (m(LEAF_L, CO_L, 0.4), m(LEAF, CO, 0.25), m(LEAF_D, CO_D, 0.0));
         let a = &self.an; let (ox, cw, gp) = (x + 17.0, 66.0, 3.0); let has = a.sh.goal > 0.5; let up = ease(a.sh.v.max(a.sh.trail).max(a.sh.goal) / 4.0); let (hh, sh, cut): (f32, f32, f32) = (28.0, 4.0 + 9.0 * up, 9.0); let sc = sh.min(5.0); let hy = by - hh; let sy = hy - sh - 4.0; let full = 4.0 * cw + 3.0 * gp; let p = &mut cx.p;
         p.shape(r(x - 60.0, by - 58.0, 440.0, 110.0), Bx { rad: 55.0, soft: 110.0, top: fade(pal::DEEP, 0.16), bot: fade(pal::DEEP, 0.36), ..Bx::S });
         for i in 0..4 { let bx = ox + i as f32 * (cw + gp);
@@ -97,7 +100,7 @@ impl Ui {
                 // where the value ends: a bright edge that stands a little past the bar, with its own light on the empty track
                 if v < 0.995 { let ex = q.x + w; let gl = 1.0 + 0.8 * bar.flash; p.hgrad(r(ex, q.y, (q.r() - ex).min(15.0), q.h), fade(t, (0.42 * gl).min(0.9)), fade(t, 0.0)); let o = if glass { 1.0 } else { 2.0 }; p.rect(r(ex - 2.6, q.y - o - 0.8, 4.2, q.h + 2.0 * o + 1.6), 1.0, fade(pal::DEEP, 0.55)); p.rect(r(ex - 1.8, q.y - o, 2.6, q.h + 2.0 * o), 0.8, pal::WHITE) } }
             self.shards(p, vec2(bx + cw * 0.5, sy + sh * 0.5), cw, sh, a.crack_t[i], i) }
-        self.sweep(p, r(ox, hy, full * a.hp.v / 100.0, hh), a.heal_t); if cx.h.sandbox.warm { self.sweep(p, r(ox, hy, full * a.hp.v / 100.0, hh), (cx.h.time % 0.9) * 0.6); p.icon_w(Icon::Flame, vec2(x + 3.0, hy - 38.0), 21.0, pal::AMBER) } if cx.h.sandbox.charging { self.sweep(p, r(ox, sy, full * a.sh.v / 100.0, sh), (cx.h.time % 0.9) * 0.6) } self.pole(p, r(x, hy - 24.0, 7.0, hh + 24.0));
+        self.sweep(p, r(ox, hy, full * a.hp.v / 100.0, hh), a.heal_t); if cx.h.sandbox.warm { self.sweep(p, r(ox, hy, full * a.hp.v / 100.0, hh), (cx.h.time % 0.9) * 0.6); p.icon_w(Icon::Flame, vec2(x + 3.0, hy - 38.0), 21.0, pal::AMBER) } if cx.h.sandbox.charging { self.sweep(p, r(ox, sy, full * a.sh.v / 100.0, sh), (cx.h.time % 0.9) * 0.6) } let over = if a.buffer_full > 0.0 { 34.0 } else { 24.0 }; self.buffer(p, vec2(ox, sy), cw, gp); self.pole(p, r(x, hy - over, 7.0, hh + over));
         let nx = ox + full + 11.0; let heal = if self.still { 0.0 } else { 1.0 - ease(a.heal_t / 0.30) }; let hurt = if self.still { 0.0 } else { a.hp.flash }; let nc = mix(mix(mix(pal::CHALK, hex(0xFFB39E), k), hex(0xD9FFA8), 0.75 * heal), hex(0xFF8F74), 0.75 * hurt); a.hp_n.draw(p, T::disp(40.0 * (1.0 + 0.13 * heal.max(hurt) + 0.05 * pu)).col(nc).world(), nx, by - 14.5); let ny = hy - 4.0 - 10.5; p.icon_w(Icon::Shield, vec2(nx + 7.5, ny), 17.0, if has { CY_L } else { fade(PAPER, 0.75) }); if has { a.sh_n.draw(p, T::disp(21.0).col(CY_L).world(), nx + 19.0, ny); }
     }
     /// Light that runs along a bar after a gain, clipped to the filled part.
@@ -142,7 +145,7 @@ impl Ui {
     // ---------------------------------------------------------------- the line above the slots
     /// Rounds loaded and carried, big and plain. A belt is fed from the bag, so both are one number. A gadget has only the uses left in it.
     fn ammo(&mut self, cx: &mut Cx, x: f32, bot: f32) {
-        let h = cx.h; let v = (h.selected as usize).checked_sub(1).and_then(|i| h.slots.get(i)); let Some(d) = v.and_then(|v| v.item).map(|i| i.def()).filter(|d| d.kind.is_gun() || d.charges > 0) else { return }; let (n, few) = if d.belt { (h.mag + h.reserve, 60) } else if d.charges > 0 { (h.mag, 2) } else { (h.mag, d.mag / 4) }; let k = ease(self.an.sel_t / BASE); let sv = cx.p.alpha; cx.p.alpha = sv * k; let cy = bot - 16.0; let c = if n == 0 { mix(CO_L, pal::CHALK, self.pulse(h.time, 1.6) * 0.5) } else if n <= few { pal::AMBER } else { PAPER };
+        let h = cx.h; if h.emote_wheel.is_some() { return } /* the lowest plate of the wheel lies there */ let v = (h.selected as usize).checked_sub(1).and_then(|i| h.slots.get(i)); let Some(d) = v.and_then(|v| v.item).map(|i| i.def()).filter(|d| d.kind.is_gun() || d.charges > 0) else { return }; let (n, few) = if d.belt { (h.mag + h.reserve, 60) } else if d.charges > 0 { (h.mag, 2) } else { (h.mag, d.mag / 4) }; let k = ease(self.an.sel_t / BASE); let sv = cx.p.alpha; cx.p.alpha = sv * k; let cy = bot - 16.0; let c = if n == 0 { mix(CO_L, pal::CHALK, self.pulse(h.time, 1.6) * 0.5) } else if n <= few { pal::AMBER } else { PAPER };
         let w = self.an.mag.draw(&mut cx.p, T::disp(44.0).world().col(c), x, cy); if !d.belt && d.charges == 0 { self.an.reserve.draw(&mut cx.p, T::disp(23.0).world().col(if h.reserve == 0 { CO_L } else { PAPER }), x + w + 9.0, cy + 7.5); } cx.p.alpha = sv
     }
     /// What has just been taken in hand: its name and one to five stakes for the rarity, then out of the way.
@@ -166,7 +169,7 @@ impl Ui {
             p.item([ItemKind::Wood, ItemKind::Brick, ItemKind::Metal][i], vec2(c, bot - 23.0 - e * 0.5 + 2.0 - 2.0 * on), e, if short { [205, 205, 215, 255] } else { pal::WHITE });
             let dip = if !up && t < 0.16 && !self.still { 3.0 * (t / 0.16 * std::f32::consts::PI).sin() } else { 0.0 }; self.an.res[i].draw(p, T::disp(21.0).mid().world().col(if full { pal::AMBER } else if short && on > 0.5 { hex(0xFFB9A4) } else { PAPER }), c, bot - 11.0 + dip); if on > 0.01 { let fw = (w - 14.0) * on; p.rect(r(c - fw * 0.5, bot + 0.5, fw, FOOT), 0.0, fade(CO, on)) }
             // What came in stands beside the count: above the icon it would lie on the build tiles, or on the icon itself.
-            let nw = p.tw(T::disp(21.0), &h.res[i].to_string()); let x = c + nw * 0.5 + 5.0; if t < 1.0 && up { let a = env(t, 0.8); p.textc(T::label(15.0).col(hex(0xFFD98C)).world().a(a), x - if self.still { 0.0 } else { 6.0 * (1.0 - ease(t / BASE)) }, bot - 11.0, &format!("+{}", self.an.res_d[i])); } else if full { p.textc(T::label(12.0).col(pal::AMBER).world(), x, bot - 11.0, "Full"); } }
+            let nw = p.tw(T::disp(21.0), &h.res[i].to_string()); let x = c + nw * 0.5 + 5.0; if t < 1.0 && up { let a = env(t, 0.8); p.textc(T::label(15.0).col(hex(0xFFD98C)).world().a(a), x - if self.still { 0.0 } else { 6.0 * (1.0 - ease(t / BASE)) }, bot - 11.0, &format!("+{}", self.an.res_d[i])); } else if full { p.textc(T::label(14.5).col(pal::AMBER).world(), x, bot - 11.0, "Full"); } }
     }
     /// Four pieces in the material in use. The chosen one is larger and stands on the coral foot.
     fn pieces(&mut self, cx: &mut Cx, rr: f32, bot: f32, hints: bool) {
@@ -174,7 +177,7 @@ impl Ui {
         let ks = self.keys.clone(); let m = self.an.mat as usize % 3; let short = spends(&cx.h.res, m).is_none(); let deny = 1.0 - ease(self.an.deny_t / 0.45); let shake = self.shake(); let (w, gp) = (SLOT, GAP); let x0 = rr - 4.0 * w - 3.0 * gp;
         for i in 0..4 { let s = ease(self.an.piece_k[i]); let c = x0 + w * 0.5 + i as f32 * (w + gp) + shake * s; let e = 58.0 + 8.0 * s; let p = &mut cx.p; let q = r(c - e * 0.5, bot - e - 3.0 * s, e, e); /* solid like an item tile, but in ink: a piece has no rarity */ let f = mix(mix(hex(0x33456C), hex(0x4C669B), s), CO, 0.55 * deny * s); p.shape(q, Bx { cut: e * 0.17, top: f, bot: mix(f, pal::DEEP, 0.14), ..Bx::S }); p.build_piece([PieceKind::Wall, PieceKind::Floor, PieceKind::Ramp, PieceKind::Pyramid][i], m, q.c(), e * 0.92, if short { [150, 156, 176, 255] } else { pal::WHITE }); if s > 0.01 { let fw = e * s; p.rect(r(c - fw * 0.5, bot - 3.0 * s, fw, FOOT), 0.0, fade(CO, s)) }
             if hints { p.textc(T::label(12.5).track(0.0).world().col(PAPER), c - e * 0.5 + 1.0, bot - e - 3.0 * s - 9.0, &ks.pieces[i]); } }
-        if !hints { return } let y = bot - 96.0; let lt = T::label(14.0).track(0.0).world(); let mut hx = rr; for (k, l) in [(&ks.build, "Weapons"), (&ks.edit, "Edit"), (&ks.rotate, "Turn"), (&ks.material, "Material")] { let k = match k.as_str() { "RMB" => "Right click", "LMB" => "Left click", "MMB" => "Wheel", k => k }; hx -= cx.p.tw(lt, l); cx.p.textc(lt, hx, y, l); let kt = T::label(14.0).track(0.0).world(); hx -= cx.p.tw(kt, k) + 5.0; cx.p.textc(kt.col(pal::AMBER), hx, y, k); hx -= 15.0 }
+        if !hints { return } let y = bot - 96.0; let lt = T::label(15.0).world(); let mut hx = rr; for (k, l) in [(&ks.build, "Weapons"), (&ks.edit, "Edit"), (&ks.rotate, "Turn"), (&ks.material, "Material")] { hx -= cx.p.tw(lt, l); cx.p.textc(lt, hx, y, l); let kw = key_w(&cx.p, 18.0, k); hx -= kw + 5.0; cx.p.key(vec2(hx + kw * 0.5, y), 18.0, k, 0.0); hx -= 12.0 }
     }
 }
 

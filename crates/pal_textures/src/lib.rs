@@ -1,5 +1,11 @@
 //! Procedural hand-painted material library: every `Mat` layer painted on the CPU, BC7 mode-6 encoded and cached on disk.
 //!
+//! **Start with** [`MaterialSet`] (the finished arrays), [`Canvas`](canvas::Canvas) (one layer while it is painted), [`paint`] (which function paints
+//! which `Mat`).
+//!
+//! **Not here:** textures of a single outfit or gun (pal_bake), pictures of items (pal_app `item_icons.rs`), and `Mat` itself (pal_core
+//! `material.rs`).
+//!
 //! Conventions (needed by the renderer and by anyone placing UVs):
 //! * Image row 0 is v = 0 and rows grow with +V. The mesh toolkit emits v = -height on vertical faces, so on walls +V points DOWN:
 //!   clapboard laps, shingle butts, brick shading and drips all assume "+V = down the wall / down the roof".

@@ -1,16 +1,22 @@
 //! Input, settings and accessibility: from keyboard, mouse and controller to one `InputFrame` per tick, and from the settings file to the
-//! settings pages. No window, no drawing; the only platform code is `mac.rs`, everything else is tested on any system.
+//! settings pages. No window, no drawing; the only platform code is `mac.rs` and `linux.rs`, everything else is tested on any system.
+//!
+//! **Start with** [`Input`] (events in, one `InputFrame` per tick out), [`Prefs`] (all options of the player), [`ITEMS`] (the table behind the
+//! settings pages: a new option is one row).
+//!
+//! **Not here:** what an action does in the match (pal_sim) and how a page is drawn (pal_ui).
 //!
 //! | Module | What it does |
 //! |---|---|
 //! | `actions` | every action, its defaults, two slots per device, conflicts, reset |
 //! | `keys` | buttons: file names, readable names, controller symbols per family |
 //! | `input` | events in, `InputFrame`, look angles and `MenuFrame` out |
-//! | `pads`, `mac` | controllers: hot plug, several at once, vibration |
+//! | `pads`, `mac`, `linux` | controllers: hot plug, several at once, vibration |
 //! | `stick`, `aim` | dead zones, response curves, aim help (pure functions) |
 //! | `prefs` | all options in one table: file, limits, texts, defaults |
 //! | `latency` | input-to-picture time for the benchmark |
 //! | `hand` | a scripted hand on the mouse: movements in counts, following a target like a player |
+//! | `gesture` | the gesture button and its wheel of eight |
 //! | `presses` | did a press do anything, and after how many pictures |
 //! | `sound`, `palette`, `rumble` | sound directions and captions, colour sets, what vibrates |
 //!
@@ -43,6 +49,6 @@
 //! Driving: with `Context::driving`, `mv.y` is throttle (+) and brake or reverse (-), `mv.x` steering, each -1..1 on its own; `jump` is
 //! the handbrake and `use_pressed` leaves the seat.
 #![allow(clippy::possible_missing_else, clippy::suspicious_else_formatting, clippy::excessive_precision, clippy::neg_cmp_op_on_partial_ord)] // dense layout: `if a { b } if c { d }` on one line is meant; published colour constants; `!(x > y)` refuses NaN on purpose
-pub mod actions; pub mod aim; pub mod hand; pub mod input; pub mod keys; pub mod latency; #[cfg(target_os = "macos")] pub mod mac; pub mod pads; pub mod palette; pub mod prefs; pub mod presses; pub mod rumble; pub mod sound; pub mod stick;
+pub mod actions; pub mod aim; pub mod gesture; pub mod hand; pub mod input; pub mod keys; pub mod latency; #[cfg(target_os = "macos")] pub mod mac; #[cfg(target_os = "linux")] pub mod linux; pub mod pads; pub mod palette; pub mod prefs; pub mod presses; pub mod rumble; pub mod sound; pub mod stick;
 #[cfg(test)] mod tests;
-pub use {actions::*, input::*, keys::*, pads::{PadInfo, PadNotice, Pads}, palette::{palette, Palette}, prefs::*, rumble::{rumble_for, Rumble}, sound::{Caption, Mark, SoundKind, SoundRing}};
+pub use {actions::*, gesture::{GestureWheel, GESTURE_SLOTS}, input::*, keys::*, pads::{PadInfo, PadNotice, Pads}, palette::{palette, Palette}, prefs::*, rumble::{rumble_for, Rumble}, sound::{Caption, Mark, SoundKind, SoundRing}};

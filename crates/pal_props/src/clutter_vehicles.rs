@@ -11,7 +11,9 @@ use pal_core::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub static PROPS: &[Prop] = &[
-    px("car_sedan", sedan, 2.4, 1.5, true, false), px("car_pickup", pickup, 2.7, 1.5, true, false), px("van", van, 2.8, 1.5, true, false),
+    px("car_sedan", sedan, 2.4, 1.5, true, false), px("car_pickup", pickup, 2.7, 1.5, true, false),
+    px("car_sedan.b", sedan_b, 2.4, 1.5, true, false), px("car_sedan.c", sedan_c, 2.4, 1.5, true, false), px("car_sedan.d", sedan_d, 2.4, 1.5, true, false), px("car_sedan.e", sedan_e, 2.4, 1.5, true, false),
+    px("car_pickup.b", pickup_b, 2.7, 1.5, true, false), px("car_pickup.c", pickup_c, 2.7, 1.5, true, false), px("van", van, 2.8, 1.5, true, false),
     px("tractor", tractor, 2.2, 1.5, true, false), px("boat_small", boat, 2.5, 1.5, true, false),
 ];
 
@@ -258,14 +260,21 @@ fn crease(k: &mut K, b: &Body, y: f32, parts: &[(f32, f32)], other: Option<(f32,
         let m = sheet(3, 4, |i, j| { let (dy, o) = pr[i]; let tip = j == 0 || j == 3; let q = b.side(zs[j], y + dy * if tip { 0.06 } else { 1.0 }, if j == 0 || j == 3 { 0.0 } else { o } + 0.0028); vec3(q.x * sg, q.y, q.z) }, |_, _| true);
         let p = match other { Some((s, z0, z1)) if s == sg && a > z0 - 0.05 && e < z1 + 0.05 => FADED, _ => PAINT }; k.put(fin(face(m, |_| Vec3::X * sg), 12.0), p) } }
 }
-/// Dust on everything already drawn: strongest at the ground, gone at `top`. Costs no triangles. Tinted paint can only be darkened, the rest leans toward [`MUD`].
-fn dusty(k: &mut K, top: f32) {
+/// How much road dirt lies on a point, 0 to 1: full at the ground, reaching up to about 1.1 m in tongues. The rule of the vehicles one can drive (pal_vehicle
+/// models/kit.rs), but softer: these flanks have few rows of points, and a strong edge would look like two-tone paint.
+fn road_dirt(p: Vec3) -> f32 {
+    let tongue = 0.20 * noise3(p * vec3(1.6, 0.5, 2.6), 13) + 0.09 * noise3(p * 6.5, 14);
+    (1.0 - smoothstep(0.24, 1.08, p.y + tongue)) * (0.85 + 0.3 * noise3(p * 3.1, 15))
+}
+/// Road dirt on everything already drawn. Costs no triangles. Tinted paint can only be darkened, the rest leans toward dry earth.
+fn dusty(k: &mut K) {
+    const EARTH: [f32; 3] = [150.0, 124.0, 92.0];
     // sun-bleached tops: tinted paint cannot go lighter than its tint, so the flanks step back instead
     for v in &mut k.m.verts { if v.flags & 1 != 0 && v.mat == Mat::MetalPainted as u8 { let f = lerp(0.86, 1.0, smoothstep(0.45, 0.95, v.n().y)); for c in &mut v.col[..3] { *c = (*c as f32 * f) as u8 } } }
-    for v in &mut k.m.verts { let p = v.p(); if p.y > top || v.mat == Mat::Glass as u8 || v.mat == Mat::Emissive as u8 { continue } let r = hash3(p); let d = (1.0 - p.y / top).powf(0.8) * (0.55 + 0.45 * r);
-        let tyre = v.mat == Mat::Rubber as u8; let g = [MUD.c[0], MUD.c[1], MUD.c[2]]; for j in 0..3 { let c = v.col[j] as f32; v.col[j] = if v.flags & 1 != 0 { c * (1.0 - [0.26, 0.31, 0.38][j] * d) } else { lerp(c, g[j] as f32, d * if tyre { 0.3 } else { 0.5 }) }.clamp(0.0, 255.0) as u8 } }
+    for v in &mut k.m.verts { if v.mat == Mat::Glass as u8 || v.mat == Mat::Emissive as u8 { continue } let g = road_dirt(v.p()).clamp(0.0, 1.0); if g <= 0.0 { continue }
+        let on_tyre = if v.mat == Mat::Rubber as u8 { 0.5 } else { 1.0 };
+        for (j, less) in [1.0, 0.92, 0.72].into_iter().enumerate() { let c = v.col[j] as f32; v.col[j] = if v.flags & 1 != 0 { c * (1.0 - 0.40 * g) * lerp(1.0, less, g) } else { lerp(c, EARTH[j], 0.62 * g * on_tyre) }.clamp(0.0, 255.0) as u8 } }
 }
-fn hash3(p: Vec3) -> f32 { hash2((p.x * 40.0).round() as i32 * 31 + (p.y * 40.0).round() as i32, (p.z * 40.0).round() as i32, 77) }
 /// One flank panel in the faded tone; `sg` picks the side.
 fn faded(k: &mut K, b: &Body, sg: f32, z: (f32, f32), y: (f32, f32)) {
     if k.lod > 1 { return } let ys = lin(y.0, y.1, if k.hi() { 5 } else { 2 }); let m = sheet(ys.len(), 3, |i, j| { let q = b.side(lerp(z.0, z.1, j as f32 * 0.5), ys[i], 0.0022); vec3(q.x * sg, q.y, q.z) }, |_, _| true); k.put(fin(face(m, |_| Vec3::X * sg), 30.0), FADED)
@@ -293,7 +302,13 @@ const SEDAN: Body = Body { g: Ring { w: 0.89, zf: -2.12, zr: 2.12, r: 0.22 }, si
     bow: 0.04, crown: (0.07, 0.05), arches: &[Arch { z: -1.33, y: 0.33, r: 0.41 }, Arch { z: 1.30, y: 0.33, r: 0.41 }],
     deck: &[(0.0, 0.055), (0.34, 0.05), (0.72, 0.016), (0.77, 0.003), (0.86, 0.018), (1.0, 0.0)] };
 const SEDAN_CAB: Cab = Cab { b: Ring { w: 0.755, zf: -0.82, zr: 1.34, r: 0.16 }, t: Ring { w: 0.65, zf: -0.40, zr: 1.25, r: 0.11 }, y0: 0.915, lap: 0.075, y1: 1.45, bulge: 0.010, crown: (0.06, 0.04) };
-fn sedan(k: &mut K) {
+/// Several small cars and pick-ups that differ in their number plates and in what they carry; pal_world out.rs picks one by place.
+fn sedan(k: &mut K) { small_car(k, "K 114", true) }
+fn sedan_b(k: &mut K) { small_car(k, "T 308", false) }
+fn sedan_c(k: &mut K) { small_car(k, "R 52", true) }
+fn sedan_d(k: &mut K) { small_car(k, "H 771", false) }
+fn sedan_e(k: &mut K) { small_car(k, "S 246", false) }
+fn small_car(k: &mut K, number: &str, loaded: bool) {
     let (b, c) = (&SEDAN, &SEDAN_CAB); let lod = k.lod;
     k.put(b.shell(lod, &[], Some((-0.735, 1.27))), PAINT);
     c.build(k, &[[-1.0, 1.0, 0.15, 0.92, 0.07], [2.02, 2.475, 0.18, 0.91, 0.05], [2.545, 2.86, 0.18, 0.91, 0.05], [4.08, 5.92, 0.26, 0.86, 0.05]], PAINT);
@@ -303,10 +318,10 @@ fn sedan(k: &mut K) {
     // steel bumpers faced with a bolted timber plank
     for f in [true, false] { b.bumper(k, f, 0.42, 0.02, &bar(0.06, 0.13), DARK); if lod < 2 { let p = if f { b.nose(0.0, 0.42, 0.075) } else { b.tail(0.0, 0.42, 0.075) }; k.b(p, vec3(1.22, 0.095, 0.05), 0.012, TIMBER); if k.hi() { for x in [-0.52, 0.52] { k.bolt(p + vec3(x, 0.0, if f { -0.026 } else { 0.026 }), if f { -Vec3::Z } else { Vec3::Z }, 0.02, STEEL) } } } }
     let p = b.nose(0.0, 0.69, 0.0); light_bar(k, p, 1.34, 0.19, false); let q = b.tail(0.0, 0.73, 0.0); light_bar(k, q, 1.30, 0.17, true);
-    plate(k, b.nose(0.0, 0.42, 0.108), "K 114", false); plate(k, b.tail(0.0, 0.565, 0.018), "K 114", true);
+    plate(k, b.nose(0.0, 0.42, 0.108), number, false); plate(k, b.tail(0.0, 0.565, 0.018), number, true);
     if lod < 2 { k.mir(|k| k.put(b.flash(-0.86, 0.84, 0.31, 0.45, 0.10, k.lod), INK)) }
-    boot_load(k); faded(k, b, -1.0, (-0.72, 0.21), (0.35, 0.915)); crease(k, b, 0.635, &[(-0.85, -0.745), (-0.715, 0.205), (0.235, 0.815)], Some((-1.0, -0.72, 0.21))); splash(k, b, -2.0, 2.0, 0.78, 0.0125, 3); scuffs(k, b, true, 0.42, 0.061, &[(-0.7, 0.02, 0.09), (0.66, -0.02, 0.07)]); scuffs(k, b, false, 0.42, 0.061, &[(0.69, 0.02, 0.1)]);
-    if k.hi() { sedan_detail(k, b, c) } dusty(k, 0.62);
+    if loaded { boot_load(k) } faded(k, b, -1.0, (-0.72, 0.21), (0.35, 0.915)); crease(k, b, 0.635, &[(-0.85, -0.745), (-0.715, 0.205), (0.235, 0.815)], Some((-1.0, -0.72, 0.21))); splash(k, b, -2.0, 2.0, 0.78, 0.0125, 3); scuffs(k, b, true, 0.42, 0.061, &[(-0.7, 0.02, 0.09), (0.66, -0.02, 0.07)]); scuffs(k, b, false, 0.42, 0.061, &[(0.69, 0.02, 0.1)]);
+    if k.hi() { sedan_detail(k, b, c) } dusty(k);
     // colliders: hull, bonnet and boot tops, glasshouse with raked screens
     k.sb(vec3(0.0, 0.50, 0.0), vec3(1.74, 0.82, 4.30)); k.sramp(vec3(0.0, 0.915, -2.05), vec3(0.0, 1.0, -0.74), 1.5, 0.2); k.sramp(vec3(0.0, 1.0, 1.28), vec3(0.0, 0.965, 2.08), 1.5, 0.2);
     k.sb(vec3(0.0, 1.22, 0.34), vec3(1.36, 0.66, 1.42)); k.sramp(vec3(0.0, 0.96, -0.80), vec3(0.0, 1.52, -0.38), 1.34, 0.3); k.sramp(vec3(0.0, 1.52, 1.03), vec3(0.0, 0.96, 1.33), 1.34, 0.3);
@@ -358,7 +373,10 @@ const BED: Body = Body { g: Ring { w: 0.93, zf: 0.55, zr: 2.42, r: 0.06 }, sill:
     prof: &[[0.0, 0.05, 0.03, 0.03], [0.07, 0.025, 0.0, 0.0], [0.36, 0.012, 0.0, 0.0], [0.70, 0.0, 0.0, 0.0], [1.0, 0.045, 0.0, 0.0]],
     bow: 0.0, crown: (0.0, 0.0), arches: &[Arch { z: 1.50, y: 0.39, r: 0.47 }], deck: &[(0.0, 0.0), (1.0, 0.0)] };
 const PICK_CAB: Cab = Cab { b: Ring { w: 0.80, zf: -0.93, zr: 0.46, r: 0.14 }, t: Ring { w: 0.69, zf: -0.60, zr: 0.37, r: 0.12 }, y0: 1.08, lap: 0.075, y1: 1.74, bulge: 0.014, crown: (0.055, 0.02) };
-fn pickup(k: &mut K) {
+fn pickup(k: &mut K) { pickup_truck(k, "L 27") }
+fn pickup_b(k: &mut K) { pickup_truck(k, "M 640") }
+fn pickup_c(k: &mut K) { pickup_truck(k, "P 93") }
+fn pickup_truck(k: &mut K, number: &str) {
     let (b, d, c) = (&PICK, &BED, &PICK_CAB); let lod = k.lod;
     k.put(b.shell(lod, &[], Some((-0.84, 0.40))), PAINT); k.put(d.shell(lod, &[], None), PAINT);
     c.build(k, &[[-1.0, 1.0, 0.13, 0.91, 0.07], [2.05, 2.93, 0.15, 0.90, 0.06], [4.1, 5.9, 0.2, 0.86, 0.06]], PAINT); c.roof(k, 0.03, PAINT);
@@ -382,9 +400,9 @@ fn pickup(k: &mut K) {
     // hoop behind the cab with ranging bands and a work lamp
     let hy = 1.96; k.pipe(&[vec3(-0.80, 1.16, 0.60), vec3(-0.70, hy, 0.60), vec3(0.70, hy, 0.60), vec3(0.80, 1.16, 0.60)], 0.12, 0.028, 6, INK);
     if lod < 2 { k.mir(|k| k.bands(vec3(0.785, 1.28, 0.60), vec3(0.735, 1.68, 0.60), 0.033, 6)); if k.hi() { k.rod(vec3(-0.755, 1.52, 0.60), vec3(0.755, 1.52, 0.60), 0.018, 6, INK); k.at(t(0.34, hy + 0.10, 0.60), |k| { k.rod(vec3(0.0, -0.09, 0.0), Vec3::ZERO, 0.014, 6, INK); k.at(rx(-FRAC_PI_2), |k| k.lathe(Vec3::ZERO, &[(0.0, -0.09), (0.045, -0.075), (0.082, 0.0), (0.082, 0.02), (0.0, 0.03)], 8, AMBER)); k.at(t(0.0, 0.0, -0.028) * rx(-FRAC_PI_2), |k| k.c(Vec3::ZERO, 0.066, 0.05, 0.016, 9, 0.0, LENS)) }) } }
-    plate(k, b.nose(0.0, 0.50, 0.105), "L 27", false); plate(k, vec3(0.0, 0.56, 2.556), "L 27", true);
+    plate(k, b.nose(0.0, 0.50, 0.105), number, false); plate(k, vec3(0.0, 0.56, 2.556), number, true);
     faded(k, b, -1.0, (-0.79, 0.35), (0.47, 1.075)); crease(k, b, 0.71, &[(-1.0, -0.83), (-0.795, 0.345), (0.375, 0.485)], Some((-1.0, -0.79, 0.35))); crease(k, d, 0.71, &[(0.57, 0.95), (2.05, 2.34)], None); splash(k, b, -2.2, 0.46, 0.92, 0.0045, 5); splash(k, d, 0.60, 2.38, 0.95, 0.0045, 9); scuffs(k, b, true, 0.50, 0.091, &[(-0.7, 0.025, 0.11), (0.62, -0.02, 0.08), (0.74, 0.02, 0.06)]); if k.hi() { for (x, w) in [(-0.7, 0.12), (0.55, 0.08)] { k.b(vec3(x, 0.535, 2.549), vec3(w, 0.03, 0.006), 0.0, RUST) } }
-    if k.hi() { pickup_detail(k, b, d, c) } dusty(k, 0.74);
+    if k.hi() { pickup_detail(k, b, d, c) } dusty(k);
     // hull, bonnet, cab with raked screen, bed floor and four separate walls, tool locker
     k.sb(vec3(0.0, 0.64, -0.97), vec3(1.84, 0.82, 2.94)); k.sramp(vec3(0.0, 1.10, -2.32), vec3(0.0, 1.19, -0.9), 1.5, 0.2); k.sb(vec3(0.0, 1.45, -0.08), vec3(1.52, 0.80, 0.98)); k.sramp(vec3(0.0, 1.14, -0.92), vec3(0.0, 1.82, -0.56), 1.5, 0.3);
     k.sb(vec3(0.0, 0.52, 1.50), vec3(1.84, 0.34, 1.86)); for x in [-0.87, 0.87] { k.sb(vec3(x, 0.94, 1.48), vec3(0.12, 0.52, 1.90)) } k.sb(vec3(0.0, 0.94, 0.58), vec3(1.86, 0.52, 0.12)); k.sb(vec3(0.0, 0.88, 2.41), vec3(1.86, 0.64, 0.16)); k.sb(vec3(0.0, 0.87, 0.85), vec3(1.42, 0.40, 0.42));
@@ -439,7 +457,7 @@ fn van(k: &mut K) {
         if lod < 2 { let w = 0.032; let (ex, ew, eh) = (-0.88, 0.40, 0.27); let q = |x: f32, y: f32| vec2(ex + x * ew * 0.5, y * eh * 0.5 - 0.01); for l in [vec![q(-1.0, -1.0), q(1.0, -1.0), q(1.0, 1.0), q(-1.0, 1.0), q(-1.0, -1.0)], vec![q(-1.0, 1.0), q(0.0, -0.1), q(1.0, 1.0)], vec![q(-0.35, 1.06), q(0.25, 1.75), q(0.35, 1.06)]].into_iter().take(if lod == 0 { 3 } else { 2 }) { k.put(wrap(ribbon(&l, w, 0.003, false), Vec3::X * sg, |v| map(vec3(v.x, v.y, 0.0135 + v.z))), CORAL) } } }
     plate(k, b.nose(0.0, 0.43, 0.09), "P 306", false); plate(k, b.tail(0.0, 0.62, 0.012), "P 306", true);
     faded(k, b, 1.0, (-0.61, 0.61), (0.39, 1.05)); crease(k, b, 0.66, &[(-0.93, -0.815), (-0.785, -0.635), (-0.605, 0.605), (0.635, 0.96), (1.94, 2.17)], Some((1.0, -0.61, 0.61))); splash(k, b, -2.2, 2.18, 0.82, 0.0045, 7); scuffs(k, b, true, 0.43, 0.076, &[(-0.72, 0.02, 0.12), (0.6, -0.015, 0.07), (0.76, 0.02, 0.05)]); scuffs(k, b, false, 0.43, 0.076, &[(0.7, 0.02, 0.1), (-0.5, -0.01, 0.06)]);
-    if k.hi() { van_detail(k, b, c) } dusty(k, 0.66);
+    if k.hi() { van_detail(k, b, c) } dusty(k);
     k.sb(vec3(0.0, 0.66, 0.0), vec3(1.82, 0.84, 4.62)); k.sb(vec3(0.0, 1.44, 0.03), vec3(1.62, 0.76, 4.40)); k.sb(vec3(0.0, 2.0, 0.16), vec3(1.54, 0.36, 4.06));
 }
 fn van_detail(k: &mut K, b: &Body, c: &Cab) {
@@ -502,7 +520,7 @@ fn tractor(k: &mut K) {
     for i in 0..[4, 1, 0][lod as usize] { let n = if lod == 0 { 4.0 } else { 1.0 }; let w = 0.50 / n; k.b(vec3((i as f32 - (n - 1.0) * 0.5) * w, 0.60, -1.90), vec3(w - 0.012, 0.24, 0.16), 0.02, INK) }
     // exhaust: silencer and stack with ranging bands
     let ex = vec3(0.24, 1.40, -0.92); let e0 = if lod < 2 { k.rod(ex, ex + vec3(0.0, 0.18, 0.0), 0.032, 8, IRON); 0.18 } else { 0.0 }; k.c(ex + vec3(0.0, e0, 0.0), 0.065, 0.065, 0.54 - e0, 10, 0.02, IRON); k.bands(ex + vec3(0.0, 0.54, 0.0), ex + vec3(0.0, 1.02, 0.0), 0.036, 8);
-    if k.hi() { tractor_detail(k, rz1, fz, ex, c) } dusty(k, 1.0);
+    if k.hi() { tractor_detail(k, rz1, fz, ex, c) } dusty(k);
     // colliders: nose + bonnet, spine, two crossed boxes per rear wheel, front wheels, seat, canopy and posts
     k.sb(vec3(0.0, 1.05, -1.0), vec3(0.76, 0.92, 1.62)); k.sb(vec3(0.0, 0.80, 0.42), vec3(1.16, 0.50, 1.20)); k.sb(vec3(0.0, 1.34, 0.82), vec3(0.52, 0.52, 0.42)); k.sb(vec3(0.0, 1.28, -0.12), vec3(0.66, 0.50, 0.18)); k.sb(vec3(0.0, 0.60, -1.90), vec3(0.52, 0.26, 0.18));
     k.mir(|k| { k.sb(vec3(0.86, 0.84, rz1), vec3(0.50, 1.68, 0.96)); k.sb(vec3(0.86, 0.80, rz1), vec3(0.48, 0.98, 1.58)); k.sb(vec3(0.62, 0.42, fz), vec3(0.24, 0.84, 0.68)); k.sb(vec3(0.62, 1.55, -0.10), vec3(0.08, 1.70, 0.09)); k.sb(vec3(0.64, 1.85, 1.24), vec3(0.08, 1.12, 0.09)) });
@@ -560,38 +578,51 @@ fn spline(t: &[(f32, f32)], x: f32) -> f32 { let n = t.len(); let i = t[1..n - 1
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 { let k = saturate((x - a) / (b - a)); k * k * (3.0 - 2.0 * k) }
 /// One strake = one long plank: the boards of the wood textures run along V, so V follows the hull and the strake's width stays inside a single board.
 /// The grain is drawn out lengthwise so that a strake shows at most one or two butt joints. `nu` = points across, as given to `sheet`.
-fn planked(k: &K, mut m: MeshData, nu: usize, board: f32) -> MeshData { let u0 = board * 0.5 - k.next_u(); for (i, v) in m.verts.iter_mut().enumerate() { v.uv = [u0 + ((i % nu) as f32 / (nu - 1) as f32 - 0.5) * board * 0.7, v.pos[2] * 0.3] } m.smooth_normals(28.0) }
+fn planked(mut m: MeshData, nu: usize, board: f32) -> MeshData { for (i, v) in m.verts.iter_mut().enumerate() { v.uv = [((i % nu) as f32 / (nu - 1) as f32 - 0.5) * board * 0.7, v.pos[2] * 0.45] } m.smooth_normals(28.0) }
+/// Grain along a bent timber (gunwale, stem, ribs): V is the way along `path`, U goes round the section. Box-projected, the grain would run across it.
+fn lengthwise(mut m: MeshData, path: &[Vec3]) -> MeshData {
+    for v in &mut m.verts { let p = v.p(); let (mut best, mut gone) = ((f32::MAX, 0.0, Vec3::Z, Vec3::ZERO), 0.0);
+        for w in path.windows(2) { let d = w[1] - w[0]; let l = d.length().max(1e-5); let u = ((p - w[0]).dot(d) / (l * l)).clamp(0.0, 1.0); let off = p - (w[0] + d * u); if off.length() < best.0 { best = (off.length(), gone + u * l, d / l, off) } gone += l }
+        let (_, along, d, off) = best; let side = d.cross(Vec3::Y).normalize_or(Vec3::X); v.uv = [off.dot(side) + off.dot(side.cross(d)), along] }
+    m
+}
+/// The fenders: how far along the hull (0 bow, 1 stern) and on which side.
+const FENDERS: [(f32, f32); 2] = [(0.44, 1.0), (0.62, -1.0)];
 fn boat(k: &mut K) {
     let lod = k.lod; let (nt, ns) = [(12, 7), (7, 4), (4, 2)][lod as usize]; let ts: Vec<f32> = (0..=nt).map(|i| (i as f32 / nt as f32).powf(1.25)).collect(); let us: Vec<f32> = (0..=ns).map(|i| (i as f32 / ns as f32).powf(0.92)).collect();
-    let red = s(Mat::WoodPainted, 0xA8443A); let body = s(Mat::WoodPainted, 0xF4F1EA).tint(); let cream = s(Mat::WoodPainted, 0xE9DDC3); let lap = if lod == 0 { 0.017 } else { 0.012 };
+    let red = s(Mat::WoodPainted, 0xA8443A); let body = s(Mat::WoodPainted, 0xF4F1EA).tint(); let cream = s(Mat::WoodPainted, 0xE9DDC3); let lap = |t: f32| if lod == 0 { 0.017 } else { 0.012 } * smoothstep(0.0, 0.16, t); // the laps run out towards the bow, so the planks meet the stem flush
     k.mir(|k| for j in 0..ns { let (u0, u1) = (us[j], us[j + 1]); let p = if u1 < 0.45 { red } else if j == ns - 1 && lod < 2 { cream } else { body };
         // overlapping strake: lower edge stands proud of the one beneath, inside face steps the same way
         let out: &[(f32, f32)] = if lod < 2 && j > 0 { &[(0.0, -0.3), (0.0, 1.0), (1.0, 0.0)] } else { &[(0.0, if lod == 2 { 0.0 } else { 1.0 }), (1.0, 0.0)] };
-        let m = sheet(out.len(), ts.len(), |i, q| hull(ts[q], lerp(u0, u1, out[i].0), out[i].1 * lap), |_, _| true); let m = planked(k, m, out.len(), 0.25); k.put(m, p);
-        if lod < 2 { let ins: &[(f32, f32)] = if k.hi() { &[(1.0, -0.030), (0.0, -0.014), (0.0, -0.030)] } else { &[(1.0, -0.022), (0.0, -0.022)] }; let m = sheet(ins.len(), ts.len(), |i, q| hull(ts[q], lerp(u0, u1, ins[i].0), ins[i].1), |_, _| true); let m = planked(k, m, ins.len(), 1.0 / 3.0); k.put(m, TIMBER) } else { let m = sheet(2, ts.len(), |i, q| hull(ts[q], [u1, u0][i], -0.02), |_, _| true); k.put(fin(m, 28.0), TIMBER) } });
+        let m = sheet(out.len(), ts.len(), |i, q| hull(ts[q], lerp(u0, u1, out[i].0), out[i].1 * lap(ts[q])), |_, _| true); let m = planked(m, out.len(), 0.25); k.put(m, p);
+        if lod < 2 { let ins: &[(f32, f32)] = if k.hi() { &[(1.0, -0.030), (0.0, -0.014), (0.0, -0.030)] } else { &[(1.0, -0.022), (0.0, -0.022)] }; let m = sheet(ins.len(), ts.len(), |i, q| hull(ts[q], lerp(u0, u1, ins[i].0), ins[i].1), |_, _| true); let m = planked(m, ins.len(), 1.0 / 3.0); k.put(m, TIMBER) } else { let m = sheet(2, ts.len(), |i, q| hull(ts[q], [u1, u0][i], -0.02), |_, _| true); k.put(fin(m, 28.0), TIMBER) } });
     // transom, keel and stem
     let zt = |u: f32| hull(1.0, u, 0.0).z; let prof: Vec<Vec2> = { let h: Vec<Vec2> = lin(0.0, 1.0, if lod == 0 { 8 } else { 3 }).iter().map(|u| { let q = hull(1.0, *u, 0.004); vec2(q.x, q.y) }).collect(); let mut o: Vec<Vec2> = h.clone(); let top = h[h.len() - 1]; o.push(vec2(0.20, top.y + 0.0)); if lod < 2 { o.extend([vec2(0.17, top.y - 0.07), vec2(-0.17, top.y - 0.07)]) } o.push(vec2(-0.20, top.y)); o.extend(h.iter().rev().map(|q| vec2(-q.x, q.y))); o };
     let tilt = ((zt(1.0) - zt(0.0)) / 0.65).atan(); k.ex(&prof, 0.045, 0.008, t(0.0, 0.0, zt(0.0) - 0.01) * rx(tilt), body);
     let kp: Vec<Vec3> = { let n = if lod == 0 { 5 } else { 2 }; let mut o: Vec<Vec3> = lin(1.0, 0.0, n).iter().map(|u| { let q = hull(0.0, *u, 0.0); vec3(0.0, q.y + if *u > 0.99 { 0.05 } else { 0.0 }, q.z - 0.012) }).collect(); o.extend([0.12, 0.3, 0.7, 1.0].iter().map(|t| { let q = hull(*t, 0.0, 0.0); vec3(0.0, q.y - 0.004, q.z + if *t > 0.99 { 0.02 } else { 0.0 }) })); o };
-    let m = { let n = kp.len(); let nr = |i: usize| { let d = (kp[(i + 1).min(n - 1)] - kp[i.saturating_sub(1)]).normalize(); vec3(0.0, d.z, -d.y) * -1.0 }; let sec = [(-0.030, 0.034), (0.030, 0.034), (0.024, -0.034), (-0.024, -0.034)]; let mut m = sheet(n, 5, |i, j| { let q = sec[j % 4]; let w = kp[i] - nr(i) * q.1; vec3(q.0, w.y.max(0.0), w.z) }, |_, _| true); for i in [0, n - 1] { let mut f = MeshData::new(); for q in sec { let w = kp[i] - nr(i) * q.1; f.verts.push(Vertex::new(vec3(q.0, w.y.max(0.0), w.z), Vec3::Y, Vec2::ZERO)) } f.idx = vec![0, 1, 2, 0, 2, 3]; m.append(&face(f, |_| if i == 0 { Vec3::Y } else { Vec3::Z })); } let kp = kp.clone(); face(m, move |p| { let mut b = (f32::MAX, Vec3::ZERO); for w in kp.windows(2) { let d = w[1] - w[0]; let q = w[0] + d * saturate((vec3(0.0, p.y, p.z) - w[0]).dot(d) / d.length_squared()); let e = p.distance(q); if e < b.0 { b = (e, q) } } p - b.1 }) }; k.put(fin(m, 30.0), TIMBER_D);
+    let m = { let n = kp.len(); let nr = |i: usize| { let d = (kp[(i + 1).min(n - 1)] - kp[i.saturating_sub(1)]).normalize(); vec3(0.0, d.z, -d.y) * -1.0 }; let sec = [(-0.040, 0.040), (0.040, 0.040), (0.028, -0.036), (-0.028, -0.036)]; let mut m = sheet(n, 5, |i, j| { let q = sec[j % 4]; let w = kp[i] - nr(i) * q.1; vec3(q.0, w.y.max(0.0), w.z) }, |_, _| true); for i in [0, n - 1] { let mut f = MeshData::new(); for q in sec { let w = kp[i] - nr(i) * q.1; f.verts.push(Vertex::new(vec3(q.0, w.y.max(0.0), w.z), Vec3::Y, Vec2::ZERO)) } f.idx = vec![0, 1, 2, 0, 2, 3]; m.append(&face(f, |_| if i == 0 { Vec3::Y } else { Vec3::Z })); } let kp = &kp; face(m, |p| { let mut b = (f32::MAX, Vec3::ZERO); for w in kp.windows(2) { let d = w[1] - w[0]; let q = w[0] + d * saturate((vec3(0.0, p.y, p.z) - w[0]).dot(d) / d.length_squared()); let e = p.distance(q); if e < b.0 { b = (e, q) } } p - b.1 }) }; k.put(lengthwise(fin(m, 30.0), &kp), TIMBER_D);
     // gunwale and rubbing strake
-    k.mir(|k| { let path: Vec<(Vec3, Vec3)> = ts.iter().map(|t| { let q = hull(*t, 1.0, 0.0); let e = hull((t + 0.02).min(1.0), 1.0, 0.0) - hull((t - 0.02).max(0.0), 1.0, 0.0); (q, vec3(e.z, 0.0, -e.x).normalize()) }).collect(); k.put(sweep(&path, &[vec2(-0.045, 0.022), vec2(0.026, 0.022), vec2(0.036, 0.004), vec2(0.026, -0.03), vec2(-0.045, -0.02)], 30.0), TIMBER_D) });
+    k.mir(|k| { let path: Vec<(Vec3, Vec3)> = ts.iter().map(|t| { let q = hull(*t, 1.0, 0.0); let e = hull((t + 0.02).min(1.0), 1.0, 0.0) - hull((t - 0.02).max(0.0), 1.0, 0.0); (q, vec3(e.z, 0.0, -e.x).normalize()) }).collect(); let mid: Vec<Vec3> = path.iter().map(|p| p.0).collect(); k.put(lengthwise(sweep(&path, &[vec2(-0.045, 0.022), vec2(0.026, 0.022), vec2(0.036, 0.004), vec2(0.026, -0.03), vec2(-0.045, -0.02)], 30.0), &mid), TIMBER_D) });
     // bottom boards and thwarts
     let half = |tt: f32, y: f32| { let (mut a, mut b) = (0.0, 1.0); for _ in 0..14 { let m = (a + b) * 0.5; if hull(tt, m, 0.0).y < y { a = m } else { b = m } } hull(tt, a, -0.03).x }; let tz = |z: f32, y: f32| { let mut t = 0.5; for _ in 0..12 { let (mut a, mut b) = (0.0, 1.0); for _ in 0..12 { let m = (a + b) * 0.5; if hull(t, m, 0.0).y < y { a = m } else { b = m } } t = saturate(t + (z - hull(t, a, 0.0).z) / 3.9) } t };
     let fy = 0.115; if lod < 2 { for i in 0..5 { let x = (i as f32 - 2.0) * 0.155; let fit = |z: f32| half(tz(z, fy - 0.02), fy - 0.02) > x.abs() + 0.075; let (mut z0, mut z1) = (-1.3, 1.70); while !fit(z0) && z0 < 0.0 { z0 += 0.05 } while !fit(z1) && z1 > 0.3 { z1 -= 0.05 } k.b(vec3(x, fy, (z0 + z1) * 0.5), vec3(0.135, 0.022, z1 - z0), 0.0, if i % 2 == 0 { TIMBER } else { TIMBER_G }) } }
     for (z, d) in [(-1.12, 0.24), (-0.05, 0.27), (1.05, 0.27)] { let y = 0.44; let yb = y - 0.03; let w = half(tz(z - d * 0.5, yb), yb).min(half(tz(z + d * 0.5, yb), yb)) - [0.012, 0.03, 0.09][lod as usize]; k.b(vec3(0.0, y, z), vec3(w * 2.0, 0.036, d), 0.008, TIMBER); if k.hi() { let (x0, x1) = (half(tz(z - 0.02, y), y) - 0.012, half(tz(z - 0.02, y + 0.17), y + 0.17) - 0.012); k.mir(|k| k.ex(&[vec2(x0, 0.0), vec2(x0 - 0.16, 0.0), vec2(x1 - 0.045, 0.17), vec2(x1, 0.17)], 0.035, 0.0, t(0.0, y + 0.018, z), TIMBER_D)); k.b(vec3(0.0, (y + fy) * 0.5, z), vec3(0.05, y - fy, 0.08), 0.0, TIMBER_D) } }
     if lod < 2 { motor(k, vec3(0.0, hull(1.0, 1.0, 0.0).y - 0.07, zt(0.9) + 0.01)) } else { k.b(vec3(0.0, 0.80, 2.02), vec3(0.24, 0.40, 0.30), 0.0, INK) }
     if k.hi() { boat_detail(k, fy) } else if lod == 1 { k.ring(vec3(0.0, fy + 0.07, -0.66), 0.17, 0.05, 16, cream) }
-    // colliders: floor, two straight sides, four bow planks, transom, thwarts, motor
-    k.sb(vec3(0.0, 0.08, 0.25), vec3(1.0, 0.12, 3.2)); k.mir(|k| { k.sbr(vec3(0.72, 0.38, 0.75), vec3(0.14, 0.62, 2.30), Quat::from_rotation_y(-0.035) * Quat::from_rotation_z(-0.22)); k.sbr(vec3(0.55, 0.42, -0.86), vec3(0.12, 0.66, 1.10), Quat::from_rotation_y(0.28) * Quat::from_rotation_z(-0.26)); k.sbr(vec3(0.22, 0.50, -1.72), vec3(0.12, 0.76, 1.02), Quat::from_rotation_y(0.58) * Quat::from_rotation_z(-0.18)) });
-    k.sb(vec3(0.0, 0.40, 1.92), vec3(1.24, 0.62, 0.10)); for z in [-1.12, -0.05, 1.05] { k.sb(vec3(0.0, 0.44, z), vec3(1.30 - if z < -1.0 { 0.4 } else { 0.0 }, 0.05, 0.27)) } k.sb(vec3(0.0, 0.86, 2.08), vec3(0.26, 0.34, 0.40));
+    // colliders: floor, planks laid on the drawn hull (five along, two up, each side), transom, thwarts, motor, fenders. Fenders and the raised leg of the motor go
+    // down to the ground: a thin thing at knee height presses walkers into itself instead of stopping them
+    k.sb(vec3(0.0, 0.08, 0.25), vec3(1.0, 0.12, 3.2)); k.mir(|k| for w in [0.0f32, 0.10, 0.22, 0.42, 0.70, 1.0].windows(2) { for (u0, u1) in [(0.22f32, 0.58f32), (0.58, 1.0)] {
+        let [a, b, c, d] = [(w[0], u0), (w[1], u0), (w[0], u1), (w[1], u1)].map(|(t, u)| hull(t, u, 0.0)); let (along, up) = ((b + d - a - c) * 0.5, (c + d - a - b) * 0.5); let z = along.normalize_or(Vec3::Z); let x = up.cross(z).normalize_or(Vec3::X); let y = z.cross(x);
+        k.sbr((a + b + c + d) * 0.25 - x * 0.03, vec3(0.06, up.length() + 0.02, along.length() + 0.02), Quat::from_mat3(&Mat3::from_cols(x, y, z))) } });
+    k.sb(vec3(0.0, 0.40, 1.92), vec3(1.24, 0.62, 0.10)); for z in [-1.12, -0.05, 1.05] { k.sb(vec3(0.0, 0.44, z), vec3(1.30 - if z < -1.0 { 0.4 } else { 0.0 }, 0.05, 0.27)) } k.sb(vec3(0.0, 0.86, 2.08), vec3(0.26, 0.34, 0.40)); k.sb(vec3(0.0, 0.31, 2.25), vec3(0.12, 0.62, 0.58));
+    for (tt, sg) in FENDERS { let q = hull(tt, 1.0, 0.0); k.sc(vec3((q.x + 0.075) * sg, 0.0, q.z), 0.055, 0.60) }
 }
 /// Outboard, clamped on the transom and tilted up out of the water. `c` = top of the transom notch.
 fn motor(k: &mut K, c: Vec3) {
     k.b(c + vec3(0.0, -0.03, 0.0), vec3(0.20, 0.17, 0.11), 0.015, IRON); if k.hi() { for x in [-0.06, 0.06] { k.rod(c + vec3(x, -0.06, -0.05), c + vec3(x, -0.06, -0.12), 0.012, 6, GALV); k.b(c + vec3(x, -0.06, -0.125), vec3(0.07, 0.018, 0.012), 0.0, GALV) } }
     k.at(t(c.x, c.y + 0.02, c.z + 0.03) * rx(-0.92), |k| {
         // cowl: stout tapered block with a cream waist, powerhead forward of the pivot when tilted
-        let cowl = [vec2(-0.15, 0.0), vec2(0.17, 0.0), vec2(0.20, 0.06), vec2(0.17, 0.25), vec2(0.06, 0.30), vec2(-0.12, 0.27), vec2(-0.18, 0.08)]; k.ex(&cowl, 0.25, 0.045, t(0.0, 0.11, 0.06) * ry(-FRAC_PI_2), INK); k.b(vec3(0.0, 0.115, 0.07), vec3(0.235, 0.05, 0.32), 0.012, CREAM); if k.hi() { k.c(vec3(0.0, 0.395, 0.05), 0.045, 0.035, 0.03, 10, 0.008, CORAL); k.mir(|k| k.at(t(0.126, 0.26, 0.07) * ry(FRAC_PI_2), |k| { let m = lettering("LUMBRY 6", 0.05, 0.003, 1.3, false); k.put(m, CREAM) })) }
+        let cowl = [vec2(-0.15, 0.0), vec2(0.17, 0.0), vec2(0.20, 0.06), vec2(0.17, 0.25), vec2(0.06, 0.30), vec2(-0.12, 0.27), vec2(-0.18, 0.08)]; k.ex(&cowl, 0.25, 0.045, t(0.0, 0.11, 0.06) * ry(-FRAC_PI_2), INK); k.b(vec3(0.0, 0.115, 0.07), vec3(0.235, 0.05, 0.32), 0.012, CREAM); if k.hi() { k.c(vec3(0.0, 0.395, 0.05), 0.045, 0.035, 0.03, 10, 0.008, CORAL); for q in [1.0f32, -1.0] { k.at(t(0.126 * q, 0.26, 0.07) * ry(FRAC_PI_2 * q), |k| { let m = lettering("LUMBRY 6", 0.05, 0.003, 1.3, false); k.put(m, CREAM) }) } }
         k.cone(vec3(0.0, 0.10, 0.06), vec3(0.0, -0.36, 0.06), 0.065, 0.045, 9, IRON); k.b(vec3(0.0, -0.36, 0.09), vec3(0.17, 0.016, 0.26), 0.005, IRON); k.b(vec3(0.0, -0.47, 0.07), vec3(0.035, 0.24, 0.12), 0.01, IRON); k.tube(&[vec3(0.0, -0.50, -0.05), vec3(0.0, -0.50, 0.02), vec3(0.0, -0.50, 0.15), vec3(0.0, -0.50, 0.19)], &[0.012, 0.042, 0.038, 0.026], 8, IRON);
         if k.hi() { k.at(t(0.0, -0.50, 0.20) * rz(0.5), |k| for i in 0..3 { k.at(rz(i as f32 / 3.0 * TAU), |k| k.ex(&[vec2(-0.016, 0.018), vec2(0.016, 0.018), vec2(0.046, 0.062), vec2(0.044, 0.108), vec2(0.012, 0.140), vec2(-0.030, 0.118), vec2(-0.040, 0.070)], 0.011, 0.003, ry(0.5), s(Mat::MetalPainted, 0x8E7650))) }); k.ex(&[vec2(-0.05, 0.0), vec2(0.06, 0.0), vec2(0.03, -0.12), vec2(-0.02, -0.12)], 0.014, 0.0, t(0.0, -0.53, 0.07) * ry(-FRAC_PI_2), IRON);
             // tiller with a ranging-band grip
@@ -601,7 +632,7 @@ fn motor(k: &mut K, c: Vec3) {
 fn boat_detail(k: &mut K, fy: f32) {
     let cream = s(Mat::Fabric, 0xEFE3C6);
     // steamed ribs
-    k.mir(|k| for t0 in [0.18, 0.32, 0.46, 0.60, 0.74, 0.88] { let us = [0.04, 0.2, 0.4, 0.62, 0.82, 0.985]; let w = 0.0055; let m = sheet(4, us.len(), |i, j| { let (dt, o) = [(-w, -0.028), (-w, -0.052), (w, -0.052), (w, -0.028)][i]; hull(t0 + dt, us[j], o) }, |_, _| true); k.put(fin(m, 30.0), TIMBER_D) });
+    k.mir(|k| for t0 in [0.18, 0.32, 0.46, 0.60, 0.74, 0.88] { let us = [0.04, 0.2, 0.4, 0.62, 0.82, 0.985]; let w = 0.0055; let m = sheet(4, us.len(), |i, j| { let (dt, o) = [(-w, -0.028), (-w, -0.052), (w, -0.052), (w, -0.028)][i]; hull(t0 + dt, us[j], o) }, |_, _| true); let mid: Vec<Vec3> = us.iter().map(|u| hull(t0, *u, -0.04)).collect(); k.put(lengthwise(fin(m, 30.0), &mid), TIMBER_D) });
     // rope coil on the boards, painter run up to the stem ring
     for (y, r) in [(0.045, 0.185), (0.11, 0.165)] { k.ring(vec3(0.04, fy + y, -0.68), r, 0.034, 12, cream) } k.pipe(&[vec3(0.17, fy + 0.11, -0.78), vec3(0.15, 0.40, -0.965), vec3(0.12, 0.482, -1.02), vec3(0.07, 0.482, -1.23), vec3(0.03, 0.66, -1.72), vec3(0.0, 0.90, -2.18)], 0.0, 0.015, 5, cream); k.at(t(0.0, 0.93, -2.20) * rx(FRAC_PI_2), |k| k.ring(Vec3::ZERO, 0.035, 0.009, 8, GALV));
     // oars laid along the thwarts, ranging bands on the looms
@@ -611,14 +642,21 @@ fn boat_detail(k: &mut K, fy: f32) {
     for sg in [1.0, -1.0f32] { k.put(wrap(lettering("SH 41", 0.082, 0.003, 1.4, false), Vec3::X * sg, |v| { let t0 = 0.20 - sg * v.x / 4.1; let sheer = hull(t0, 1.0, 0.0).y; let u = 0.925 + v.y / sheer / 1.6; let q = hull(t0, u, 0.017 * saturate((1.0 - u) / 0.132) + 0.005 + v.z); vec3(q.x * sg, q.y, q.z) }), INK) }
     let z = hull(1.0, 0.72, 0.0).z; for (txt, x) in [("GREY", -0.395), ("SEAL", 0.395)] { k.at(t(0.0, 0.52, z + 0.0215) * rx(0.15) * t(x, 0.03, 0.0), |k| { let m = lettering(txt, 0.085, 0.003, 1.35, false); /* clear of the motor in the middle */ k.put(m, CREAM) }) }
     // two banded fenders hung over the side
-    for (t0, sg) in [(0.44, 1.0), (0.62, -1.0f32)] { let q = hull(t0, 1.0, 0.0); let x = (q.x + 0.075) * sg; k.bands(vec3(x, 0.50, q.z), vec3(x, 0.22, q.z), 0.052, 8); k.pipe(&[vec3(x, 0.49, q.z), vec3(x, q.y + 0.03, q.z), vec3(x - sg * 0.12, q.y + 0.03, q.z)], 0.0, 0.008, 4, cream) }
+    for (t0, sg) in FENDERS { let q = hull(t0, 1.0, 0.0); let x = (q.x + 0.075) * sg; k.bands(vec3(x, 0.50, q.z), vec3(x, 0.22, q.z), 0.052, 8); k.pipe(&[vec3(x, 0.49, q.z), vec3(x, q.y + 0.03, q.z), vec3(x - sg * 0.12, q.y + 0.03, q.z)], 0.0, 0.008, 4, cream) }
     // fish box and bailer
     k.at(t(-0.28, fy + 0.012, 0.50) * ry(0.12), |k| { for z in [-0.17, 0.17] { k.b(vec3(0.0, 0.09, z), vec3(0.42, 0.18, 0.018), 0.0, TIMBER_G) } for x in [-0.20, 0.20] { k.b(vec3(x, 0.09, 0.0), vec3(0.018, 0.18, 0.33), 0.0, TIMBER_G) } k.b(vec3(0.0, 0.012, 0.0), vec3(0.40, 0.02, 0.33), 0.0, TIMBER) }); k.put(two_sided(cyl(0.085, 0.11, 0.17, 10, 0.0, 1)).at(vec3(0.27, fy + 0.012, 0.62)), CORAL);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*; use pal_preview::*;
+    use super::*; use pal_preview::*; use pal_core::phys::ray_shape;
+    /// Whoever walks up to the boat is stopped by what he sees: from the side, from ahead and from astern, at the height of legs and hips.
+    #[test] fn boat_stops_where_it_is_drawn() {
+        let q = PROPS.iter().find(|q| q.name == "boat_small").expect("boat_small"); let (l, shapes) = super::super::build(q); let bvh = TriBvh::new(&l[0].0); let (mut n, mut bad, mut worst) = (0, 0, 0.0f32);
+        let mut ray = |o: Vec3, d: Vec3| { let s = shapes.iter().filter_map(|s| ray_shape(s, o, d, 8.0)).map(|h| h.0).min_by(f32::total_cmp); let Some(m) = bvh.hit(o, d, 8.0) else { return }; n += 1; let e = s.map_or(9.0, |s| (s - m).abs()); worst = worst.max(e); if e > 0.10 { bad += 1; println!("{e:.2} m at {:?}", o + d * m) } };
+        for y in [0.25f32, 0.35, 0.45, 0.55] { for i in 0..35 { let z = -1.75 + i as f32 * 0.10; for e in [-1.0f32, 1.0] { ray(vec3(4.0 * e, y, z), -Vec3::X * e) } } for i in 0..9 { let x = -0.4 + i as f32 * 0.1; ray(vec3(x, y, 5.0), -Vec3::Z); ray(vec3(x, y, -5.0), Vec3::Z) } }
+        println!("boat_small: {bad} of {n} rays off by more than 0.10 m, worst {worst:.2} m"); assert!(bad * 50 <= n, "{bad} of {n}, worst {worst}")
+    }
     fn made(q: &Prop, lod: usize) -> MeshData { super::super::build(q).0[lod].0.clone() }
     /// What a back-face culling renderer shows: drop triangles facing away, then blend glass over the rest.
     fn culled(m: &MeshData, eye: Vec3, glass: bool) -> MeshData { let mut o = m.clone(); o.idx = m.idx.chunks(3).filter(|c| { let q = [0, 1, 2].map(|i| m.verts[c[i] as usize].p()); (q[1] - q[0]).cross(q[2] - q[0]).dot(eye - q[0]) > 0.0 && (glass || m.verts[c[0] as usize].mat != Mat::Glass as u8) }).flatten().copied().collect(); o.compact() }

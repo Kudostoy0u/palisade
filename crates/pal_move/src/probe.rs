@@ -13,11 +13,13 @@ pub(crate) struct Near3<'a> { pub shapes: &'a [Near], pub hf: &'a HeightField, p
 /// Lying things keep the smaller limit: the floor strips around a stairwell are 25 cm thick, and nobody may look under a floor.
 const SLIM: f32 = 0.12;
 const POST: f32 = 0.16;
+/// And of the thickest round trunk or mast: one behind a running player would push the lens into his neck.
+const TRUNK: f32 = 0.5;
 /// Too slim or too small to hide anybody: the view passes by it (and what is drawn there fades) instead of being pushed in. Never something a player built.
 pub(crate) fn slight(c: &Near) -> bool {
     if matches!(c.owner, Owner::Piece(_) | Owner::Terrain) { return false }
     let tall = c.hi.y - c.lo.y; let slim = |half: f32| if tall >= half * 1.9 { POST } else { SLIM };
-    match c.shape { Shape::Box { h, .. } => { let hi = h.max_element(); let lo = h.min_element(); hi <= 0.3 || h.x + h.y + h.z - hi - lo <= slim(hi) } Shape::Cyl { r, .. } => r <= if tall >= r * 4.0 { POST } else { SLIM }, Shape::Sphere { r, .. } => r <= 0.3 }
+    match c.shape { Shape::Box { h, .. } => { let hi = h.max_element(); let lo = h.min_element(); hi <= 0.3 || h.x + h.y + h.z - hi - lo <= slim(hi) } Shape::Cyl { r, .. } => r <= if tall >= r * 4.0 { TRUNK } else { SLIM }, Shape::Sphere { r, .. } => r <= 0.3 }
 }
 
 /// A surface under a vertical line.
@@ -31,6 +33,13 @@ pub(crate) fn terrain(hf: &HeightField, x: f32, z: f32) -> (f32, Vec3) {
     let (a, d) = (hf.at(i, j), hf.at(i + 1, j + 1));
     let (gx, gz) = if q.x > q.y { let b = hf.at(i + 1, j); (b - a, d - b) } else { let c = hf.at(i, j + 1); (d - c, c - a) };
     (a + gx * q.x + gz * q.y, vec3(-gx, s, -gz).normalize())
+}
+
+/// A natural hillside loses traction above 40 degrees. Use the actual triangle:
+/// averaging with a neighbouring flat terrace used to make cliff edges walkable.
+pub(crate) const TERRAIN_COS: f32 = 0.766_0;
+pub fn steep_terrain(hf: &HeightField, x: f32, z: f32) -> bool {
+    terrain(hf, x, z).1.y < TERRAIN_COS
 }
 
 impl Near3<'_> {
@@ -54,8 +63,8 @@ impl Near3<'_> {
         best
     }
     /// Can `s` carry someone whose feet are at `feet`? Steep faces of things low enough to step over count as steps.
-    pub fn walkable(&self, s: &Surf, x: f32, z: f32, feet: f32) -> bool {
-        s.n.y >= WALK_COS || if s.on == Some(Owner::Terrain) { self.hf.normal(x, z).y >= WALK_COS } else { s.top <= feet + STEP_UP }
+    pub fn walkable(&self, s: &Surf, feet: f32) -> bool {
+        if s.on == Some(Owner::Terrain) { s.n.y >= TERRAIN_COS } else { s.n.y >= WALK_COS || s.top <= feet + STEP_UP }
     }
     /// The body's capsule starts a step above the feet and is round there, so something a little too high to step on (a seat, a tub, a log) would only meet
     /// its tip. Shins: a flat-bottomed ring of radius `r` against upright things whose top lies between a step and the full width of the capsule.

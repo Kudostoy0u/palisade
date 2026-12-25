@@ -1,0 +1,5 @@
+# Second part of the fourth preview's pictures (24 Dec 03:00): pickaxes in the hand, the red edge at 20 health.
+expect screen=Menu; play ground; freeze on; storm off; god on; hud off; wait 0.5
+tp -146 -305; face 90 0; outfit 4; press Pickaxe; wait 0.8; orbit 150 -4 3.2 1.1; wait 0.5; shot 90_pickaxe_outfit4; outfit 2; wait 0.8; shot 91_pickaxe_outfit2; outfit 3; wait 0.8; shot 92_pickaxe_outfit3; outfit 0; orbit off; hud on
+god off; hp 20; wait 0.6; shot 93_red_edge_20; hp 100; wait 0.3; god on
+quit

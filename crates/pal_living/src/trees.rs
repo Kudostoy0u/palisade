@@ -12,22 +12,31 @@ const CUT: f32 = 0.24;
 /// Pieces the trunk breaks into
 const LOGS: usize = 5;
 /// It leans and cracks this long, then goes. After it has come to rest it lies for a moment, then breaks up: the logs roll apart and are gone.
-const LEAN: f32 = 0.38; const LEAN_BY: f32 = 0.075; const LIE: f32 = 0.5; const SINK: f32 = 0.7;
+const LEAN: f32 = 0.38; const LEAN_BY: f32 = 0.075; const LIE: f32 = 0.45; const SINK: f32 = 1.0; /// the crown breaks up in shells, the outer one first: how many, how much later each begins, how long one takes
+const SHELLS: usize = 3; const LATER: f32 = 0.2; const TAKES: f32 = 0.6;
 const GONE: f32 = LIE + SINK;
 fn is_tree(name: &str) -> bool { TREES.iter().any(|t| name.starts_with(t)) }
 
 /// Cut every tree in two: what stays and what falls. After `pal_props::register`.
 pub fn register(reg: &mut MeshRegistry) {
     let names: Vec<(String, MeshId)> = reg.names_with("nature/").filter(|n| is_tree(n.0)).map(|n| (n.0.to_string(), n.1)).collect();
-    for (n, id) in names { if reg.get(&format!("bits/{n}/top")).is_some() { continue } let a = reg.asset(id); let dist = a.lod_dist.clone(); let half = |s: f32| -> Vec<(MeshData, f32)> { a.lods.iter().zip(&dist).enumerate().map(|(k, (m, d))| (part(m, s, k < 2), *d)).collect() };
+    for (n, id) in names { if reg.get(&format!("bits/{n}/top")).is_some() { continue } let a = reg.asset(id); let dist = a.lod_dist.clone(); let half = |s: f32, leafy: bool| -> Vec<(MeshData, f32)> { a.lods.iter().zip(&dist).enumerate().map(|(k, (m, d))| (part(m, s, k < 2, leafy), *d)).collect() };
+        // the crown in shells; a tree whose far picture has too few leaves for that keeps them on the trunk
+        let shells: Vec<[MeshData; SHELLS]> = a.lods.iter().map(|m| peel(&split(m).1)).collect(); let crowned = shells.iter().flatten().all(|m| !m.idx.is_empty());
         // the far picture of a stump may be nothing at all
-        let (top, mut stump) = (half(1.0), half(-1.0)); while stump.len() > 1 && stump.last().is_some_and(|l| l.0.idx.is_empty()) { stump.pop(); } if top.iter().any(|l| l.0.idx.is_empty()) || stump.iter().any(|l| l.0.idx.is_empty()) { continue } for l in &mut stump { l.1 = l.1.min(120.0) }
-        reg.add_lods(&format!("bits/{n}/top"), top, vec![]); reg.add_lods(&format!("bits/{n}/stump"), stump, vec![]);
+        let (top, mut stump) = (half(1.0, !crowned), half(-1.0, false)); while stump.len() > 1 && stump.last().is_some_and(|l| l.0.idx.is_empty()) { stump.pop(); } if top.iter().any(|l| l.0.idx.is_empty()) || stump.iter().any(|l| l.0.idx.is_empty()) { continue } for l in &mut stump { l.1 = l.1.min(120.0) }
+        let facts = facts(&n, &split(&a.lods[0]).1, &stump[0].0, a.max.y); reg.add_lods(&format!("bits/{n}/top"), top, facts.to_vec()); reg.add_lods(&format!("bits/{n}/stump"), stump, vec![]);
         // what the top breaks into: logs, each round its own middle (its box is the place in the tree), and the leaves in one
-        let a = reg.asset(id); let near = split(&a.lods[0]); let far = a.lods.get(1).map(split); let (lo, hi) = near.0.bounds(); let step = (hi.y - lo.y.max(CUT)) / LOGS as f32; let leaves: Vec<(MeshData, f32)> = a.lods.iter().zip(&dist).map(|(m, d)| (split(m).1, *d)).collect();
+        let a = reg.asset(id); let near = split(&a.lods[0]); let far = a.lods.get(1).map(split); let (lo, hi) = near.0.bounds(); let step = (hi.y - lo.y.max(CUT)) / LOGS as f32; 
         let log = |m: &MeshData, k: usize| cut(&cut(m, Vec3::Y * (CUT + step * k as f32), Vec3::Y), Vec3::Y * (CUT + step * (k + 1) as f32), Vec3::NEG_Y); let logs: Vec<(MeshData, Option<MeshData>)> = (0..LOGS).map(|k| (log(&near.0, k), far.as_ref().map(|f| log(&f.0, k)))).collect();
         for (k, (m, f)) in logs.into_iter().enumerate() { if m.idx.is_empty() { continue } let (lo, hi) = m.bounds(); let c = (lo + hi) * 0.5; let mut l = vec![(m.at(-c), 30.0)]; if let Some(f) = f.filter(|f| !f.idx.is_empty()) { l.push((f.at(-c), 450.0)) } else { l[0].1 = 450.0 } reg.add_lods(&format!("bits/{n}/log{k}"), l, vec![Shape::boxy(c, hi - lo)]); }
-        if leaves.iter().all(|l| !l.0.idx.is_empty()) { reg.add_lods(&format!("bits/{n}/leaves"), leaves, vec![]); } }
+        if crowned { for k in 0..SHELLS { reg.add_lods(&format!("bits/{n}/shell{k}"), shells.iter().zip(&dist).map(|(s, d)| (s[k].clone(), *d)).collect(), vec![]); } } }
+}
+/// Leaves in shells of equally many triangles, the outer one first.
+fn peel(m: &MeshData) -> [MeshData; SHELLS] {
+    let mut o: [MeshData; SHELLS] = std::array::from_fn(|_| MeshData::new()); if m.idx.len() < SHELLS * 3 { return o } let (lo, hi) = m.bounds(); let (c, h) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(0.01)));
+    let mid = |t: &[u32]| t.iter().map(|k| m.verts[*k as usize].p()).sum::<Vec3>() / 3.0; let mut all: Vec<(f32, usize)> = m.idx.chunks_exact(3).enumerate().map(|(k, t)| (((mid(t) - c) / h).length(), k)).collect(); all.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let n = all.len(); for (i, (_, k)) in all.into_iter().enumerate() { let q = &mut o[i * SHELLS / n]; let b = q.verts.len() as u32; q.verts.extend(m.idx[k * 3..k * 3 + 3].iter().map(|k| m.verts[*k as usize])); q.idx.extend([b, b + 1, b + 2]) } o
 }
 /// (wood, leaves)
 fn split(m: &MeshData) -> (MeshData, MeshData) {
@@ -36,13 +45,13 @@ fn split(m: &MeshData) -> (MeshData, MeshData) {
 
 /// One half of a tree: `s` = 1 what falls, -1 what stays. Leaves are never cut, they all go with the top.
 /// The break is fresh wood, with splinters on both sides when seen near by.
-fn part(m: &MeshData, s: f32, near: bool) -> MeshData {
+fn part(m: &MeshData, s: f32, near: bool, leafy: bool) -> MeshData {
     let (wood, leaves) = split(m);
     let mut o = cut(&wood, Vec3::Y * CUT, Vec3::Y * s); let fresh = |v: &mut Vertex, k: f32| { v.mat = Mat::WoodRough as u8; v.col = [(222.0 * k) as u8, (182.0 * k) as u8, (124.0 * k) as u8, 255]; v.wind = 0 };
     let (mut c, mut n, mut r) = (Vec3::ZERO, 0.0, 0.0f32); let face = |v: &Vertex| (v.pos[1] - CUT).abs() < 0.002 && v.nrm[1] as f32 * -s > 120.0; for v in o.verts.iter().filter(|v| face(v)) { c += v.p(); n += 1.0 } if n > 0.0 { c /= n; for v in o.verts.iter_mut().filter(|v| face(v)) { r = r.max((v.p() - c).length()); fresh(v, 1.0) } }
     if near && r > 0.05 { let mut g = Rng::new(41); for _ in 0..11 { let a = g.range(0.0, std::f32::consts::TAU); let at = c + vec3(a.cos(), 0.0, a.sin()) * r * g.range(0.1, 0.78); let w = r * g.range(0.16, 0.32); let tip = at + vec3(g.range(-0.3, 0.3) * r, -s * r.min(0.3) * g.range(0.15, 0.5), g.range(-0.3, 0.3) * r); let turn = g.range(0.0, 2.0); let k = g.range(0.8, 1.05);
         let foot = [0, 1, 2].map(|k| { let a = turn + k as f32 * 2.094; at + vec3(a.cos(), 0.0, a.sin()) * w }); for k2 in 0..3 { let (p, mut q, mut e) = (tip, foot[k2], foot[(k2 + 1) % 3]); if (q - p).cross(e - p).dot((q + e) * 0.5 - at) < 0.0 { std::mem::swap(&mut q, &mut e) } let nr = (q - p).cross(e - p); let b = o.verts.len() as u32; for (i, x) in [p, q, e].into_iter().enumerate() { let mut v = Vertex::new(x, nr.normalize_or(Vec3::Y), vec2(i as f32 * 0.1, (x.y - CUT) * 0.5)); fresh(&mut v, k); o.verts.push(v) } o.idx.extend([b, b + 1, b + 2]) } } }
-    if s > 0.0 { o.append(&leaves); } o
+    if leafy { o.append(&leaves); } o
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,10 +66,18 @@ impl Fall {
 /// `trunk` = radius at the cut, `crown` = radius of the crown, `leaf` = its middle colour; a bare tree has none
 /// `logs` = mesh and its box in the tree
 #[derive(Clone, Copy)]
-struct Kind { top: MeshId, stump: MeshId, leaves: Option<MeshId>, logs: [Option<(MeshId, Vec3, Vec3)>; LOGS], height: f32, trunk: f32, crown: f32, leaf: Option<[u8; 3]> }
+struct Kind { top: MeshId, stump: MeshId, shells: [Option<MeshId>; SHELLS], logs: [Option<(MeshId, Vec3, Vec3)>; LOGS], height: f32, trunk: f32, crown: f32, leaf: Option<[u8; 3]> }
+/// What the game wants to know of a tree and can only read from its vertices: the app empties every mesh once it is on the GPU. Kept as a shape of the top, which is
+/// no collider: first the middle colour of the leaves as its centre (negative = bare) and the trunk's radius at the cut, then the height and the radius of the crown.
+fn facts(name: &str, leaves: &MeshData, stump: &MeshData, height: f32) -> [Shape; 2] {
+    let ring: Vec<Vec3> = stump.verts.iter().map(|v| v.p()).filter(|p| p.y > CUT - 0.02).collect(); let c = ring.iter().copied().sum::<Vec3>() / ring.len().max(1) as f32; let trunk = ring.iter().map(|p| (*p - c).xz().length()).fold(0.05, f32::max);
+    let (mut sum, mut n) = (Vec3::ZERO, 0.0f32); for v in leaves.verts.iter() { sum += vec3(v.col[0] as f32, v.col[1] as f32, v.col[2] as f32); n += 1.0 }
+    let wide = if leaves.verts.is_empty() { 1.0 } else { let (lo, hi) = leaves.bounds(); (hi - lo).x.max((hi - lo).z) * 0.5 };
+    [Shape::Sphere { c: if n > 100.0 && !name.contains("dead") { sum / n } else { Vec3::NEG_ONE }, r: trunk }, Shape::Sphere { c: Vec3::Y * height, r: wide }]
+}
 fn measure(name: &str, top: MeshId, stump: MeshId, reg: &MeshRegistry) -> Kind {
-    let (t, s) = (reg.asset(top), reg.asset(stump)); let ring: Vec<Vec3> = s.lods[0].verts.iter().map(|v| v.p()).filter(|p| p.y > CUT - 0.02).collect(); let c = ring.iter().copied().sum::<Vec3>() / ring.len().max(1) as f32; let trunk = ring.iter().map(|p| (*p - c).xz().length()).fold(0.05, f32::max);
-    let (mut sum, mut n) = ([0u64; 3], 0u64); for v in t.lods[0].verts.iter().filter(|v| v.wind > 60) { for k in 0..3 { sum[k] += v.col[k] as u64 } n += 1 } let size = t.max - t.min; let logs = std::array::from_fn(|k| { let id = reg.get(&format!("bits/{name}/log{k}"))?; let Some(Shape::Box { c, h, .. }) = reg.asset(id).shapes.first() else { return None }; Some((id, *c, *h)) }); Kind { top, stump, leaves: reg.get(&format!("bits/{name}/leaves")), logs, height: t.max.y, trunk, crown: size.x.max(size.z) * 0.5, leaf: (n > 100 && !name.contains("dead")).then(|| sum.map(|c| (c / n) as u8)) }
+    let t = reg.asset(top); let (mut trunk, mut leaf, mut height, mut crown) = (0.05, None, t.max.y, 1.0); if let [Shape::Sphere { c, r }, Shape::Sphere { c: h, r: wide }] = t.shapes[..] { trunk = r; leaf = (c.x >= 0.0).then(|| c.to_array().map(|v| v as u8)); height = h.y; crown = wide }
+    let logs = std::array::from_fn(|k| { let id = reg.get(&format!("bits/{name}/log{k}"))?; let Some(Shape::Box { c, h, .. }) = reg.asset(id).shapes.first() else { return None }; Some((id, *c, *h)) }); Kind { top, stump, shells: std::array::from_fn(|k| reg.get(&format!("bits/{name}/shell{k}"))), logs, height, trunk, crown, leaf }
 }
 pub struct Trees { kinds: Vec<Option<Kind>>, pub falls: Vec<Fall>, /// by object: seen to
     done: Vec<bool>, /// stumps that stay for the rest of the match
@@ -107,14 +124,18 @@ impl Trees {
         self.falls.push(Fall { object, top: kind.top, pivot, dir, height, angle: 0.0, prev: 0.0, speed: 0.0, rest, t: 0.0, down: None, by: from.and_then(|f| f.1), crown: kind.crown * o.scale, leaf }); Some(LivingEvent::TreeCrack { object, pos: pivot, dir, height, radius: kind.trunk * o.scale })
     }
     pub fn draw(&self, w: &WorldData, eye: Vec3, range: f32, alpha: f32, mut f: impl FnMut(Drawn)) {
-        for s in &self.stumps { let Some(o) = w.objects.get(*s as usize) else { continue }; if o.pos.distance_squared(eye) > range * range { continue } if let Some(k) = self.kind(o) { f(Drawn { object: *s, mesh: k.stump, pos: o.pos, rot: o.rot }) } }
+        for s in &self.stumps { let Some(o) = w.objects.get(*s as usize) else { continue }; if o.pos.distance_squared(eye) > range * range { continue } if let Some(k) = self.kind(o) { f(Drawn::new(*s, k.stump, o.pos, o.rot)) } }
         // a tall tree is seen falling from far away
         for t in &self.falls { let Some(o) = w.objects.get(t.object as usize) else { continue }; if o.pos.distance(eye) > range.max(450.0) { continue } let a = t.prev + (t.angle - t.prev) * alpha.clamp(0.0, 1.0); let q = t.rot(a);
-            let place = |c: Vec3| t.pivot + q * (o.pos + o.rot * (c * o.scale) - t.pivot); let u = t.down.map_or(0.0, |d| ((d - LIE) / SINK).clamp(0.0, 1.0)); if u <= 0.0 { f(Drawn { object: t.object, mesh: t.top, pos: place(Vec3::ZERO), rot: q * o.rot }); continue }
-            // broken up: the logs roll to both sides, everything goes into the ground
-            let Some(k) = self.kind(o) else { continue }; let side = vec3(-t.dir.z, 0.0, t.dir.x); let high = |p: Vec3| (p.y - o.pos.y).max(0.0);
-            for (i, l) in k.logs.iter().enumerate() { let Some((mesh, c, h)) = *l else { continue }; let p = place(c); let s = if i % 2 == 0 { 1.0 } else { -1.0 }; let r = h.x.max(h.z) * o.scale; f(Drawn { object: t.object, mesh, pos: p + side * (s * (0.5 + 0.12 * i as f32) * u) - Vec3::Y * (u * u * (r * 2.0 + 0.3 + high(p))), rot: Quat::from_axis_angle(t.dir, s * u * (0.7 + 0.2 * i as f32)) * q * o.rot }) }
-            if let Some(mesh) = k.leaves { let p = place(Vec3::ZERO); f(Drawn { object: t.object, mesh, pos: p - Vec3::Y * (u * u * (t.crown * 2.0 + 0.5 + high(place(Vec3::Y * k.height * 0.7)))), rot: q * o.rot }) } }
+            let Some(k) = self.kind(o) else { continue }; let place = |c: Vec3| t.pivot + q * (o.pos + o.rot * (c * o.scale) - t.pivot); let d = t.down.map_or(0.0, |d| d + alpha.clamp(0.0, 1.0) * DT); let u = ((d - LIE) / SINK).clamp(0.0, 1.0);
+            let ground = |p: Vec3| { let g = w.terrain.hf.height(p.x, p.z); if g.is_finite() { g.min(p.y) } else { p.y } };
+            // the crown gives when it lands, springs back a little, and later comes down shell by shell, the outer one first
+            let mid = place(Vec3::Y * (k.height * 0.65)); let low = ground(mid); let floor = low.max(mid.y - t.crown); let give = if t.down.is_some() { 0.8 + 0.2 * (-6.0 * d).exp() * (22.0 * d).cos() } else { 1.0 };
+            for (n, mesh) in k.shells.iter().enumerate() { let Some(mesh) = *mesh else { continue }; let v = ((d - LIE - LATER * n as f32) / TAKES).clamp(0.0, 1.0); if v >= 1.0 { continue } let v = v * v * (3.0 - 2.0 * v); f(Drawn { flat: [floor, give * (1.0 - v) + 0.03 * v], ..Drawn::new(t.object, mesh, place(Vec3::ZERO) - Vec3::Y * (v * (floor - low)), q * o.rot) }) }
+            if u <= 0.0 { f(Drawn::new(t.object, t.top, place(Vec3::ZERO), q * o.rot)); continue }
+            // broken up: the logs roll to both sides and go into the ground
+            let sink = u * u * (0.45 + 0.55 * u); let side = vec3(-t.dir.z, 0.0, t.dir.x);
+            for (i, l) in k.logs.iter().enumerate() { let Some((mesh, c, h)) = *l else { continue }; let p = place(c); let s = if i % 2 == 0 { 1.0 } else { -1.0 }; let r = h.x.max(h.z) * o.scale; f(Drawn::new(t.object, mesh, p + side * (s * (0.5 + 0.12 * i as f32) * u) - Vec3::Y * (sink * (r * 2.0 + 0.3 + (p.y - ground(p)))), Quat::from_axis_angle(t.dir, s * u * (0.7 + 0.2 * i as f32)) * q * o.rot)) } }
     }
     pub fn hash(&self, u: &mut impl FnMut(u64)) { u(self.stumps.len() as u64); for f in &self.falls { u(f.object as u64); u(f.angle.to_bits() as u64); u(f.dir.x.to_bits() as u64); u(f.rest.to_bits() as u64) } }
 }

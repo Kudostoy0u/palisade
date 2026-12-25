@@ -10,7 +10,7 @@ const fn r(low: f32, high: f32, secs: f32) -> Option<Rumble> { Some(Rumble { low
 pub fn rumble_for(e: &GameEvent, me: ActorId, pos: Vec3) -> Option<Rumble> {
     use GameEvent as G; use ItemKind as I;
     match *e {
-        G::Shot { actor, item, .. } if actor == me => match item { I::Smg => r(0.0, 0.16, 0.035), I::AssaultRifle => r(0.06, 0.24, 0.045), I::Pistol => r(0.06, 0.28, 0.05), I::TacShotgun => r(0.35, 0.40, 0.08), I::PumpShotgun => r(0.65, 0.50, 0.13), I::Sniper => r(0.70, 0.45, 0.15), I::Launcher => r(0.70, 0.30, 0.16), _ => None },
+        G::Shot { actor, item, .. } if actor == me => match item { I::Smg => r(0.0, 0.16, 0.035), I::BullpupRifle => r(0.06, 0.24, 0.040), I::CompactSmg => r(0.00, 0.16, 0.030), I::BurstRifle => r(0.06, 0.24, 0.040), I::HeavyShotgun => r(0.58, 0.48, 0.120), I::CombatShotgun => r(0.30, 0.36, 0.070), I::Minigun => r(0.14, 0.22, 0.045), I::HeavyPistol => r(0.22, 0.36, 0.070), I::Revolver | I::AssaultRifle => r(0.06, 0.24, 0.045), I::Pistol => r(0.06, 0.28, 0.05), I::TacShotgun => r(0.35, 0.40, 0.08), I::PumpShotgun => r(0.65, 0.50, 0.13), I::HeavySniper | I::Sniper => r(0.70, 0.45, 0.15), I::Launcher => r(0.70, 0.30, 0.16), _ => None },
         G::Damage { target, amount, .. } if target == me => { let k = (amount / 80.0).clamp(0.0, 1.0); r(0.20 + 0.45 * k, 0.25 + 0.25 * k, 0.08 + 0.10 * k) } G::ShieldBreak { actor, .. } if actor == me => r(0.45, 0.75, 0.18),
         G::Eliminated { actor, .. } if actor == me => r(0.8, 0.4, 0.40), G::Eliminated { by: Some(b), .. } if b == me => r(0.15, 0.45, 0.10),
         G::Explosion { pos: p, radius } => { let k = 1.0 - (p.distance(pos) / (radius.max(0.5) * 6.0)).clamp(0.0, 1.0); if k > 0.05 { r(0.9 * k, 0.45 * k, 0.12 + 0.28 * k) } else { None } }

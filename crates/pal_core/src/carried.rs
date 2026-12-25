@@ -46,11 +46,11 @@ fn sneaking_blow(swing: bool, t: f32, go: f32, back: f32) -> [f32; 5] {
     let (up, ahead) = (0.02 * go * busy, -0.025 * back * busy);
     if swing {
         [
-            at(&[(0.0, 0.0), (0.03, -0.01), (0.10, -0.042), (0.17, -0.044), (0.23, -0.006), (0.30, 0.013), (0.43, 0.036), (0.57, 0.037), (0.70, 0.030), (0.77, 0.019), (0.90, 0.003)], t),
-            up + at(&[(0.0, 0.0), (0.03, 0.002), (0.10, 0.021), (0.17, 0.050), (0.23, 0.044), (0.30, 0.018), (0.37, 0.0), (0.90, 0.0)], t),
-            ahead + at(&[(0.0, 0.0), (0.03, 0.008), (0.10, 0.032), (0.17, 0.010), (0.23, -0.045), (0.30, -0.085), (0.37, -0.097), (0.50, -0.087), (0.70, -0.070), (0.77, -0.046), (0.83, -0.018), (0.90, -0.005), (1.0, 0.0)], t),
-            at(&[(0.0, 0.005), (0.10, 0.014), (0.17, 0.021), (0.23, 0.005), (0.30, -0.024), (0.40, -0.040), (0.57, -0.026), (0.70, -0.015), (0.83, -0.002), (1.0, 0.007)], t),
-            at(&[(0.0, 0.0), (0.03, -0.004), (0.10, -0.025), (0.17, -0.052), (0.23, -0.055), (0.43, -0.044), (0.57, -0.037), (0.70, -0.015), (0.83, 0.0)], t),
+            0.0, // blows come from the right and from the left in turn
+            at(&[(0.00, 0.006), (0.03, 0.009), (0.10, 0.018), (0.13, 0.038), (0.17, 0.034), (0.20, 0.021), (0.23, 0.014), (0.27, 0.009), (0.30, 0.010), (0.37, 0.013), (0.43, 0.011), (0.50, 0.008), (0.57, 0.010), (0.63, 0.008), (0.70, 0.007), (0.77, 0.008), (0.83, 0.004), (0.90, 0.005), (1.00, 0.006)], t),
+            at(&[(0.00, -0.021), (0.03, 0.006), (0.10, 0.050), (0.13, 0.051), (0.17, 0.041), (0.20, 0.014), (0.23, -0.035), (0.27, -0.073), (0.30, -0.109), (0.37, -0.121), (0.43, -0.115), (0.50, -0.098), (0.57, -0.086), (0.63, -0.081), (0.70, -0.067), (0.77, -0.048), (0.83, -0.031), (0.90, -0.021), (1.00, -0.021)], t),
+            at(&[(0.00, 0.0), (0.03, 0.0), (0.10, 0.003), (0.13, 0.009), (0.17, 0.0), (0.20, -0.012), (0.23, -0.024), (0.27, -0.032), (0.30, -0.034), (0.37, -0.035), (0.43, -0.034), (0.50, -0.031), (0.57, -0.025), (0.63, -0.021), (0.70, -0.014), (0.77, -0.006), (0.83, -0.003), (0.90, 0.0), (1.00, -0.001)], t),
+            at(&[(0.00, -0.009), (0.03, -0.012), (0.10, -0.029), (0.13, -0.047), (0.17, -0.050), (0.20, -0.046), (0.23, -0.054), (0.27, -0.059), (0.30, -0.059), (0.37, -0.062), (0.43, -0.060), (0.50, -0.054), (0.57, -0.044), (0.63, -0.030), (0.70, -0.020), (0.77, -0.012), (0.83, -0.006), (0.90, -0.007), (1.00, -0.009)], t),
         ]
     } else {
         [
@@ -85,7 +85,16 @@ fn slide_way(p: &Posture) -> (Vec3, Vec3) {
     let d = p.fwd * a.cos() + right * a.sin(); (d, d.cross(Vec3::Y))
 }
 /// Hips and front ankle in a slide, from the point under him: the capsule of the leg that goes ahead.
-pub fn slide_leg(p: &Posture) -> (Vec3, Vec3) { let (d, right) = slide_way(p); (Vec3::Y * 0.33 + d * 0.05, Vec3::Y * 0.15 + d * 0.92 + right * 0.12) }
+pub fn slide_leg(p: &Posture) -> (Vec3, Vec3) { let (d, right) = slide_way(p); (Vec3::Y * 0.20 + d * 0.08, Vec3::Y * 0.14 + d * 0.92 + right * 0.12) }
+
+/// How far the head goes ahead in a sprint, on top of what it does in a run. He throws himself where he runs, not where he looks: with W and D held that
+/// is half to the side. Nobody sprints backwards or straight sideways; whoever is pushed that way so fast does not lean into it.
+fn sprint_lean(p: &Posture, v: Vec3) -> Vec3 {
+    let level = Vec3::new(v.x, 0.0, v.z);
+    let dir = level.normalize_or_zero();
+    let ahead = (dir.dot(p.fwd) * 2.0).clamp(0.0, 1.0);
+    dir * at(&[(5.6, 0.0), (7.8, 0.25)], level.length()) * ahead
+}
 
 /// (centre of the head, upper end of the upper body), both from the point between his feet.
 pub fn carried(p: Posture) -> (Vec3, Vec3) {
@@ -97,8 +106,8 @@ pub fn carried(p: Posture) -> (Vec3, Vec3) {
     if p.way == Way::Dive { return Air::start(v).fall(p.fwd) } if p.way == Way::Glide { return Air::start(v).hang(p.fwd, 9.0) }
     if p.way == Way::Slide { // measured on `anim_slide.rs`: a free hand lets him lie back; a gun at the eye sits him up, and so does running out of speed
         let (d, side) = slide_way(&p); let busy = if p.action == ActionKind::None { m } else { 1.0 }; let a = if p.pitch.is_finite() { p.pitch.clamp(-1.4, 1.4) } else { 0.0 }; let slow = { let x = ((7.2 - fast) / 3.2).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
-        let free = (Vec3::Y * (0.94 + 0.04 * slow) - d * (0.21 - 0.10 * slow) - side * 0.10, Vec3::Y * 0.54 - d * (0.06 - 0.04 * slow) - side * 0.04);
-        let gun = (Vec3::Y * 1.015 + p.fwd * 0.07 + right * 0.04 + d * (0.05 * slow - 0.02), Vec3::Y * 0.575 + d * 0.04 - side * 0.02);
+        let free = (Vec3::Y * (0.69 + 0.13 * slow - 0.06 * a) - d * (0.376 - 0.206 * slow) - side * 0.10, Vec3::Y * (0.345 + 0.06 * slow) - d * (0.133 - 0.083 * slow) - side * 0.04);
+        let gun = (Vec3::Y * (0.865 - 0.03 * a) + p.fwd * 0.06 + right * 0.06 + d * (0.07 * slow - 0.045), Vec3::Y * 0.44 + d * 0.015 - side * 0.02);
         return (free.0 + (gun.0 - free.0) * busy - p.fwd * (a * l(0.23, 0.28, busy)), free.1 + (gun.1 - free.1) * busy - p.fwd * (a * 0.035)) }
     // height and forward of the head, the same of the chest; the head's way to the right
     let mut side = 0.0;
@@ -106,15 +115,17 @@ pub fn carried(p: Posture) -> (Vec3, Vec3) {
         Way::Dive | Way::Glide => [1.5, 0.0, 1.1, 0.0], // done above
         Way::Ride(..) | Way::Seat(..) | Way::Slide => [1.5, 0.0, 1.1, 0.0], // done above
         Way::Swim(d, e) => { let e = if e.is_finite() { e.clamp(0.0, 1.0) } else { 0.0 }; let s = (e * 2.1).min(1.0); let s = s * s * (3.0 - 2.0 * s); let d = if d.is_finite() { d.clamp(0.0, 1.7) } else { 1.1 }; let k = ((e - 0.55) / 0.4).clamp(0.0, 1.0); [d + l(0.16, 0.17, s) - 0.07 * k, l(0.04, 0.37, s) + 0.04 * k, d + l(-0.15, 0.02, s), l(0.0, 0.10, s)] }
-        Way::Foot => { let f = v.dot(p.fwd).max(0.0); let s = fast; [at(&[(0.0, 1.68), (2.8, 1.64), (5.6, 1.60), (7.8, 1.44)], s), at(&[(0.0, 0.03), (2.8, 0.04), (5.6, 0.13), (7.8, 0.38)], f), at(&[(0.0, 1.36), (5.6, 1.30), (7.8, 1.21)], s), at(&[(0.0, 0.0), (5.6, 0.04), (7.8, 0.17)], f)] }
+        Way::Foot => { let s = fast; let f = s.min(5.6); [at(&[(0.0, 1.68), (2.8, 1.64), (5.6, 1.60), (7.8, 1.44)], s), at(&[(0.0, 0.03), (2.8, 0.04), (5.6, 0.13)], f), at(&[(0.0, 1.36), (5.6, 1.30), (7.8, 1.21)], s), at(&[(0.0, 0.0), (5.6, 0.04)], f)] }
     };
     if p.way == Way::Foot {
         // the cheek comes down to a gun; looking up leans him back, looking down leans him over, more so behind a gun; creeping sideways leans him that way
         let a = if p.pitch.is_finite() { p.pitch.clamp(-1.4, 1.4) } else { 0.0 }; let (up, low) = (a.max(0.0), (-a).max(0.0)); let r = (v.dot(p.fwd.cross(Vec3::Y)) / 3.0).clamp(-1.0, 1.0);
-        q[1] += m * 0.05 - a * l(0.215, 0.265, m); side = m * if p.pistol { l(0.065, 0.04, c) } else { l(0.08, 0.05, c) } + r * l(0.04, 0.01 + 0.01 * m, c); q[3] -= a * 0.035;
+        // running straight ahead he leans over more than sideways and back; in the sprint `sprint_lean` has it already
+        let on = { let x = ((v.dot(p.fwd) / fast.max(0.1) - 0.5) / 0.5).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) * ((fast - 3.0) / 2.6).clamp(0.0, 1.0) * ((7.8 - fast) / 2.2).clamp(0.0, 1.0) * (1.0 - 0.45 * m) }; q[0] -= 0.01 * on; q[1] += 0.035 * on;
+        q[1] += m * 0.05 - a * l(0.215, 0.265, m); side = m * if p.pistol { l(0.065, 0.04, c) } else { l(0.08, 0.05, c) } + r * l(0.04 + 0.04 * (1.0 - m) * ((fast - 3.0) / 2.6).clamp(0.0, 1.0), 0.01 + 0.01 * m, c); q[3] -= a * 0.035;
         q[0] -= m * 0.03 + low * low * l(0.075, 0.03, m) + low * m * 0.11 + up * up * l(0.045, 0.05, m) - up * m * 0.035;
         // a blow or a throw brings him half upright, `Upper::pose` does the same with his back
-        let s3 = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }; let blow = if matches!(p.action, ActionKind::Swing | ActionKind::Throw) { 1.14 * s3(p.t / 0.22) * (1.0 - s3((p.t - 0.60) / 0.40)) } else { 0.0 };
+        let s3 = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }; let blow = if p.action == ActionKind::Throw { 1.14 * s3(p.t / 0.22) * (1.0 - s3((p.t - 0.60) / 0.40)) } else { 0.0 };
         let low = sneaking((v.dot(p.fwd), fast), m + blow * (1.0 - m), m, a); for (q, low) in q.iter_mut().zip(low) { *q = l(*q, low, c) }
         if matches!(p.action, ActionKind::Swing | ActionKind::Throw) { let e = sneaking_blow(p.action == ActionKind::Swing, p.t, (fast / 1.5).min(1.0), (-v.dot(p.fwd) / 3.0).clamp(0.0, 1.0)); side += e[0] * c; for (q, e) in q.iter_mut().zip(&e[1..]) { *q += e * c } }
         // (head forward, how much of it is also down, chest forward and chest down as a share of the head's)
@@ -125,10 +136,10 @@ pub fn carried(p: Posture) -> (Vec3, Vec3) {
             ActionKind::Consume if p.heal == Heal::Medkit => (at(&[(0.0, 0.0), (0.04, 0.17), (0.16, 0.175), (0.20, 0.108), (0.31, 0.098), (0.36, 0.162), (0.48, 0.165), (0.53, 0.10), (0.64, 0.10), (0.69, 0.17), (0.80, 0.17), (0.85, 0.105), (0.90, 0.165), (0.96, 0.165), (1.0, 0.0)], p.t), 1.0, 0.16, 0.10),
             ActionKind::Consume => (at(&[(0.0, 0.0), (0.08, 0.03), (0.31, 0.04), (0.42, 0.11), (0.80, 0.11), (0.86, -0.07), (1.0, 0.0)], p.t), l(0.75, 1.25, c), l(0.40, 0.15, c), l(0.85, 0.62, c)), _ => (0.0, 0.0, 0.0, 0.0) };
         if p.action == ActionKind::Consume && p.heal == Heal::Medkit { side += at(&[(0.36, 0.01), (0.52, 0.045), (0.65, 0.065), (0.84, 0.09), (0.90, 0.07), (0.97, 0.07), (1.0, 0.0)], p.t) * l(1.0, 0.35, c) }
-        // throwing and striking go across the body: first to the right, then far to the left
+        // throwing goes across the body: first to the right, then far to the left. A pickaxe blow does not: it comes from either side, under a head that stays on the target
         side += match p.action {
             ActionKind::Throw => at(&[(0.0, 0.0), (0.08, 0.04), (0.15, 0.04), (0.22, -0.03), (0.31, -0.08), (0.42, -0.10), (0.50, -0.09), (0.67, -0.03), (0.83, 0.0)], p.t),
-            ActionKind::Swing => at(&[(0.0, 0.0), (0.08, 0.05), (0.17, 0.05), (0.24, 0.0), (0.31, -0.05), (0.38, -0.08), (0.55, -0.085), (0.66, -0.06), (0.79, -0.01), (0.90, 0.0)], p.t), _ => 0.0 };
+            _ => 0.0 };
         if p.action == ActionKind::Throw { let w = (fast / 3.0).min(1.0); q[1] -= f.max(0.0) * 0.4 * w; q[3] -= f.max(0.0) * 0.25 * w }
         // what `StrikeStep::lean` leaves out: he leans back to swing
         if p.action == ActionKind::Swing { q[1] += at(&[(0.0, 0.0), (0.10, -0.09), (0.14, -0.13), (0.17, -0.12), (0.24, -0.05), (0.31, 0.0), (0.55, 0.0), (0.66, 0.03), (0.92, 0.0)], p.t);
@@ -136,7 +147,8 @@ pub fn carried(p: Posture) -> (Vec3, Vec3) {
         if p.action == ActionKind::Open { side += r * 0.15 * f }
         q[0] -= f.max(0.0) * down; q[1] += f; q[2] -= f.max(0.0) * down * cd; q[3] += f * cf;
     }
-    (Vec3::Y * q[0] + p.fwd * q[1] + p.fwd.cross(Vec3::Y) * side, Vec3::Y * q[2] + p.fwd * q[3])
+    let rush = if p.way == Way::Foot { sprint_lean(&p, v) * (1.0 - c) } else { Vec3::ZERO };
+    (Vec3::Y * q[0] + p.fwd * q[1] + p.fwd.cross(Vec3::Y) * side + rush, Vec3::Y * q[2] + p.fwd * q[3] + rush * 0.52)
 }
 
 /// The drawn body eases from one state into the next, so the shapes do too: from the time since the change, never from a remembered pose. The simulation keeps one per player and ticks it.
@@ -172,7 +184,7 @@ impl Change {
     pub fn carried(&self, p: Posture) -> (Vec3, Vec3) {
         let p = if p.way == Way::Foot { Posture { vel: self.slow, crouch: self.low.map_or(p.crouch, |s| s.0), ..p } } else { p }; let n = self.flown(&p).unwrap_or_else(|| carried(p)); if self.since > 1.0 { return n }
         // half-lives of the picture (`Animator::update`, `soften`)
-        let half = match (self.was.0, p.way) { (Way::Foot, Way::Foot) => 0.05, (_, Way::Slide) => 0.075, (Way::Slide, _) => 0.070, (_, Way::Ride(..)) => 0.055, (Way::Ride(..), _) => 0.05, (_, Way::Seat(..)) => 0.07, (Way::Seat(..), _) => 0.10, (_, Way::Swim(..)) => 0.11, (Way::Swim(..), _) => 0.13, (_, Way::Foot) => 0.08, (Way::Dive, Way::Glide) => 0.07, _ => 0.13 };
+        let half = match (self.was.0, p.way) { (Way::Foot, Way::Foot) => 0.05, (_, Way::Slide) => 0.085, (Way::Slide, _) => 0.070 + 0.035 * p.crouch.clamp(0.0, 1.0), (_, Way::Ride(..)) => 0.055, (Way::Ride(..), _) => 0.05, (_, Way::Seat(..)) => 0.07, (Way::Seat(..), _) => 0.10, (_, Way::Swim(..)) => 0.11, (Way::Swim(..), _) => 0.13, (_, Way::Foot) => 0.08, (Way::Dive, Way::Glide) => 0.07, _ => 0.13 };
         let x = self.since * 1.386 / half; let w = 1.0 / (1.0 + x * x * (0.27 + x * (0.05 + 0.01 * x))); let o = carried(Posture { way: self.was.0, vel: self.was.1, action: self.was.2, t: self.was.3, ..p }); 
         let flies = |w: Way| matches!(w, Way::Dive | Way::Glide); let tuck = if flies(self.was.0) && flies(p.way) { 0.25 } else { 0.8 }; // he tucks in to land, hardly between two flights
         // he swings round his hips, he does not slide through them: out of a dive the head goes forward and up in an arc

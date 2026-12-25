@@ -21,7 +21,7 @@ pub enum VehicleKind { /// "Stevedore": flatbed work truck, 4 seats
 impl VehicleKind {
     pub const ALL: [VehicleKind; 4] = [VehicleKind::Truck, VehicleKind::Buggy, VehicleKind::Skiff, VehicleKind::Plane];
     pub fn name(self) -> &'static str { ["Stevedore", "Sandhopper", "Dabchick", "Turnstone"][self as usize] }
-    pub fn seats(self) -> usize { [4, 2, 3, 2][self as usize] }
+    pub fn seats(self) -> usize { [4, 2, 4, 2][self as usize] }
 }
 /// What the body of an occupant does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
@@ -94,9 +94,20 @@ pub struct VehicleSnapshot {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SeatView { pub taken: bool, pub me: bool, pub role: SeatRole }
+/// What only the pilot of a plane needs, beside `VehicleHud`: where the guns really shoot, how hot they are, how high he is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PilotHud { pub rotor: bool, /// point in the world both guns hit now
+    pub aim: Vec3, /// metres above ground or water
+    pub height: f32, /// 0..1, and too hot to fire
+    pub heat: f32, pub hot: bool, /// 0..1, they fire at 1
+    pub spin: f32, /// 0..1 how hot the boost is, and locked until it is cool
+    pub boost: f32, pub boost_hot: bool, /// too slow to stay up
+    pub stall: bool, /// off the ground
+    pub flying: bool, /// m/s downwards; a landing is soft up to 6 and a crash from 10
+    pub fall: f32 }
 /// HUD data for the local player while seated.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VehicleHud { pub kind: VehicleKind, /// km/h, unsigned
+pub struct VehicleHud { pub disc: u8, pub boosting: bool, pub kind: VehicleKind, /// km/h, unsigned
     pub speed: f32, /// -1, 0, 1..
     pub gear: i8, pub rpm: f32, /// 0..1
     pub fuel: f32, pub health: f32, pub stage: u8, pub fuse: Option<f32>, pub seats: [SeatView; MAX_SEATS], pub seat_count: u8, /// this seat may shoot

@@ -68,3 +68,87 @@ fn trails_in_water() {
     assert!(w.z > d.z + 0.05 && w.y > d.y && w.y < 1.40, "{w} {d}"); assert!(step < 0.02); assert_eq!(wet.resets(), 0);
     let i = go(&b, Mat4::IDENTITY, 7.0); wet.set_water(Some(f32::NAN)); wet.update(&i, 1.0 / 60.0, Detail::Near); check(&wet, "bad level");
 }
+
+/// Sliding he lies on his cape: it goes down with him instead of flying over his head, and nothing of it sinks into the ground, level or sloping.
+#[test]
+fn a_cape_goes_down_with_a_slide() {
+    for tilt in [0.0f32, 0.3, -0.3] {
+        let up = Quat::from_rotation_x(tilt) * Vec3::Y;
+        let (high, low) = slide_on(up);
+        println!("slide, ground tilted {tilt}: cape {:.0} mm above its seam at most, {:.0} mm above the ground at least", high * 1e3, low * 1e3);
+        assert!(high < 0.08, "tilt {tilt}: {high} m above the seam");
+        assert!(low > -0.012, "tilt {tilt}: {low} m, below the ground");
+    }
+}
+/// A sprint and then a slide along ground with the normal `up`: how far the cape rises above its seam and its smallest distance from the ground.
+fn slide_on(up: Vec3) -> (f32, f32) {
+    let mut anim = pal_character::Animator::new();
+    let mut s = ClothSim::new(rig());
+    let along = (Vec3::NEG_Z - up * Vec3::NEG_Z.dot(up)).normalize();
+    let (dt, mut feet, mut t) = (1.0 / 60.0, Vec3::ZERO, -1.5f32);
+    let (mut high, mut low) = (f32::MIN, f32::MAX);
+    while t < 1.0 {
+        let sliding = t >= 0.0;
+        let speed = if sliding { 9.0 - 3.0 * t } else { 7.8 };
+        let i = AnimInput { grounded: true, sprint: !sliding, crouch: sliding, slide: if sliding { t + dt } else { 0.0 }, vel_local: vec3(0.0, 0.0, speed), ..Default::default() };
+        feet += along * speed * dt;
+        anim.update(&i, dt, 0, &|_, _| 0.0);
+        let mut inputs = go(&anim.palette, Mat4::from_translation(feet), t + 5.0);
+        inputs.ground = Some((feet, up));
+        s.update(&inputs, dt, Detail::Full);
+        if t > 0.05 {
+            let cape = s.points(1);
+            let seam = cape[..25].iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            high = high.max(cape[25..].iter().map(|p| p.y - seam).fold(f32::MIN, f32::max));
+            low = low.min(cape.iter().map(|p| Vec3::from(*p).dot(up)).fold(f32::MAX, f32::min));
+        }
+        t += dt;
+    }
+    (high, low)
+}
+
+/// Falling, the air comes from below. The coat may blow up where it is free, but where the cape lies over it, it must not come out through the cape,
+/// neither in the fall nor at the impact.
+#[test]
+fn a_fall_does_not_blow_the_coat_through_the_cape() {
+    const FALL: f32 = 1.2;
+    let mut anim = pal_character::Animator::new();
+    let mut s = ClothSim::new(rig());
+    let dt = 1.0 / 60.0;
+    let (mut air, mut impact, mut height) = (0.0f32, 0.0f32, 0.0f32);
+    for k in 0..168 {
+        let t = k as f32 * dt - 1.0;
+        let falling = (0.0..FALL).contains(&t);
+        let speed = if falling { (t * 24.0).min(18.0) } else { 0.0 }; // the game's gravity
+        height -= speed * dt;
+        let land_impact = if (FALL..FALL + dt).contains(&t) { 18.0 } else { 0.0 };
+        let i = AnimInput { grounded: !falling, time_in_air: if falling { t } else { 0.0 }, vel_local: Vec3::NEG_Y * speed, land_impact, ..Default::default() };
+        anim.update(&i, dt, 0, &|_, _| 0.0);
+        let mut inputs = go(&anim.palette, Mat4::from_translation(Vec3::Y * height), t + 5.0);
+        inputs.wind = Wind::CALM;
+        inputs.ground = None;
+        s.update(&inputs, dt, Detail::Full);
+        let most = if t < FALL { &mut air } else { &mut impact };
+        *most = most.max(in_front(s.points(0), s.points(1)));
+    }
+    println!("fall: coat in front of the cape {:.0} mm in the air, {:.0} mm at the impact", air * 1e3, impact * 1e3);
+    assert!(air < 0.012 && impact < 0.012, "coat in front of the cape: {air} m in the air, {impact} m at the impact");
+}
+/// How far a point of `coat` lies on the outer side of `cape` at most, looking only at points right behind or before one of the cape's inner points.
+/// Where a fold turns the cape sideways there is no before and behind.
+fn in_front(coat: &[Vec3A], cape: &[Vec3A]) -> f32 {
+    const COLUMNS: usize = 25;
+    let mut most = 0.0f32;
+    for k in COLUMNS..cape.len() - COLUMNS {
+        if k % COLUMNS == 0 || k % COLUMNS == COLUMNS - 1 { continue }
+        let out = (cape[k + 1] - cape[k - 1]).cross(cape[k - COLUMNS] - cape[k + COLUMNS]).normalize_or(Vec3A::Z);
+        let out = if out.z < 0.0 { -out } else { out };
+        if out.z < 0.6 { continue }
+        for p in coat {
+            let q = *p - cape[k];
+            let depth = q.dot(out);
+            if depth < 0.10 && (q - out * depth).length() < 0.012 { most = most.max(depth) }
+        }
+    }
+    most
+}

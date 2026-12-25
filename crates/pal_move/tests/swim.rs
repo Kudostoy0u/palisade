@@ -78,9 +78,9 @@ fn board(gap: f32, sprint: bool, turn: f32) -> (bool, f32) {
         t.run(&w, 20); println!("{name}: dry after {:.2} s, never slower than {slow:.2} m/s", n as f32 * DT); assert!(!t.s.swimming && !t.s.swim.afloat && slow > 0.8 && t.log.iter().filter(|l| matches!(l.1, WaterEvent::Exit { .. })).count() >= 1);
     }
 }
-#[test] fn hopping_is_never_faster_than_swimming() {
+#[test] fn dolphin_leaps_are_faster_but_cannot_stack() {
     for bottom in [-1.6, -8.0] { for sprint in [false, true] { let w = sea(|_, _| bottom); let go = |every: usize| { let mut t = T::swim(sprint, &w, 55.0); t.run(&w, 240); let z = t.s.pos.z; t.log.clear(); let mut air = 0; for k in 0..720 { t.i.jump_pressed = every > 0 && k % every == 0; t.tick(&w); air += !t.s.grounded as u32 } if every == 1 { println!("  jumping whenever possible: {} jumps, {:.0} % of the time in the air", t.log.iter().filter(|l| matches!(l.1, WaterEvent::Exit { .. })).count(), air as f32 / 7.2); assert!(air > 300) } (z - t.s.pos.z) / 12.0 };
-        let swim = go(0); let hop = [1usize, 25, 45, 60].map(go); println!("bottom {bottom} m, sprint {sprint}: swimming {swim:.2} m/s, hopping {:.2?}", hop); for h in hop { assert!(h <= swim * 1.01) } } }
+        let swim = go(0); let hop = [1usize, 25, 45, 60].map(go); println!("bottom {bottom} m, sprint {sprint}: swimming {swim:.2} m/s, hopping {:.2?}", hop); for h in hop { assert!(h > swim && h <= 9.5) } } }
 }
 #[test] fn events_and_state_around_a_fall() {
     let w = sea(|_, _| -6.0); let mut t = T::new(vec3(0.0, 5.0, 0.0)); while !t.s.swimming { t.tick(&w) } let Some((_, WaterEvent::Enter { actor, pos, speed }, _)) = t.log.first().copied() else { panic!("no entry: {:?}", t.log) };

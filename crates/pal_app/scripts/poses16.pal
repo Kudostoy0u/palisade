@@ -1,0 +1,7 @@
+outfit 8; play ground; freeze on; storm off; god off; spot open; hp 100 0
+give AssaultRifle Epic 1; give ShieldSmall Uncommon 2; ammo 300; press Slot1; wait 1; orbit 175 0 3.8 1.15; wait 0.3; shot front
+hold Forward 1.1; wait 0.7; shot stride
+wait 0.8; press Slot2; wait 1; orbit 110 -4 2.4 1.45; hold Fire 1.9; wait 1.2; shot sip16
+orbit off; tp -326 175; near farm/great_mill 14; wait 0.5; shot windmill; press Slot1; wait 1; look 0 20; hold Fire 4; wait 3.5; shot smashed
+tp 0 970 28; wait 6; hold Forward 3; wait 1; orbit 95 0 5 1; press Jump; wait 0.28; shot dive16
+quit

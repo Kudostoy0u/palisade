@@ -42,6 +42,10 @@ const RUN: f32 = 5.6;
 const AVOID: f32 = 7.0;
 const DEAR: f32 = 25.0;
 
+/// Two metres side by side are not joined when one lies this much higher.
+const JUMP: f32 = 0.8;
+/// 32 x 32 m of the map while it is made: room and height of every metre, whether that is a deck, and decks above ground that has room of its own (metre, height, room).
+struct Tile { room: Vec<u8>, high: Vec<f32>, deck: Vec<bool>, over: Vec<(usize, f32, u8)> }
 pub struct DriveMap { /// one per metre: 0 = no place for a car, 1 = tight, 2 = free
     room: Vec<u8>, /// height of the ground or deck there
     high: Vec<f32>, /// the clearest point of each cell, at the height of the ground or bridge
@@ -65,25 +69,38 @@ impl DriveMap {
     /// Once per match, after `Sim::new`. Uses all cores for a moment.
     pub fn build(sim: &Sim) -> DriveMap {
         // ---- room for a car on every metre, in tiles of 32 m; and the clearest point of every cell
-        const T: i32 = 32; const C: i32 = CELL as i32; let t = M / T; let tiles: Vec<(Vec<u8>, Vec<f32>, Vec<(Vec3, u8)>)> = (0..t * t).into_par_iter().map(|k| {
+        const T: i32 = 32; const C: i32 = CELL as i32; let t = M / T; let tiles: Vec<Tile> = (0..t * t).into_par_iter().map(|k| {
             let (tx, tz) = (k % t * T, k / t * T); let o = vec3(tx as f32 + 0.5 - WORLD_HALF, 0.0, tz as f32 + 0.5 - WORLD_HALF); let mut near = vec![]; sim.phys.gather(o + vec3(-4.0, -60.0, -4.0), o + vec3(T as f32 + 4.0, 400.0, T as f32 + 4.0), &mut near); near.retain(|n| n.owner != Owner::Terrain && !light(sim, n.owner));
             let mut p = vec![Vec3::ZERO; (T * T) as usize]; let mut deck = vec![false; p.len()]; let mut room = vec![0u8; p.len()];
             for j in 0..T { for i in 0..T { let q = (j * T + i) as usize; let (x, z) = (o.x + i as f32, o.z + j as f32); let g = sim.phys.ground(x, z); p[q] = vec3(x, g, z); if x.abs().max(z.abs()) < WORLD_HALF - 14.0 && sim.water_level(x, z).is_none_or(|l| l - g <= FORD) && sim.phys.hf.normal(x, z).y > 0.90 { room[q] = 2 } } }
             for n in &near { let (a, b) = ((n.lo - o - ROOMY).ceil().max(Vec3::ZERO), (n.hi - o + ROOMY).floor().min(Vec3::splat(T as f32 - 1.0))); for j in a.z as i32..=b.z as i32 { for i in a.x as i32..=b.x as i32 { let q = (j * T + i) as usize; if room[q] == 0 || n.lo.y > p[q].y + HIGH || n.hi.y < p[q].y + LOW { continue } let d = gap(&n.shape, p[q]); if d < WIDE { room[q] = 0 } else if d < ROOMY { room[q] = room[q].min(1) } } } }
-            // no way on the ground (water, a steep bank, or something in it): is there a deck above, at least 2 m wide?
-            if !near.is_empty() { for q in 0..p.len() { if room[q] != 0 { continue } let Vec3 { x, y: g, z } = p[q]; if x.abs().max(z.abs()) > WORLD_HALF - 14.0 { continue } let top = |dx: f32, dz: f32| sim.phys.raycast(vec3(x + dx, g + 60.0, z + dz), Vec3::NEG_Y, 60.0, |o| light(sim, o)).filter(|h| h.nrm.y > 0.93).map(|h| h.pos.y);
-                let Some(y) = top(0.0, 0.0) else { continue }; if y < g + 0.1 || sim.water_level(x, z).is_some_and(|l| y < l) || ![(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].iter().all(|d| top(d.0, d.1).is_some_and(|t| (t - y).abs() < 0.5)) { continue }
-                let at = vec3(x, y, z); let d = near.iter().filter(|n| n.lo.x < x + ROOMY && n.hi.x > x - ROOMY && n.lo.z < z + ROOMY && n.hi.z > z - ROOMY && n.lo.y < y + HIGH && n.hi.y > y + LOW).map(|n| gap(&n.shape, at)).fold(f32::MAX, f32::min); if d >= WIDE { p[q] = at; deck[q] = true; room[q] = if d < ROOMY { 1 } else { 2 } } } }
-            let mut cells = Vec::with_capacity((T / C * T / C) as usize); for cz in 0..T / C { for cx in 0..T / C { let mut best = (f32::MAX, vec3(o.x + (cx * C) as f32 + 1.5, 0.0, o.z + (cz * C) as f32 + 1.5), 0u8);
-                for j in 0..C { for i in 0..C { let q = ((cz * C + j) * T + cx * C + i) as usize; if room[q] == 0 { continue } let s = if deck[q] { Surface::Concrete } else { sim.surface_at(Owner::Terrain, p[q]) }; let mut c = match s { Surface::Concrete | Surface::Wood | Surface::Brick | Surface::Metal => 10.0, Surface::Dirt => 12.0, Surface::Grass => 15.0, _ => 18.0 }; if room[q] == 1 { c *= 1.8 } let v = c + ((i as f32 - 1.5).abs() + (j as f32 - 1.5).abs()) * 0.4; if v < best.0 { best = (v, p[q], c as u8) } } } cells.push((best.1, best.2)) } }
-            (room, p.iter().map(|p| p.y).collect(), cells) }).collect();
+            // no way on the ground (water, a steep bank, or something in it): is there a deck above, at least 2 m wide? Where there is a way on both, `join` decides
+            let above = |p: Vec3| -> Option<(f32, u8)> { let Vec3 { x, y: g, z } = p; if x.abs().max(z.abs()) > WORLD_HALF - 14.0 { return None } let top = |dx: f32, dz: f32| sim.phys.raycast(vec3(x + dx, g + 60.0, z + dz), Vec3::NEG_Y, 60.0, |o| light(sim, o)).filter(|h| h.nrm.y > 0.93).map(|h| h.pos.y);
+                let y = top(0.0, 0.0)?; if y < g + 0.1 || sim.water_level(x, z).is_some_and(|l| y < l) || ![(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].iter().all(|d| top(d.0, d.1).is_some_and(|t| (t - y).abs() < 0.5)) { return None }
+                let at = vec3(x, y, z); let d = near.iter().filter(|n| n.lo.x < x + ROOMY && n.hi.x > x - ROOMY && n.lo.z < z + ROOMY && n.hi.z > z - ROOMY && n.lo.y < y + HIGH && n.hi.y > y + LOW).map(|n| gap(&n.shape, at)).fold(f32::MAX, f32::min); (d >= WIDE).then_some((y, if d < ROOMY { 1 } else { 2 })) };
+            let mut roofed = vec![false; p.len()]; for n in &near { let (a, b) = ((n.lo - o).ceil().max(Vec3::ZERO), (n.hi - o).floor().min(Vec3::splat(T as f32 - 1.0))); for j in a.z as i32..=b.z as i32 { for i in a.x as i32..=b.x as i32 { let q = (j * T + i) as usize; if n.hi.y > p[q].y + HIGH { roofed[q] = true } } } }
+            let mut over = vec![]; if !near.is_empty() { for q in 0..p.len() { if room[q] == 0 { if let Some((y, r)) = above(p[q]) { p[q].y = y; deck[q] = true; room[q] = r } } else if roofed[q] { if let Some((y, r)) = above(p[q]) { over.push((q, y, r)) } } } }
+            Tile { room, high: p.iter().map(|p| p.y).collect(), deck, over } }).collect();
         let n = (N * N) as usize; let mut m = DriveMap { room: vec![0; (M * M) as usize], high: vec![0.0; (M * M) as usize], at: vec![Vec3::ZERO; n], links: vec![0; n], cost: vec![0; n], part: vec![0; n] };
-        for (k, (room, high, cells)) in tiles.iter().enumerate() { let (tx, tz) = (k as i32 % t, k as i32 / t); for j in 0..T { let a = ((tz * T + j) * M + tx * T) as usize; let b = (j * T) as usize; m.room[a..a + T as usize].copy_from_slice(&room[b..b + T as usize]); m.high[a..a + T as usize].copy_from_slice(&high[b..b + T as usize]) } let w = T / C; for (q, (p, c)) in cells.iter().enumerate() { let i = ((tz * w + q as i32 / w) * N + tx * w + q as i32 % w) as usize; m.at[i] = *p; m.cost[i] = *c } }
+        let mut deck = vec![false; m.room.len()]; let mut over = vec![(f32::NAN, 0u8); m.room.len()];
+        for (k, a) in tiles.iter().enumerate() { let (tx, tz) = (k as i32 % t, k as i32 / t); let w = T as usize; for j in 0..T { let g = ((tz * T + j) * M + tx * T) as usize; let b = (j * T) as usize; m.room[g..g + w].copy_from_slice(&a.room[b..b + w]); m.high[g..g + w].copy_from_slice(&a.high[b..b + w]); deck[g..g + w].copy_from_slice(&a.deck[b..b + w]) } for (q, y, r) in &a.over { let q = *q as i32; over[((tz * T + q / T) * M + tx * T + q % T) as usize] = (*y, *r) } }
+        m.join(&mut deck, &over);
+        // ---- the clearest point of every cell
+        let cells: Vec<(Vec3, u8)> = (0..N * N).into_par_iter().map(|k| { let (cx, cz) = (k % N * C, k / N * C); let mid = |i: i32| i as f32 + 0.5 - WORLD_HALF; let mut best = (f32::MAX, vec3(mid(cx) + 1.5, 0.0, mid(cz) + 1.5), 0u8);
+            for j in 0..C { for i in 0..C { let q = ((cz + j) * M + cx + i) as usize; if m.room[q] == 0 { continue } let p = vec3(mid(cx + i), m.high[q], mid(cz + j)); let s = if deck[q] { Surface::Concrete } else { sim.surface_at(Owner::Terrain, p) }; let mut c = match s { Surface::Concrete | Surface::Wood | Surface::Brick | Surface::Metal => 10.0, Surface::Dirt => 12.0, Surface::Grass => 15.0, _ => 18.0 }; if m.room[q] == 1 { c *= 1.8 } let v = c + ((i as f32 - 1.5).abs() + (j as f32 - 1.5).abs()) * 0.4; if v < best.0 { best = (v, p, c as u8) } } } (best.1, best.2) }).collect();
+        for (i, (p, c)) in cells.into_iter().enumerate() { m.at[i] = p; m.cost[i] = c }
         // ---- links: room all the way between the two points, and not too steep
         let links: Vec<u8> = (0..n as i32).into_par_iter().map(|a| { let (x, z) = (a % N, a / N); let a = a as usize; if m.cost[a] == 0 { return 0 } let mut l = 0u8; for (d, (dx, dz)) in DIRS.iter().enumerate() { let Some(b) = idx(x + dx, z + dz) else { continue }; if m.cost[b] == 0 { continue } let (p, q) = (m.at[a], m.at[b]); if (q.y - p.y).abs() <= STEEP * vec2(q.x - p.x, q.z - p.z).length().max(1.0) && m.room(p, q) > 0 { l |= 1 << d } } l }).collect(); m.links = links;
         // both ways or not at all
         for i in 0..n { for (d, (dx, dz)) in DIRS.iter().enumerate() { if m.links[i] >> d & 1 == 1 { let b = (i as i32 + dz * N + dx) as usize; if m.links[b] >> ((d + 4) % 8) & 1 == 0 { m.links[i] &= !(1 << d) } } } }
         let mut id = 0u16; let mut q = vec![]; for i in 0..n { if m.part[i] != 0 || m.links[i] == 0 { continue } id = id.saturating_add(1); m.part[i] = id; q.push(i); while let Some(a) = q.pop() { for (d, (dx, dz)) in DIRS.iter().enumerate() { if m.links[a] >> d & 1 == 1 { let b = (a as i32 + dz * N + dx) as usize; if m.part[b] == 0 { m.part[b] = id; q.push(b) } } } } } m
+    }
+    /// Where there is a way both on the ground and on a deck above it, the deck wins if it is part of a road: followed from metre to metre it comes down to the ground at an end. The bank under a bridge must not cut the bridge; a canopy or a roof joins nothing, and the ground beneath it stays.
+    fn join(&mut self, deck: &mut [bool], over: &[(f32, u8)]) {
+        let next = |k: usize| { let (x, z) = (k as i32 % M, k as i32 / M); [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter_map(move |(i, j)| { let (x, z) = (x + i, z + j); (x >= 0 && z >= 0 && x < M && z < M).then_some((z * M + x) as usize) }) };
+        let up = |k: usize, deck: &[bool], high: &[f32]| if deck[k] { high[k] } else { over[k].0 }; let mut seen = vec![false; over.len()]; let mut q = vec![];
+        for k in 0..over.len() { let y = up(k, deck, &self.high); if !y.is_nan() && next(k).any(|n| self.room[n] > 0 && !deck[n] && over[n].0.is_nan() && (self.high[n] - y).abs() <= JUMP) { seen[k] = true; q.push(k) } }
+        while let Some(k) = q.pop() { let y = up(k, deck, &self.high); if !deck[k] { deck[k] = true; self.high[k] = y; self.room[k] = over[k].1 } for n in next(k) { if !seen[n] && (up(n, deck, &self.high) - y).abs() <= JUMP { seen[n] = true; q.push(n) } } }
     }
     /// 0 = no place for a car, 1 = tight, 2 = free; for tests and debug pictures.
     pub fn room_at(&self, p: Vec3) -> u8 { self.room(p, p) }
@@ -94,7 +111,7 @@ impl DriveMap {
     /// The largest connected part, 0 on an island without any way.
     pub fn mainland(&self) -> u16 { let mut n: Vec<u32> = vec![]; for p in &self.part { let p = *p as usize; if p == 0 { continue } if n.len() <= p { n.resize(p + 1, 0) } if let Some(k) = n.get_mut(p) { *k += 1 } } (1..n.len()).rev().max_by_key(|p| n.get(*p).copied().unwrap_or(0)).unwrap_or(0) as u16 }
     /// The least room on the straight line between two points; none where the ground jumps, as from a road to a roof.
-    fn room(&self, a: Vec3, b: Vec3) -> u8 { let n = (vec2(b.x - a.x, b.z - a.z).length() / 0.5).ceil().max(1.0) as i32; let mut r = 2; let mut y = f32::NAN; for i in 0..=n { let p = a.lerp(b, i as f32 / n as f32); let (x, z) = ((p.x + WORLD_HALF).floor() as i32, (p.z + WORLD_HALF).floor() as i32); if x < 0 || z < 0 || x >= M || z >= M { return 0 } let k = (z * M + x) as usize; r = r.min(self.room[k]); if (self.high[k] - y).abs() > 0.8 { return 0 } y = self.high[k]; if r == 0 { break } } r }
+    fn room(&self, a: Vec3, b: Vec3) -> u8 { let n = (vec2(b.x - a.x, b.z - a.z).length() / 0.5).ceil().max(1.0) as i32; let mut r = 2; let mut y = f32::NAN; for i in 0..=n { let p = a.lerp(b, i as f32 / n as f32); let (x, z) = ((p.x + WORLD_HALF).floor() as i32, (p.z + WORLD_HALF).floor() as i32); if x < 0 || z < 0 || x >= M || z >= M { return 0 } let k = (z * M + x) as usize; r = r.min(self.room[k]); if (self.high[k] - y).abs() > JUMP { return 0 } y = self.high[k]; if r == 0 { break } } r }
     /// Where a car standing at `p` gets onto the map: the nearest cell with a way on, but rather a farther one than one behind a wall.
     fn enter(&self, p: Vec3) -> Option<usize> { self.near(p, 3, |k| { let q = self.at[k]; let l = vec2(q.x - p.x, q.z - p.z).length(); let n = (l / 0.5).ceil().max(1.0) as i32; Some(q.distance(p) + (1..=n).filter(|i| { let w = p.lerp(q, *i as f32 / n as f32); self.room(w, w) == 0 }).count() as f32 * 2.0) }) }
     /// Where it leaves the map for `p`: near it, on the same level, and rather with a clear way to it.

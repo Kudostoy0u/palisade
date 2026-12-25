@@ -1,0 +1,7 @@
+outfit 0; play ground; god on; freeze on; storm off; hud off; wait 1
+tp -326 175; near farm/great_mill 16; give Launcher Legendary 1; ammo 200; press Slot1; wait 1; look 0 20; wait 0.6; film det 1.9; wait 0.23; press Fire; wait 1.9
+outfit 6; tp -146 -305; face 90 0; give BattleRifle Legendary 2; press Slot2; wait 1; bot 1 10 0 3; bot 2 13 -12 1; bot 3 14 12 0; face bot 1; wait 0.6; hold Ads 3; wait 0.45; freeze off; film street 2.8; wait 0.16; hold Fire 2.5; wait 0.68; face bot 2; wait 0.68; face bot 3; wait 1.6
+freeze on; outfit 1; tp 429 144; face 196 -7; give HeavyShotgun Legendary 3; press Slot3; wait 1; bot 4 4 0 4; face bot 4; wait 0.45; orbit 115 0 3 1.35 1.35; hold Ads 2.5; wait 0.4; film side 1.9; wait 0.32; press Fire; wait 1.3; press Fire; wait 1; orbit off
+outfit 4; spot snow; give Revolver Legendary 4; press Slot4; wait 1.2; bot 5 13 0 2; wait 0.5; face bot 5; hold Ads 3.5; wait 0.5; film heat 2.6; wait 0.17; hold Fire 2.4; wait 3
+tp 62 -33; face 270 4; outfit 3; give CompactSmg Legendary 5; press Slot5; wait 1; bot 6 7 0 0; face bot 6; hold Ads 3; orbit 145 -4 2.3 1.35; wait 0.5; film close 1.55; wait 0.23; hold Fire 1.3; wait 1.6
+quit

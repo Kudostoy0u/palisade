@@ -1,0 +1,3 @@
+# The loading screen as the packed app shows it (app.sh loading): photograph, its place, tip and bar; then the next photograph.
+expect screen=Menu; wait 1; screen Loading; wait 1.5; shot 22_loading; wait 9; shot 22b_loading_next
+quit

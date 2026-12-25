@@ -1,0 +1,7 @@
+# The few pictures every preview is looked at by (preview.sh); the piece that is new brings its own lines in a file of its own.
+expect screen=Menu; wait 1.5; shot 1_menu
+ui settings; wait 0.4; ui page 2; wait 0.6; shot 2_settings; ui back; wait 0.4
+play ground; freeze on; storm off; god on; wait 0.5; poi Carillon; wait 1.2; shot 3_town
+tp -146 -305; face 90 0; give AssaultRifle Epic 1; press Slot1; wait 0.6; hold Ads 1.4; hold Fire 1.0; wait 0.9; shot 4_aim; wait 0.8
+hud off; tp -146 -305; face 90 0; lineup; orbit 180 -3 6.4 1.0; wait 1.6; shot 5_outfits
+quit

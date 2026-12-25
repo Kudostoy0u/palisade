@@ -83,8 +83,8 @@ impl Rig {
         for i in 0..self.arms.len() { f(if i < 2 { "arm_f" } else { "arm_r" }, self.arm_xf(i, p.lift[i.min(3)])) }
         for i in 0..self.springs.len() { f(if i < 2 { "spring_f" } else { "spring_r" }, self.spring_xf(i, p.lift[i.min(3)])) }
         if self.steer.is_some() { f("steer", self.steer_xf(p.steer)) }
-        if self.doors.is_some() { if p.stage < 2 { f("door_l", self.door_xf(0, p.doors[0])); f("door_r", self.door_xf(1, p.doors[1])) } else { f("door_l_worn", self.door_xf(0, p.doors[0])) } }
-        if self.tail.is_some() { f(if p.stage < 2 { "tailgate" } else { "tailgate_worn" }, self.tail_xf(p.tail)) }
+        if self.doors.is_some() { f(if p.stage < 1 { "door_l" } else { "door_l_worn" }, self.door_xf(0, p.doors[0])); if p.stage < 2 { f("door_r", self.door_xf(1, p.doors[1])) } }
+        if self.tail.is_some() { f(if p.stage < 1 { "tailgate" } else { "tailgate_worn" }, self.tail_xf(p.tail)) }
         if self.motor.is_some() { f(if p.stage < 2 { "motor" } else { "motor_worn" }, self.motor_xf(p.steer)); f("screw", self.screw_xf(p.steer, p.screw)) }
         if p.lights { f("lights", Mat4::IDENTITY) } if p.brake { f("brake", Mat4::IDENTITY) }
         if p.stage < 2 && self.kind != VehicleKind::Skiff { f("glass", Mat4::IDENTITY) }

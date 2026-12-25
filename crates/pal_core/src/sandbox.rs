@@ -54,6 +54,8 @@ pub enum SandboxEvent {
     Blowhole { pos: Vec3, jet: bool, secs: f32 },
     /// a driftwood fire is lit (for others in earshot too), and has burnt down
     FireLit { actor: ActorId, pos: Vec3 }, FireDown { pos: Vec3 },
+    /// this one has just seen the circle after the next one on the Squall Table, before everybody else; `pos` = where the needle hangs
+    SquallSeen { actor: ActorId, pos: Vec3 },
 }
 
 /// Where an angler is.
@@ -96,7 +98,9 @@ pub enum AmbienceKind { /// thin jet of fuel out of a hole, along `dir`
     Ripple, /// fishing reel under load at the angler; `k` = strain of the line
     Reel, /// driftwood fire: crackle, flames about 1 m high, light, sparks, and a pale column of smoke that everybody sees over the trees. `k` 0..1 rises when it is lit and falls while it burns down
     Campfire, /// the grappler pulls its owner: `k` = share of full speed, `size` 1
-    Winch }
+    Winch, /// a blowhole at rest: dark wet ground with puddles round it, `size` metres from its middle, a little steam. `k` rises from 0 after a jet to 1 at the next one
+    Blowhole, /// lamp over the Squall Table: `k` 0..1 = somebody stands there. Warm light through the windows, seen from outside
+    TableLamp }
 
 /// For the local player's HUD.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -106,7 +110,8 @@ pub struct SandboxHud { /// ring in the middle of the screen: label, 0..1
     pub charging: bool, /// rod in use, see `FishHud`
     pub fish: Option<FishHud>, /// fish effects that run: which one, seconds left, share left 0..1
     pub effects: [Option<(ItemKind, f32, f32)>; 3], /// a torn chart shows a buried cache here: for the map and a mark in the world
-    pub chart: Option<Vec3>, /// grappler in hand and ready: is there something under the crosshair that the hook reaches?
+    pub chart: Option<Vec3>, /// the circle after the next one (middle, radius), learnt at the Squall Table: a thin ring on this player's map only. Never send it to anybody else
+    pub next_ring: Option<(Vec2, f32)>, /// grappler in hand and ready: is there something under the crosshair that the hook reaches?
     pub hook: Option<bool>, /// thrown high: jump opens the glider
     pub glide: bool, /// beside a fire and getting better
     pub warm: bool, /// closed lockers that a Glass Perch shows through walls to the one who ate it: middle of each, nearest first. Never send them to anybody else

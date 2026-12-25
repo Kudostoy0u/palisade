@@ -7,7 +7,7 @@ const LAND: f32 = 1.3; const DIVE: f32 = 6.0; const MAIN: f32 = 10.0; const ROOF
 const LEG: f32 = 16.2; const CRANE: f32 = 9.5;
 
 /// The name on the map and on arrival. Off until ground starts only use places on dry land (row for Combat, Island director 23 Dec): named places are drawn as starts.
-const NAMED: bool = false;
+const NAMED: bool = true;
 /// Four ranging poles in deep water, and between them people who lift what others dropped.
 pub fn region_new(p: &mut Plan, seed: u64) {
     let mut s = Site::new(p, "Soundings", -880., 615., MAIN, 26., NAMED, seed); let c = s.c; s.p.claim("rig", c - 30., c + 30., false);

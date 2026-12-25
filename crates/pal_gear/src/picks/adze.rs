@@ -10,7 +10,7 @@ const BLADE: u32 = 0x8A9296; const SOCKET: u32 = 0x3E434B; const WOOD: u32 = 0xA
 /// Where the middle of the edge strikes, relative to the head.
 const TIP: (f32, f32) = (0.292, -0.074);
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_adze", parts, sockets: sockets(HEAD + TIP.1, TIP.0) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_adze", title: "Adze", line: "A shipwright's blade on a handle glued from five layers of wood.", parts, sockets: sockets(HEAD + TIP.1, TIP.0) };
 
 /// Middle line of the blade in the plane of the swing: (ahead, above the head's middle), a little longer than the blade.
 static BEND: LazyLock<Vec<Vec2>> = LazyLock::new(|| curve2(&[(0.018, 0.012), (0.070, 0.027), (0.130, 0.030), (0.190, 0.013), (0.243, -0.024), (0.285, -0.066), (0.305, -0.092)], 6));

@@ -43,6 +43,51 @@ use GameEvent as E;
     let ev = run(&mut s, 60 * 22, |_, _, _| {}); assert!(s.supplies[0].landed && (s.supplies[0].pos.y - Y).abs() < 0.1); assert_eq!(count(&ev, |e| matches!(e, E::SupplyLanded { .. })), 1);
     run(&mut s, 80, |s, _, i| { let p = s.supplies[0].pos + Vec3::Y * 0.7; look_at(s, 0, p, &mut i[0]); i[0].use_held = true; }); assert!(s.supplies[0].opened && s.pickups.iter().filter(|p| p.stack.rarity >= Rarity::Rare && p.stack.item.is_gun()).count() == 2);
 }
+/// The mark is there from the announcement on, outlasts the opening by 20 s, and goes; the others keep their order.
+#[test]
+fn a_crate_stays_on_the_map_for_a_while_after_it_was_opened() {
+    let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -50.0)]);
+    assert!(s.supply_marks().is_empty());
+    let places = [vec2(0.0, -30.0), vec2(40.0, 10.0)];
+    for place in places {
+        s.spawn_supply(place);
+    }
+    run(&mut s, 1, |_, _, _| {});
+    assert_eq!(s.supply_marks(), places, "marked while they still fall");
+    s.supplies[0].opened = true;
+    run(&mut s, (60.0 * (MARK_AFTER_OPEN - 1.0)) as usize, |_, _, _| {});
+    assert_eq!(s.supply_marks(), places, "19 s after the opening nothing has changed");
+    run(&mut s, 120, |_, _, _| {});
+    assert_eq!(s.supply_marks(), places[1..]);
+}
+
+/// A client repeats what the server said, whatever it thinks of the crates itself.
+#[test]
+fn a_client_shows_the_marks_of_the_server() {
+    let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -50.0)]);
+    s.spawn_supply(vec2(0.0, -30.0));
+    s.set_supply_marks(vec![vec2(500.0, 1.0), vec2(f32::NAN, 0.0)]);
+    run(&mut s, 5, |_, _, _| {});
+    assert_eq!(s.supply_marks(), [vec2(500.0, 1.0)]);
+    s.set_supply_marks((0..30).map(|i| vec2(i as f32, 0.0)).collect());
+    assert_eq!(s.supply_marks().len(), MOST_MARKS);
+}
+
+/// Online there are no marks, for players and for the server's bots, until the server says that it sends them.
+#[test]
+fn an_online_match_has_marks_only_when_its_server_sends_them() {
+    let mut s = arena(&[Vec3::ZERO, vec3(0.0, 0.0, -50.0)]);
+    s.spawn_supply(vec2(0.0, -30.0));
+    assert!(s.supply_on_map() && s.supply_marks().len() == 1);
+    s.net.steady = true;
+    assert!(!s.supply_on_map() && s.supply_marks().is_empty());
+    s.net.sends_marks = true;
+    assert_eq!(s.supply_marks(), [vec2(0.0, -30.0)]);
+    s.net.sends_marks = false;
+    s.set_supply_marks(vec![]);
+    assert!(s.supply_on_map() && s.supply_marks().is_empty());
+}
+
 #[test] fn shot_parachute_falls_fast() { let mut s = arena(&[Vec3::ZERO, vec3(0., 0., -50.)]); s.spawn_supply(vec2(0., -30.)); s.supplies[0].hp = 0.0; run(&mut s, 60 * 5, |_, _, _| {}); assert!(s.supplies[0].landed); }
 #[test] fn elimination_drops_everything() {
     let mut s = arena(&[Vec3::ZERO, vec3(0., 0., -20.), vec3(40., 0., 0.)]); arm(&mut s, 0, ItemKind::Sniper); arm(&mut s, 1, ItemKind::Smg); s.actors[1].ammo = [7, 0, 0, 0, 0]; s.actors[1].res = [30, 0, 5]; s.actors[1].health = 50.0;

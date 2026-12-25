@@ -21,7 +21,8 @@ const OUT: Vec3 = Vec3::new(0.0, 0.0, -1.2); const IN: Vec3 = Vec3::new(0.0, 0.0
 #[test] fn a_body_in_the_doorway_is_never_pushed_and_the_door_gives_up() {
     for z in [-0.5f32, -0.3, 0.0, 0.3, 0.5] { for x in [-0.2f32, 0.0, 0.2] {
         let mut t = set(house(vec![]), &[IN, vec3(3.0, 0.0, 6.0)]); t.press(&[0]); t.wait(40); let open = t.door().angle;
-        t.s.actors[1].mv = pal_move::MoveState::spawn(vec3(x, Y, z), 0.0, MoveMode::Ground); t.s.actors[1].mv.grounded = true; t.wait(3); let at = t.pos(1); t.s.actors[0].mv.pos = vec3(0.0, Y, 1.4); let me = t.pos(0);
+        t.s.actors[1].mv = pal_move::MoveState::spawn(vec3(x, Y, z), 0.0, MoveMode::Ground); t.s.actors[1].mv.grounded = true; t.wait(3); let at = t.pos(1); // he stands farther off than people keep from one another (pal_move::KEEP): here only the door could push
+        let away = z + pal_move::KEEP + 0.05; t.s.actors[0].mv.pos = vec3(0.0, Y, away.max(1.4)); let me = t.pos(0);
         t.press(&[0]); let mut turns = 0; let mut last = 0.0f32;
         for _ in 0..240 { let a = t.door().angle; t.wait(1); let v = t.door().angle - a; if v.abs() > 1e-4 { if last * v < 0.0 { turns += 1 } last = v } assert_eq!(t.overlap(), 0.0); assert!(t.pos(1).distance(at) < 0.01, "pushed from {at} to {}", t.pos(1)) }
         assert!(turns <= 1, "the leaf jitters: {turns} turns at {x} {z}"); assert!(t.pos(0).distance(me) < 0.05); 
@@ -103,10 +104,21 @@ fn mob(seed: u64, ticks: usize, mut check: impl FnMut(&Set, &[Vec3])) -> (Set, u
         for a in &mut t.s.actors { a.health = 100.0; if a.mv.pos.xz().length() > 16.0 { a.mv.pos = vec3(0.0, Y, 2.5) } } p.clear(); p.extend(t.s.actors.iter().map(|a| a.mv.pos)); t.tick(&inp); check(&t, &p); h = h.rotate_left(5) ^ t.l.hash(); for a in &t.s.actors { h = h.wrapping_mul(31).wrapping_add(a.mv.pos.x.to_bits() as u64 ^ (a.mv.pos.z.to_bits() as u64) << 32) } }
     (t, h)
 }
-/// Known red until promotion 5 (QA, 23 Dec): whoever is wedged between an open leaf and a wall is freed by pal_move (`EJECT`), and the way out may lead through the leaf.
+/// Someone who runs into the wedge between a wide open leaf and a wall is stuck there. If the leaf does not give way, pal_move frees them through it (`EJECT`).
+/// The seeds after 6 are those of 96 in which that happened before the leaf gave way.
 #[test] fn nobody_stands_in_a_resting_leaf() {
-    let (mut deepest, mut times, mut longest) = (0.0f32, 0, 0); for seed in 1..=6 { let mut inside = 0; mob(seed, 60 * 60, |t, _| { let o = t.overlap(); deepest = deepest.max(o); if o < 0.02 { inside = 0 } else { inside += 1; if inside == 1 { times += 1 } longest = longest.max(inside) } }); }
-    println!("deepest in a resting leaf {deepest:.3} m, {times} times, longest {longest} ticks"); assert!(deepest < 0.02);
+    let seeds: Vec<u64> = (1..=6).chain([33, 45, 51, 70, 71, 84]).collect(); let deepest = std::thread::scope(|s| { let all: Vec<_> = seeds.iter().map(|seed| s.spawn(move || { let (mut d, mut w) = (0.0f32, 0.0f32); mob(*seed, 60 * 60, |t, _| { d = d.max(t.overlap()); w = w.max(in_wall(t)) }); (*seed, d, w) })).collect(); all.into_iter().map(|h| h.join().expect("a crowd failed")).fold((0, 0.0f32, 0.0f32), |a, b| (if b.1 > a.1 { b.0 } else { a.0 }, a.1.max(b.1), a.2.max(b.2))) });
+    println!("deepest in a resting leaf {:.3} m (seed {}), deepest leaf in a wall {:.3} m", deepest.1, deepest.0, deepest.2); assert!(deepest.1 < 0.02 && deepest.2 < 0.02);
+}
+/// How deep the middle of any resting leaf lies in something else that is solid.
+fn in_wall(t: &Set) -> f32 {
+    let mut c = vec![]; let mut deep = 0.0f32; for d in t.l.doors.all.iter().filter(|d| d.state == DoorState::Rest && !d.closed()) { for x in [0.35f32, 0.65, 0.95] { let p = d.hinge.pos + d.hinge.along(d.angle) * x + Vec3::Y * 0.6; t.s.phys.capsule_contacts(p, p + Vec3::Y * 0.9, 0.02, &mut c, |o| o == Owner::Object(d.object) || o == Owner::Terrain); deep = c.iter().map(|k| k.depth).fold(deep, f32::max) } } deep
+}
+#[test] fn who_stands_beside_an_open_leaf_does_not_move_it() {
+    for (side, crouch) in [(1.0f32, false), (-1.0, false), (1.0, true)] { let mut t = set(house(vec![]), &[IN]); t.press(&[0]); t.wait(90); let (hinge, angle) = (t.door().hinge, t.door().angle); assert!(t.door().state == DoorState::Rest && angle.abs() > 1.0); let l = hinge.along(angle); let n = vec3(-l.z, 0.0, l.x) * side;
+        // a finger's breadth from it: touching, not pressing
+        let p = hinge.pos + l * 0.6 + n * (pal_move::RADIUS + 0.04); t.s.actors[0].mv = pal_move::MoveState::spawn(vec3(p.x, Y, p.z), 0.0, MoveMode::Ground); t.s.actors[0].mv.grounded = true; let from = t.pos(0); t.run(240, |_, k, i| { i[0].yaw = k as f32 * 0.05; i[0].crouch_pressed = crouch && k == 5 });
+        assert!(t.door().state == DoorState::Rest && t.door().angle == angle, "side {side}: the leaf went from {angle} to {}", t.door().angle); assert!(t.pos(0).distance(from) < 0.02, "and nobody pushed him") }
 }
 #[test] fn fuzz() {
     let (mut opened, mut burst, mut worst) = (0, 0, 0.0f32);

@@ -1,4 +1,4 @@
-//! SIEVE, for Oddment only: a tin basket scoured by sand, lemon tape, honey bamboo with darker joints.
+//! SIEVE, for Oddment only: a tin basket scoured by sand, lemon tape, honey bamboo with darker joints. One colourway: no second outfit carries it.
 use super::*;
 pub fn recipe(p: &SculptPart) -> Option<Look<'static>> {
     Some(match p.name {
@@ -14,7 +14,7 @@ pub fn recipe(p: &SculptPart) -> Option<Look<'static>> {
             o.col = o.col.lerp(hex(0x7A5228), 0.65 * smoothstep(0.0070, 0.0015, joint));
             o.col = o.col.lerp(hex(0x8E9A4E), 0.12 * smoothstep(0.5, 0.7, fbm3(s.p * vec3(20.0, 5.0, 20.0), 2, 7)));
         }),
-        "tape" => finish("webbing", p.col).with(|s, o| over(o, 0.35 * smoothstep(0.45, 0.70, fbm3(s.p * 40.0, 3, 9)), 0x8C7430, 0.92, 0.0)),
+        "tape" => Look::new(p.col, 0.88, 0.0).weave(Weave::Twill, 0.0013, 0.7).mottle(0.25, 0.03, 4).light(0.9).fade(0.5).dirt(0x3A2A20, 0.8).with(|s, o| over(o, 0.35 * smoothstep(0.45, 0.70, fbm3(s.p * 40.0, 3, 9)), 0x8C7430, 0.92, 0.0)),
         _ => return None,
     })
 }

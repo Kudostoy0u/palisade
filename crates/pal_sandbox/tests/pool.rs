@@ -50,3 +50,9 @@ fn fuzz_and_determinism() {
         let inside = s.actors.iter().filter(|a| a.alive && sb.pools.pool_at(a.mv.pos).is_some()).count(); assert_eq!(i_n, o_n + inside); (h, i_n) };
     for seed in [1, 2] { let v = run(seed); assert_eq!(v, run(seed)); assert!(v.1 > 10) }
 }
+#[test]
+fn a_round_pool_of_the_island_charges_like_a_pan() {
+    let mid = vec3(30.0, 0.0, 10.0); let mut s = arena(&[mid + vec3(0.0, 0.0, 2.1), FAR]); let mut sb = Sandbox::with_sites(&mut s, Sites { ponds: vec![mid + Vec3::Y * Y], ..Default::default() }, 1); for a in &mut s.actors { a.shield = 0.0; a.last_damage_time = -99.0 }
+    let q = sb.pools.pools[0]; let at = |x: f32, y: f32, z: f32| q.holds(mid + vec3(x, Y + y, z)); assert!(at(0.0, 0.0, 0.0) && at(0.0, 0.0, 2.2) && !at(1.8, 0.0, 1.8) && !at(0.0, 0.5, 0.0), "round, and only for feet on its floor");
+    let e = play(&mut sb, &mut s, 330, |_, _, _, _| {}); let v = s.actors[0].shield; assert!((v - 20.0).abs() < 0.6, "like a pan: {v}"); assert_eq!(n(&e, |e| matches!(e, SandboxEvent::PoolEnter { .. })), 1); assert!(sb.hud(&s, 0).charging);
+}

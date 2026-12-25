@@ -5,6 +5,8 @@ use pal_input::{Act, Captured, Conflict, Device, Edit, Family, Input, Item, Kind
 /// Row ids: options by their place in `ITEMS`, headings, then keys and controller buttons by action.
 const HEADS: u16 = 500; const KEYS: u16 = 1000; const PADS: u16 = 2000;
 const HOW: &str = "Choose a field, then press the key or button you want. Up to two for each action.";
+/// Instead of the explanation of "Opponents" while `first_matches` applies.
+const EASIER: &str = "Easier in your first three matches. Choose a strength yourself and it counts at once.";
 /// Seconds to say that a changed window or display is fine.
 const TRIAL: f32 = 10.0;
 /// Loudness on the scale of `pal_audio::audible` from which a mark appears.
@@ -18,8 +20,13 @@ enum Ask { /// a button that something else uses already: action, field, button,
     Trial((bool, u8), f32), Everything }
 
 pub struct Options { page: usize, ask: Option<Ask>, note: Option<String>, ring: SoundRing, humming: Vec<Vec3>, running: Vec<VehicleId>, search: Option<String>, /// what the host knows about the machine
-    pub displays: usize, pub refresh: f32, pub best: Level, status: String, status_t: f32 }
-impl Default for Options { fn default() -> Self { Options { page: 0, ask: None, note: None, ring: SoundRing::default(), humming: vec![], running: vec![], search: None, displays: 1, refresh: 60.0, best: Level::High, status: String::new(), status_t: 0.0 } } }
+    pub displays: usize, pub refresh: f32, pub best: Level, /// the next match is easier than "Opponents" says
+    pub easier: bool, /// the player has set "Opponents" himself
+    pub chose_opponents: bool, status: String, status_t: f32, /// seconds of matches at the softest picture the level allows, and the level it was
+    soft: (f32, Option<Level>) }
+impl Default for Options { fn default() -> Self { Options { page: 0, ask: None, note: None, ring: SoundRing::default(), humming: vec![], running: vec![], search: None, displays: 1, refresh: 60.0, best: Level::High, easier: false, chose_opponents: false, status: String::new(), status_t: 0.0, soft: (0.0, None) } } }
+/// So long at the softest picture, and the level is too much for this Mac.
+const TOO_MUCH: f32 = 60.0;
 fn item(id: u16) -> Option<&'static Item> { ITEMS.get(id as usize) }
 fn bind(id: u16) -> Option<(Act, Device)> { let (d, i) = if id >= PADS { (Device::Pad, id - PADS) } else { (Device::Keys, id.checked_sub(KEYS)?) }; ACTS.get(i as usize).filter(|a| a.layers(d) != 0).map(|a| (*a, d)) }
 fn window(p: &Prefs) -> (bool, u8) { (p.base.fullscreen, p.base.display) }
@@ -31,7 +38,7 @@ impl Options {
     fn cannot(&self, o: &Item, p: &Prefs) -> u8 { match o.id { "display" => (0u8..5).filter(|i| *i as usize > self.displays).fold(0, |b, i| b | 1 << i), "frame_limit" if p.base.vsync => FRAME_LIMITS.iter().enumerate().filter(|(_, f)| **f as f32 > self.refresh + 2.0).fold(0, |b, (i, _)| b | 1 << i), _ => 0 } }
     fn hidden(&self, o: &Item) -> bool { o.id == "display" && self.displays < 2 }
     fn row(&self, i: usize, o: &'static Item, p: &Prefs) -> OptRow {
-        let v = o.get(p); OptRow { id: i as u16, label: o.label, help: o.help, value: o.text(v), changed: !o.is_default(p), control: match o.kind { _ if o.id == "graphics_level" => OptControl::Levels(p.base.level().map(|l| l as u8), self.best as u8), Kind::Slider { lo, hi, .. } => OptControl::Slider(((v - lo) / (hi - lo)).clamp(0.0, 1.0)), Kind::Toggle => OptControl::Switch(v > 0.5), Kind::Choice(n) => OptControl::Choice(n, v as u8, self.cannot(o, p)) } }
+        let v = o.get(p); OptRow { id: i as u16, label: o.label, help: if self.easier && o.id == "skill" { EASIER } else { o.help }, value: o.text(v), changed: !o.is_default(p), control: match o.kind { _ if o.id == "graphics_level" => OptControl::Levels(p.base.level().map(|l| l as u8), self.best as u8), Kind::Slider { lo, hi, .. } => OptControl::Slider(((v - lo) / (hi - lo)).clamp(0.0, 1.0)), Kind::Toggle => OptControl::Switch(v > 0.5), Kind::Choice(n) => OptControl::Choice(n, v as u8, self.cannot(o, p)) } }
     }
     fn heading(n: usize, label: &'static str) -> OptRow { OptRow { id: HEADS + n as u16, label, help: "", value: String::new(), changed: false, control: OptControl::Heading } }
     /// What stays wrong with an action's buttons after the question was answered: shared with another action, or none left. Empty = fine, and always empty as the game comes.
@@ -59,12 +66,21 @@ impl Options {
         OptionsView { pages: TABS.iter().map(|p| p.label()).collect(), page: self.page, rows, listening: input.capturing().and_then(|(a, d, s)| Some((if d == Device::Pad { PADS } else { KEYS } + ACTS.iter().position(|x| *x == a)? as u16, s as u8))), message: self.note.clone(), question, search: self.search.clone(),
             status: if matches!(self.tab(), Tab::Of(Page::Graphics | Page::Video)) && self.search.is_none() { self.status.clone() } else { String::new() } }
     }
+    /// Once per frame of a match: the share of the width really drawn. Time at the softest the level allows adds up; a view with room to spare takes it back.
+    pub fn drawn(&mut self, dt: f32, scale: f32, p: &Prefs) {
+        let (set, level) = (p.base.render_scale, p.base.level()); if self.soft.1 != level { self.soft = (0.0, level) }
+        let low = p.base.dynamic_res && scale > 0.0 && scale < set - 0.005 && scale <= pal_core::quality::softest_scale(set) + 0.002;
+        if low { self.soft.0 = (self.soft.0 + dt.min(0.1)).min(TOO_MUCH * 2.0) } else if scale >= set - 0.005 { self.soft.0 = (self.soft.0 - dt.min(0.1) * 0.1).max(0.0) }
+    }
+    /// What to say about it. Never changes anything by itself.
+    fn too_much(&self) -> Option<String> { let l = self.soft.1?; let less = Level::ALL.get((l as usize).checked_sub(1)?)?; (self.soft.0 >= TOO_MUCH).then(|| format!("{} is a little too much for this Mac. {} runs more evenly.", l.label(), less.label())) }
     /// Once per frame while the pages are open: the countdown and the live numbers.
     pub fn update(&mut self, dt: f32, fps: f32, gpu_ms: f32, p: &mut Prefs) {
         if let Some(Ask::Trial(was, t)) = &mut self.ask { *t -= dt; if *t <= 0.0 { (p.base.fullscreen, p.base.display) = *was; self.ask = None; self.note = Some("The display went back to how it was.".into()) } }
-        self.status_t -= dt; if self.status_t <= 0.0 { self.status_t = 0.5; self.status = if gpu_ms > 0.0 { format!("Now {} pictures a second, {gpu_ms:.1} ms of graphics work each", fps.round() as i32) } else { String::new() } }
+        self.status_t -= dt; if self.status_t <= 0.0 { self.status_t = 0.5; self.soft.1 = self.soft.1.filter(|l| p.base.level() == Some(*l)); self.status = if let Some(s) = self.too_much() { s } else if gpu_ms > 0.0 { format!("Now {} pictures a second, {gpu_ms:.1} ms of graphics work each", fps.round() as i32) } else { String::new() } }
     }
     pub fn act(&mut self, a: OptAction, p: &mut Prefs, input: &mut Input) {
+        if let OptAction::Set(id, _) | OptAction::Step(id, _) | OptAction::Choose(id, _) = a { if self.ask.is_none() && item(id).is_some_and(|i| i.id == "skill") { self.chose_opponents = true } }
         let was = window(p); let tex = p.base.quality.textures; let trial = matches!(self.ask, Some(Ask::Trial(..))); self.act_on(a, p, input);
         if p.base.quality.textures != tex && self.note.is_none() { self.note = Some("Textures change at the next start of the game.".into()) }
         if window(p) != was && !trial { self.ask = Some(Ask::Trial(was, TRIAL)) }
@@ -135,6 +151,14 @@ impl Options {
 mod t { use super::*; use pal_input::Btn;
     fn id(a: Act) -> u16 { KEYS + ACTS.iter().position(|x| *x == a).unwrap() as u16 } fn it(s: &str) -> u16 { ITEMS.iter().position(|i| i.id == s).unwrap() as u16 }
     fn new() -> (Options, Prefs, Input) { (Options { displays: 4, refresh: 120.0, ..Default::default() }, Prefs::default(), Input::new()) }
+    /// High held at its softest for a minute of a match is said on the page, with the level to take; other levels, and a Mac that keeps up, hear nothing.
+    #[test] fn a_level_that_is_too_much_is_said_and_nothing_changes_by_itself() {
+        let mut p = Prefs::default(); p.base.set_level(Level::High); p.base.dynamic_res = true; let mut o = Options::default(); let play = |o: &mut Options, p: &Prefs, secs: f32, scale: f32| for _ in 0..(secs * 60.0) as u32 { o.drawn(1.0 / 60.0, scale, p) };
+        play(&mut o, &p, 300.0, 0.80); play(&mut o, &p, 300.0, 0.78); assert_eq!(o.too_much(), None); play(&mut o, &p, 50.0, 0.76); assert_eq!(o.too_much(), None); play(&mut o, &p, 15.0, 0.76);
+        o.update(1.0, 58.0, 16.0, &mut p); assert_eq!(o.status, "High is a little too much for this Mac. Medium runs more evenly."); assert_eq!(p.base.level(), Some(Level::High));
+        p.base.set_level(Level::Medium); o.update(1.0, 60.0, 11.0, &mut p); assert!(o.status.starts_with("Now 60 pictures"), "{}", o.status); play(&mut o, &p, 300.0, 0.67); assert_eq!(o.too_much(), None);
+        p.base.set_level(Level::Ultra); play(&mut o, &p, 90.0, 0.76); assert_eq!(o.too_much(), None); play(&mut o, &p, 90.0, 0.67); assert!(o.too_much().unwrap().contains("High runs more evenly"));
+    }
     #[test] fn the_ring_shows_what_the_mix_plays_and_nothing_else() {
         let shown = |e: &GameEvent, occ: f32| { let mut o = Options::default(); let mut h = HudState::default(); let s = Settings { sound_ring: true, captions: true, ..Settings::default() }; o.heard(e, 0, Vec3::ZERO, occ); o.hud(&s, &Camera::default(), 0.0, &mut h); assert_eq!(h.sounds.is_empty(), h.captions.is_empty()); !h.sounds.is_empty() };
         let step = |d: f32| GameEvent::Footstep { actor: 1, pos: Vec3::X * d, surface: Surface::Grass, loud: 1.0 }; let shot = |d: f32| GameEvent::Shot { actor: 1, item: ItemKind::AssaultRifle, muzzle: Vec3::X * d, dir: Vec3::X };
@@ -175,6 +199,13 @@ mod t { use super::*; use pal_input::Btn;
             println!("{v:?}: rarities {:.3} (steps {} and {}) health/shield {bars:.3} shot/other marks {marks:.3}; tiles {tiles:?} health {life:?} shield {shield:?} marks {calm:?} {near:?} {foe:?}", worst.0, worst.1, worst.2);
             assert!(worst.0 >= 0.12 && bars >= 0.12 && marks >= 0.12, "{v:?}: rarities {worst:?}, bars {bars}, marks {marks}");
         }
+    }
+    #[test] fn a_newcomer_reads_that_it_is_easier_and_his_choice_is_noticed() {
+        let (mut o, mut p, mut i) = new(); o.act(OptAction::Page(TABS.iter().position(|t| *t == Tab::Of(Page::Match)).unwrap() as u8), &mut p, &mut i);
+        let row = |o: &Options, p: &Prefs, i: &Input| o.view(p, i).rows.into_iter().find(|r| r.id == it("skill")).unwrap();
+        let usual = row(&o, &p, &i).help; o.easier = true; let r = row(&o, &p, &i); assert_eq!((r.value.as_str(), r.help), ("Normal", EASIER)); assert_ne!(usual, EASIER);
+        o.act(OptAction::Reset(it("skill")), &mut p, &mut i); assert!(!o.chose_opponents, "going back to how the game came is no choice");
+        o.act(OptAction::Choose(it("skill"), 1), &mut p, &mut i); assert!(o.chose_opponents);
     }
     #[test] fn every_option_has_a_row_and_works() {
         let (mut o, mut p, mut i) = new(); let mut seen = 0;

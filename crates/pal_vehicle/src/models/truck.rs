@@ -7,11 +7,13 @@ use pal_core::mesh::*;
 use pal_core::*;
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
+/// Pressed card that lines the cab: smooth, because the weave of cloth is far too coarse a hand's breadth from the lens.
+const LINING: S = s(Mat::Plastic, 0xB9AF9C);
 const FAR: [f32; 3] = [26.0, 75.0, 700.0];
 pub const PARTS: &[Part] = &[
     part("vehicle/truck/body", body, 3.0, FAR).ground(), part("vehicle/truck/body_worn1", body, 3.0, FAR).ground().dmg(1), part("vehicle/truck/body_worn2", body, 3.0, FAR).ground().dmg(2), part("vehicle/truck/wreck", wreck, 3.0, FAR).ground().dmg(3),
-    part("vehicle/truck/glass", glass, 3.0, FAR), part("vehicle/truck/wheel_f", wheel_f, 1.4, FAR), part("vehicle/truck/wheel_r", wheel_r, 1.4, FAR), part("vehicle/truck/steer", steer, 0.9, [12.0, 30.0, 60.0]),
-    part("vehicle/truck/door_l", door_l, 2.4, FAR), part("vehicle/truck/door_r", door_r, 2.4, FAR), part("vehicle/truck/door_l_worn", door_l, 2.4, FAR).dmg(2), part("vehicle/truck/tailgate", tailgate, 2.4, FAR), part("vehicle/truck/tailgate_worn", tailgate, 2.4, FAR).dmg(2),
+    part("vehicle/truck/glass", glass, 3.0, FAR), part("vehicle/truck/wheel_f", wheel_f, 1.4, FAR).road(Road::Tyre(0.48)), part("vehicle/truck/wheel_r", wheel_r, 1.4, FAR).road(Road::Tyre(0.48)), part("vehicle/truck/steer", steer, 0.9, [12.0, 30.0, 60.0]),
+    part("vehicle/truck/door_l", door_l, 2.4, FAR).road(Road::Above(1.10)), part("vehicle/truck/door_r", door_r, 2.4, FAR).road(Road::Above(1.10)), part("vehicle/truck/door_l_worn", door_l, 2.4, FAR).road(Road::Above(1.10)).dmg(2), part("vehicle/truck/tailgate", tailgate, 2.4, FAR).road(Road::Above(0.92)), part("vehicle/truck/tailgate_worn", tailgate, 2.4, FAR).road(Road::Above(0.92)).dmg(2),
     part("vehicle/truck/lights", lights, 3.0, FAR), part("vehicle/truck/brake", brake, 3.0, FAR),
 ];
 
@@ -110,8 +112,9 @@ fn cab(k: &mut K) {
         if k.mid() { let (x0, x1) = (0.985, 0.902); k.open(|k| { k.beam(vec3(x0, 1.37, -0.435), vec3(x1, 2.23, -0.450), 0.085, 0.075, 0.02, PAINT); k.beam(vec3(0.915, 2.232, -1.90), vec3(0.915, 2.232, -0.42), 0.075, 0.055, 0.016, PAINT) }) }
         // jambs behind the door gap
         k.panel(&|z, y| vec3(low_x(y) - 0.034, y, z), Vec3::X, &[vec2(-1.62, 1.22), vec2(-1.42, 1.22), vec2(-1.04, 0.84), vec2(-1.04, 0.63), vec2(-0.47, 0.63), vec2(-0.47, 0.70), vec2(-1.0, 0.70), vec2(-1.0, 0.86), vec2(-1.40, 1.27), vec2(-1.62, 1.27)], &[], PN.cell(0.6, 0.6).bev(0.0, 0.0), SEAM);
-        if k.mid() { mirror(k, d) } else if d != 2 { k.keep = true; k.blind(&[Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y], |k| k.b(vec3(1.175, 1.71, -1.765), vec3(0.135, 0.27, 0.045), 0.0, INK)); k.keep = false }
+        if k.mid() { if d != 1 { mirror(k, d) } } else if d != 1 && d != 2 { far_mirror(k) }
     });
+    if d == 1 { if k.mid() { mirror(k, d) } else { far_mirror(k) } } // a battered one has lost the left mirror
     // belt moulding, cream, round the whole wheelhouse
     if k.mid() { k.b(vec3(0.0, BELT, -0.378), vec3(2.03, 0.034, 0.030), 0.010, CREAM); k.mir(|k| k.beam(vec3(1.040, BELT + 0.001, -1.72), vec3(1.040, BELT + 0.001, -1.60), 0.026, 0.034, 0.008, CREAM)) }
     // screen surround and header
@@ -123,13 +126,14 @@ fn cab(k: &mut K) {
     // back wall with its window
     k.panel(&|x, y| vec3(x, y, -0.392), Vec3::Z, &poly(&[(-1.02, 0.66, 0.0), (1.02, 0.66, 0.0), (1.02, 1.372, 0.0), (0.925, 2.235, 0.0), (-0.925, 2.235, 0.0), (-1.02, 1.372, 0.0)], 2), &[poly(&BACKLIGHT, k.pick(3, 2, 1))], PN.cell(if d > 0 { 0.5 } else { 0.7 }, 0.5).bev(0.008, 0.04), PAINT);
     if k.mid() { k.raw(vec3(-0.030, 1.8475, -0.414), vec3(0.030, 0.655, 0.030), SEAM) } if k.hi() { let l = poly(&BACKLIGHT, 3); let l: Vec<Vec2> = l.iter().chain(l.first()).copied().collect(); k.decal(ribbon(&l, 0.034, 0.0), &|x, y| vec3(x, y, -0.392), Vec3::Z, 0.006, |q| q, SEAM) }
-    k.panel(&|x, y| vec3(x, y, -0.445), -Vec3::Z, &[vec2(-0.96, 0.8), vec2(0.96, 0.8), vec2(0.88, 2.22), vec2(-0.88, 2.22)], &[poly(&BACKLIGHT, 2)], PN.cell(0.5, 0.5).bev(0.0, 0.03), s(Mat::Fabric, 0x8D8474));
+    k.panel(&|x, y| vec3(x, y, -0.445), -Vec3::Z, &[vec2(-0.96, 0.8), vec2(0.96, 0.8), vec2(0.88, 2.22), vec2(-0.88, 2.22)], &[poly(&BACKLIGHT, 2)], PN.cell(0.5, 0.5).bev(0.0, 0.03), LINING.k(0.76));
     roof(k);
 }
 const SCREEN: [(f32, f32, f32); 4] = [(-0.865, 1.470, 0.07), (0.865, 1.470, 0.07), (0.815, 2.150, 0.07), (-0.815, 2.150, 0.07)];
 /// The rear window slides, and stands open behind the driver: the pane covers the other half only.
 const PANE: [(f32, f32, f32); 5] = [(-0.03, 1.52, 0.0), (0.70, 1.52, 0.06), (0.70, 2.035, 0.03), (0.56, 2.175, 0.03), (-0.03, 2.175, 0.0)];
 const BACKLIGHT: [(f32, f32, f32); 5] = [(-0.70, 1.52, 0.06), (0.70, 1.52, 0.06), (0.70, 2.035, 0.03), (0.56, 2.175, 0.03), (-0.70, 2.175, 0.06)];
+fn far_mirror(k: &mut K) { k.keep = true; k.blind(&[Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y], |k| k.b(vec3(1.175, 1.71, -1.765), vec3(0.135, 0.27, 0.045), 0.0, INK)); k.keep = false }
 fn mirror(k: &mut K, d: u8) { if d == 2 { return } let p = vec3(1.030, 1.47, -1.66); k.keep = k.lod == 1; k.open(|k| k.pipe(&[p, vec3(1.17, 1.52, -1.74), vec3(1.17, 1.90, -1.78), vec3(0.96, 1.98, -1.84)], 0.03, 0.011, 6, INK)); k.keep = false; k.rb(vec3(1.175, 1.71, -1.765), vec3(0.135, 0.27, 0.045), 0.016, 1, INK); if k.hi() { k.patch(vec3(1.175, 1.71, -1.7405), Vec3::X * 0.112, Vec3::Y * 0.245, CHROME) } }
 /// Roof pressing: three long swages, drip rail, brow over the screen, vent and lamps.
 fn roof_y(x: f32, z: f32) -> f32 { let c = 0.050 * (1.0 - (x / 1.0).powi(2)) + 0.012 * (1.0 - ((z + 1.19) / 0.85).powi(2)).max(0.0); let e = smoothstep(-0.52, -0.62, z) * smoothstep(-1.92, -1.80, z); let w = |c0: f32| smoothstep(0.081, 0.034, (x - c0).abs()); 2.300 + c + 0.030 * e * (w(-0.52) + w(0.0) + w(0.52)) }
@@ -139,12 +143,12 @@ fn roof(k: &mut K) {
     // drip rail
     let l: Vec<Vec2> = out.iter().chain(out.first()).copied().collect(); let n = l.len(); let sec: Vec<Vec2> = if k.hi() { vec![vec2(-0.05, -0.036), vec2(0.024, -0.036), vec2(0.024, -0.005), vec2(0.014, 0.003), vec2(-0.03, 0.003)] } else { vec![vec2(-0.05, -0.036), vec2(0.022, -0.036), vec2(0.022, 0.0), vec2(-0.03, 0.0)] };
     if k.mid() { let m = skin(n, &sec, false, false, 40.0, |i| { let a = l[if i == 0 { n - 2 } else { i - 1 }]; let b = l[if i + 1 == n { 1 } else { i + 1 }]; let e = (b - a).normalize_or_zero(); (vec3(l[i].x, roof_y(l[i].x, l[i].y) - 0.028, l[i].y), vec3(e.y, 0.0, -e.x), Vec3::Y) }); k.put(m, INK) }
-    k.panel(&|x, z| vec3(x, 2.245, z), -Vec3::Y, &[vec2(-0.93, -1.95), vec2(0.93, -1.95), vec2(0.91, -0.42), vec2(-0.91, -0.42)], &[], PN.cell(0.6, 0.6).bev(0.0, 0.0), s(Mat::Fabric, 0xB9AF9C)); 
+    k.panel(&|x, z| vec3(x, 2.245, z), -Vec3::Y, &[vec2(-0.93, -1.95), vec2(0.93, -1.95), vec2(0.91, -0.42), vec2(-0.91, -0.42)], &[], PN.cell(0.6, 0.6).bev(0.0, 0.0), LINING); 
     // brow
     k.panel(&|x, z| vec3(x, 2.262 - (z + 2.02) * -0.42 - 0.03 * (x / 0.9).powi(2), z), Vec3::Y, &poly(&[(-0.86, -2.175, 0.07), (0.86, -2.175, 0.07), (0.90, -2.03, 0.0), (-0.90, -2.03, 0.0)], 3), &[], PN.cell(0.3, 0.2).bev(0.008, 0.018).back(), INK);
     // hatch, amber beacon on the left, two marker lamps
     let y = roof_y(0.26, -1.0); k.rb(vec3(0.26, y + 0.026, -0.92), vec3(0.44, 0.045, 0.42), 0.018, 1, CREAM); if k.hi() { k.b(vec3(0.26, y + 0.004, -0.92), vec3(0.47, 0.02, 0.45), 0.0, SEAM); k.b(vec3(0.26, y + 0.055, -0.735), vec3(0.12, 0.02, 0.03), 0.006, ZINC); for x in [0.13, 0.39] { k.b(vec3(x, y + 0.03, -1.135), vec3(0.06, 0.03, 0.03), 0.006, ZINC) } }
-    let q = vec3(-0.60, roof_y(-0.60, -0.62), -0.62); k.c(q - Vec3::Y * 0.01, 0.075, 0.070, 0.035, 14, 0.006, INK); if d < 2 { k.lathe(q + Vec3::Y * 0.022, &[(0.058, 0.0), (0.056, 0.045), (0.036, 0.066), (0.0, 0.070)], 14, INDIC) }
+    let q = vec3(-0.60, roof_y(-0.60, -0.62), -0.62); k.c(q - Vec3::Y * 0.01, 0.075, 0.070, 0.035, 14, 0.006, INK); if d < 2 { k.lathe(q + Vec3::Y * 0.022, &[(0.058, 0.0), (0.058, 0.034), (0.050, 0.054), (0.034, 0.067), (0.0, 0.072)], 20, INDIC) }
     if k.hi() { for x in [-0.72, 0.72] { let q = vec3(x, roof_y(x, -1.93), -1.94); k.rb(q + Vec3::Y * 0.012, vec3(0.10, 0.034, 0.055), 0.014, 1, INDIC) } let q = vec3(-0.80, roof_y(-0.80, -1.55) - 0.005, -1.55); if d < 2 { k.c(q, 0.022, 0.014, 0.03, 8, 0.004, SEAM); k.rod(q, q + vec3(-0.02, 0.42, 0.22), 0.0045, 5, INK); k.ball(q + vec3(-0.02, 0.42, 0.22), 0.011, 6, CORAL) } }
 }
 fn glass(k: &mut K) { let sc = |x: f32, y: f32| vec3(x, y, screen_z(x, y) + 0.022); let big = |p: &[(f32, f32, f32)]| { let c = p.iter().fold(Vec2::ZERO, |a, q| a + vec2(q.0, q.1)) / p.len() as f32; poly(&p.iter().map(|q| { let v = vec2(q.0, q.1); let v = v + (v - c).signum() * 0.012; (v.x, v.y, q.2) }).collect::<Vec<_>>(), 3) };
@@ -168,7 +172,7 @@ fn door(k: &mut K, sd: f32) {
         k.b(vec3(0.955, 1.17, -0.80), vec3(0.035, 0.05, 0.28), 0.014, DASH); k.at(t(0.962, 1.08, -1.12) * rz(FRAC_PI_2), |k| { k.c(Vec3::ZERO, 0.022, 0.018, 0.03, 9, 0.004, DASH); k.b(vec3(0.0, 0.03, 0.05), vec3(0.016, 0.012, 0.11), 0.004, CHROME); k.ball(vec3(0.0, 0.045, 0.10), 0.014, 7, DASH) }); }
     k.decal(lettering("07", 0.235, 1.30), &low, Vec3::X, 0.0035, |q| vec2(-0.80 - sd * q.x, 1.055 + q.y), CREAM); if k.hi() { k.decal(lettering("LANTERN QUAY", 0.036, 1.25), &low, Vec3::X, 0.0035, |q| vec2(-0.755 - sd * q.x, 0.870 + q.y), CREAM) }
     k.decal(ribbon(&[vec2(-0.24, 0.0), vec2(0.24, 0.0)], 0.010, 0.0), &low, Vec3::X, 0.0035, |q| vec2(-0.80 - sd * q.x, 0.910 + q.y), CREAM);
-    if k.dmg > 0 { k.scrape(&low, Vec3::X, vec2(-0.92, 1.22), 0.30, 0.035, 3); k.scrape(&low, Vec3::X, vec2(-0.72, 0.76), 0.18, 0.05, 5); let m = std::mem::take(&mut k.m); let sg = sd; k.m = batter(m, &[dent([0.0, -0.1, 0.55], 0.55, [-0.09 * sg, 0.0, 0.0]), dent([0.0, 0.9, 0.5], 0.5, [-0.05 * sg, -0.03, 0.0])], 0.008) }
+    if k.dmg > 0 { k.scrape(&low, Vec3::X, vec2(-1.02, 1.20), 0.42, 0.080, 3); k.scrape(&low, Vec3::X, vec2(-0.74, 0.77), 0.21, 0.070, 5); let m = std::mem::take(&mut k.m); let sg = sd; k.m = batter(m, &[dent([0.0, -0.1, 0.55], 0.55, [-0.09 * sg, 0.0, 0.0]), dent([0.0, 0.9, 0.5], 0.5, [-0.05 * sg, -0.03, 0.0])], 0.008) }
 }
 
 // ---------------------------------------------------------------- interior
@@ -186,7 +190,9 @@ fn interior(k: &mut K) {
         k.rod(vec3(-0.47, 1.545, -1.430), vec3(-0.47, 1.18, -1.69), 0.030, 9, DASH); k.b(vec3(-0.47, 1.455, -1.49), vec3(0.11, 0.09, 0.13), 0.025, DASH); k.pipe(&[vec3(-0.51, 1.49, -1.46), vec3(-0.64, 1.51, -1.46)], 0.0, 0.007, 5, SEAM); for (x, y) in [(-0.54, 0.90), (-0.43, 0.90), (-0.32, 0.875)] { k.br(vec3(x, y, -1.605), vec3(0.075, 0.085, 0.018), 0.006, Quat::from_rotation_x(-0.55), SEAM); k.rod(vec3(x, y + 0.02, -1.62), vec3(x, y + 0.20, -1.70), 0.009, 5, ZINC) }
         k.rod(vec3(0.0, 0.85, -1.28), vec3(-0.06, 1.24, -1.18), 0.011, 6, ZINC); k.ball(vec3(-0.06, 1.255, -1.176), 0.030, 9, CORAL); k.lathe(vec3(0.0, 0.84, -1.28), &[(0.075, 0.0), (0.055, 0.03), (0.030, 0.055), (0.012, 0.08)], 10, SEAM); k.rod(vec3(0.05, 0.87, -0.95), vec3(0.05, 1.10, -1.13), 0.014, 6, INK); k.b(vec3(0.0, 0.80, -1.10), vec3(0.20, 0.07, 1.20), 0.02, floor); }
     // two seats, channelled hide on cream frames
-    for (i, x) in [-0.47f32, 0.47].into_iter().enumerate() { let slump = if d == 2 && i == 1 { 0.12 } else { 0.0 }; k.post(vec3(x, 0.89, -0.86), vec3(0.50, 0.20, 0.46), 0.02, INK_D); k.pad(0.56, 0.55, 0.165, 0.05, 4, t(x, 1.0, -0.865) * rx(-FRAC_PI_2 + 0.06), TAN); k.pad(0.54, 0.54, 0.135, 0.05, 4, t(x, 1.38, -0.510) * ry(PI) * rx(0.13 + slump), TAN); if i == 1 { k.rb(vec3(x, 1.715, -0.520), vec3(0.20, 0.085, 0.075), 0.030, 1, TAN) } if k.hi() { if i == 1 { for a in [-0.05, 0.05] { k.rod(vec3(x + a, 1.60, -0.49), vec3(x + a, 1.69, -0.515), 0.008, 5, CHROME) } } let sx = x.signum(); k.strap(&[vec3(x + sx * 0.36, 1.92, -0.46), vec3(x + sx * 0.33, 1.70, -0.49), vec3(x + sx * 0.30, 1.30, -0.60), vec3(x + sx * 0.29, 1.10, -0.66)], Vec3::Z, 0.045, 0.004, WEB) } }
+    for (i, x) in [-0.47f32, 0.47].into_iter().enumerate() { let slump = if d == 2 && i == 1 { 0.12 } else { 0.0 }; k.post(vec3(x, 0.89, -0.86), vec3(0.50, 0.20, 0.46), 0.02, INK_D); k.pad(0.56, 0.55, 0.165, 0.05, 4, t(x, 1.0, -0.865) * rx(-FRAC_PI_2 + 0.06), TAN); let back = t(x, 1.38, -0.510) * ry(PI) * rx(0.13 + slump); k.pad(0.54, 0.54, 0.135, 0.05, 4, back, TAN);
+        // a pad is open behind: the steel shell closes it, everybody looks at it through the rear window
+        if k.hi() { k.put(cbox(vec3(0.50, 0.50, 0.024), 0.0, false, 0, 0.0).at(vec3(0.0, 0.0, -0.010)).transform(back), INK.wear(1)) } if i == 1 { k.rb(vec3(x, 1.715, -0.520), vec3(0.20, 0.085, 0.075), 0.030, 1, TAN) } if k.hi() { if i == 1 { for a in [-0.05, 0.05] { k.rod(vec3(x + a, 1.60, -0.49), vec3(x + a, 1.69, -0.515), 0.008, 5, CHROME) } } let sx = x.signum(); k.strap(&[vec3(x + sx * 0.36, 1.92, -0.46), vec3(x + sx * 0.33, 1.70, -0.49), vec3(x + sx * 0.30, 1.30, -0.60), vec3(x + sx * 0.29, 1.10, -0.66)], Vec3::Z, 0.045, 0.004, WEB) } }
     if k.hi() { k.b(vec3(0.0, 1.09, -0.78), vec3(0.24, 0.22, 0.44), 0.03, DASH); k.c(vec3(0.0, 1.19, -0.88), 0.045, 0.045, 0.02, 12, 0.004, SEAM); k.b(vec3(-0.46, 2.215, -1.71), vec3(0.50, 0.025, 0.14), 0.010, CANVAS); k.b(vec3(0.46, 2.215, -1.71), vec3(0.50, 0.025, 0.14), 0.010, CANVAS) }
 }
 fn steer(k: &mut K) {
@@ -244,18 +250,19 @@ fn bed(k: &mut K) {
 fn headboard(k: &mut K) {
     let d = k.dmg; let hi = k.hi(); let z = -0.265; let fr = INK.wear(2); let lean = if d == 2 { 0.05 } else { 0.0 };
     k.mir(|k| k.open(|k| k.beam(vec3(0.985, 1.02, z), vec3(0.925 + lean, 2.285, z), 0.060, 0.060, 0.012, fr))); k.beam(vec3(-0.955, 2.285, z), vec3(0.955, 2.285 - lean, z), 0.058, 0.052, 0.012, fr);
-    let n = k.pick(4, 2, 1); let h = 0.50 / n as f32; for i in 0..n { let y = 1.075 + h * (i as f32 + 0.5); k.at(Mat4::from_cols(Vec3::Y.extend(0.0), Vec3::Z.extend(0.0), Vec3::X.extend(0.0), vec3(0.0, y, z).extend(1.0)), |k| { let p = TIMBER.k(0.90 + 0.15 * hash2(i, 2, 8)).wear(1); if k.lod == 2 { k.blind(&[Vec3::Z, -Vec3::Z], |k| k.board(Vec3::ZERO, h, 0.034, 1.90, 0.0, p)) } else { k.board(Vec3::ZERO, h - if n == 4 { 0.014 } else { 0.0 }, 0.034, 1.90, 0.007, p) } }) } k.patch(vec3(0.0, 1.325, z - 0.015), -Vec3::X * 1.90, Vec3::Y * 0.50, TIMBER.k(0.8)); if k.lod == 2 { k.at(t(0.47, 1.525, -0.085) * rx(FRAC_PI_2), |k| { k.blind(&[-Vec3::Y], |k| k.c(vec3(0.0, -0.13, 0.0), 0.47, 0.47, 0.26, 21, 0.0, TYRE)); k.lathe(vec3(0.0, 0.134, 0.0), &[(0.27, 0.0), (0.0, 0.0)], 15, CREAM) }); if d < 2 { k.keep = true; k.rod(vec3(-1.02, 2.352, z), vec3(0.74, 2.352, z), 0.031, 3, CORAL); k.keep = false } return }
+    let n = k.pick(4, 2, 1); let h = 0.50 / n as f32; for i in 0..n { let y = 1.075 + h * (i as f32 + 0.5); k.at(Mat4::from_cols(Vec3::Y.extend(0.0), Vec3::Z.extend(0.0), Vec3::X.extend(0.0), vec3(0.0, y, z).extend(1.0)), |k| { let p = TIMBER.k(0.90 + 0.15 * hash2(i, 2, 8)).wear(1); if k.lod == 2 { k.blind(&[Vec3::Z, -Vec3::Z], |k| k.board(Vec3::ZERO, h, 0.034, 1.90, 0.0, p)) } else { k.board(Vec3::ZERO, h - if n == 4 { 0.014 } else { 0.0 }, 0.034, 1.90, 0.007, p) } }) } k.patch(vec3(0.0, 1.325, z - 0.015), -Vec3::X * 1.90, Vec3::Y * 0.50, TIMBER.k(0.8)); if k.lod == 2 { k.at(t(0.47, 1.525, -0.085) * rx(FRAC_PI_2), |k| { k.blind(&[-Vec3::Y], |k| k.c(vec3(0.0, -0.13, 0.0), 0.47, 0.47, 0.26, 21, 0.0, TYRE)); k.lathe(vec3(0.0, 0.134, 0.0), &[(0.27, 0.0), (0.0, 0.0)], 15, CREAM) }); if d < 1 { k.keep = true; k.rod(vec3(-1.02, 2.352, z), vec3(0.74, 2.352, z), 0.031, 3, CORAL); k.keep = false } return }
     // no slat behind the driver: whoever follows sees the head and shoulders
     for x in [-0.80, -0.08, 0.16] { k.open(|k| k.rod(vec3(x, 1.57, z), vec3(x, 2.27, z), 0.013, 7, fr)) } k.beam(vec3(-0.965, 1.60, z), vec3(0.965, 1.60, z), 0.05, 0.036, 0.008, fr);
     // the pole rides in two hooks on top
-    let py = 2.350; if d < 2 { k.bands(vec3(-1.02, py, z), vec3(0.62, py, z), 0.031, 9); k.cone(vec3(0.62, py, z), vec3(0.76, py, z), 0.031, 0.006, 10, ZINC); for x in [-0.70, 0.36] { k.b(vec3(x, 2.325, z), vec3(0.045, 0.06, 0.085), 0.008, ZINC); if k.hi() { k.cuff(vec3(x, py, z), Quat::from_rotation_z(FRAC_PI_2), 0.034, 0.010, 9, ROPE) } } }
+    let py = 2.350; if d < 1 { // the first hard knock takes the ranging pole along
+        k.bands(vec3(-1.02, py, z), vec3(0.62, py, z), 0.031, 9); k.cone(vec3(0.62, py, z), vec3(0.76, py, z), 0.031, 0.006, 10, ZINC); for x in [-0.70, 0.36] { k.b(vec3(x, 2.325, z), vec3(0.045, 0.06, 0.085), 0.008, ZINC); if k.hi() { k.cuff(vec3(x, py, z), Quat::from_rotation_z(FRAC_PI_2), 0.034, 0.010, 9, ROPE) } } }
     // work lamp looking back over the load
     k.at(t(0.80, 2.16, z + 0.075) * ry(PI) * rx(-0.35), |k| k.lamp(Vec3::ZERO, 0.072, 0.09, AMBER, LENS)); if k.hi() { k.b(vec3(0.80, 2.22, z + 0.02), vec3(0.04, 0.10, 0.04), 0.006, INK) }
     // spare wheel, clamped upright
     k.at(t(0.47, 1.525, -0.085) * ry(-FRAC_PI_2) * rx(0.4), |k| wheel_f(k)); k.b(vec3(0.47, 1.525, -0.215), vec3(0.24, 0.24, 0.06), 0.012, INK); if k.hi() { k.b(vec3(0.47, 1.525, 0.045), vec3(0.24, 0.050, 0.022), 0.008, AMBER.wear(3)); k.c(vec3(0.47, 1.05, 0.0) - vec3(0.0, 0.01, 0.0), 0.02, 0.02, 0.02, 8, 0.0, INK) }
     // tarpaulin rolled up on the deck in the other corner, and a coil of line hung on the slats
     let tp = |i: usize| { let q = i as f32 / 5.0; vec3(-0.93 + q * 0.86, 1.142 + 0.006 * (q * 9.0).sin(), -0.125 + 0.010 * (q * 7.0).cos()) }; let pts: Vec<Vec3> = if k.hi() { (0..6).map(tp).collect() } else { vec![tp(0), tp(2), tp(5)] }; k.tube(&pts, if hi { &[0.096, 0.102, 0.094, 0.101, 0.095, 0.098] } else { &[0.098] }, 12, CANVAS); if k.hi() { let q = Quat::from_rotation_z(FRAC_PI_2); for i in [1, 4] { k.cuff(tp(i) + Vec3::X * 0.03, q, 0.100, 0.010, 14, CORAL) } k.at(Mat4::from_rotation_translation(q, tp(5)), |k| { k.c(Vec3::ZERO - Vec3::Y * 0.010, 0.068, 0.062, 0.010, 10, 0.0, CANVAS.k(0.78)); k.c(-Vec3::Y * 0.016, 0.034, 0.030, 0.010, 8, 0.0, CANVAS.k(0.6)) });
-        k.at(t(-0.48, 1.40, -0.235) * rx(FRAC_PI_2), |k| { for i in 0..3 { let j = hash2(i, 3, 4) - 0.5; k.ring(vec3(j * 0.02, 0.016 + i as f32 * 0.017, j * 0.03), Quat::from_rotation_x(j * 0.12), 0.135 + j * 0.018, 0.0144, 16, ROPE.k(1.0 + j * 0.15)) } }); k.b(vec3(-0.48, 1.545, -0.215), vec3(0.035, 0.05, 0.09), 0.008, INK) }
+        k.at(t(-0.48, 1.40, -0.235) * rx(FRAC_PI_2), |k| { for i in 0..if d == 1 { 1 } else { 3 } { let j = hash2(i, 3, 4) - 0.5; k.ring(vec3(j * 0.02, 0.016 + i as f32 * 0.017, j * 0.03), Quat::from_rotation_x(j * 0.12), 0.135 + j * 0.018, 0.0144, 16, ROPE.k(1.0 + j * 0.15)) } }); k.b(vec3(-0.48, 1.545, -0.215), vec3(0.035, 0.05, 0.09), 0.008, INK) }
 }
 /// A deck board broken off after `len` metres along +Z: long dark splinters above, pale fresh wood below them.
 fn snapped(k: &mut K, at: Vec3, len: f32, w: f32, x: Mat4, seed: i32) {
@@ -265,11 +272,11 @@ fn snapped(k: &mut K, at: Vec3, len: f32, w: f32, x: Mat4, seed: i32) {
 }
 fn tailgate(k: &mut K) {
     let d = k.dmg; let h = 0.335; let sk = |x: f32, y: f32| vec3(x, y, 0.018); // seen from behind +X is the right-hand side: that upper corner is cut
-    let o = poly(&[(-1.045, 0.028, 0.012), (1.045, 0.028, 0.012), (1.045, h - 0.095, 0.012), (0.950, h, 0.012), (-1.045, h, 0.012)], 2); k.panel(&sk, Vec3::Z, &o, &[], if d > 0 { PN.cell(0.15, 0.13) } else { PN.cell(0.8, 0.3) }.bev(0.011, 0.034).back(), PAINT);
+    let o = poly(&[(-1.045, 0.028, 0.012), (1.045, 0.028, 0.012), (1.045, h - 0.095, 0.012), (0.950, h, 0.012), (-1.045, h, 0.012)], 2); k.panel(&sk, Vec3::Z, &o, &[], if d > 0 { PN.cell(0.18, 0.15) } else { PN.cell(0.8, 0.3) }.bev(0.011, 0.034).back(), PAINT);
     if k.mid() { let r = |a: f32, b: f32, n: usize| poly(&[(a, 0.075, 0.025), (b, 0.075, 0.025), (b, 0.265, 0.025), (a, 0.265, 0.025)], n); for (a, b) in [(-0.98, -0.46), (-0.40, 0.38), (0.44, 0.92)] { k.panel(&sk, Vec3::Z, &r(a, b, 2), &[], if d > 0 { PN.cell(0.15, 0.13).off(0.017) } else { PN.cell(0.4, 0.3).off(0.010) }.bev(0.012, 0.010), if a == -0.40 { CREAM } else { PAINT }); if k.hi() { k.panel(&|x, y| vec3(x, y, -0.016), -Vec3::Z, &r(a, b, 1), &[], PN.cell(0.6, 0.3).bev(0.012, 0.010).off(0.009), PAINT) } }
         k.beam(vec3(-1.050, h + 0.012, 0.0), vec3(0.945, h + 0.012, 0.0), 0.058, 0.034, 0.010, CREAM.wear(3)); k.beam(vec3(0.945, h + 0.010, 0.0), vec3(1.050, h - 0.095, 0.0), 0.058, 0.034, 0.010, CREAM.wear(3)); k.decal(lettering("07", 0.140, 1.35), &sk, Vec3::Z, if d > 0 { 0.0215 } else { 0.0135 }, |q| vec2(q.x - 0.255, q.y + 0.170), INK); if k.hi() { k.decal(lettering("STEVEDORE", 0.050, 1.3), &sk, Vec3::Z, if d > 0 { 0.0215 } else { 0.0135 }, |q| vec2(q.x + 0.095, q.y + 0.195), INK) } k.decal(ribbon(&lin(-0.225, 0.225, if d > 0 { 6 } else { 1 }).iter().map(|x| vec2(*x, 0.0)).collect::<Vec<_>>(), 0.014, 0.0), &sk, Vec3::Z, if d > 0 { 0.0215 } else { 0.0135 }, |q| vec2(q.x + 0.095, q.y + 0.138), CORAL); }
     if k.hi() { for x in [-0.85, 0.0, 0.85] { k.b(vec3(x, 0.018, 0.012), vec3(0.16, 0.042, 0.050), 0.008, ZINC); k.rod(vec3(x - 0.10, 0.0, 0.012), vec3(x + 0.10, 0.0, 0.012), 0.013, 8, ZINC) } for x in [-1.0, 0.985] { k.b(vec3(x, 0.215, 0.036), vec3(0.055, 0.085, 0.026), 0.007, AMBER.wear(3)); k.rod(vec3(x, 0.215, 0.048), vec3(x, 0.150, 0.062), 0.008, 6, ZINC) } }
-    if d > 0 { k.scrape(&sk, Vec3::Z, vec2(-0.70, 0.17), 0.26, 0.05, 11); k.scrape(&sk, Vec3::Z, vec2(0.62, 0.10), 0.20, 0.03, 12); let m = std::mem::take(&mut k.m); k.m = batter(m, &[dent([-0.5, 0.25, 0.0], 0.6, [0.0, -0.05, -0.13]), dent([0.85, 0.2, 0.0], 0.4, [0.0, 0.0, 0.08])], 0.010) }
+    if d > 0 { k.scrape(&sk, Vec3::Z, vec2(-0.70, 0.17), 0.31, 0.10, 11); k.scrape(&sk, Vec3::Z, vec2(0.64, 0.12), 0.27, 0.075, 12); let m = std::mem::take(&mut k.m); k.m = batter(m, &[dent([-0.74, 0.25, 0.0], 0.50, [0.0, -0.05, -0.13]), dent([0.85, 0.2, 0.0], 0.4, [0.0, 0.0, 0.08])], 0.010) }
 }
 
 // ---------------------------------------------------------------- chassis, sides below the deck
@@ -290,17 +297,17 @@ fn under(k: &mut K) {
 }
 
 // ---------------------------------------------------------------- wheels and lamps
-fn wheel_f(k: &mut K) { k.wheel(0.48, 0.30, 16, 0.275, CREAM, CORAL) }
-fn wheel_r(k: &mut K) { k.wheel(0.48, 0.34, 16, 0.275, CREAM, CORAL) }
-const LIT: S = s(Mat::Emissive, 0xFFE9BE).glow(95); const STOP: S = s(Mat::Emissive, 0xFF3A22).glow(70);
+fn wheel_f(k: &mut K) { k.wheel_round(0.48, 0.30, 16, 0.275, 22, CREAM, CORAL) }
+fn wheel_r(k: &mut K) { k.wheel_round(0.48, 0.34, 16, 0.275, 22, CREAM, CORAL) }
+const LIT: S = s(Mat::Emissive, 0xFFE9BE).glow(95); const STOP: S = s(Mat::Emissive, 0xFF1808).glow(120);
 fn lights(k: &mut K) { k.keep = true; k.mir(|k| disc(k, vec3(0.905, 1.030, -2.708), 0.122, LIT)) }
-fn brake(k: &mut K) { k.keep = true; k.mir(|k| k.at(t(0.835, 0.915, 2.838) * ry(PI), |k| disc(k, vec3(0.078, 0.0, -0.022), 0.058, STOP))) }
+fn brake(k: &mut K) { k.keep = true; k.mir(|k| k.at(t(0.835, 0.915, 2.838) * ry(PI), |k| disc(k, vec3(0.078, 0.0, -0.022), 0.066, STOP))) }
 
 // ---------------------------------------------------------------- damage
 fn damage_marks(k: &mut K) {
     let d = k.dmg; if d == 0 || d > 2 || k.lod > 1 { return } let fl = |z: f32, y: f32| vec3(side_x(y), y, z); let q = d as f32;
-    k.scrape(&fl, Vec3::X, vec2(0.30, 0.93), 0.22 + 0.10 * q, 0.045, 21); k.scrape(&fl, Vec3::X, vec2(0.15, 1.22), 0.16 * q, 0.04, 22); k.scrape(&bonnet, Vec3::Y, vec2(0.30, -2.45), 0.14, 0.16 * q, 23); k.scrape(&bonnet, Vec3::Y, vec2(-0.12, -2.05), 0.06, 0.20, 24); let r = |x: f32, z: f32| vec3(x, roof_y(x, z), z); k.scrape(&r, Vec3::Y, vec2(0.62, -1.55), 0.16, 0.18 * q, 25); k.scrape(&r, Vec3::Y, vec2(-0.30, -0.75), 0.20, 0.08, 26);
-    k.at(Mat4::from_scale(vec3(-1.0, 1.0, 1.0)), |k| { k.scrape(&fl, Vec3::X, vec2(2.45, 0.93), 0.24, 0.05, 31); k.scrape(&fl, Vec3::X, vec2(0.0, 0.90), 0.15 * q, 0.04, 32); k.scrape(&fl, Vec3::X, vec2(2.4, 1.22), 0.2, 0.05, 33) });
+    k.scrape(&fl, Vec3::X, vec2(0.30, 0.93), 0.40, 0.075, 21); k.scrape(&bonnet, Vec3::Y, vec2(0.30, -2.45), 0.14, 0.16 * q, 23);
+    k.at(Mat4::from_scale(vec3(-1.0, 1.0, 1.0)), |k| { k.scrape(&fl, Vec3::X, vec2(2.30, 0.93), 0.46, 0.085, 31); });
     // starred screen: chalk-white cracks just proud of the glass; at stage 2 only shards are left in the rubber
     let sc = |x: f32, y: f32| vec3(x, y, screen_z(x, y) + 0.012); let hub = vec2(0.34, 1.80);
     if d == 1 { let white = s(Mat::Plastic, 0xE4EEEE); for i in 0..9 { let a = i as f32 * 0.70 + hash2(i, 1, 2) * 0.4; let l = 0.12 + 0.22 * hash2(i, 2, 2); let e = |r: f32, j: f32| hub + vec2((a + j).cos(), (a + j).sin()) * r; k.decal(ribbon(&[e(0.015, 0.0), e(l * 0.5, 0.10), e(l, -0.05)], 0.0055, 0.0), &sc, -Vec3::Z, 0.0, |q| q, white) } for r in [0.045, 0.10] { let l: Vec<Vec2> = (0..=9).map(|i| { let a = i as f32 * 0.70; hub + vec2(a.cos(), a.sin()) * r * (0.85 + 0.3 * hash2(i % 9, 7, 3)) }).collect(); k.decal(ribbon(&l, 0.0045, 0.0), &sc, -Vec3::Z, 0.0, |q| q, white) } }

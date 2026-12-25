@@ -35,6 +35,12 @@ pub enum MenuCarry {
     Behind,
     /// nothing in his hands: the arms folded before his chest
     Folded,
+    /// the pickaxe upright in front of him in both hands, its whole head to be seen from the front
+    Shown,
+    /// a long gun across his chest in both hands, the muzzle to his left
+    Rifle,
+    /// the pickaxe put away over his right shoulder, head down behind his back: from the front nothing is left of it
+    Stow,
 }
 
 /// One frame of a gesture, as additions to the standing pose. All zero = just standing.
@@ -61,8 +67,12 @@ const LOOK: [f32; 6] = [0.22, -0.36, -0.34, -0.45, -0.55, 0.10];
 const BOW: Vec3 = Vec3::new(0.08, 0.0, 0.0);
 /// Room between the low carry and his coat: hand further out (m), wrist turned so that the end of the haft swings away from the hip (rad), and more of that over the right leg.
 const ROOM: [f32; 3] = [0.045, 0.08, 0.05];
+/// While his weight goes over, the hand with the tool lags behind the hip: it swings out by this much half way (m).
+const SWING_BY: f32 = 0.024;
 /// How far the standing leg may straighten, of its full length: a knee bent by 14 degrees. More would lock it.
 const STRAIGHT: f32 = 0.992;
+/// How much of a look round is left in the lobby, where he faces the viewer.
+const GLANCE: f32 = 0.45;
 /// The foot that is ahead at full stance: out and ahead (m), turned out (rad); how much the other one is turned out, how high the step is (m), how long it takes (s).
 const STANCE: [f32; 6] = [0.030, 0.17, 0.32, 0.14, 0.05, 0.36];
 /// The furthest he turns and lifts his head for something he is asked to look at (rad), and the share of the turn his chest takes over.
@@ -78,19 +88,23 @@ pub struct Menu { on: bool, outfit: Option<u8>, asked: Option<MenuGesture>, /// 
     from: f32, to: f32, side: f32, /// seconds since the weight started to travel: it arrives even when the gesture is interrupted
     walk: f32, gaze: [Spring; 2], drag: Vec3, swing: Vec3, live: bool, /// where he was asked to look (yaw, pitch), his head on the way there, and how much he heeds it (0..1)
     look: Option<Vec2>, eye: [Spring; 2], heed: f32, /// which foot is ahead (+ left, - right) and how far (0..1), and how much of that step is done (0..1)
-    stance: f32, step: f32, carry: MenuCarry }
+    stance: f32, step: f32, carry: MenuCarry, /// how he carried it before, and how much of the change is still to come (1..0)
+    before: MenuCarry, rest: f32, /// resume the full chest carry immediately after a gesture
+    down: bool, /// where his hands were in the last frame, and where they set out from with something new in them
+    held: Option<[HandT; 2]>, left_at: Option<[HandT; 2]> }
 impl Menu {
     pub fn set(&mut self, on: bool) { if on != self.on { *self = Menu { on, outfit: self.outfit, stance: self.stance, carry: self.carry, wait: 2.6, from: 1.0, to: 1.0, side: 1.0, walk: 9.0, last: [0, -1, -2, -3, 0], ..Default::default() } } }
     /// Which outfit he wears. The hand at the collar has something to hold only on Datum's sling, so nobody else does it by himself, nor somebody whose outfit is not known.
     pub fn wear(&mut self, outfit: u8) {
         self.outfit = Some(outfit); if !self.sling() { if let Some((g @ MenuGesture::Straighten, t, k)) = self.cur { self.old.push((g, t, k, 1.0)); self.cur = None; self.wait = 1.5 } }
     }
-    fn sling(&self) -> bool { self.outfit == Some(0) }
+    pub fn sling(&self) -> bool { self.outfit == Some(0) }
     pub fn on(&self) -> bool { self.on }
-    pub fn carry(&mut self, c: MenuCarry) { self.carry = c }
+    pub fn carry(&mut self, c: MenuCarry) { if c != self.carry { self.rest = if self.live { 1.0 } else { 0.0 }; self.before = self.carry; self.carry = c } }
     pub fn stance(&mut self, s: f32) { self.stance = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 } }
     pub fn look(&mut self, at: Option<Vec2>) { self.look = at.filter(|p| p.is_finite()).map(|p| vec2(p.x.clamp(-NECK.x, NECK.x), p.y.clamp(-NECK.y, NECK.y))) }
-    pub fn play(&mut self, g: MenuGesture) { if self.on { self.asked = Some(g) } }
+    /// The hand at the collar only for those who have something to hold there.
+    pub fn play(&mut self, g: MenuGesture) { if self.on && (g != MenuGesture::Straighten || self.sling()) { self.asked = Some(g) } }
     pub fn current(&self) -> Option<MenuGesture> { self.cur.map(|c| c.0) }
     fn begin(&mut self, g: MenuGesture, seed: i32) {
         if let Some((o, t, k)) = self.cur.take() { if t < o.seconds() { self.old.push((o, t, k, 1.0)) } }
@@ -127,8 +141,10 @@ impl Menu {
     }
     /// Runs on the finished standing pose. `time` is the clock the standing pose breathes by.
     pub fn pose(&mut self, rig: &mut Rig, time: f32, seed: f32, dt: f32) {
-        let sd = (seed * 1e4) as i32; if self.live { self.update(sd, dt) }
-        let mut a = Add::default(); if let Some((g, t, k)) = self.cur { a = a.plus(Self::at(g, t, k), 1.0) } for &(g, t, k, w) in &self.old { a = a.plus(Self::at(g, t, k), ease(w)) } a.tool = saturate(a.tool); a.collar = saturate(a.collar);
+        let sd = (seed * 1e4) as i32; if self.live { self.update(sd, dt) } let gun = (self.carry == MenuCarry::Rifle).then(|| Gun::of(rig));
+        let mut a = Add::default(); if let Some((g, t, k)) = self.cur { a = a.plus(Self::at(g, t, k), 1.0) } for &(g, t, k, w) in &self.old { a = a.plus(Self::at(g, t, k), ease(w)) } a.tool = saturate(a.tool); a.collar = if matches!(self.carry, MenuCarry::Shown | MenuCarry::Rifle) { 0.0 } else { saturate(a.collar) };
+        // in the lobby he stands for the viewer: he looks about him, but does not turn away
+        if self.carry != MenuCarry::Low { a.head.x *= GLANCE; a.chest.x *= GLANCE }
         // --- small life that never stops: breath (in quicker than out) and a head that is never quite still
         let ph = time * TAU * 0.26; let br = (ph + 0.32 * ph.cos()).sin(); let late = (ph - 0.55 + 0.32 * (ph - 0.55).cos()).sin();
         let n = (time / 2.9 + seed * 3.0) as i32; let calm = 1.0 - saturate(a.tool + a.head.length() * 3.0); let g = vec2((hash2(n, sd, 31) * 2.0 - 1.0) * 0.13, (hash2(n, sd, 32) - 0.45) * 0.07) * calm; if !self.live { self.gaze = [Spring { x: g.x, v: 0.0 }, Spring { x: g.y, v: 0.0 }] } self.gaze[0].update(g.x, 0.75, 1.0, dt); self.gaze[1].update(g.y, 0.75, 1.0, dt);
@@ -155,35 +171,138 @@ impl Menu {
         let to = rig.torso(); let turn = ry(cy); let go = to.chest - to0.chest; if !self.live { self.drag = go; self.swing = go } self.drag += (go - self.drag) * (1.0 - (-5.5 * dt).exp()); self.swing += (self.drag - self.swing) * (1.0 - (-5.5 * dt).exp()); let lag = (self.swing - go) * 0.45;
         let up = 0.10 * a.shrug + 0.0035 * late; for k in 0..2 { let h = &mut rig.hand[k]; h.p = to.sh[k] + turn * (h.p - to0.sh[k]) + lag + vec3(0.0, up, 0.0); h.q = turn * h.q; h.pole = turn * h.pole; rig.shrug[k].x += a.shrug + 0.022 * br; }
         // the hip that comes out must not reach the tool
-        { let h = &mut rig.hand[R]; let o = h.p + h.q * rig.wt; h.q = (ry(ROOM[1] + ROOM[2] * s.max(0.0)) * h.q).normalize(); h.p = o - h.q * rig.wt; h.p.x += ROOM[0] + 0.040 * s.max(0.0); } rig.hand[L].p.x -= 0.018 * (-s).max(0.0);
+        { let h = &mut rig.hand[R]; let o = h.p + h.q * rig.wt; h.q = (ry(ROOM[1] + ROOM[2] * s.max(0.0)) * h.q).normalize(); h.p = o - h.q * rig.wt; let k = saturate((self.walk - 0.10) / 1.65); let over = 4.0 * k * (1.0 - k); h.p.x += ROOM[0] + 0.040 * s.max(0.0) + SWING_BY * over * over; } rig.hand[L].p.x -= 0.018 * (-s).max(0.0);
         let yaw = { let f = rig.cq * Vec3::NEG_Z; (-f.x).atan2(-f.z) };
-        carried(rig, self.carry, ease(self.step), yaw, lag + Vec3::Y * up);
+        let sway = lag + Vec3::Y * up; let (mut old, mut mid) = (*rig, *rig); let hip = hip(self.outfit); carried(rig, self.carry, ease(self.step), yaw, sway, hip);
+        if let Some(gun) = gun { self.rest = (self.rest - dt / CHANGE).max(0.0); let way = ease(1.0 - self.rest); let w = if self.down || self.left_at.is_some() { 1.0 } else { ease(self.step) * way }; chest_carry(rig, &gun, w, turn, to0.chest, sway); if let Some(from) = self.left_at { for k in 0..2 { rig.hand[k] = from[k].mix(&rig.hand[k], way) } } }
+        else if self.rest > 0.0 { self.rest = (self.rest - dt / CHANGE).max(0.0); if let Some(from) = self.left_at { (old.hand, old.wfree) = (from, None) } else { carried(&mut old, self.before, ease(self.step), yaw, sway, hip) }
+            // over the shoulder: past where he would carry it there; and back with the hand beside him, not through his arm
+            let via = if self.carry == MenuCarry::Stow { carried(&mut mid, MenuCarry::Shoulder, 1.0, yaw, sway, hip); Some(&mid) } else if self.before == MenuCarry::Stow { mid.hand[R] = old.hand[R].mix(&rig.hand[R], 0.5); (mid.hand[R].p, mid.hand[R].pole) = (to.sh[R] + sway + ry(yaw) * ASIDE.0, ry(yaw) * ASIDE.1); Some(&mid) } else { None };
+            change(rig, &old, via, ease(1.0 - self.rest), ry(yaw)) }
         if a.tool > 0.0 && self.carry == MenuCarry::Low { let h = &mut rig.hand[R]; let (o, q) = (h.p + h.q * rig.wt, h.q * rig.wq); let fr = ry(yaw); let w = a.tool; let o1 = to.sh[R] + fr * vec3(LOOK[0], LOOK[1], LOOK[2]); let q1 = fr * ypr(LOOK[3], LOOK[4], LOOK[5]);
             let o = o.lerp(o1, w) + fr * BOW * (4.0 * w * (1.0 - w)); let q = nlerp(q, q1, w) * ry(a.turn * w); h.q = (q * rig.wq.conjugate()).normalize(); h.p = o - h.q * rig.wt; h.pole = h.pole.lerp(fr * vec3(0.62, -0.72, 0.42), w); }
         if a.collar > 0.0 { let w = a.collar; let c = rig.cq; let bow = 4.0 * w * (1.0 - w); // up over the belly: rest, forearm across, fingers tipped in to the cloth. Straight from rest to the grip would be half a turn, and half a turn can go either way
             let (via, q) = (hand_rot(L, c * vec3(0.88, 0.10, -0.30), c * vec3(0.28, -0.25, 0.90)), hand_rot(L, c * vec3(0.35, 0.75, 0.50), c * vec3(0.30, -0.45, 0.80))); let t = HandT { p: to.chest + c * (COLLAR + vec3(-0.006, -0.042, -0.008) * a.pull), q, pole: c * vec3(-0.72, -0.72, 0.05), curl: lerp(0.45, 0.85, ease(saturate(w * 2.5 - 1.5))) };
             let h = &mut rig.hand[L]; let q = nlerp(nlerp(h.q, via, w), nlerp(via, q, w), w); *h = h.mix(&t, w); h.q = q; h.p += c * vec3(-0.045, 0.0, -0.095) * bow; }
-        self.live = true;
+        if self.rest <= 0.0 { self.left_at = None } self.held = Some(rig.hand); self.live = true;
     }
 }
 
 /// The pickaxe over the right shoulder: the haft from the hand to the head of the tool, where the hand holds it from the right shoulder (m), how far the tool is pushed through the hand (m).
 const OVER: (Vec3, Vec3, f32) = (Vec3::new(0.34, 0.27, 0.90), Vec3::new(-0.045, 0.030, -0.255), 0.06);
 
-/// Hands and tool where `carry` wants them. `w` = how far he has come to stand; `yaw` of the chest; `sway` = how the arms lag behind the body (m).
-fn carried(rig: &mut Rig, carry: MenuCarry, w: f32, yaw: f32, sway: Vec3) {
+/// The pickaxe behind his back: the haft from the hand to the head of the tool, the hand from the right shoulder (m), where the elbow points.
+const AWAY: (Vec3, Vec3, Vec3) = (Vec3::new(-0.30, -0.90, 0.28), Vec3::new(-0.05, 0.03, 0.20), Vec3::new(0.45, 0.80, -0.45));
+
+/// The pickaxe shown in front of him: the right fist from the chest joint (m), how far the haft leans to his left and
+/// away from him (rad), and how far the striking face is turned from straight ahead to his left (rad).
+/// Found by a search over 100,000 poses with the heads of nine pickaxes against the clothes of every outfit: with the head
+/// at his left shoulder his arms cross, further out at his right it covers the friend beside him.
+const SHOWN: [f32; 6] = [-0.05, -0.285, -0.33, -0.76, 0.30, 1.0];
+/// The left fist, along the haft from the right one, and how far the haft bends away from the striking face there (m).
+const SECOND: Vec2 = Vec2::new(-0.150, 0.0086);
+/// Where the elbows hang, from the shoulder: outwards, down, back (m). The knuckles point away from there, so that no wrist is bent.
+const ELBOW: Vec3 = Vec3::new(0.10, 0.27, 0.06);
+
+/// How far the haft may run aslant through a fist (tangent of the angle), which spares the wrist.
+const SLANT: f32 = 0.36;
+/// How far the left arm may stretch, of its full length: before that the tool comes nearer.
+const STRETCH: f32 = 0.955;
+
+/// Both fists on the pickaxe in front of him; the tool is placed and the hands follow it. `f` turns the chest's frame.
+fn shown(rig: &mut Rig, f: Quat, to: &Torso, sway: Vec3, w: f32) -> [Option<HandT>; 2] {
+    let [x, y, z, lean, tip, face] = SHOWN; let (b, thick) = (binds(), super::anim_upper::def(Hold::Pickaxe).thick);
+    let mut at = to.chest + sway + f * vec3(x, y, z); let turn = f * rz(lean) * rx(-tip) * ry(face); let haft = turn * Vec3::Y;
+    // a fist round the haft at `grip`
+    let fist = |k: usize, grip: Vec3| {
+        let elbow = to.sh[k] + f * vec3(sgn(k) * ELBOW.x, -ELBOW.y, ELBOW.z); let fore = grip - elbow;
+        let along = fore.dot(haft); let across = fore - haft * along; let slant = (along / across.length().max(0.01)).clamp(-SLANT, SLANT);
+        let fingers = (across.normalize_or(f * Vec3::NEG_Z) + haft * slant).normalize();
+        let palm = if k == R { haft.cross(fingers) } else { fingers.cross(haft) }.normalize_or(f * Vec3::X); let q = hand_rot(k, fingers, palm);
+        HandT { p: grip - q * (b.h0[k] * 0.078 + b.p0[k] * thick), q, pole: f * vec3(sgn(k) * 0.55, -0.80, 0.25), curl: 1.0 }
+    };
+    let second = haft * SECOND.x + turn * Vec3::Z * SECOND.y;
+    let arm = fist(L, at + second).p - to.sh[L]; let far = arm.length() - b.arm[L].reach() * STRETCH;
+    if far > 0.0 { at -= arm.normalize_or_zero() * far }
+    // the pickaxe is turned half round its haft when it is drawn: its striking face looks along -z here
+    rig.wfree = Some((at, turn, w));
+    [Some(fist(L, at + second)), Some(fist(R, at))]
+}
+
+/// How far either arm may stretch, of its full length, before the gun comes nearer.
+const GUN_STRETCH: f32 = 0.96;
+
+impl super::Animator {
+    /// On the menu after a gesture: resume the two-handed carry at once. Call it with `set_menu(true)`.
+    pub fn menu_gun_down(&mut self) { self.soften(0.14); self.menu.down = true }
+    /// On the menu something else is in his hands from this frame on (`set_item`, `AnimInput::hold`), or nothing: he goes over
+    /// to carrying it like this from where his hands are. His feet stay where they are.
+    pub fn menu_swap(&mut self, carry: MenuCarry) { self.soften(0.12); self.menu.left_at = self.menu.held; self.menu.carry(carry) }
+}
+
+/// Both hands as they hold a gun in the match, in the gun's own space: carried along with it they keep every finger where it is.
+struct Gun { at: Vec3, turn: Quat, hands: [HandT; 2] }
+impl Gun { fn of(rig: &Rig) -> Gun { let h = &rig.hand[R]; let (at, turn) = (h.p + h.q * rig.wt, (h.q * rig.wq).normalize()); let back = turn.conjugate(); Gun { at, turn, hands: rig.hand.map(|h| HandT { p: back * (h.p - at), q: back * h.q, ..h }) } } }
+
+/// Keep the match carry intact while the lobby stance turns and shifts his chest.
+fn chest_carry(rig: &mut Rig, gun: &Gun, w: f32, turn_by: Quat, chest: Vec3, sway: Vec3) {
+    let to = rig.torso();
+    let turn = nlerp(gun.turn, turn_by * gun.turn, w);
+    let mut at = gun.at.lerp(to.chest + sway + turn_by * (gun.at - chest), w);
+    for k in [R, L] { let arm = at + turn * gun.hands[k].p - to.sh[k]; let far = arm.length() - binds().arm[k].reach() * GUN_STRETCH; if far > 0.0 { at -= arm.normalize_or_zero() * far * w } }
+    for k in [L, R] { let h = &gun.hands[k]; rig.hand[k] = HandT { p: at + turn * h.p, q: (turn * h.q).normalize(), pole: h.pole.lerp(turn_by * h.pole, w), curl: h.curl }; rig.shrug[k] *= 1.0 - w; }
+    rig.wfree = None;
+}
+
+/// Seconds from one way of carrying to another, and how far hands and tool swing out in front of him on the way (m).
+const CHANGE: f32 = 0.7;
+const SWING_OUT: Vec3 = Vec3::new(0.04, 0.0, -0.14);
+
+/// The right hand on its way down from the shoulder, from the shoulder joint (m), and where the elbow points then.
+const ASIDE: (Vec3, Vec3) = (Vec3::new(0.34, -0.05, -0.34), Vec3::new(0.90, -0.40, 0.20));
+
+/// Between two ways of carrying: `rig` has the new one, `old` the one before; `w` 0..1. `via`: the way bends towards this one. `f` turns the chest's frame.
+fn change(rig: &mut Rig, old: &Rig, via: Option<&Rig>, w: f32, f: Quat) {
+    let tool = |r: &Rig| { let h = &r.hand[R]; let (p, q) = (h.p + h.q * r.wt, h.q * r.wq); r.wfree.map_or((p, q), |(at, turn, k)| (p.lerp(at, k), nlerp(q, turn, k))) };
+    let ((p0, q0), (p1, q1)) = (tool(old), tool(rig)); let out = f * SWING_OUT * if via.is_some() { 0.0 } else { 4.0 * w * (1.0 - w) };
+    for k in 0..2 { let to = rig.hand[k]; rig.hand[k] = via.map_or(old.hand[k].mix(&to, w), |v| old.hand[k].mix(&v.hand[k], w).mix(&v.hand[k].mix(&to, w), w)); rig.hand[k].p += out }
+    let (at, turn) = via.map_or((p0.lerp(p1, w) + out, nlerp(q0, q1, w)), |v| { let (p, q) = tool(v); (p0.lerp(p, w).lerp(p.lerp(p1, w), w), nlerp(nlerp(q0, q, w), nlerp(q, q1, w), w)) }); rig.wfree = Some((at, turn, 1.0));
+    // the right fist stays round the haft on the way, wherever along it; at both ends the carry itself sees to that
+    let (b, thick) = (binds(), super::anim_upper::def(Hold::Pickaxe).thick); let h = &mut rig.hand[R]; let fist = h.p + h.q * (b.h0[R] * 0.078 + b.p0[R] * thick); let off = fist - at; let haft = turn * Vec3::Y; h.p -= (off - haft * off.dot(haft)) * ease(saturate(4.0 * w * (1.0 - w)));
+}
+
+/// How far out the fist on the hip rests (m): on the clothes, not in them. Measured with every outfit; by name, because the
+/// places in the row change. An outfit that is not known or not in the list counts as a coat of middling width.
+fn hip(outfit: Option<u8>) -> f32 {
+    match outfit.and_then(|o| crate::OUTFIT_NAMES.get(o as usize)).copied().unwrap_or("") {
+        "Tidewright" => 0.105,
+        "Kilnhand" | "Clinker" => 0.09,
+        "Davit" | "Fetch" | "Leadline" | "Dulse" => 0.0,
+        _ => 0.05,
+    }
+}
+
+/// Hands and tool where `carry` wants them. `w` = how far he has come to stand; `yaw` of the chest; `sway` = how the arms lag behind the body (m); `hip` = see [`hip`].
+fn carried(rig: &mut Rig, carry: MenuCarry, w: f32, yaw: f32, sway: Vec3, hip: f32) {
     let f = ry(yaw); let to = rig.torso();
     // a hand: wrist, where the fingers point, where the palm looks, where the elbow goes, how far it is closed. All in the chest's frame
     let hand = |side: usize, p: Vec3, fingers: Vec3, palm: Vec3, pole: Vec3, curl: f32| HandT { p, q: hand_rot(side, f * fingers, f * palm), pole: f * pole, curl };
     let hands = match carry {
-        MenuCarry::Low => return,
+        MenuCarry::Low | MenuCarry::Rifle => return,
+        MenuCarry::Shown => shown(rig, f, &to, sway, w),
         MenuCarry::Shoulder => {
             let haft = (f * OVER.0).normalize(); let at = to.sh[R] + sway + f * OVER.1;
             // the maul hangs down behind the shoulder, the blade stands up
             let maul = (-Vec3::Y + haft * haft.y).normalize_or(f * Vec3::X); let q = Quat::from_mat3(&Mat3::from_cols(haft.cross(maul), haft, maul)); rig.wfree = Some((at + haft * OVER.2, q, w));
             let palm = f * vec3(-1.0, 0.0, -0.10); let h = HandT { p: at, q: hand_rot(R, palm.cross(haft), palm), pole: f * vec3(0.55, -0.85, 0.05), curl: 1.0 }; [None, Some(HandT { p: at - h.q * rig.wt, ..h })]
         }
-        MenuCarry::FistOnHip => [None, Some(hand(R, rig.hp + f * vec3(0.225, 0.085, -0.045), vec3(-0.55, -0.45, -0.70), vec3(-0.80, -0.10, 0.60), vec3(1.0, 0.05, 0.35), 0.9))],
+        MenuCarry::Stow => {
+            // like over the shoulder, but the head hangs down behind his back, the maul towards him: edge on, it is hidden by his body
+            let haft = (f * AWAY.0).normalize(); let at = to.sh[R] + sway + f * AWAY.1; let maul = (f * Vec3::NEG_Z - haft * (f * Vec3::NEG_Z).dot(haft)).normalize_or(f * Vec3::X);
+            rig.wfree = Some((at, Quat::from_mat3(&Mat3::from_cols(haft.cross(maul), haft, maul)), w));
+            let palm = f * vec3(-1.0, 0.0, -0.10); let h = HandT { p: at, q: hand_rot(R, palm.cross(haft), palm), pole: f * AWAY.2, curl: 1.0 }; [None, Some(HandT { p: at - h.q * rig.wt, ..h })]
+        }
+        MenuCarry::FistOnHip => [None, Some(hand(R, rig.hp + f * vec3(0.225 + hip, 0.085, -0.075), vec3(-0.55, -0.45, -0.70), vec3(-0.80, -0.10, 0.60), vec3(1.0, 0.05, 0.35), 0.9))],
         MenuCarry::Behind => [Some(hand(L, rig.hp + f * vec3(-0.075, 0.03, 0.205), vec3(0.75, -0.65, 0.10), vec3(0.10, 0.10, 1.0), vec3(-0.85, 0.0, 0.55), 0.35)),
             Some(hand(R, rig.hp + f * vec3(0.075, 0.05, 0.190), vec3(-0.75, -0.65, 0.10), vec3(-0.10, 0.10, 1.0), vec3(0.85, 0.0, 0.55), 0.7))],
         MenuCarry::Folded => [Some(hand(L, to.chest + f * vec3(0.085, -0.095, -0.235), vec3(1.0, 0.10, 0.25), vec3(0.20, 0.0, 1.0), vec3(-0.55, -0.80, -0.05), 0.35)),

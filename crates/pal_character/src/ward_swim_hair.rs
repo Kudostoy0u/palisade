@@ -33,9 +33,15 @@ fn strand(path: &[Vec3], width: f32, cut: &Cut, col: Rgb) -> MeshData {
     })
 }
 
-/// How a lock hangs from the head on: below the ear it swings with the hair joint.
+/// Keep the cap and parting pinned. The cloth solver starts a chain at 2%
+/// HairA and takes it over at 22%. Bring the first bend up behind the ear,
+/// staggering it around the skull so the hair does not hinge on a horizontal line.
 fn hang_weights(p: Vec3) -> [f32; JN] {
-    sway(smoothstep(1.62, 1.30, p.y))
+    let back = smoothstep(-0.028, 0.092, p.z);
+    let root = lerp(1.686, 1.721, back) - 0.012 * smoothstep(0.04, 0.10, p.x.abs());
+    let upper = smoothstep(root, root - 0.123, p.y);
+    let lower = smoothstep(root - 0.090, 1.31, p.y);
+    sway(0.26 * upper + 0.74 * lower)
 }
 
 /// Elevation (degrees) at which the hairline crosses the azimuth `az`.
@@ -233,7 +239,26 @@ pub fn leadline_hair(w: &Woman, kit: &mut Kit, base: Rgb, light: Rgb, ring_col: 
                 let c = mix_rgb([p.col[0], p.col[1], p.col[2]], light, 0.85 * far);
                 p.col[..3].copy_from_slice(&c);
             });
-            kit.custom(m, false, |p| sway(0.85 * smoothstep(0.02, 0.16, p.distance(knot))), 1.0, 3);
+            // The ring stays rigid. Bend just beyond it, then follow the tail
+            // through its arch even where the outer locks curl back in.
+            kit.custom(m, false, |p| {
+                let d = p.distance(knot);
+                sway(0.32 * smoothstep(0.025, 0.075, d) + 0.53 * smoothstep(0.060, 0.20, d))
+            }, 1.0, 3);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loose_hair_flexes_above_the_shoulders_but_stays_pinned_at_the_crown() {
+        let weight = |y| hang_weights(vec3(0.025, y, 0.10))[J::HairA as usize];
+        assert_eq!(weight(1.74), 0.);
+        assert!(weight(1.68) > 0.02 && weight(1.68) < 0.22);
+        assert!(weight(1.62) >= 0.22);
+        assert_eq!(weight(1.29), 1.);
     }
 }

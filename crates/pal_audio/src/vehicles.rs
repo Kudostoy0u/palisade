@@ -14,15 +14,18 @@ const REACH: f32 = 280.0;
 struct Motor { id: VehicleId, on: bool, since: f64, env: f32, rpm: f32, tick: f64, loose: bool }
 #[derive(Default)]
 pub(crate) struct Fleet { near: [Option<Motor>; NEAR], /// everything seen last frame: events do not say what kind of vehicle they are about
-    known: Vec<(VehicleId, VehicleKind, u8)>, ride: Option<VehicleId>, horn: Vec<(VehicleId, f64)>, crash: Vec<(VehicleId, f64)>, seen: f64, live: bool }
+    known: Vec<(VehicleId, VehicleKind, u8, Vec3)>, pub(crate) ride: Option<VehicleId>, horn: Vec<(VehicleId, f64)>, crash: Vec<(VehicleId, f64)>, seen: f64, live: bool, /// health of the own vehicle in the last frame, and when a hit on it was last heard
+    whole: Option<(VehicleId, f32)>, hit: f64 }
 impl Fleet {
     fn kind(&self, id: VehicleId) -> VehicleKind { self.known.iter().find(|k| k.0 == id).map_or(VehicleKind::Truck, |k| k.1) }
+    /// what a vehicle is and where it was in the last frame
+    pub(crate) fn place(&self, id: VehicleId) -> Option<(VehicleKind, Vec3)> { self.known.iter().find(|k| k.0 == id && k.3.is_finite()).map(|k| (k.1, k.3)) }
     pub(crate) fn forget(&mut self) { *self = Fleet::default() }
 }
 /// pitch of the pulse train, share of the high layer, level and brightness of the engine
 fn voice_of(kind: VehicleKind, rpm: f32, load: f32, plane: f32, wade: f32) -> (f32, f32, f32, f32) {
     let (a, b) = REV[kind as usize]; let hz = a + (b - a) * rpm; let hi = smooth(0.26, 0.62, rpm); let (pull, over) = (load.clamp(0.0, 1.0), (-load).clamp(0.0, 1.0));
-    let idle = [750.0, 2800.0, 1000.0, 3000.0][kind as usize]; let mut lp = (idle * (1.0 - 0.65 * rpm.clamp(0.0, 1.0)) + 8500.0 * pull.powf(0.7) + 3000.0 * rpm.max(0.0)) * (1.0 - 0.5 * over) * (1.0 - 0.6 * smooth(0.4, 1.2, wade)); if kind == VehicleKind::Skiff { lp *= 1.0 - 0.45 * smooth(0.05, 0.4, rpm) * (1.0 - plane) }
+    let idle = [750.0, 2450.0, 860.0, 2200.0][kind as usize]; let mut lp = (idle * (1.0 - 0.65 * rpm.clamp(0.0, 1.0)) + 8500.0 * pull.powf(0.7) + 3000.0 * rpm.max(0.0)) * (1.0 - 0.5 * over) * (1.0 - 0.6 * smooth(0.4, 1.2, wade)); if kind == VehicleKind::Skiff { lp *= 1.0 - 0.45 * smooth(0.05, 0.4, rpm) * (1.0 - plane) }
     (hz, hi, (0.58 + 0.42 * pull) * (1.0 - 0.30 * over), lp)
 }
 fn sane(v: &VehicleSnapshot) -> bool { v.pos.is_finite() && v.vel.is_finite() && v.rpm.is_finite() && v.load.is_finite() }
@@ -30,9 +33,11 @@ fn sane(v: &VehicleSnapshot) -> bool { v.pos.is_finite() && v.vel.is_finite() &&
 impl Audio {
     /// Engines, tyres, hulls, horns and fires. Call every frame with all vehicles; the four nearest get voices, the one the player sits in always.
     /// When the calls stop (pause, end of a match) everything fades out by itself.
-    pub fn vehicles(&mut self, all: &[VehicleSnapshot]) {
+    pub fn vehicles(&mut self, all: &[VehicleSnapshot]) { self.vehicles_with_rotors(all, |_| false) }
+    pub fn vehicles_with_rotors(&mut self, all: &[VehicleSnapshot], rotor: impl Fn(VehicleId)->bool) {
         let c = self.clock; let dt = ((c - self.fleet.seen) as f32).clamp(0.0, 0.1); let mut f = std::mem::take(&mut self.fleet); f.seen = c; f.live = true;
-        f.known.clear(); f.known.extend(all.iter().map(|v| (v.id, v.kind, v.stage))); f.horn.retain(|h| h.1 > c); f.crash.retain(|x| c - x.1 < 1.0);
+        f.known.clear(); f.known.extend(all.iter().map(|v| (v.id, v.kind, v.stage, v.pos))); f.horn.retain(|h| h.1 > c); f.crash.retain(|x| c - x.1 < 1.0);
+        self.own_hits(&mut f, all);
         // nearest vehicles that make a sound; one that already has voices keeps them unless another is clearly nearer
         let me = self.l.pos; let mut pick: [Option<(f32, usize)>; NEAR] = [None; NEAR];
         for (i, v) in all.iter().enumerate() {
@@ -44,15 +49,25 @@ impl Audio {
         for (k, s) in f.near.iter_mut().enumerate() { if s.is_some_and(|m| !pick.iter().flatten().any(|p| all[p.1].id == m.id)) { *s = None; self.hush_vehicle(k) } }
         for &(_, i) in pick.iter().flatten() {
             let v = &all[i]; let slot = match f.near.iter().position(|m| m.is_some_and(|m| m.id == v.id)) { Some(k) => k, None => match f.near.iter().position(|m| m.is_none()) { Some(k) => { f.near[k] = Some(Motor { id: v.id, on: v.engine, since: -9.0, env: 0.0, rpm: v.rpm, tick: 0.0, loose: true }); k } None => continue } };
-            if let Some(m) = &mut f.near[slot] { let horn = v.horn || f.horn.iter().any(|h| h.0 == v.id); self.motor(slot, m, v, f.ride == Some(v.id), horn, dt) }
+            if let Some(m) = &mut f.near[slot] { let horn = v.horn || f.horn.iter().any(|h| h.0 == v.id); self.motor(slot, m, v, f.ride == Some(v.id), horn, dt, rotor(v.id)) }
         }
         self.fleet = f;
+    }
+    /// Bullets that go into the vehicle the player sits in: no event names them, but its health drops without a crash or a fire.
+    fn own_hits(&mut self, f: &mut Fleet, all: &[VehicleSnapshot]) {
+        let Some(v) = all.iter().find(|v| Some(v.id) == f.ride && sane(v) && v.health.is_finite()) else { f.whole = None; return };
+        let lost = f.whole.filter(|w| w.0 == v.id).map_or(0.0, |w| w.1 - v.health);
+        f.whole = Some((v.id, v.health));
+        let bumped = f.crash.iter().any(|x| x.0 == v.id && f.seen - x.1 < 0.25);
+        if lost < 0.003 || v.stage >= 3 || bumped || f.seen - f.hit < 0.07 { return }
+        f.hit = f.seen;
+        self.play(Sfx::BodyHit, Play { pos: Some(v.pos), gain: (0.7 + lost * 6.0).min(1.1), threat: 0.6, ..Play::default() });
     }
     fn vloop(&mut self, slot: usize, part: u8, id: Sfx, gain: f32, rate: f32, lp: f32, pos: Vec3, threat: f32) {
         let gain = if gain.is_finite() { gain.clamp(0.0, 1.5) } else { 0.0 }; self.send(Cmd::Loop(LoopSet { slot: L_VEH + slot as u8 * PER + part, id: id as u16, gain, rate: if rate.is_finite() { rate.clamp(0.2, 3.5) } else { 1.0 }, lp, pos: Some(pos), occ: 0.38 * self.indoors, wide: false, threat }))
     }
     fn hush_vehicle(&mut self, slot: usize) { for part in 0..PER { self.send(Cmd::Stop { tag: LOOP_TAG | (L_VEH as u32 + slot as u32 * PER as u32 + part as u32), secs: 0.12 }) } }
-    fn motor(&mut self, slot: usize, m: &mut Motor, v: &VehicleSnapshot, own: bool, horn: bool, dt: f32) {
+    fn motor(&mut self, slot: usize, m: &mut Motor, v: &VehicleSnapshot, own: bool, horn: bool, dt: f32, rotor: bool) {
         use VehicleKind::*; let c = self.clock; let d = v.pos.distance(self.l.pos); let sp = v.vel.length();
         if v.engine && !m.on { m.since = c } m.on = v.engine;
         // the starter is a one-shot; the running engine comes in underneath as it catches
@@ -60,8 +75,8 @@ impl Audio {
         let r = if v.engine { v.rpm.clamp(0.0, 1.1) } else { -0.18 }; m.rpm += (r - m.rpm) * (dt * 16.0).min(1.0);
         // someone else's vehicle: pitch bends as it passes, and it counts as a danger that pushes the rest of the mix down
         let dop = if own { 1.0 } else { let u = (v.vel - self.l.vel).dot((self.l.pos - v.pos).normalize_or_zero()).clamp(-60.0, 60.0); 343.0 / (343.0 - u) }; let near = 1.0 - smooth(25.0, 130.0, d); let thr = if own { 0.0 } else { 0.8 * near }; let g = if own { 0.31 } else { 1.0 };
-        let (hz, hi, lev, mut lp) = voice_of(v.kind, m.rpm, v.load, v.plane.clamp(0.0, 1.0), v.wade); if own { lp = (lp * 0.42).clamp(450.0, 900.0) } // felt more than heard from the seat: the band where shots and steps live stays free
-        let k = v.kind as usize; let a = hi * std::f32::consts::FRAC_PI_2; let e = m.env * lev * g; let tail = if v.exhaust.is_finite() && v.exhaust.distance(v.pos) < 6.0 { v.exhaust } else { v.pos };
+        let (hz, hi, lev, mut lp) = voice_of(v.kind, m.rpm, v.load, v.plane.clamp(0.0, 1.0), v.wade); if own { lp = (lp * 0.78).clamp(950.0, 3200.0) } // felt more than heard from the seat: the band where shots and steps live stays free
+        let k = v.kind as usize; let a = hi * std::f32::consts::FRAC_PI_2; let e = m.env * lev * g * if own { 1.85 } else { 1.3 }; let tail = if v.exhaust.is_finite() && v.exhaust.distance(v.pos) < 6.0 { v.exhaust } else { v.pos };
         let [l0, h0] = sfx::VEHICLE_HZ[k]; self.vloop(slot, 0, [Sfx::TruckLow, Sfx::BuggyLow, Sfx::SkiffLow, Sfx::PlaneLow][k], e * a.cos() * if v.kind == Skiff { 1.0 - 0.5 * v.plane.clamp(0.0, 1.0) } else { 1.0 }, hz / l0 * dop, lp, tail, thr); self.vloop(slot, 1, [Sfx::TruckHigh, Sfx::BuggyHigh, Sfx::SkiffHigh, Sfx::PlaneHigh][k], e * a.sin(), hz / h0 * dop, lp, tail, thr);
         let (mut on, mut soft, mut skid) = (0.0f32, 0.0f32, 0.0f32); for w in &v.wheels { if w.grounded { on += 0.25; if !matches!(w.surface, Some(Surface::Concrete | Surface::Brick | Surface::Metal | Surface::Rock | Surface::Wood)) { soft += 0.25 } if w.skid.is_finite() { skid = skid.max(w.skid) } } }
         if on > 0.0 { if soft > on * 0.7 { m.loose = true } else if soft < on * 0.3 { m.loose = false } } let (gs, gl) = if own { (0.34, 0.12) } else { (1.0, 1.0) };
@@ -70,10 +85,14 @@ impl Audio {
             _ => {
                 if v.kind == Truck { self.vloop(slot, 2, Sfx::BedRattle, gs * smooth(1.5, 15.0, sp) * if m.loose { 1.0 } else { 0.5 } * (0.35 + 0.65 * on), 0.86 + sp / 90.0, 20_000.0 * if own { 0.055 } else { 1.0 }, v.pos, 0.0) }
                 else if v.kind == Plane { // wind in the wires: silent on the ground, loud in a dive
-                    self.vloop(slot, 2, Sfx::GearWhine, gs * smooth(20.0, 52.0, sp) * 0.5, (0.45 + sp / 80.0) * dop, 5000.0, v.pos, 0.0) }
+                    self.vloop(slot, 2, Sfx::LoopWind, gs * smooth(6.0, 38.0, sp) * 2.2, (0.45 + sp / 80.0) * dop, 5000.0, v.pos, 0.0) }
                 else { self.vloop(slot, 2, Sfx::GearWhine, g * m.env * smooth(2.0, 11.0, sp) * (0.22 + 0.78 * (-v.load).clamp(0.0, 1.0)), (0.32 + sp / 20.0) * dop, 20_000.0, v.pos, 0.0) }
                 self.vloop(slot, 3, if m.loose { Sfx::RollLoose } else { Sfx::RollHard }, gs * on * smooth(0.8, 19.0, sp), 0.72 + sp / 46.0, (1200.0 + 420.0 * sp) * gl, v.pos, 0.0);
-                self.vloop(slot, 4, if m.loose { Sfx::TyreScrub } else { Sfx::TyreSqueal }, gs * smooth(0.22, 0.85, skid) * smooth(1.5, 6.0, sp), 0.90 + 0.16 * skid.min(1.0), 20_000.0, v.pos, 0.0);
+                // a plane in the air has no tyres to hear: here the same voice shakes it as the wings lose their grip (`pal_vehicle` drops it at 11 to 15 m/s)
+                if rotor {
+                    self.vloop(slot,4,Sfx::Rotor15,m.env*g,(0.70+0.38*m.rpm)*dop,6500.,v.pos,0.)
+                } else if v.kind == Plane && v.airborne { self.vloop(slot, 4, Sfx::PlaneBuffet, if v.engine || sp > 6.0 { 1.0 - smooth(13.0, 18.5, sp) } else { 0.0 }, 0.9 + sp / 90.0, 20_000.0, v.pos, 0.0) } else
+                { self.vloop(slot, 4, if m.loose { Sfx::TyreScrub } else { Sfx::TyreSqueal }, gs * smooth(0.22, 0.85, skid) * smooth(1.5, 6.0, sp), 0.90 + 0.16 * skid.min(1.0), 20_000.0, v.pos, 0.0); }
             }
         }
         self.vloop(slot, 5, [Sfx::HornTruck, Sfx::HornBuggy, Sfx::HornSkiff, Sfx::HornBuggy][k], if horn { if own { 0.6 } else { 1.0 } } else { 0.0 }, dop, 20_000.0, v.pos, 0.0);
@@ -104,7 +123,7 @@ impl Audio {
                 if speed > 7.5 { self.vat(Sfx::CrashHeavy, vehicle, pos, (0.55 + speed / 34.0).min(1.2), 1.08 - 0.008 * speed.min(20.0), occ); if self.fleet.ride == Some(vehicle) && speed > 11.0 { self.send(Cmd::Dip { depth: 0.4, secs: 0.25 }) } } else { self.vat(Sfx::CrashLight, vehicle, pos, (0.25 + speed / 9.0).min(1.0), 1.0, occ) }
                 self.vat(impact(surface), vehicle, pos, 0.8, 0.85, occ) },
             Smash { vehicle, pos, speed, .. } => if self.crash(vehicle, 0.12) { self.vat(Sfx::CrashLight, vehicle, pos, (0.5 + speed / 25.0).min(1.1), 0.94, occ) },
-            Land { vehicle, pos, speed, air, surface } => { let g = (0.25 + speed / 12.0 + air * 0.25).clamp(0.0, 1.1); if speed + air * 4.0 > 1.6 { if kind(self, vehicle) == Skiff { self.vat(Sfx::HullSlap, vehicle, pos, g, 1.05 - 0.1 * g, occ) } else { let r = if kind(self, vehicle) == Buggy { 1.18 } else { 0.95 }; self.vat(Sfx::WheelsDown, vehicle, pos, g, r, occ); if surface == Surface::Water { self.vat(Sfx::Plunge, vehicle, pos, g * 0.6, 1.2, occ) } } } }
+            Land { vehicle, pos, speed, air, surface } => { let g = (0.25 + speed / 12.0 + air * 0.25).clamp(0.0, 1.1); if speed + air * 4.0 > 1.6 { if kind(self, vehicle) == Skiff { self.vat(Sfx::HullSlap, vehicle, pos, g, 1.05 - 0.1 * g, occ) } else { let r = if kind(self, vehicle) == Buggy { 1.18 } else { 0.95 }; self.vat(Sfx::WheelsDown, vehicle, pos, g, r, occ); if self.fleet.ride == Some(vehicle) && g > 0.45 { self.vat(Sfx::SpringsDown, vehicle, pos, g * 1.3, r, occ) } if surface == Surface::Water { self.vat(Sfx::Plunge, vehicle, pos, g * 0.6, 1.2, occ) } } } }
             Splash { vehicle, pos, speed } => self.vat(Sfx::Plunge, vehicle, pos, (0.35 + speed / 14.0).clamp(0.0, 1.1), 1.0, occ),
             Ram { vehicle, pos, speed, .. } => self.vat(Sfx::RamBody, vehicle, pos, (0.5 + speed / 20.0).min(1.15), 1.0, occ),
             Condition { vehicle, stage, pos } => { let worse = self.fleet.known.iter().find(|k| k.0 == vehicle).is_none_or(|k| stage >= k.2); if worse { match stage { 1 => self.vat(Sfx::CrashLight, vehicle, pos, 0.5, 0.8, occ), 2 => self.vat(Sfx::VehicleSteam, vehicle, pos, 1.0, 1.0, occ), 3 => self.vat(Sfx::VehicleIgnite, vehicle, pos, 1.0, 1.0, occ), _ => {} } } }

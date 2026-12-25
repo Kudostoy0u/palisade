@@ -36,7 +36,7 @@ const SMALLEST: f32 = 0.70;
 
 /// The colour of a mate: that of his place, or the one the player chose for all of them.
 /// Colour vision comes later, for the whole interface (`Ui::recolour`).
-fn mate_colour(h: &HudState, place: u8) -> Col {
+pub(crate) fn mate_colour(h: &HudState, place: u8) -> Col {
     match h.settings.mate_colour {
         0 => PLACE_COLOURS[place as usize % PLACES],
         chosen => PLACE_COLOURS[(chosen as usize - 1) % PLACES],
@@ -203,6 +203,7 @@ impl Ui {
         let panel = panel(hud::sides(cx).0, h.team.len());
         let mut beside = [(0.0, 0); PLACES];
         let mut count = 0;
+        let mut tags: Vec<Vec2> = Vec::with_capacity(PLACES);
         for (index, mate) in h.team.iter().take(PLACES).enumerate().filter(|(_, mate)| !out(mate)) {
             let seen = h.cam.project(mate.pos + Vec3::Y * OVER_HEAD, h.size).map(|p| vec2(p.x, p.y) / cx.p.u);
             let Some(at) = seen.filter(|p| frame.has(*p) && !panel.has(*p)) else {
@@ -214,6 +215,8 @@ impl Ui {
             let down = matches!(mate.state, MateState::Down { .. });
             // nothing may hide what the player aims at
             let clear = ((at - middle).length() / AIM_ROOM).clamp(0.25, 1.0);
+            let at = above(&tags, at);
+            tags.push(at);
             let before = cx.p.alpha;
             cx.p.alpha *= if down { 1.0 } else { clear * (1.0 - 0.8 * h.scope.clamp(0.0, 1.0)) };
             self.head_mark(cx, at, mate, down, true);
@@ -275,6 +278,7 @@ impl Ui {
         let ink = if down { pal::CHALK } else { colour };
         stakes(&mut cx.p, vec2(q.x + 6.0 * k + mark * 0.5, q.cy() - 1.0), mate.place, 13.0 * k, ink);
         cx.p.textc(style, q.x + mark + 6.0 * k, q.cy() - 1.0, &text);
+        downed::strength_on_tag(&mut cx.p, q, mate.state);
     }
 
     /// A mate on a map: a disc with his stakes. `size` 1 is that of the big map.
@@ -325,6 +329,24 @@ impl Ui {
             self.mate_row(cx, r(x - 11.0, y + 18.0 + i as f32 * (ROW + ROW_GAP), width + 22.0, ROW), mate);
         }
     }
+}
+
+/// Moves a tag up until it stands above those already there; the closer they are, the more, so nothing jumps.
+fn above(tags: &[Vec2], at: Vec2) -> Vec2 {
+    const WIDTH: f32 = 76.0;
+    const HEIGHT: f32 = 27.0;
+    const SOFT: f32 = 14.0;
+    let mut at = at;
+    for _ in tags {
+        for tag in tags {
+            let beside = unit((WIDTH - (tag.x - at.x).abs()) / SOFT);
+            let over = HEIGHT - (tag.y - at.y);
+            if beside > 0.0 && over > 0.0 && over < 2.0 * HEIGHT {
+                at.y -= over * beside;
+            }
+        }
+    }
+    at
 }
 
 /// 0..100 as a part of a bar.
@@ -378,6 +400,18 @@ mod tests {
 
     fn mate(place: u8, state: MateState, pos: Vec3) -> MateHud {
         MateHud { name: "Rook".into(), place, health: 80.0, shield: 50.0, state, pos, ..Default::default() }
+    }
+
+    #[test]
+    fn far_mates_beside_each_other_keep_their_tags_apart() {
+        let mut tags: Vec<Vec2> = vec![];
+        for at in [vec2(1100.0, 310.0), vec2(1108.0, 322.0), vec2(1130.0, 330.0)] {
+            tags.push(above(&tags, at));
+        }
+        for (i, a) in tags.iter().enumerate() {
+            assert!(tags[..i].iter().all(|b| (a.y - b.y).abs() >= 26.9), "{tags:?}");
+        }
+        assert_eq!(above(&tags, vec2(700.0, 310.0)), vec2(700.0, 310.0), "far away nothing moves");
     }
 
     #[test]

@@ -9,9 +9,9 @@ pub mod num {
     /// seconds of fire until too hot, seconds to cool from there; hot guns wait until the heat is down to this share
     pub const HOT: f32 = 3.0; pub const COOL: f32 = 4.0; pub const AGAIN: f32 = 0.35;
     /// both meet this far ahead; no shot goes farther than RANGE, m; spread, radians
-    pub const MEET: f32 = 120.0; pub const RANGE: f32 = 260.0; pub const SPREAD: f32 = 0.010;
+    pub const MEET: f32 = 120.0; pub const RANGE: f32 = 260.0; pub const SPREAD: f32 = 0.007;
     /// damage of one shot to a person, to a vehicle, to a build or thing
-    pub const DAMAGE: (f32, f32, f32) = (9.0, 26.0, 34.0);
+    pub const DAMAGE: (f32, f32, f32) = (14.0, 26.0, 34.0);
 }
 use num::*;
 /// Muzzles in model space, left and right: outside the propeller, whose tips turn 1.15 m round (0, 1.52).

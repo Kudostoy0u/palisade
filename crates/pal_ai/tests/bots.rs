@@ -65,10 +65,17 @@ fn watch(s: &mut Sim, m: Option<&CropMap>, from: Vec2, at: Vec2, crouch: bool, w
         assert!(watch(&mut s, None, from, at, true, 0.0, 6.0).0, "without the crop map he must be seen, or this proves nothing");
         let (still, k0) = watch(&mut s, Some(&m), from, at, true, 0.0, 6.0); let (stand, k1) = watch(&mut s, Some(&m), from, at, false, 0.0, 6.0); let (moving, k2) = watch(&mut s, Some(&m), from, at, true, 2.0, 12.0); let off = k2.map(|k| k.pos.distance(s.actors[0].mv.pos)); let near = watch(&mut s, Some(&m), at + vec2(0.0, 1.8), at, true, 0.0, 4.0).0;
         println!("wheat {h} m, 3 m of it, {:.1} m apart, ground {:+.2} m: crouched still seen {still} known {:?}; standing seen {stand} head {:?} body {:?}; crouched moving seen {moving} known {:?} place off by {off:.1?} m; at 1.8 m seen {near}", at.distance(from), s.phys.ground(at.x, at.y) - s.phys.ground(from.x, from.y), k0.map(|k| k.aware), k1.map(|k| k.head), k1.map(|k| k.body), k2.map(|k| k.aware));
-        if h >= 1.4 { assert!(!still && k0.is_none_or(|k| k.aware < 1.0)); let k = k1.expect("standing"); assert!(stand && k.head && !k.body); let k = k2.expect("moving"); assert!(!moving && k.aware > 0.5 && k.err > 0.5 && off.is_some_and(|o| o < 6.0)); assert!(near, "at arm's length he is found") } hides.push((h, !still)) }
+        if h >= 1.4 { assert!(!still && k0.is_none_or(|k| k.aware < 1.0)); let k = k1.expect("standing"); assert!(stand && k.head && !k.body); let k = k2.expect("moving"); assert!(!moving && k.aware > 0.5 && k.err > 0.5 && off.is_some_and(|o| o < 6.0)); assert!(near, "at arm's length he is found") } assert!(h < 1.25 || !still, "crouched and still in {h} m of wheat, and seen"); hides.push((h, !still)) }
     println!("hides a crouched player: {hides:?}"); { // and the wheat as it is planted today
-        let m = CropMap::new(&island().1, r); let q = edge(&s, &m, 1.0, 1.9).expect("a wheat field"); let (at, from) = (q + vec2(0.0, 1.0 - 3.1), q + vec2(0.0, 1.0 + 4.0)); println!("today's wheat, {:.1} m at {q:.0}: crouched still seen {}", m.height(at), watch(&mut s, Some(&m), from, at, true, 0.0, 6.0).0) } let m = grown(1.2);
-    let q = edge(&s, &m, 1.9, 2.8).expect("a maize field"); let (at, from) = (q + vec2(0.0, 1.0 - 3.1), q + vec2(0.0, 5.0)); let (seen, _) = watch(&mut s, Some(&m), from, at, false, 0.0, 6.0); println!("standing in {:.1} m maize: seen {seen}", m.height(q)); assert!(!seen);
+        let m = CropMap::new(&island().1, r); let q = edge(&s, &m, 1.0, 1.9).expect("a wheat field"); let (at, from) = (q + vec2(0.0, 1.0 - 3.1), q + vec2(0.0, 1.0 + 4.0)); println!("today's wheat, {:.1} m at {q:.0}: crouched still seen {}", m.height(at), watch(&mut s, Some(&m), from, at, true, 0.0, 6.0).0) }
+    // no field crop hides somebody who stands, not even the tallest that is planted today; only the maze does (tests/maze.rs)
+    let m = CropMap::new(&island().1, r);
+    let field = |low: f32| edge(&s, &m, low, (low + 0.9).min(AiDirector::TALL_CROP));
+    let tallest = (8..19).rev().map(|h| h as f32 * 0.1 - 0.05).find_map(field).expect("a crop");
+    let (at, from) = (tallest + vec2(0.0, 1.0 - 3.1), tallest + vec2(0.0, 5.0));
+    let (seen, k) = watch(&mut s, Some(&m), from, at, false, 0.0, 6.0);
+    println!("standing in the tallest crop, {:.1} m: seen {seen}", m.height(tallest));
+    assert!(seen && k.is_some_and(|k| k.head), "somebody standing is hidden by {:.1} m of crop", m.height(tallest));
 }
 /// A real bot with a rifle meets somebody at the edge of the wheat who ducks 6 m into it. With crops it loses him, searches the place, and finds him mostly when he moves.
 #[test] fn lost_and_searched_in_wheat() {
@@ -95,16 +102,87 @@ fn watch(s: &mut Sim, m: Option<&CropMap>, from: Vec2, at: Vec2, crouch: bool, w
         before += s.phys.line_clear(eye, head, |o| matches!(o, phys::Owner::Piece(p) if p != first)) as u32; after += s.phys.line_clear(eye, head, |_| false) as u32 }
     println!("cover: match time {:.0} s, {n} spots, head open to the shooter with the first wall only {before}, with the rule {after}; {two} needed a second wall", s.time); assert!(n >= 200 && after * 4 <= before.max(4), "{before} -> {after}");
 }
-/// Attack runs from the air: whoever stands in the lane has left it, or stands behind something, three seconds later; whoever stands far beside it does not care.
-#[test] fn an_attack_run_clears_the_lane() {
-    let (mut hit, mut left, mut calm) = (0, 0, 0);
-    for seed in 0..12u64 {
-        let (mut s, mut ai, mut inp) = start(40 + seed, 6, true); ai.drive(&s, 0, false); for _ in 0..60 { ai.think(&s, &mut inp); s.step(&inp); s.events.clear() }
-        let p = s.actors[1].mv.pos; let ang = seed as f32 * 0.7; let flat = vec3(ang.cos(), 0.0, ang.sin()); let from = p - flat * 150.0 + Vec3::Y * 45.0; let dir = (p - from).normalize(); let far = s.actors.iter().skip(2).find(|a| (a.mv.pos - p).length() > 60.0).map(|a| a.id);
-        for k in 0..180 { let at = from + dir * (k as f32 * DT * 30.0); ai.raid(&s, 0, at, dir); ai.think(&s, &mut inp); s.step(&inp); s.events.clear() }
-        let at = from + dir * 90.0; let a = &s.actors[1]; let q = a.mv.pos + Vec3::Y * 0.8 - at; let off = (q - dir * q.dot(dir)).length(); let hidden = !s.phys.line_clear(at, a.mv.pos + Vec3::Y * 1.0, |_| false); hit += 1; if off > 5.0 || hidden { left += 1 }
-        if far.is_some_and(|f| ai.bot(f).is_some_and(|b| b.raid.is_none())) { calm += 1 }
-        for _ in 0..240 { ai.think(&s, &mut inp); s.step(&inp); s.events.clear() } assert!(ai.bot(1).is_some_and(|b| b.raid.is_none()) || !s.actors[1].alive, "never goes back to its day");
+/// One attack run: is the bot out of the lane or behind something after three seconds, and does somebody far beside it not care?
+fn attack_run(seed: u64) -> (bool, bool) {
+    let (mut s, mut ai, mut inp) = start(40 + seed, 6, true);
+    ai.drive(&s, 0, false);
+    let mut step = |s: &mut Sim, ai: &mut AiDirector| {
+        ai.think(s, &mut inp);
+        s.step(&inp);
+        s.events.clear();
+    };
+    for _ in 0..60 {
+        step(&mut s, &mut ai);
     }
-    println!("{left} of {hit} out of the lane or behind something after 3 s, {calm} others calm"); assert!(left * 4 >= hit * 3, "{left} of {hit}");
+    let p = s.actors[1].mv.pos;
+    let heading = seed as f32 * 0.7;
+    let from = p - vec3(heading.cos(), 0.0, heading.sin()) * 150.0 + Vec3::Y * 45.0;
+    let dir = (p - from).normalize();
+    let far = s.actors.iter().skip(2).find(|a| a.mv.pos.distance(p) > 60.0).map(|a| a.id);
+    for k in 0..180 {
+        ai.raid(&s, 0, from + dir * (k as f32 * DT * 30.0), dir);
+        step(&mut s, &mut ai);
+    }
+    let plane = from + dir * 90.0;
+    let feet = s.actors[1].mv.pos;
+    let q = feet + Vec3::Y * 0.8 - plane;
+    let off = (q - dir * q.dot(dir)).length();
+    let hidden = !s.phys.line_clear(plane, feet + Vec3::Y, |_| false);
+    let calm = far.is_some_and(|f| ai.bot(f).is_some_and(|b| b.raid.is_none()));
+    for _ in 0..240 {
+        step(&mut s, &mut ai);
+    }
+    assert!(ai.bot(1).is_some_and(|b| b.raid.is_none()) || !s.actors[1].alive, "seed {seed}: never goes back to its day");
+    (off > 5.0 || hidden, calm)
+}
+
+/// Attack runs from the air: whoever stands in the lane has left it, or stands behind something, three seconds later.
+#[test]
+fn an_attack_run_clears_the_lane() {
+    const SPOTS: u64 = 240;
+    island();
+    // built before the parallel part: a worker that builds it waits for the others, and they wait for the island
+    island();
+    let runs: Vec<(bool, bool)> = (0..SPOTS).into_par_iter().map(attack_run).collect();
+    let left = runs.iter().filter(|r| r.0).count();
+    let calm = runs.iter().filter(|r| r.1).count();
+    println!("{left} of {SPOTS} out of the lane or behind something after 3 s, {calm} others calm");
+    // the share was 9 of 12; more spots, not a lower share (the Director, 24 Dec 04:14)
+    assert!(left * 4 >= SPOTS as usize * 3, "{left} of {SPOTS}");
+}
+
+/// Crops of 1.3 m: whoever crouches there with his gun silent is hidden from beyond 8 m, but not from near, not after a
+/// shot, not standing, and not where the crop is too low.
+#[test]
+fn crouching_in_low_crops_hides() {
+    let assets = &island().0;
+    let mut world = pal_world::generate(1, assets);
+    let mut grown = |tip: f32| {
+        for o in &mut world.objects {
+            let asset = assets.asset(o.mesh);
+            if asset.name.starts_with("nature/crop") {
+                o.scale = tip / asset.max.y;
+            }
+        }
+        CropMap::new(&world, assets)
+    };
+    let (mut s, _, _) = start(2, 1, true);
+    let (low, right) = (grown(0.8), grown(1.3));
+    let field = edge(&s, &right, 0.95, 1.35).expect("a field");
+    // 5 m inside the field, seen from `away` metres
+    let hider = field + vec2(0.0, 1.0 - 5.0);
+    let mut seen = |crops: &CropMap, away: f32, crouch: bool, quiet: bool| {
+        s.actors[0].since_shot = if quiet { 100_000 } else { 0 };
+        watch(&mut s, Some(crops), hider + vec2(0.0, away), hider, crouch, 0.0, 6.0).0
+    };
+    let cases = [
+        ("crouched, 12 m", seen(&right, 12.0, true, true), false),
+        ("standing, 12 m", seen(&right, 12.0, false, true), true),
+        ("just fired, 12 m", seen(&right, 12.0, true, false), true),
+        ("crouched in 0.8 m, 12 m", seen(&low, 12.0, true, true), true),
+    ];
+    println!("crop 1.3 m (map {:.1} m), seen: {cases:?}", right.height(hider));
+    for (what, seen, wanted) in cases {
+        assert_eq!(seen, wanted, "{what}");
+    }
 }

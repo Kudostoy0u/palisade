@@ -82,7 +82,7 @@ impl Form {
     /// Arm radius-field. s along the arm; includes the deltoid.
     pub fn arm(&self, p: Vec3) -> f32 {
         let c = arm_co(ax(p)); let [v, z] = self.arm.at(c.x); let r = super_ell(c.z, c.y, z, v, v, 2.1);
-        let cap = -0.045 - c.x; let d = if cap > -0.03 { si(r, cap, 0.05) } else { r }; d.max(c.x - 0.62)
+        let cap = -0.045 - c.x; si(r, cap, 0.05).max(c.x - 0.62) // no shortcut far from the cap: where it began, a line would run across the shoulder
     }
     pub fn arm_r(&self, s: f32) -> f32 { let [v, z] = self.arm.at(s); (v + z) * 0.5 }
     pub fn leg(&self, p: Vec3) -> f32 { let q = ax(p); let [a, f, b, dx] = self.leg.at(p.y); super_ell(q.x - leg_x(p.y) - dx, -q.z, a, f, b, 2.1).max(p.y - 0.985) }

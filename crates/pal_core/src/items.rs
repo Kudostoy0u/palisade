@@ -44,7 +44,13 @@ const NO_BOT: BotRule = BotRule { role: BotRole::None, range: 1.4, worth: 0.0, p
 const fn bot(role: BotRole, range: f32, worth: f32, per_rarity: f32) -> BotRule { BotRule { role, range, worth, per_rarity, ..NO_BOT } }
 const fn pile(role: BotRole, worth: f32, per_count: f32, count_cap: u32) -> BotRule { BotRule { role, worth, per_count, count_cap, ..NO_BOT } }
 const fn def(kind: K, name: &'static str, mesh: &'static str, class: ItemClass, hold: Hold) -> ItemDef { ItemDef { kind, name, mesh, class, hold, ammo: None, stack: 1, rarity: (Common, Common), odds: [0.0; 3], found: 1, charges: 0, mag: 0, belt: false, bot: NO_BOT, like: kind, ready: true } }
-const fn rounds(k: K) -> u32 { match k { K::AssaultRifle | K::Smg => 40, K::BattleRifle => 35, K::BullpupRifle => 42, K::Pistol => 18, K::PumpShotgun | K::Sniper => 5, K::TacShotgun => 8, K::Launcher => 1, K::Minigun => 100, K::HeavyShotgun => 7, K::CompactSmg => 50, K::CombatShotgun => 20, _ => 0 } }
+const fn rounds(k: K) -> u32 { match k {
+    K::AssaultRifle | K::BattleRifle | K::Smg | K::CompactSmg => 40,
+    K::BurstRifle | K::BullpupRifle | K::Revolver => 30,
+    K::Pistol | K::HeavyPistol => 18, K::PumpShotgun | K::HeavyShotgun => 5,
+    K::TacShotgun | K::CombatShotgun => 8, K::Sniper | K::HeavySniper | K::Launcher => 1,
+    K::Minigun => 100, K::SawnOff => 2, K::DrumLauncher => 6, _ => 0,
+} }
 #[allow(clippy::too_many_arguments)]
 const fn gun(kind: K, name: &'static str, mesh: &'static str, hold: Hold, ammo: u8, rarity: (Rarity, Rarity), odds: [f32; 3], bot: BotRule) -> ItemDef { ItemDef { ammo: Some(ammo), rarity, odds, bot, mag: rounds(kind), belt: matches!(kind, K::Minigun), ..def(kind, name, mesh, Gun, hold) } }
 #[allow(clippy::too_many_arguments)]
@@ -54,16 +60,17 @@ const fn fish(kind: K, name: &'static str, mesh: &'static str, stack: u32) -> It
 /// Not finished: exists in the game and in cheats, but no loot table hands it out.
 const fn wip(d: ItemDef, like: K) -> ItemDef { ItemDef { ready: false, like, ..d } }
 
-const ANY: (Rarity, Rarity) = (Common, Legendary);
+const LOW: (Rarity, Rarity) = (Common, Rare);
 const HIGH: (Rarity, Rarity) = (Epic, Legendary);
 /// Indexed by `ItemKind as usize`.
 pub const ITEMS: [ItemDef; ITEM_KINDS] = [
     def(K::Pickaxe, "Salvage Pick", "gear/pickaxe", Tool, Hold::Pickaxe),
-    gun(K::AssaultRifle, "Assault Rifle", "gear/ar", Hold::Rifle, 1, (Common, Rare), [27.0, 27.0, 30.0], bot(BotRole::Mid, 24.0, 62.0, 8.0)),
-    gun(K::PumpShotgun, "Pump Shotgun", "gear/pump", Hold::Shotgun, 3, ANY, [18.0, 18.0, 18.0], bot(BotRole::Close, 4.5, 58.0, 8.0)),
-    gun(K::TacShotgun, "Tactical Shotgun", "gear/tac", Hold::Shotgun, 3, ANY, [13.0, 13.0, 8.0], bot(BotRole::Close, 4.5, 52.0, 8.0)),
-    gun(K::Smg, "SMG", "gear/smg", Hold::Smg, 0, ANY, [17.0, 17.0, 12.0], bot(BotRole::Mid, 9.0, 50.0, 8.0)),
-    gun(K::Pistol, "Pistol", "gear/pistol", Hold::Pistol, 0, ANY, [14.0, 14.0, 0.0], bot(BotRole::Mid, 13.0, 24.0, 6.0)),
+    gun(K::AssaultRifle, "Assault Rifle", "gear/ar", Hold::Rifle, 1, LOW, [20.0, 20.0, 22.0], bot(BotRole::Mid, 24.0, 62.0, 8.0)),
+    gun(K::PumpShotgun, "Pump Shotgun", "gear/pump", Hold::Shotgun, 3, LOW, [18.0, 18.0, 18.0], bot(BotRole::Close, 4.5, 58.0, 8.0)),
+    // Keep the old index for saved data only.
+    wip(gun(K::TacShotgun, "Combat Shotgun", "gear/tac", Hold::Shotgun, 3, HIGH, [0.0; 3], bot(BotRole::Close, 7.0, 58.0, 8.0)), K::CombatShotgun),
+    gun(K::Smg, "SMG", "gear/smg", Hold::Smg, 0, LOW, [21.0, 21.0, 15.0], bot(BotRole::Mid, 9.0, 50.0, 8.0)),
+    gun(K::Pistol, "Pistol", "gear/pistol", Hold::Pistol, 0, LOW, [14.0, 14.0, 0.0], bot(BotRole::Mid, 13.0, 24.0, 6.0)),
     gun(K::Sniper, "Bolt-Action Sniper", "gear/sniper", Hold::Sniper, 2, (Rare, Legendary), [7.0, 7.0, 18.0], bot(BotRole::Long, 75.0, 34.0, 6.0)),
     gun(K::Launcher, "Rocket Launcher", "gear/launcher", Hold::Launcher, 4, (Rare, Legendary), [3.0, 3.0, 14.0], bot(BotRole::Blast, 22.0, 26.0, 6.0)),
     some(K::Grenade, "Frag Grenade", "gear/grenade", Throwable, Hold::Throwable, 6, 3, Common, [14.0, 14.0, 0.0], pile(BotRole::Blast, 20.0, 4.0, 6)),
@@ -80,16 +87,24 @@ pub const ITEMS: [ItemDef; ITEM_KINDS] = [
     fish(K::FishSprat, "Tidy Sprat", "gear/fish_sprat", 6), fish(K::FishDab, "Lantern Dab", "gear/fish_dab", 4), fish(K::FishBream, "Saltback Bream", "gear/fish_bream", 3), fish(K::FishBrass, "Brasscheek", "gear/fish_brass", 3),
     fish(K::FishWireling, "Wireling", "gear/fish_wireling", 3), fish(K::FishChar, "Squall Char", "gear/fish_char", 3), fish(K::FishPerch, "Glass Perch", "gear/fish_perch", 3),
     // real gun types (docs/ART_BIBLE.md 7), appended group by group
-    gun(K::BattleRifle, "Heavy Assault Rifle", "gear/battle_rifle", Hold::Rifle, 1, HIGH, [3.0, 3.0, 17.0], bot(BotRole::Mid, 28.0, 66.0, 8.0)),
-    wip(gun(K::Minigun, "Minigun", "gear/minigun", Hold::Hip, 0, HIGH, [3.0, 5.0, 12.0], bot(BotRole::Mid, 18.0, 44.0, 6.0)), K::Smg),
-    wip(gun(K::HeavyShotgun, "Heavy Shotgun", "gear/heavy_shotgun", Hold::Shotgun, 3, HIGH, [2.5, 2.5, 11.5], bot(BotRole::Close, 6.0, 62.0, 8.0)), K::PumpShotgun),
-    wip(gun(K::BullpupRifle, "Scoped Burst Rifle", "gear/bullpup_rifle", Hold::Rifle, 1, HIGH, [3.3, 3.3, 13.0], bot(BotRole::Mid, 38.0, 60.0, 8.0)), K::AssaultRifle),
-    wip(gun(K::CompactSmg, "Compact SMG", "gear/compact_smg", Hold::Smg, 0, HIGH, [3.0, 3.0, 12.0], bot(BotRole::Mid, 9.0, 60.0, 8.0)), K::Smg),
-    wip(gun(K::CombatShotgun, "Combat Shotgun", "gear/combat_shotgun", Hold::Shotgun, 3, (Rare, Legendary), [3.0, 3.0, 14.0], bot(BotRole::Close, 7.0, 58.0, 8.0)), K::TacShotgun),
-    wip(some(K::ShockwaveGrenade, "Shockwave Grenade", "gear/shockwave", Throwable, Hold::Throwable, 6, 2, Epic, [5.0, 6.0, 0.0], pile(BotRole::Escape, 14.0, 3.0, 6)), K::Grenade),
+    gun(K::BattleRifle, "Assault Rifle", "gear/battle_rifle", Hold::Rifle, 1, HIGH, [16.0, 16.0, 19.0], bot(BotRole::Mid, 24.0, 62.0, 8.0)),
+    gun(K::Minigun, "Minigun", "gear/minigun", Hold::Hip, 0, HIGH, [12.0, 13.0, 15.0], bot(BotRole::Mid, 18.0, 44.0, 6.0)),
+    gun(K::HeavyShotgun, "Pump Shotgun", "gear/heavy_shotgun", Hold::Shotgun, 3, HIGH, [4.5, 4.5, 11.5], bot(BotRole::Close, 4.5, 58.0, 8.0)),
+    gun(K::BullpupRifle, "Burst Rifle", "gear/bullpup_rifle", Hold::Rifle, 1, HIGH, [3.3, 3.3, 13.0], bot(BotRole::Mid, 28.0, 58.0, 8.0)),
+    gun(K::CompactSmg, "SMG", "gear/compact_smg", Hold::Smg, 0, HIGH, [3.8, 3.8, 13.0], bot(BotRole::Mid, 9.0, 50.0, 8.0)),
+    gun(K::CombatShotgun, "Combat Shotgun", "gear/combat_shotgun", Hold::Shotgun, 3, HIGH, [6.0, 6.0, 14.0], bot(BotRole::Close, 7.0, 58.0, 8.0)),
+    some(K::ShockwaveGrenade, "Shockwave Grenade", "gear/shockwave", Throwable, Hold::Throwable, 6, 2, Epic, [5.0, 6.0, 0.0], pile(BotRole::Escape, 14.0, 3.0, 6)),
     // rules in pal_sandbox: the grappler's `Stack::mag` counts down, pads stack in `count`
-    wip(ItemDef { rarity: HIGH, odds: [4.0, 5.0, 0.0], charges: 8, bot: bot(BotRole::Escape, 1.4, 20.0, 4.0), ..def(K::Grappler, "Grappler", "gear/grappler", Gadget, Hold::Pistol) }, K::Pistol),
+    ItemDef { rarity: HIGH, odds: [4.0, 5.0, 0.0], charges: 8, bot: bot(BotRole::Escape, 1.4, 20.0, 4.0), ..def(K::Grappler, "Grappler", "gear/grappler", Gadget, Hold::Rifle) },
     some(K::LaunchPad, "Launch Pad", "gear/launch_pad_folded", Gadget, Hold::Throwable, 2, 1, Epic, [3.0, 5.0, 0.0], pile(BotRole::Escape, 16.0, 3.0, 2)),
+    gun(K::HeavyPistol, "Pistol", "gear/heavy_pistol", Hold::Pistol, 0, HIGH, [4.0, 4.0, 7.0], bot(BotRole::Mid, 13.0, 24.0, 6.0)),
+    gun(K::HeavySniper, "Heavy Sniper Rifle", "gear/heavy_sniper", Hold::Sniper, 2, HIGH, [2.0, 2.0, 9.0], bot(BotRole::Long, 90.0, 38.0, 6.0)),
+    gun(K::BurstRifle, "Burst Rifle", "gear/burst_rifle", Hold::Rifle, 1, LOW, [10.0, 10.0, 0.0], bot(BotRole::Mid, 28.0, 58.0, 8.0)),
+    gun(K::Revolver, "Thermal AR", "gear/revolver", Hold::Rifle, 1, HIGH, [5.0, 5.0, 10.0], bot(BotRole::Mid, 50.0, 62.0, 8.0)),
+    // shares are drafts. No rarity above Epic for the double barrel: one shot to the body stays under 100, both together under 200 (Head of play)
+    wip(gun(K::SawnOff, "Double Barrel", "gear/sawn_off", Hold::Shotgun, 3, (Rare, Epic), [5.0, 5.0, 8.0], bot(BotRole::Close, 3.0, 50.0, 8.0)), K::PumpShotgun),
+    wip(gun(K::DrumLauncher, "Grenade Launcher", "gear/drum_launcher", Hold::Launcher, 4, HIGH, [2.0, 2.0, 9.0], bot(BotRole::Blast, 18.0, 28.0, 6.0)), K::Launcher),
+    some(K::SpikeTrap, "Spike Trap", "gear/spike_trap", Gadget, Hold::Throwable, 4, 2, Rare, [6.0, 7.0, 0.0], bot(BotRole::None, 0.0, 0.0, 0.0)),
 ];
 
 impl ItemKind {

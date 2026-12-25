@@ -89,9 +89,25 @@ pub struct Frames {
     used: Used,
     smallest_scale: f32,
     quiet: f32,
+    last_present: Option<f64>,
+    intervals: Vec<f32>,
+    missed: usize,
 }
 
 impl Frames {
+    // Metal reports zero for a drawable that was never displayed. Keep these
+    // separate from CPU frame intervals so a steady update rate cannot hide judder.
+    pub fn presented(&mut self, shown: Vec<(u64, f64)>) {
+        for (_, stamp) in shown {
+            if stamp <= 0.0 { self.missed += 1; continue }
+            if let Some(prev) = self.last_present {
+                if stamp <= prev { continue }
+                self.intervals.push(((stamp - prev) * 1000.0) as f32);
+            }
+            self.last_present = Some(stamp);
+        }
+    }
+
     /// Call at the start of every frame, with what the frame before it did. The time between two calls is the frame's length:
     /// it holds the game, the drawing and all waiting.
     pub fn next(&mut self, did: Did) {
@@ -166,6 +182,14 @@ impl Frames {
                 d.at.z,
             )
         });
+        if line.is_some() && !self.intervals.is_empty() {
+            self.intervals.sort_by(f32::total_cmp);
+            let n = self.intervals.len();
+            crate::info!("display", "{}: {n} presentations, interval ms p50 {:.2} p95 {:.2} max {:.2}, {} not shown",
+                d.screen, self.intervals[n / 2], self.intervals[n * 95 / 100], self.intervals[n - 1], self.missed);
+        }
+        self.intervals.clear();
+        self.missed = 0;
         self.ms.clear();
         self.gpu.clear();
         (self.late, self.seconds, self.used) = (0, 0.0, Used::default());

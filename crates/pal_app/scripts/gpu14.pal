@@ -1,0 +1,8 @@
+# shot applies live tuning before comparing fixed Metal frames.
+expect screen=Menu
+play ground; freeze on; storm off; god on; wait 0.5
+tp -146 -305; face 90 0; wait 1
+shot town; cost town 4 nothing
+face 270 0; wait 1
+shot hill; cost hill 4 nothing
+quit

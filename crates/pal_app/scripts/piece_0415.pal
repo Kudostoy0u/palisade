@@ -1,0 +1,14 @@
+# New in the copy of 24 Dec 04:15: hint to the first gun (S3), gun in sight while running (S4), lake under Zenith (S10), the glider opens, new Stiltmere, the Long Flue from outside, the city from the river, rooms behind windows, minigun, blow in the crouch.
+expect screen=Menu; play ground; freeze on; storm off; god on; ammo 300; wait 0.5
+guide on; poi Barrowmead; wait 3.0; shot 100_find_a_weapon; guide off
+hud off; tp -146 -305; face 90 0; give AssaultRifle Epic 1; press Slot1; wait 0.6; hold Forward 5.0; hold Sprint 5.0; wait 1.6; film gun_sprint 1.2; wait 1.4; orbit 60 -4 3.4 1.2; wait 0.6; shot 101_gun_sprint_near; orbit off; wait 1.5
+tp -146 -305; face 90 0; press Pickaxe; wait 0.4; orbit 180 -8 3.6 1.2; hold Crouch 4.0; hold Fire 3.4; wait 0.8; film crouch_blow 1.6; wait 2.2; orbit off
+view Zenith 260 120 200; wait 2.0; shot 102_lake_zenith; view off; wait 0.05
+poi Stiltmere; view Stiltmere 90 40 30; wait 2.0; shot 103_stiltmere; view off; wait 0.05
+poi Emberside; view Emberside 150 60 220; wait 2.0; shot 104_long_flue; view off; wait 0.05
+tp -88.5 -128; wait 0.4; cam -116 4.4 -90 0 22 -30 60; wait 2.0; shot 105_city_from_river; view off; wait 0.05
+tp 62 -33; face 270 12; wait 1.8; shot 106_windows_city; tp 415 -602; face 0 6; wait 1.8; shot 107_windows_quillhaven
+tp -146 -305; face 90 0; hud off; wait 1.2; emote bilge_pump; look 158 0 0.7; expect gesture=bilge_pump; wait 3.6; shot 108_gesture_pump; hold Forward 0.12; wait 0.35
+god off; hp 20; hud on; wait 0.8; shot 109_red_edge; hp 100; god on; wait 0.3; hud off
+tp 40 226; cam 40 1.6 226 -10 7 262 60; wait 2.0; shot 115_stiltmere_low; cam -10 6 246 -34 6 272 60; wait 2.0; shot 116_stiltmere_near; view off; wait 0.05
+quit

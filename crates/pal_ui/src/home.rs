@@ -4,7 +4,7 @@
 use crate::draw::*;
 use crate::icons::Icon;
 use crate::{Cx, Ui};
-use pal_core::{vec2, vec3, Fill, HomeAct, PlaceKind, PlaceView, UiAction, Vec2, Vec3};
+use pal_core::{vec2, vec3, Fill, HomeAct, PlaceKind, PlaceView, SocialAct, UiAction, Vec2, Vec3};
 
 /// Place 1 to 4: a colour, and always as many stakes, so that nobody has to tell colours apart.
 pub(crate) use crate::team::PLACE_COLOURS;
@@ -115,13 +115,18 @@ impl Ui {
     }
 
     fn plate(&mut self, cx: &mut Cx, index: usize, place: &PlaceView, area: R) {
-        let offer = change(place.kind);
+        let change = change(place.kind);
+        // a free place of a party opens the panel with code and friends
+        let offer = change.or((place.kind == PlaceKind::Free).then_some(Fill::Bot));
         let mut lit = 0.0;
-        if let Some(fill) = offer {
+        if offer.is_some() {
             let (hover, pressed) = self.hit(cx, PLATE_ID + index as u32, area);
             lit = hover;
             if pressed {
-                cx.act.push(UiAction::Home(HomeAct::Fill(index as u8, fill)));
+                cx.act.push(match change {
+                    Some(fill) => UiAction::Home(HomeAct::Fill(index as u8, fill)),
+                    None => UiAction::Social(SocialAct::Open(true)),
+                });
             }
         }
         let colour = PLACE_COLOURS[index % PLACE_COLOURS.len()];

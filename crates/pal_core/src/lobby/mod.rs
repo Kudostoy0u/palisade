@@ -7,6 +7,7 @@ mod profile;
 mod quests;
 mod shop;
 
+pub use crate::stores::{StoreAct, StoreView};
 pub use locker::*;
 pub use profile::*;
 pub use quests::*;
@@ -85,16 +86,22 @@ pub struct LobbyView {
     /// The new lobby is switched on. False: the old home screen.
     pub on: bool,
     pub page: LobbyPage,
+    /// Pages that are finished; the bar draws only these. Empty: all of them.
+    pub pages: Vec<LobbyPage>,
     /// None: not known, and not shown.
     pub chits: Option<u32>,
     /// 0: not known, and not shown.
     pub level: u32,
     /// How far to the next level, 0 to 1.
     pub level_done: f32,
+    /// The same as numbers: marks into this level, and what the whole level takes. [0, 0]: not known.
+    pub level_marks: [u32; 2],
     pub today: Vec<TodayQuest>,
     pub discs: [DiscView; PLACES],
     pub locker: LockerView,
     pub shop: ShopView,
+    /// The Item Shop: what is on sale and what the player has.
+    pub store: StoreView,
     pub quests: QuestsView,
     pub profile: ProfileView,
 }
@@ -109,6 +116,8 @@ pub enum LobbyAct {
     Invite(u8),
     Locker(LockerAct),
     Shop(ShopAct),
+    /// Something was done in the Item Shop.
+    Trade(StoreAct),
     Quests(QuestAct),
     Profile(ProfileAct),
 }

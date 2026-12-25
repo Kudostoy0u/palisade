@@ -58,6 +58,11 @@ pub const HANGS: &[Hang] = &[
     Hang { thing: "high/cable_cabin_steep", holds: &[Hold { by: &["high/rope_w", "high/rope_e"], reach: 0.12, at: Points(&[[0.0, 0.649, 0.889], [0.0, -0.599, -0.923]]) }] },
 
     // the box over the hold hangs in the frame of the crane trolley; the points are its four upper corners
+    // a pane is held at both sides by the posts of its bay; reach: the depth of the groove, its edges stand 1 cm from the post
+    Hang { thing: "south/glass_pane", holds: &[Hold { by: &["south/glass_bay"], reach: 0.05, at: Points(&[[-1.17, 0.71, 0.0], [1.17, 0.71, 0.0]]) }] },
+    // name boards of the bank street stand on irons that end on the brick; these points lie 3 cm before the ends, measured 3 cm from the wall; reach: that plus 2 cm
+    Hang { thing: "south/customs_name", holds: &[Hold { by: &["kit/brick/*"], reach: 0.05, at: Points(&[[-2.4, 0.0, 0.22], [2.4, 0.0, 0.22]]) }] },
+    Hang { thing: "south/inn_name", holds: &[Hold { by: &["kit/brick/*"], reach: 0.05, at: Points(&[[-2.9, 0.0, 0.22], [2.9, 0.0, 0.22], [4.75, 2.77, 0.22]]) }] },
     Hang { thing: "south/box_hung", holds: &[Hold { by: &["south/crane_trolley"], reach: 0.12, at: Points(&[[-1.12, 2.6, -2.95], [1.12, 2.6, -2.95], [-1.12, 2.6, 2.95], [1.12, 2.6, 2.95]]) }] },
 
     // the plumb needle over the Squall Table; its origin is its top, the ceiling starts 3 cm above
@@ -67,8 +72,22 @@ pub const HANGS: &[Hang] = &[
     Hang { thing: "plain/windflower_rotor", holds: &[Hold { by: &["plain/windflower_frame"], reach: 0.30, at: Points(&[[0.0, 0.0, 1.0], [0.0, 0.0, -1.68]]) }] }, // back and front end of the hub
     Hang { thing: "plain/windflower_gondola", holds: &[Hold { by: &["plain/windflower_rotor"], reach: 0.10, at: Points(&[[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]) }] },
 
+    // Carillon: the span wire over the tram tracks, one end in each pole; the points lie on the pole's axis: its radius there is 0.073 m, half the wire 0.02 m
+    Hang { thing: "city/tram_wire", holds: &[
+        Hold { by: &["city/tram_pole_n"], reach: 0.10, at: Points(&[[0.0, 6.35, -6.4]]) },
+        Hold { by: &["city/tram_pole_s"], reach: 0.10, at: Points(&[[0.0, 6.35, 6.4]]) }] },
+
     // Lanternmouth: a house lantern hangs by its rod under the beam of the covered walk
-    Hang { thing: "lantern/house_lantern", holds: &[Hold { by: &["kit/shophouse/arcade*"], reach: 0.05, at: Points(&[[0.0, 1.45, 0.0]]) }] },
+    Hang { thing: "lantern/house_lantern", holds: &[Hold { by: &["kit/shophouse/arcade*", "kit/shophouse/skirt_roof*"], reach: 0.05, at: Points(&[[0.0, 1.45, 0.0]]) }] },
+    // what hangs on the end walls of the houses (region_lantern_walls.rs): its origin lies on the face of the wall, and the points are its own back
+    Hang { thing: "lantern/wall_sign_*", holds: &[Hold { by: &["kit/shophouse/side_*", "kit/shophouse/party_*"], reach: 0.03, at: Points(&[[-1.9, -1.2, 0.0], [1.9, -1.2, 0.0], [-1.9, 1.2, 0.0], [1.9, 1.2, 0.0]]) }] }, // 24 Dec: gable at the west gate, QA yes
+    Hang { thing: "lantern/wall_win*", holds: &[Hold { by: &["kit/shophouse/side_*"], reach: 0.03, at: Points(&[[-0.5, 0.04, 0.0], [0.5, 0.04, 0.0], [-0.5, 1.27, 0.0], [0.5, 1.27, 0.0]]) }] },
+    Hang { thing: "lantern/wall_wash*", holds: &[Hold { by: &["kit/shophouse/side_*"], reach: 0.03, at: Points(&[[-1.5, 0.0, 0.0], [1.5, 0.0, 0.0], [-1.5, -0.28, 0.0], [1.5, -0.28, 0.0]]) }] },
+    // a rain pipe: held by a strap in the wall of each storey, twice, and its stone dish lies on the paving
+    Hang { thing: "lantern/wall_pipe", holds: &[
+        Hold { by: &["kit/shophouse/side_*"], reach: 0.05, at: Points(&[[0.0, 1.35, 0.0], [0.0, 3.05, 0.0], [0.0, 5.05, 0.0], [0.0, 6.75, 0.0]]) },
+        Hold { by: &["*"], reach: 0.05, at: Points(&[[0.3, 0.0, -0.395], [-0.3, 0.0, -0.395]]) }] },
+    Hang { thing: "lantern/wall_nets", holds: &[Hold { by: &["kit/shophouse/side_*"], reach: 0.03, at: Points(&[[-1.25, 0.0, 0.0], [0.0, 0.0, 0.0], [1.25, 0.0, 0.0], [-0.8, 0.5, 0.0], [0.8, 0.5, 0.0]]) }] },
     // the twelve lines: one end each in a block of the mast's wheel, the foot of the post at the other end on a ridge or in a yard
     Hang { thing: "lantern/fan_lines", holds: &[
         Hold { by: &["lantern/mast"], reach: 0.15, at: Points(&[

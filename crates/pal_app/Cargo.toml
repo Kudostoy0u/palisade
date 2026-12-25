@@ -7,6 +7,8 @@ build = "build.rs"
 [features]
 # counts heap allocations per frame for tools/perf_scenes.py; never in a build for players
 count_alloc = []
+# Linux: headless pictures with the real renderer (Vulkan). Off, the build boxes bake, soak and test with a stand-in that draws nothing. Without effect on macOS.
+vulkan = ["dep:pal_render"]
 
 [lib]
 name = "pal_app"
@@ -39,6 +41,8 @@ pal_profile = { path = "../pal_profile" }
 pal_sandbox = { path = "../pal_sandbox" }
 pal_living = { path = "../pal_living" }
 pal_vehicle = { path = "../pal_vehicle" }
+pal_net = { path = "../pal_net" }
+pal_line = { path = "../pal_line" }
 libc = "0.2"
 
 # The game needs macOS. Everything except the window and the renderer also builds on Linux, for baking, soaks and tests on the build box.
@@ -48,6 +52,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 raw-window-handle = "0.6"
 objc2 = "0.5"
 
-# Only for winit's key names.
+# pal_render only with the feature `vulkan`; winit only for its key names.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
+pal_render = { workspace = true, optional = true }

@@ -16,26 +16,40 @@ pub fn register(reg: &mut MeshRegistry) {
     for ((k, r, m), ([a, b, c], worn)) in all.into_iter().zip(built) { let sh = piece_shapes(k, m).to_vec();
         for (i, [w, far]) in worn.into_iter().enumerate() { reg.add_lods(&stage_name(k, r, m, i as u8 + 1), vec![(w, 30.0), (far, 85.0), (c.clone(), 900.0)], sh.clone()); }
         reg.add_lods(&mesh_name(k, r, m), vec![(a, 30.0), (b, 85.0), (c, 900.0)], sh); }
+    register_legs(reg);
     // wood walls again with their rails capped at one end or both: which one is drawn depends on the neighbours (`mesh_of`)
     let (k, r) = (PieceKind::Wall, Resource::Wood); for &m in legal_masks(k) { for s in 0..STAGES as u8 { let Some(base) = reg.get(&stage_name(k, r, m, s)) else { continue }; let base = reg.asset(base).lods.clone();
-        for e in 1..4u8 { let mut l = base.clone(); if let Some(q) = l.first_mut() { q.append(&end_caps(m, e)); } reg.add_lods(&end_name(m, s, e), l.into_iter().zip([30.0, 85.0, 900.0]).collect(), piece_shapes(k, m).to_vec()); } } }
+        for e in 1..4u8 { let mut l = base.clone(); if let Some(q) = l.first_mut() { q.append(&end_caps(m, e, false)); } reg.add_lods(&end_name(m, s, e), l.into_iter().zip([30.0, 85.0, 900.0]).collect(), piece_shapes(k, m).to_vec()); } } }
+}
+/// What stands between a wall's foot and the ground, for each set of open bottom cells and stage of wear: the wall's own boards, courses and strakes
+/// running on downward, without a second top edge. And the preview slabs that reach down with it.
+fn register_legs(reg: &mut MeshRegistry) {
+    let all: Vec<(Resource, u16, u8)> = RES.iter().flat_map(|r| (0..7u16).flat_map(move |open| (0..STAGES as u8).map(move |s| (*r, open, s)))).collect();
+    let made: Vec<_> = all.par_iter().map(|&(r, open, s)| [0, 1, 2].map(|l| wall_mesh(r, ground::column_mask(open), l, s, true))).collect();
+    for ((r, open, s), lods) in all.into_iter().zip(made) { let sh = ground::legs_shapes(open, 0.1); let far = [30.0, 85.0, 900.0];
+        for e in 0..if r == Resource::Wood { 4 } else { 1u8 } { let mut l = lods.clone(); if e > 0 { l[0].append(&end_caps(ground::column_mask(open), e, true)); } reg.add_lods(&ground::legs_name(r, open, s, e), l.into_iter().zip(far).collect(), sh.clone()); } }
+    let strip = piece_mesh(PieceKind::Wall, Resource::Wood, 0, 2).map(|v| v.pos = [ground::GUIDE_AT + v.pos[0] * 0.02, v.pos[1] * ground::GUIDE_LONG / GRID_H, v.pos[2] * 0.05]); reg.add_lods(ground::GUIDE_NAME, vec![(strip, 900.0)], vec![]);
+    for n in 1..3u8 { let slab = piece_mesh(PieceKind::Wall, Resource::Wood, 0, 2).map(|v| if v.pos[1] < 0.01 { v.pos[1] = -GRID_H * n as f32 }); reg.add_lods(&ground::tall_ghost_name(n), vec![(slab, 900.0)], piece_shapes(PieceKind::Wall, 0).to_vec()); }
 }
 /// A wood wall with coral caps where its rails end: `ends` bit 0 = left, bit 1 = right as seen from outside.
-pub fn wall_with_ends(mask: u16, worn: u8, ends: u8) -> MeshData { let mut m = piece_mesh_worn(PieceKind::Wall, Resource::Wood, mask, 0, worn); m.append(&end_caps(mask, ends)); m }
+pub fn wall_with_ends(mask: u16, worn: u8, ends: u8) -> MeshData { let mut m = piece_mesh_worn(PieceKind::Wall, Resource::Wood, mask, 0, worn); m.append(&end_caps(mask, ends, false)); m }
 /// Just the caps: tin sleeves that slip over the rail ends.
-fn end_caps(mask: u16, ends: u8) -> MeshData { let mut out = MeshData::new(); let mut rng = math::Rng::new(5); for p in plates(PieceKind::Wall, mask) { let mut b = Dress { m: MeshData::new(), plate: &p, res: Resource::Wood, rng: &mut rng, wall: true, lod: 0, worn: 0, turn: 0, flip: false }; b.caps(ends); out.append(&b.finish()); } out.map(|v| v.col[3] = 236) }
+fn end_caps(mask: u16, ends: u8, under: bool) -> MeshData { let mut out = MeshData::new(); let mut rng = math::Rng::new(5); for p in plates(PieceKind::Wall, mask) { let mut b = Dress { m: MeshData::new(), plate: &p, res: Resource::Wood, rng: &mut rng, wall: true, under, lod: 0, worn: 0, turn: 0, flip: false }; b.caps(ends); out.append(&b.finish()); } out.map(|v| v.col[3] = 236) }
 
 /// One level of detail of a piece in its local frame. 0 = full, 1 = frames and panels, 2 = plain slab.
 pub fn piece_mesh(kind: PieceKind, res: Resource, mask: u16, lod: u8) -> MeshData { piece_mesh_worn(kind, res, mask, lod, 0) }
 /// `piece_mesh` at a stage of wear: 0 whole, 1 damaged, 2 battered. Level 1 shows it as flat patches, level 2 not at all.
-pub fn piece_mesh_worn(kind: PieceKind, res: Resource, mask: u16, lod: u8, worn: u8) -> MeshData {
+pub fn piece_mesh_worn(kind: PieceKind, res: Resource, mask: u16, lod: u8, worn: u8) -> MeshData { dressed(kind, res, mask, lod, worn, false) }
+/// A wall, or (`under`) the closed part below its foot.
+pub fn wall_mesh(res: Resource, mask: u16, lod: u8, worn: u8, under: bool) -> MeshData { dressed(PieceKind::Wall, res, mask, lod, worn, under) }
+fn dressed(kind: PieceKind, res: Resource, mask: u16, lod: u8, worn: u8, under: bool) -> MeshData {
     let mut out = MeshData::new(); let mut rng = math::Rng::new(kind as u64 * 7919 + res as u64 * 131 + mask as u64 * 17 + 3);
-    for p in plates(kind, mask) { let mut b = Dress { m: MeshData::new(), plate: &p, res, rng: &mut rng, wall: p.part == Part::Wall, lod, worn: if lod < 2 { worn } else { 0 }, turn: turn(&p), flip: false }; b.build(); out.append(&b.finish()); }
+    for p in plates(kind, mask) { let mut b = Dress { m: MeshData::new(), plate: &p, res, rng: &mut rng, wall: p.part == Part::Wall, under, lod, worn: if lod < 2 { worn } else { 0 }, turn: turn(&p), flip: false }; b.build(); out.append(&b.finish()); }
     if kind == PieceKind::Pyramid && mask == 0 && lod < 2 { out.append(&finial(res)); }
     out = out.bake_ao(if lod == 0 { 40 } else { 16 }, 0.55, false);
     // vertex AO on long boards is sparse: keep it gentle, the renderer adds its own contact shading
     let (lo, hi) = out.bounds();
-    out.map(|v| { let a = v.col[3] as f32 / 255.0; v.col[3] = (255.0 * (0.42 + 0.58 * a.sqrt())) as u8; if kind == PieceKind::Wall { let t = (v.pos[1] - lo.y) / (hi.y - lo.y).max(0.1); let c = mul_rgb([v.col[0], v.col[1], v.col[2]], 0.9 + 0.12 * t); v.col[..3].copy_from_slice(&c) } })
+    out.map(|v| { let a = v.col[3] as f32 / 255.0; v.col[3] = (255.0 * (0.42 + 0.58 * a.sqrt())) as u8; if kind == PieceKind::Wall { let t = if under { 0.0 } else { (v.pos[1] - lo.y) / (hi.y - lo.y).max(0.1) }; let c = mul_rgb([v.col[0], v.col[1], v.col[2]], 0.9 + 0.12 * t); v.col[..3].copy_from_slice(&c) } })
 }
 
 /// Capping block over the pyramid's four hips.
@@ -85,6 +99,8 @@ const RIB: [Vec2; 2] = [vec2(0.075, 0.742), vec2(0.925, 0.062)];
 const RIB_HALF: f32 = 0.195;
 const COURSE: f32 = 0.25;
 
+/// Below its foot a wall goes on with the tile from this many metres below the tile's top.
+const UNDER: f32 = GRID - GRID_H;
 /// How far wall ends run past the grid line, and their relative thickness there.
 const LAP: f32 = 0.085;
 const LAP_TAPER: f32 = 0.74;
@@ -98,14 +114,15 @@ enum Uv { /// the painted tile: one repeat across the piece, v = 0 at its top
 fn turn(p: &Plate) -> u8 { match p.part { Part::Face(i) => i & 3, Part::FlightX => if p.frame.x_axis.y > 0.0 { 3 } else { 1 }, Part::FlightY if p.frame.y_axis.y < 0.0 => 2, _ => 0 } }
 fn spin(p: Vec2, k: u8) -> Vec2 { match k & 3 { 0 => p, 1 => p.perp(), 2 => -p, _ => -p.perp() } }
 
-struct Dress<'a> { m: MeshData, plate: &'a Plate, res: Resource, rng: &'a mut math::Rng, wall: bool, lod: u8, worn: u8, turn: u8, /// laying out the back: tile x runs the other way, so painted numerals read right from there too
+struct Dress<'a> { m: MeshData, plate: &'a Plate, res: Resource, rng: &'a mut math::Rng, wall: bool, /// below a wall's foot: shows the painted tile from `UNDER` on, so without the top edge
+    under: bool, lod: u8, worn: u8, turn: u8, /// laying out the back: tile x runs the other way, so painted numerals read right from there too
     flip: bool }
 
 impl Dress<'_> {
     fn z1(&self) -> f32 { self.plate.z1 } fn z0(&self) -> f32 { self.plate.z0 }
     /// Depth of the closed core sheet below the face.
     fn core(&self) -> f32 { if self.wall && self.worn > 0 { return 0.088 } match self.res { Resource::Wood => 0.062, Resource::Brick => 0.066, Resource::Metal => 0.064 } }
-    fn top(&self) -> f32 { if self.wall { GRID_H } else { GRID * 0.5 } }
+    fn top(&self) -> f32 { if self.under { GRID_H + UNDER } else if self.wall { GRID_H } else { GRID * 0.5 } }
     /// Plate space -> tile metres (x from the left edge, y down from the top) and back.
     fn to_tile(&self, p: Vec2) -> Vec2 { let q = spin(p, 4 - self.turn); vec2(self.hand() * q.x + GRID * 0.5, self.top() - q.y) }
     fn of_tile(&self, q: Vec2) -> Vec2 { spin(vec2(self.hand() * (q.x - GRID * 0.5), self.top() - q.y), self.turn) }
@@ -157,7 +174,7 @@ impl Dress<'_> {
     /// `clear` for something that only makes sense whole.
     fn whole(&self, lo: Vec2, hi: Vec2) -> Option<Vec<Vec2>> { let q = self.clear(lo, hi, true).into_iter().next()?; ((area(&q) - (hi - lo).element_product()).abs() < 1e-3).then_some(q) }
     /// Height of the painted tile that this plate can show.
-    fn rows(&self) -> f32 { if self.wall { GRID_H } else { GRID } }
+    fn rows(&self) -> f32 { if self.wall && !self.under { GRID_H } else { GRID } }
     fn shade(&mut self, c: [u8; 3], lo: f32, hi: f32) -> [u8; 3] { let k = self.rng.range(lo, hi); let w = self.rng.range(-0.012, 0.012); [(c[0] as f32 * (k + w)).min(255.0) as u8, (c[1] as f32 * k).min(255.0) as u8, (c[2] as f32 * (k - w)).min(255.0) as u8] }
     fn flight(&self) -> bool { matches!(self.plate.part, Part::FlightX | Part::FlightY) }
     /// Wear must not depend on how many random numbers the whole piece used.

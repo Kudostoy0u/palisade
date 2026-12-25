@@ -4,12 +4,12 @@ use super::*;
 pub fn look(p: &PaintPart) -> Look<'static> {
     let at = |x: f32, y: f32, f: f32| vec3(x, y, -f); let Some(l) = of(p, -0.05, 0.05) else { return other(p) };
     match p.col {
-        // blued slide, barrel and frame. A holster and the hand touch only the edges of the muzzle block, the cocking ribs and the safety levers
-        0x42464B => soot(blued(-0.060, 0.074).with(|_, o| { o.col = o.col.lerp(hex(0x6C7176), 0.28); o.metal = o.metal.max(0.88) }), 0.182, 0.206, 0.50)
+        // blued slide, barrel and frame with a little less metal and a broad shine, or they go black with a white streak in the engine. A holster and the hand touch only the edges of the muzzle block, the cocking ribs and the safety levers
+        0x42464B => soot(blued(-0.060, 0.074).with(|_, o| { o.col = o.col.lerp(hex(0x4A4E53), 0.80); o.metal = 0.77; o.rough += 0.16 }), 0.182, 0.206, 0.50)
             .hands(vec![(at(0.0, 0.0310, -0.0600), 0.020), (at(0.0, 0.0100, 0.0300), 0.016)], 0.8)
             .with(|s, o| { let (y, f, x) = (s.p.y, -s.p.z, s.p.x.abs()); if s.edge < 0.05 { return }
                 let ribs = if (-0.040..0.050).contains(&f) && (0.0425..0.0625).contains(&y) && x > 0.0165 { 0.48 } else { 0.0 }; let lever = if (-0.006..0.009).contains(&f) && (0.052..0.069).contains(&y) && x > 0.0190 { 1.0 } else { 0.0 };
-                let mouth = smoothstep(0.1950, 0.2025, f) * smoothstep(0.10, 0.45, s.edge); if mouth > 0.0 { let t = mouth * (0.42 + 0.16 * fb(s.p * 60.0, 2, 24)); o.col = o.col.lerp(hex(0x70757A), t); o.rough = lerp(o.rough, 0.42, t); return }
+                let mouth = smoothstep(0.1950, 0.2025, f) * smoothstep(0.10, 0.45, s.edge); if mouth > 0.0 { let t = mouth * (0.42 + 0.16 * fb(s.p * 60.0, 2, 24)); o.col = o.col.lerp(hex(0x70757A), t); o.rough = lerp(o.rough, 0.42, t); o.metal = lerp(o.metal, 1.0, t); return }
                 let sight = if y > 0.0765 { 0.80 } else { 0.0 }; let k = f32::max(ribs, lever).max(sight); if k <= 0.0 { return }
                 let n = fb(s.p * 150.0, 4, 23); let big = fb(s.p * 38.0, 2, 24); bare(o, k * s.edge * (0.45 + 0.95 * big) + (n - 0.5) * 0.30, 0.50, 0x70757A, 0.42, 1.0, n) })
             .text("H 4417", vec2(0.0900, 0.0458), 0.0036, 1.0, 0x6E7276),

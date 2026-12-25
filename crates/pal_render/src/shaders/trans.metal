@@ -11,24 +11,81 @@ struct WV { float4 pos [[position]]; float3 wp; float oc [[flat]]; };
 vertex WV water_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame& F [[buffer(0)]], const device WatU* W [[buffer(1)]]) { const float2 q[6] = { {-1,-1}, {-1,1}, {1,1}, {-1,-1}, {1,1}, {1,-1} }; WV o; WatU w = W[iid]; float2 c = w.rect.xy; if (w.lvl.y > 0.5) c = F.cam.xz; o.wp = float3(c.x + q[vid].x * w.rect.z, w.lvl.x, c.y + q[vid].y * w.rect.w); o.oc = w.lvl.y; o.pos = F.vp * float4(o.wp, 1); return o; }
 inline float2 wslope(texture2d<half> n, float2 p, float t, float2 dx, float2 dy) { float2 s = 0; s += (float2(n.sample(s_rep, p * 0.021 + float2(0.011, 0.007) * t, gradient2d(dx * 0.021, dy * 0.021)).ba) - 0.5) * 0.75; s += (float2(n.sample(s_rep, p.yx * 0.057 - float2(0.013, 0.019) * t, gradient2d(dx.yx * 0.057, dy.yx * 0.057)).ab) - 0.5) * 0.65; s += (float2(n.sample(s_rep, p * 0.19 + float2(-0.031, 0.027) * t, gradient2d(dx * 0.19, dy * 0.19)).ba) - 0.5) * 0.42; return s; }
 constant bool W_PLAIN_ [[function_constant(8)]]; constant bool W_PLAIN = is_function_constant_defined(W_PLAIN_) && W_PLAIN_; // no mirrored clouds, no fine glitter
-fragment TOut water_fs(WV in [[stage_in]], constant Frame& F [[buffer(0)]], texture2d<half> col [[texture(0)]], texture2d<float> dt [[texture(1)]], texture2d<half> noise [[texture(3)]], texture2d<half> cloud [[texture(4)]], depth2d_array<float> sm [[texture(5)]], texture2d<half> wnm [[texture(6)]], const device float* H [[buffer(2)]]) {
+// Mirror of HullU in hulls.rs: open boats near the camera and the shape of their planks.
+struct HullU { uint4 count; float4x4 to_boat[8]; float along[14]; float up[6]; float half_width[14][6]; };
+constant float HULL_RAIL = 0.83, HULL_PLANK = 0.02; // pal_core::hull RAIL, PLANK
+// Mirror of pal_core::hull::inside, for a point of the world.
+inline bool in_hull(constant HullU& B, float3 wp) {
+    for (uint i = 0; i < B.count.x; i++) {
+        float3 q = (B.to_boat[i] * float4(wp, 1)).xyz;
+        if (q.y < B.up[0] || q.y > HULL_RAIL || q.z < B.along[0] || q.z > B.along[13]) continue;
+        int s = 0, l = 0;
+        while (s < 12 && q.z >= B.along[s + 1]) s++;
+        while (l < 4 && q.y >= B.up[l + 1]) l++;
+        float a = saturate((q.z - B.along[s]) / (B.along[s + 1] - B.along[s])), u = saturate((q.y - B.up[l]) / (B.up[l + 1] - B.up[l]));
+        float w = mix(mix(B.half_width[s][l], B.half_width[s][l + 1], u), mix(B.half_width[s + 1][l], B.half_width[s + 1][l + 1], u), a);
+        if (abs(q.x) < w - HULL_PLANK) return true;
+    }
+    return false;
+}
+// Close by the sun lies on the water as a bright path; from the air the waves are too small to see, so it breaks up into sparks and the water keeps its colour.
+constant float2 GLINT_FAR = float2(40, 220);
+// Foam where the sea runs out on the sand. Depths in metres of water over the ground, so the line is narrow on a flat beach too.
+constant float WASH_MID = 0.045, WASH_REACH = 0.075;  // the edge of the last wave moves between these, up and down the beach
+constant float WASH_LINE = 0.011, WASH_LACE = 0.075;  // the line itself, and the torn lace it leaves behind on the sea side
+// Far land is drawn with large triangles that dip below the water: from this distance on, water over dry ground is left out.
+constant float2 FAR_LAND = float2(60, 110);
+// From the air single waves are too small to see. What is left of them there: gusts draw darker, rougher patches along the wind, and below
+// the sun the many small slopes add up to a path of light. Both fade in between these distances (metres).
+constant float2 SEA_FAR = float2(50, 300);
+constant float2 GUST_WIDE = float2(0.0009, 0.0031), GUST_FINE = float2(0.0046, 0.0170); // patches per metre, along and across the wind
+constant float GUST_TILT = 0.34, GUST_DARK = 0.30, SUN_PATH = 0.34;                     // mirrors higher sky; darkens; light of the path
+constant float2 PATH_WIDTH = float2(0.010, 0.034);                                      // spread of the slopes, calm and in a gust
+constant float HORIZON_SOFT = 24.0;                                                     // larger = narrower haze above the horizon
+constant float CAP_TILE = 0.0137;                                                       // picks among the white caps, so that they do not repeat like a wallpaper
+// Sparks of the path: about as large as this many pixels at every distance. A pattern of fixed size blurs to a grey veil far away.
+constant float SPARK_PIXELS = 72.0, SPARK_LIGHT = 4.0; // one repeat of the noise, about 12 sparks across
+inline float sun_sparks(texture2d<half> noise, float2 p, float2 dx, float2 dy, float t) {
+    float step = log2(SPARK_PIXELS * sqrt(max(length(dx) * length(dy), 1e-6))), whole = floor(step); float2 q = p / exp2(whole), drift = float2(0.021, -0.013) * t;
+    float2 n = float2(noise.sample(s_rep, q + drift, level(1.5)).g, noise.sample(s_rep, q * 0.5 - drift.yx, level(1.5)).g);
+    float2 lit = smoothstep(float2(0.55), float2(0.68), n); return mix(lit.x, lit.y, step - whole);
+}
+struct Sea { float afar, gust, caps; };
+inline Sea sea_from_afar(texture2d<half> noise, constant Frame& F, float2 p, float2 dx, float2 dy, float dist, float t, bool open) {
+    Sea o; o.afar = smoothstep(SEA_FAR.x, SEA_FAR.y, dist); o.gust = 0.5; o.caps = 0; if (!open) { o.afar = 0; return o; }
+    float2 w = F.wind.xy * rsqrt(max(dot(F.wind.xy, F.wind.xy), 1e-4)); float2x2 R = float2x2(w.x, -w.y, w.y, w.x); float2 q = R * p, qx = R * dx, qy = R * dy;
+    float a = noise.sample(s_rep, q * GUST_WIDE - float2(t * 0.0007, 0), gradient2d(qx * GUST_WIDE, qy * GUST_WIDE)).r;
+    float b = noise.sample(s_rep, q * GUST_FINE - float2(t * 0.0030, 0), gradient2d(qx * GUST_FINE, qy * GUST_FINE)).g;
+    o.gust = smoothstep(0.34, 0.66, a * 0.55 + b * 0.45);
+    o.caps = smoothstep(0.25, 0.80, o.gust) * smoothstep(0.47, 0.58, float(noise.sample(s_rep, q * CAP_TILE, gradient2d(qx * CAP_TILE, qy * CAP_TILE)).r)); return o;
+}
+inline float wash_foam(float depth, float t, float fine, float broad) {
+    float edge = WASH_MID + WASH_REACH * sin(t * 0.55 + broad * 9.0);
+    float line = 1 - smoothstep(WASH_LINE * 0.4, WASH_LINE, abs(depth - edge));
+    float behind = saturate((depth - edge) / WASH_LACE);
+    float lace = depth > edge ? (1 - behind) * smoothstep(0.50, 0.66, fine) : 0;
+    return max(line * smoothstep(0.36, 0.52, fine), lace * 0.7) * step(0.004, edge);
+}
+constant float RING_FAR = 0.0035; // foam around things standing in the water: metres it grows per metre of distance
+fragment TOut water_fs(WV in [[stage_in]], constant Frame& F [[buffer(0)]], texture2d<half> col [[texture(0)]], texture2d<float> dt [[texture(1)]], texture2d<half> noise [[texture(3)]], texture2d<half> cloud [[texture(4)]], depth2d_array<float> sm [[texture(5)]], texture2d<half> wnm [[texture(6)]], const device float* H [[buffer(2)]], constant HullU& hulls [[buffer(3)]]) {
+    if (in_hull(hulls, in.wp)) discard_fragment();
     float3 wp = in.wp; float3 vv = wp - F.cam.xyz; float dist = length(vv); float3 v = -vv / dist; float t = F.cam.w; float2 dx = dfdx(wp.xz), dy = dfdy(wp.xz); float flat_ = 1 / (1 + dist * 0.0045); float2 sl = wslope(wnm, wp.xz, t, dx, dy) * mix(0.34, 1.0, flat_) * 0.62; float3 n = normalize(float3(-sl.x, 1, -sl.y)); bool under = F.cam.y < wp.y; if (under) n = -n;
     float2 uv = in.pos.xy * F.size.zw; float zw = 1 / in.pos.w; float zs0 = F.sun.w / max(dt.read(uint2(in.pos.xy)).r, 1e-6); float dep0 = max(zs0 - zw, 0.0); float2 off = sl * saturate(dep0 * 0.35) * 0.55 / (1 + dist * 0.06) * float2(1, 1.6); float2 uv2 = clamp(uv + off, F.size.zw, 1 - F.size.zw); float2 au = F.size.xy * F.alloc.zw; float zs = F.sun.w / max(dt.sample(s_pt, uv2 * au).r, 1e-6); if (zs < zw) { uv2 = uv; zs = zs0; }
     float3 scene = float3(col.sample(s_lin, min(uv2 * au, au - F.alloc.zw)).rgb); float thick = max(zs - zw, 0.0) * dist / zw; if (zs > 5e4) thick = 400; float vert = thick * abs(v.y); float vert0 = dep0 * dist / zw * abs(v.y);
     float sh = shadow_at(F, sm, wp, float3(0, 1, 0), 1, ign(in.pos.xy, F.jit.w), 4) * cloud_shadow(F, noise, wp); float3 absb = exp(-float3(0.42, 0.105, 0.075) * (thick * 0.55 + vert * 0.7)); float dz = smoothstep(0.6, 11.0, vert); float3 body = mix(float3(0.030, 0.40, 0.42), float3(0.010, 0.135, 0.265), dz) * (0.35 + 0.65 * sh) * 0.92 * F.near.z;
     float3 c = scene * absb + body * (1 - absb); // subsurface glow through wave faces
     c += float3(0.02, 0.26, 0.23) * saturate(sl.x * F.sun.x * 2 + sl.y * F.sun.z * 2 + 0.05) * (1 - dz * 0.6) * sh * 0.5 * F.near.z;
-    float ndv = saturate(dot(n, v)); float fr = 0.02 + 0.98 * pow(1 - ndv, 5.0) * mix(1.0, 0.72, saturate(dist / 900)); float3 r = reflect(-v, n); r.y = abs(r.y) + 0.02; r = normalize(r); float3 env = sky_grad(F, r); float3 ax = abs(r); float2 cu = float2(r.x + r.z, r.x - r.z) / (ax.x + ax.y + ax.z) * 0.5 + 0.5; half4 cl = W_PLAIN ? half4(0, 0, 0, 1) : cloud.sample(s_lin, cu, level(0)); if (!W_PLAIN) env = mix(env, env * float(cl.a) + float3(cl.rgb), mix(1.0, 0.22, smoothstep(120.0, 900.0, dist))); if (F.fog.w > 0) env = mix(env, SQUALL_FOG * (1.4 * F.near.z), F.fog.w);
-    if (under) fr = 0.1; c = mix(c, env, fr);
-    float2 s2 = W_PLAIN ? float2(0) : (float2(wnm.sample(s_rep, wp.xz * 0.43 + t * float2(0.05, -0.04)).ba) - 0.5) * 0.5; float3 ng = normalize(float3(-sl.x * 1.3 - s2.x, 1, -sl.y * 1.3 - s2.y)); float3 h = normalize(v + F.sun.xyz); float gl = pow(saturate(dot(ng, h)), 420.0) * 9.0 + pow(saturate(dot(n, h)), 60.0) * 0.20; c += F.sun_col.xyz * gl * sh * 0.8;
+    float ndv = saturate(dot(n, v)); float fr = 0.02 + 0.98 * pow(1 - ndv, 5.0) * mix(1.0, 0.72, saturate(dist / 900)); float3 r = reflect(-v, n); Sea sea = sea_from_afar(noise, F, wp.xz, dx, dy, dist, t, in.oc > 0.5); if (under) sea.afar = 0; r.y = abs(r.y) + 0.02 + sea.afar * GUST_TILT * (0.35 + 0.65 * sea.gust); r = normalize(r); float3 env = sky_grad(F, r); float3 ax = abs(r); float2 cu = float2(r.x + r.z, r.x - r.z) / (ax.x + ax.y + ax.z) * 0.5 + 0.5; half4 cl = W_PLAIN ? half4(0, 0, 0, 1) : cloud.sample(s_lin, cu, level(0)); if (!W_PLAIN) env = mix(env, env * float(cl.a) + float3(cl.rgb), mix(1.0, 0.22, smoothstep(120.0, 900.0, dist))); if (F.fog.w > 0) env = mix(env, SQUALL_FOG * (1.4 * F.near.z), F.fog.w);
+    if (under) fr = 0.1; c = mix(c, env, fr); c *= 1 + sea.afar * GUST_DARK * (0.45 - sea.gust);
+    float2 s2 = W_PLAIN ? float2(0) : (float2(wnm.sample(s_rep, wp.xz * 0.43 + t * float2(0.05, -0.04)).ba) - 0.5) * 0.5; float3 ng = normalize(float3(-sl.x * 1.3 - s2.x, 1, -sl.y * 1.3 - s2.y)); float3 h = normalize(v + F.sun.xyz); float2 gl = float2(pow(saturate(dot(ng, h)), 420.0), pow(saturate(dot(n, h)), 60.0)); /* added below, once the pattern of the sparks is known */ float path = SUN_PATH * sea.afar * exp(-dot(h.xz, h.xz) / max(h.y * h.y, 1e-3) / (2 * mix(PATH_WIDTH.x, PATH_WIDTH.y, sea.gust)));
     // foam: shoreline bands plus sparse whitecaps
-    float fn = noise.sample(s_rep, wp.xz * 0.16 + sl * 0.12 + t * 0.012).g; float fn2 = noise.sample(s_rep, wp.xz * 0.045 - t * 0.004).r; /* a shore is where the GROUND comes up to the surface; whatever stands or swims in the water only gets a thin line around it */ float gd = F.terr.x > -9e4 ? max(wp.y - hgt_tri(H, F, wp.xz), 0.0) : vert0; float band = sin(gd * 5.2 - t * 1.25 + fn2 * 7.0) * 0.5 + 0.5; float shore = max(saturate(1 - gd / 0.22) + 0.85 * smoothstep(0.55, 1.0, band) * saturate(1 - gd / 1.15), 0.95 * saturate(1 - vert0 / (0.05 + 0.10 * fn))); float foam = smoothstep(0.30, 0.62, shore * (0.5 + 1.1 * (1 - fn * 1.6))); if (in.oc > 0.5) foam += 0.55 * smoothstep(0.60, 0.74, fn2 + (1 - fn) * 0.12) * smoothstep(0.42, 0.18, fn) * smoothstep(3.0, 9.0, vert) * saturate(1 - dist / 420); foam = saturate(foam) * saturate(1.15 - dist / 700);
-    if (!under) c = mix(c, (F.sun_col.xyz * sh * 0.62 + F.amb_sky.xyz * 0.8) * 0.80, foam * 0.88); float4 ae = aerial(F, wp); c = c * ae.w + ae.xyz; if (in.oc > 0.5) { /* the far sea runs into the colour the sky has at the horizon, no ruled line */ float hb = exp2(-abs(v.y) * 60) * smoothstep(500.0, 2600.0, dist) * (1 - F.fog.w); c = mix(c, sky_grad(F, normalize(float3(-v.x, 0, -v.z))), hb); } TOut o; float edge = smoothstep(0.0, 0.05, vert0); o.c = half4(half3(mix(float3(col.read(uint2(in.pos.xy)).rgb), c, edge)), 1); o.react = 0.12; return o;
+    float fn = noise.sample(s_rep, wp.xz * 0.16 + sl * 0.12 + t * 0.012).g; float fn2 = noise.sample(s_rep, wp.xz * 0.045 - t * 0.004).r; float far = smoothstep(GLINT_FAR.x, GLINT_FAR.y, dist); c += F.sun_col.xyz * sh * 0.8 * (gl.x * mix(9.0, 3.0 * smoothstep(0.54, 0.70, fn), far) + gl.y * mix(0.20, 0.045, far) * (1 - sea.afar) + (path > 0.004 ? path * SPARK_LIGHT * sun_sparks(noise, wp.xz, dx, dy, t) : 0)); /* a shore is where the GROUND comes up to the surface; whatever stands or swims in the water only gets a thin line around it */ float deep = F.terr.x > -9e4 ? wp.y - hgt_tri(H, F, wp.xz) : vert0; /* below 0 on dry land */ float gd = max(deep, 0.0); float band = sin(gd * 5.2 - t * 1.25 + fn2 * 7.0) * 0.5 + 0.5; float stands = saturate((gd - vert0 - 0.04) / 0.08); /* 1 where something stands in the water, 0 over bare ground */ float shore = max(0.85 * smoothstep(0.55, 1.0, band) * saturate(1 - gd / 1.15) * smoothstep(0.14, 0.40, gd), 0.95 * stands * saturate(1 - vert0 / (0.05 + 0.10 * fn + RING_FAR * min(dist, 250.0)))); float foam = max(smoothstep(0.30, 0.62, shore * (0.5 + 1.1 * (1 - fn * 1.6))), wash_foam(deep, t, fn, fn2) * smoothstep(0.006, 0.02, fwidth(gd) / max(length(dx) + length(dy), 1e-5)) /* a level floor would flash all at once */) * step(0.5, in.oc); /* standing water inland has no foam */ if (in.oc > 0.5) foam += sea.caps * 0.75 * smoothstep(0.60, 0.74, fn2 + (1 - fn) * 0.12) * smoothstep(0.42, 0.18, fn) * smoothstep(3.0, 9.0, vert) * saturate(1 - dist / 420); foam = saturate(foam) * saturate(1.15 - dist / 700);
+    if (!under) c = mix(c, (F.sun_col.xyz * sh * 0.62 + F.amb_sky.xyz * 0.8) * 0.80, foam * 0.88); float4 ae = aerial(F, wp); c = c * ae.w + ae.xyz; if (in.oc > 0.5) { /* the far sea runs into the colour the sky has at the horizon, no ruled line */ float hb = exp2(-abs(v.y) * HORIZON_SOFT) * smoothstep(400.0, 2200.0, dist) * (1 - F.fog.w); c = mix(c, sky_grad(F, normalize(float3(-v.x, 0, -v.z))), hb); } TOut o; float edge = smoothstep(0.0, 0.05, vert0) * (1 - smoothstep(0.04, 0.12, -deep) * smoothstep(FAR_LAND.x, FAR_LAND.y, dist)); o.c = half4(half3(mix(float3(col.read(uint2(in.pos.xy)).rgb), c, edge)), 1); o.react = 0.12; return o;
 }
 // ---- the Squall ----
 struct SV { float4 pos [[position]]; float3 wp; float u; };
 constant float SQ_H = 340;
-vertex SV storm_vs(uint vid [[vertex_id]], constant Frame& F [[buffer(0)]]) { uint q = vid / 6, k = vid % 6; const uint2 c[6] = { {0,0}, {1,0}, {1,1}, {0,0}, {1,1}, {0,1} }; float a = float(q + c[k].x) / 192.0 * 6.2831853; float y = c[k].y ? SQ_H : -30; SV o; float R = F.storm.z - (c[k].y ? min(55.0, F.storm.z * 0.25) : 0.0); /* the top leans over the players */ o.wp = float3(F.storm.x + cos(a) * R, y, F.storm.y + sin(a) * R); o.u = a * F.storm.z; o.pos = F.vp * float4(o.wp, 1); return o; }
+vertex SV storm_vs(uint vid [[vertex_id]], constant Frame& F [[buffer(0)]]) { uint q = vid / 6, k = vid % 6; const uint2 c[6] = { {0,0}, {1,0}, {1,1}, {0,0}, {1,1}, {0,1} }; float a = float(q + c[k].x) / 192.0 * 6.2831853; float y = c[k].y ? SQ_H : -30; SV o; float R = F.storm.z; o.wp = float3(F.storm.x + cos(a) * R, y, F.storm.y + sin(a) * R); o.u = a * F.storm.z; o.pos = F.vp * float4(o.wp, 1); return o; }
 // Weather, not a wall: hanging rain shafts in front of slow rolling cloud, thin enough to see the land through, gone by the top, with a coral
 // front where it meets the ground. Every pattern picks its mip from the pixel footprint, so the far side stays soft instead of turning to gravel.
 inline float sqn(texture2d<half> n, float2 p, float2 f, float2 o, float pw, float soft, int ch) { float l = max(log2(max(pw * f.x * 512.0, 1.0)), soft); return n.sample(s_rep, p * f + o, level(l))[ch]; }
@@ -54,7 +111,7 @@ fragment TOut storm_fs(SV in [[stage_in]], constant Frame& F [[buffer(0)]], cons
     // the front: a bright coral line that hugs the ground, with torn light licking up from it
     float lick = sqn(noise, p, float2(KX(95.0), 1 / 260.0), float2(t * 0.02, -t * 0.16), pw, 0.0, 0); float ew = max(0.28, pw * 1.3); float core = exp(-max(hy, 0.0) / ew * 0.8), glow = exp(-max(hy, 0.0) / (1.6 + dist * 0.010 + 3.2 * smoothstep(0.42, 0.70, lick)));
     c = mix(c, coral * 1.3, glow * 0.62) + (coral * 1.5 + float3(0.9, 0.50, 0.26)) * core * 1.1; a = saturate(max(a, max(core, glow * 0.80)));
-    a *= smoothstep(0.0, 5.0, dist) * 0.92 + 0.08; float4 ae = aerial(F, in.wp); ae.w = mix(ae.w, 1.0, 0.55 + 0.30 * core); c = c * ae.w + ae.xyz * 0.45 * (1 - core); TOut o; o.c = half4(half3(c * a), half(a)); o.react = 0.5; return o;
+    a *= F.storm.w * (smoothstep(0.0, 5.0, dist) * 0.92 + 0.08); float4 ae = aerial(F, in.wp); ae.w = mix(ae.w, 1.0, 0.55 + 0.30 * core); c = c * ae.w + ae.xyz * 0.45 * (1 - core); TOut o; o.c = half4(half3(c * a), half(a)); o.react = 0.5; return o;
     #undef KX
 }
 // ---- particles ----

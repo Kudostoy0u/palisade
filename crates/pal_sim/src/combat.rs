@@ -44,16 +44,22 @@ fn posture(a: &Actor) -> Posture {
 }
 /// The drawn body eases from one state into the next; `Actor::change` remembers when the last one began.
 pub(crate) fn follow_change(a: &mut Actor, dt: f32) { let p = posture(a); a.change = a.change.tick(p.way, p.vel, p.action, p.t, dt).crouched(a.mv.crouch, dt); }
-pub fn hit_shapes(a: &Actor) -> HitShapes {
+pub fn hit_shapes(a: &Actor) -> HitShapes { match &a.down { Some(d) => down::shapes(a, d), None => upright_shapes(a) } }
+/// Everybody who is not lying on the ground.
+pub(crate) fn upright_shapes(a: &Actor) -> HitShapes {
     let p = a.mv.pos + a.step; let up = Vec3::Y;
     if let Some([hip, up, f, soles]) = a.seat_frame().filter(|_| a.mv.mode != MoveMode::Skydive) { // upright on a seat, tilting with the vehicle
         return HitShapes { head: hip + up * 0.70 + f * 0.05, head_r: 0.185, body: [(hip + up * 0.08, hip + up * 0.40, 0.25), (soles, hip + up * 0.02, 0.2)] };
     }
-    let q = posture(a); let (way, fwd, c, t) = (q.way, q.fwd, a.change.low.map_or(a.crouch_t, |s| s.0.clamp(0.0, 1.0)), q.t); let l = math::lerp; let (head, top) = a.change.carried(q);
+    let q = posture(a); let (way, fwd, c, t) = (q.way, q.fwd, a.change.low.map_or(a.gesture.crouch(a.crouch_t), |s| s.0.clamp(0.0, 1.0)), q.t); let l = math::lerp; let ankles = a.change.ankles(&q); let g = a.gesture.body(a.mv.yaw, a.change.carried(q)); let (head, top) = (g.head, g.chest);
+    if let Some(ankles) = ankles {
+        // in the air the legs are anywhere but below him: he turns round his hips in free fall and hangs in one line from the bar under the glider
+        let hip = if way == Way::Dive { up * 0.98 } else { top + (ankles - top).clamp_length_max(0.28) };
+        return HitShapes { head: p + head, head_r: 0.185, body: [(p + hip, p + top, 0.25), (p + ankles, p + hip, 0.2)] };
+    }
     let bow = if way == Way::Foot && a.action.kind == ActionKind::Swing { a.stepping.lean(t, vec2(a.mv.vel.x, a.mv.vel.z).length() >= 1.2, fwd) } else { (Vec3::ZERO, Vec3::ZERO) }; let (head, top) = (head + bow.0, top + bow.1);
-    HitShapes { head: p + head, head_r: 0.185, body: if way == Way::Dive { [(p + top, p + up - fwd * 0.1, 0.26), (p + up - fwd * 0.1, p + up - fwd * 0.85, 0.2)] }
-        else if way == Way::Slide { let (hip, foot) = pal_core::carried::slide_leg(&q); [(p + hip, p + top, 0.25), (p + foot, p + hip, 0.17)] }
-        else { [(p + up * l(1.02, 0.55, c), p + top, 0.25), (p + up * 0.2, p + up * l(0.92, 0.5, c), l(0.19, 0.26, c))] } }
+    HitShapes { head: p + head, head_r: 0.185, body: if way == Way::Slide { let (hip, foot) = pal_core::carried::slide_leg(&q); [(p + hip, p + top, 0.25), (p + foot, p + hip, 0.17)] }
+        else { [(p + up * l(1.02, 0.55, c) + g.hips, p + top, 0.25), (p + up * 0.2 + g.feet, p + up * l(0.92, 0.5, c) + g.hips, l(0.19, 0.26, c))] } }
 }
 /// Ray vs capsule; 0 when starting inside.
 pub(crate) fn ray_capsule(o: Vec3, d: Vec3, a: Vec3, b: Vec3, r: f32) -> Option<f32> {
@@ -89,7 +95,7 @@ pub(crate) struct Hit { pub t: f32, pub pos: Vec3, pub nrm: Vec3, pub what: What
 /// (y = yaw, x = pitch) to compensate kick.
 pub fn aim_angles(mv: &MoveState, ads: f32, target: Vec3) -> (f32, f32) {
     let _ = ads; // hip and ADS share one shoulder point; the parameter stays for callers
-    let (right, h) = pal_move::shoulder_offset(mv.crouch); let c = mv.pos + Vec3::Y * h;
+    let (right, h) = (pal_move::shoulder_of(mv, 1.0).0, pal_move::shoulder_offset(mv.crouch).1); let c = mv.pos + Vec3::Y * h;
     let (mut yaw, mut pitch) = math::dir_to_yaw_pitch(target - c);
     for _ in 0..5 { (yaw, pitch) = math::dir_to_yaw_pitch(target - c - math::yaw_right(yaw) * right); }
     (yaw, pitch)
@@ -120,18 +126,20 @@ impl Sim {
         let mut best = self.cast_world(o, d, max, skip);
         for (i, a) in self.actors.iter().enumerate() {
             if i == skip || !a.alive || a.mv.mode == MoveMode::Transport || own.is_some() && a.own_vehicle() == own || self.mates(skip as u32, i as u32) { continue } // nor whoever sits in the same vehicle
-            let m = a.mv.pos + Vec3::Y * 0.95 - o; let along = m.dot(d); let far = best.map_or(max, |b| b.t);
+            let past = self.net.seen(skip, i); let m = past.map_or(a.mv.pos, |p| p.pos) + Vec3::Y * 0.95 - o; let along = m.dot(d); let far = best.map_or(max, |b| b.t);
             if along < -SHAPE_REACH || along > far + SHAPE_REACH || m.length_squared() - along * along > SHAPE_REACH * SHAPE_REACH { continue }
-            if let Some((t, head)) = hit_shapes(a).ray(o, d, far).filter(|h| self.on_his_side(a, o + d * h.0)) { best = Some(Hit { t, pos: o + d * t, nrm: -d, what: What::Actor(i, head) }); }
+            // both as he stood when the shooter saw him: today's feet may already be round the corner
+            let feet = past.map_or(a.mv.pos, |p| p.pos);
+            if let Some((t, head)) = past.map_or_else(|| hit_shapes(a), |p| p.shapes).ray(o, d, far).filter(|h| self.on_his_side(a, feet, o + d * h.0)) { best = Some(Hit { t, pos: o + d * t, nrm: -d, what: What::Actor(i, head) }); }
         }
         best
     }
     /// A head bent forward can reach through the wall he stands at. What sticks out on the other side cannot be hit: nothing solid may lie between
     /// that point and the upright line through his feet, which is always free, because it is the middle of the body that collides.
-    fn on_his_side(&self, a: &Actor, hit: Vec3) -> bool {
+    fn on_his_side(&self, a: &Actor, feet: Vec3, hit: Vec3) -> bool {
         if a.seated() { return true } // the vehicle round him is solid and his body does not collide
-        let height = (hit.y - a.mv.pos.y).clamp(0.2, a.mv.height() - 0.05);
-        self.phys.line_clear(a.mv.pos + Vec3::Y * height, hit, |_| false)
+        let height = (hit.y - feet.y).clamp(0.2, a.mv.height() - 0.05);
+        self.phys.line_clear(feet + Vec3::Y * height, hit, |_| false)
     }
     /// (crosshair ray origin moved up to the body, direction, shoulder point that shots really leave from)
     pub(crate) fn aim_ray(&self, i: usize) -> (Vec3, Vec3, Vec3) {
@@ -162,8 +170,9 @@ impl Sim {
         Some((want, hit.map_or(want, |h| h.0), false))
     }
     pub(crate) fn follow_shot_path(&mut self) {
-        for i in 0..self.actors.len() { let a = &self.actors[i]; if a.bot { continue } let on = a.alive && a.gun().is_some() && self.shot_path(i).is_some_and(|p| p.2); self.actors[i].shot_stopped = on }
+        for i in 0..self.actors.len() { if !self.actors[i].bot { self.follow_shot_path_of(i) } }
     }
+    pub(crate) fn follow_shot_path_of(&mut self, i: usize) { let a = &self.actors[i]; let on = a.alive && a.gun().is_some() && self.shot_path(i).is_some_and(|p| p.2); self.actors[i].shot_stopped = on }
 
     pub(crate) fn act(&mut self, i: usize) {
         let a = &mut self.actors[i];
@@ -183,9 +192,10 @@ impl Sim {
             let a = &self.actors[i]; if a.action.t >= a.action.dur - 1e-4 { self.finish_action(i); }
         }
         if !self.actors[i].alive { return }
-        if matches!(self.actors[i].mv.mode, MoveMode::Ground | MoveMode::Vehicle) { if self.phase != Phase::Over || self.winner.is_none() { self.controls(i); } } else { self.actors[i].placement = None; }
+        if self.actors[i].down.is_some() || self.keeps_helping(i) { self.actors[i].fire_buf = 0.0 }
+        else if matches!(self.actors[i].mv.mode, MoveMode::Ground | MoveMode::Vehicle) { if self.phase != Phase::Over || self.winner.is_none() { self.controls(i); } } else { self.actors[i].placement = None; }
         if !self.actors[i].alive { return }
-        self.interact(i);
+        if !self.ghost() { self.interact(i); }
         let a = &mut self.actors[i];
         let sp = a.sway_speed();
         a.spread = a.gun().map_or(0.0, |g| g.spread(a.bloom, a.ads, sp, !a.mv.grounded, a.steady()));
@@ -289,8 +299,8 @@ impl Sim {
             if let Some((speed, _)) = g.projectile {
                 let pid = self.next_id; self.next_id += 1;
                 // Holding over a distant target leaves nothing under the crosshair to converge on, so bullets with drop fly along the crosshair line itself.
-                let (pos, bd) = if st.item == ItemKind::Sniper && self.phys.line_clear(shoulder, o, |w| Some(w) == self.actors[i].own_vehicle()) { (o, dir) } else { (shoulder, bd) };
-                self.projectiles.push(Projectile { id: pid, item: st.item, rarity: st.rarity, owner: id, pos, vel: bd * speed, fuse: 6.0, age: 0.0, from: muzzle });
+                let (pos, bd) = if weapons::is_flying_round(st.item) && self.phys.line_clear(shoulder, o, |w| Some(w) == self.actors[i].own_vehicle()) { (o, dir) } else { (shoulder, bd) };
+                self.projectiles.push(Projectile { id: pid, item: st.item, rarity: st.rarity, owner: id, pos, vel: bd * speed, fuse: if weapons::bounces(st.item) { weapons::CHARGE_FUSE } else { 6.0 }, age: 0.0, from: muzzle });
                 continue
             }
             let hit = self.cast(shoulder, bd, RANGE.min(reach + 0.3), i);
@@ -314,7 +324,7 @@ impl Sim {
         for (ow, x, p, nrm, body) in solid { if let Some(ow) = ow { self.hit_solid(ow, x, p, nrm, body, Some(id)); } }
         let mut any = false;
         for (v, x, head, p) in dmg { if v != usize::MAX { any |= self.hurt(v, Some(i), x, head, p, Some(st.item), false); } }
-        let kick = g.recoil; let side = self.rng.range(-1.0, 1.0);
+        let kick = g.recoil; let side = if self.net.steady { net::Net::side(self.actors[i].shots) } else { self.rng.range(-1.0, 1.0) };
         let a = &mut self.actors[i];
         a.hits += any as u32;
         a.bloom = (a.bloom + g.bloom_per_shot).min(g.bloom_max);
@@ -332,6 +342,7 @@ impl Sim {
     }
     /// Damage to whatever static thing was hit.
     pub(crate) fn hit_solid(&mut self, o: Owner, dmg: f32, pos: Vec3, nrm: Vec3, body: f32, by: Option<ActorId>) {
+        if self.ghost() { return }
         match o {
             Owner::Prop(_) if self.waiting() => {} // parked cars, pumps and lockers are for the match
             Owner::Prop(prop) if prop >= VEHICLE_PROP => self.prop_hits.push(PropHit { prop, by, dmg: body, structure: dmg, pos, nrm }),
@@ -353,10 +364,7 @@ impl Sim {
         let before = done(s.hp); s.hp = (s.hp - dmg).max(0.0); let after = if s.hp <= 0.0 { h.yield_ as u32 } else { done(s.hp) };
         if s.shake == 0.0 { self.shaking.push(i) } s.shake = 1.0;
         if s.hp <= 0.0 {
-            s.alive = false;
-            self.take_colliders(i);
-            for a in &mut self.actors { if a.weak_point.is_some_and(|w| w.0 == i) { a.weak_point = None } } // whoever felled it, nobody has a mark on it any more
-            self.build.object_removed(i, &self.phys); // builds that stood on it start to collapse
+            self.take_down(i);
             let w = &self.world.objects[i as usize]; let half = self.half[i as usize]; let pos = w.pos + w.rot * Vec3::Y * half.y;
             self.events.push(GameEvent::ObjectDestroyed { object: i, pos, half, surface: w.surface });
             self.wake(pos, half);
@@ -366,7 +374,7 @@ impl Sim {
     }
 
     /// Something that hung on a wall which is gone.
-    fn fall_with_wall(&mut self, i: u32, pos: Vec3) {
+    pub(crate) fn fall_with_wall(&mut self, i: u32, pos: Vec3) {
         let Some(s) = self.objects.get(i as usize) else { return }; if !s.alive { return }
         let solid = !s.colliders.is_empty(); self.take_down(i);
         let half = self.half[i as usize]; let surface = self.world.objects[i as usize].surface; self.events.push(GameEvent::ObjectDestroyed { object: i, pos, half, surface });
@@ -407,7 +415,7 @@ impl Sim {
         for y in [0.45, 1.25] { for k in -2..=2 { if let Some(h) = self.phys.raycast(p + Vec3::Y * y + side * k as f32, d, StrikeStep::MAX + BODY, |_| false) { free = free.min((h.t - BODY).max(0.0)) } } } free
     }
     /// What a swing would hit right now, with the crosshair ray it was found by.
-    fn strike(&self, i: usize) -> (Vec3, Vec3, Option<Hit>) {
+    pub(crate) fn strike(&self, i: usize) -> (Vec3, Vec3, Option<Hit>) {
         let (o, d, shoulder) = self.aim_ray(i);
         let r = math::yaw_right(self.actors[i].mv.yaw);
         // crosshair first, then a forgiving fan; a player in the arc beats scenery. Not while everybody waits for the Courier: there nobody can be hurt
@@ -424,13 +432,28 @@ impl Sim {
                 if best.as_ref().map_or(true, |b| rank(&h) > rank(b)) { best = Some(h) }
             }
         }
+        // A close window opening can swallow every centre ray. Test the sill
+        // and jambs from the shoulder, never extending reach against actors.
+        if best.as_ref().is_none_or(|h| rank(h) < 2) {
+            for offset in [-Vec3::Y * 0.62, -Vec3::Y * 0.92, r * 0.54, -r * 0.54, Vec3::Y * 0.55] {
+                let ray = (d + offset).normalize_or_zero();
+                if offset.y < -0.9 {
+                    if let Some(hit) = self.cast_world(shoulder - Vec3::Y * 0.85, d, 0.95, i).filter(|h| rank(h)==2) {
+                        best=Some(hit); break
+                    }
+                }
+                if let Some(hit) = self.cast_world(shoulder, ray, self.pick_reach(), i).filter(|h| rank(h)==2) {
+                    best=Some(hit); break
+                }
+            }
+        }
         (o, d, best)
     }
     fn swing_hit(&mut self, i: usize, o: Vec3, d: Vec3, h: Hit) {
         let id = i as u32;
         match h.what {
             What::Actor(v, _) => { let s = if nobuild::guarded(&self.actors[v]) { Surface::Shield } else { Surface::Flesh }; self.events.push(GameEvent::Impact { pos: h.pos, nrm: h.nrm, surface: s }); self.hurt(v, Some(i), PICK_PLAYER, false, h.pos, Some(ItemKind::Pickaxe), false); }
-            What::World(Owner::Object(ob)) if self.world.objects[ob as usize].harvest.is_some() => {
+            What::World(Owner::Object(ob)) if !self.ghost() && self.world.objects[ob as usize].harvest.is_some() => {
                 let crit = self.actors[i].weak_point.is_some_and(|(w, p)| w == ob && { let v = p - o; (v - d * v.dot(d).max(0.0)).length() < WEAK_R });
                 let surface = self.world.objects[ob as usize].surface; let nrm = h.nrm;
                 let through = self.wall_strength(ob); // the pickaxe opens a wall as fast as with building: it is the only way out of a dead end, slow, loud and at arm's length
@@ -504,7 +527,7 @@ impl Sim {
         a.action.kind = ActionKind::None; a.action.t = 0.0;
         let st = if sel > 0 { a.slots[sel - 1].as_mut() } else { None };
         match (kind, st, g) {
-            (ActionKind::Fire, Some(st), Some(g)) if matches!(st.item, ItemKind::PumpShotgun | ItemKind::HeavyShotgun | ItemKind::Sniper) => {
+            (ActionKind::Fire, Some(st), Some(g)) if st.item.is_shotgun() || weapons::is_flying_round(st.item) => {
                 let left = a.slot_cd[sel]; if left > 0.05 && a.build_piece.is_none() { a.begin(if g.scoped { ActionKind::BoltCycle } else { ActionKind::PumpCycle }, left.min(0.8)); }
             }
             (ActionKind::Reload, Some(st), Some(g)) => { let n = (g.mag - st.mag.min(g.mag)).min(a.ammo[g.ammo]); st.mag += n; a.ammo[g.ammo] -= n; self.events.push(GameEvent::ReloadEnd { actor: id, item: st.item, pos }); }
@@ -523,26 +546,50 @@ impl Sim {
     // ---------------- projectiles ----------------
     pub(crate) fn step_projectiles(&mut self) {
         let mut v = std::mem::take(&mut self.projectiles);
-        v.retain_mut(|p| self.step_projectile(p));
+        // rockets and grenades meet the present; a rifle bullet meets people where its shooter sees them
+        v.retain_mut(|p| { let i = p.owner as usize; let view = if weapons::is_flying_round(p.item) { None } else { self.net.view.get_mut(i).and_then(|v| v.take()) };
+            let keep = self.step_projectile(p); if view.is_some() { if let Some(v) = self.net.view.get_mut(i) { *v = view } } keep });
         // nothing spawns projectiles from inside a projectile step, but never lose any if that changes
         v.append(&mut self.projectiles);
         self.projectiles = v;
+        let left = &self.projectiles; self.bounced.retain(|id| left.iter().any(|p| p.id == *id));
+    }
+    /// One tick of a grenade's flight, without its end. True while it moves or lies.
+    pub(crate) fn fly_grenade(&mut self, p: &mut Projectile) -> bool {
+        // A stopped shockwave charge is pinned, including on walls and ceilings.
+        if p.item == ItemKind::ShockwaveGrenade && p.vel == Vec3::ZERO { return p.fuse > 0.0 }
+        p.vel.y -= weapons::fall(p.item) * DT;
+        let mut left = DT;
+        for _ in 0..3 {
+            let sp = p.vel.length(); if sp < 1e-3 || left <= 0.0 { break }
+            let d = p.vel / sp;
+            let Some(h) = self.phys.raycast(p.pos, d, sp * left + 0.09, |_| false) else { p.pos += p.vel * left; break };
+            let go = (h.t - 0.09).max(0.0); p.pos += d * go; left -= go / sp;
+            if p.item == ItemKind::ShockwaveGrenade {
+                p.pos = h.pos + h.nrm * 0.09;
+                p.vel = Vec3::ZERO;
+                p.fuse = p.fuse.min(0.24);
+                break
+            }
+            let vn = p.vel.dot(h.nrm); let n = h.nrm * vn; p.vel = (p.vel - n) * 0.72 - n * 0.42;
+            if vn < -1.6 { self.events.push(GameEvent::GrenadeBounce { pos: p.pos }) } else if h.nrm.y > 0.6 { p.vel *= 0.6; p.vel.y = p.vel.y.max(0.0); if p.vel.length() < 0.5 { p.vel = Vec3::ZERO } break }
+        }
+        p.fuse > 0.0
+    }
+    /// A charge of the drum launcher goes off on a person only in its first flight. Once it has touched something the fuse alone decides.
+    fn charge_meets_somebody(&mut self, p: &Projectile) -> bool {
+        if self.bounced.contains(&p.id) { return false }
+        let step = (p.vel - Vec3::Y * weapons::fall(p.item) * DT) * DT; let len = step.length(); let d = step / len.max(1e-6);
+        let Some(h) = self.cast(p.pos, d, len + 0.09, p.owner as usize) else { return false };
+        if matches!(h.what, What::Actor(..)) { self.explode(h.pos - d * 0.05, p.item, p.rarity, p.owner as usize); return true }
+        self.bounced.push(p.id); false
     }
     fn step_projectile(&mut self, p: &mut Projectile) -> bool {
         let owner = p.owner as usize; p.age += DT; p.fuse -= DT;
-        if p.item.class() == ItemClass::Throwable {
-            p.vel.y -= 21.0 * DT;
-            let mut left = DT;
-            for _ in 0..3 {
-                let sp = p.vel.length(); if sp < 1e-3 || left <= 0.0 { break }
-                let d = p.vel / sp;
-                let Some(h) = self.phys.raycast(p.pos, d, sp * left + 0.09, |_| false) else { p.pos += p.vel * left; break };
-                let go = (h.t - 0.09).max(0.0); p.pos += d * go; left -= go / sp;
-                if p.item == ItemKind::ShockwaveGrenade { p.fuse = p.fuse.min(0.35) } // goes off right after the first touch, so it can be thrown at one's own feet
-                let vn = p.vel.dot(h.nrm); let n = h.nrm * vn; p.vel = (p.vel - n) * 0.72 - n * 0.42;
-                if vn < -1.6 { self.events.push(GameEvent::GrenadeBounce { pos: p.pos }) } else if h.nrm.y > 0.6 { p.vel *= 0.6; p.vel.y = p.vel.y.max(0.0); if p.vel.length() < 0.5 { p.vel = Vec3::ZERO } break }
-            }
-            if p.fuse <= 0.0 { self.explode(p.pos + Vec3::Y * 0.1, p.item, p.rarity, owner); return false }
+        if weapons::bounces(p.item) {
+            if p.item == ItemKind::DrumLauncher && self.charge_meets_somebody(p) { return false }
+            self.fly_grenade(p);
+            if p.fuse <= 0.0 { self.explode(if p.item == ItemKind::ShockwaveGrenade { p.pos } else { p.pos + Vec3::Y * 0.1 }, p.item, p.rarity, owner); return false }
             if p.vel.length_squared() > 1.0 { self.events.push(GameEvent::ProjectileTrail { pos: p.pos, vel: p.vel }) }
             return true
         }
@@ -552,7 +599,7 @@ impl Sim {
         let hit = self.cast(p.pos, d, len, owner);
         let to = hit.map_or(p.pos + step, |h| h.pos);
         let from = if p.age <= DT * 1.5 && to.distance(p.pos) > 1.0 { p.from } else { p.pos };
-        self.events.push(if p.item == ItemKind::Sniper { GameEvent::Tracer { actor: p.owner, item: p.item, from, to } } else { GameEvent::ProjectileTrail { pos: to, vel: p.vel } });
+        self.events.push(if weapons::is_flying_round(p.item) { GameEvent::Tracer { actor: p.owner, item: p.item, from, to } } else { GameEvent::ProjectileTrail { pos: to, vel: p.vel } });
         p.pos = to;
         let Some(h) = hit else {
             if p.fuse <= 0.0 && p.item == ItemKind::Launcher { self.explode(p.pos, p.item, p.rarity, owner); }
@@ -583,14 +630,13 @@ impl Sim {
         }
     }
     /// Once per tick for everybody: barrels run up and down, and say so when that changes, whatever the reason.
-    pub(crate) fn turn_barrels(&mut self) {
-        for i in 0..self.actors.len() {
+    pub(crate) fn turn_barrels(&mut self) { for i in 0..self.actors.len() { self.turn_barrel(i) } }
+    pub(crate) fn turn_barrel(&mut self, i: usize) {
             let a = &mut self.actors[i]; let want = std::mem::take(&mut a.spinning) && a.alive; let g = a.gun().filter(|g| g.spin > 0.0 && a.alive);
             a.spin = match (&g, want) { (Some(g), true) => (a.spin + DT / g.spin).min(1.0), (Some(_), false) => (a.spin - DT / 1.2).max(0.0), _ => 0.0 };
-            let now = if want { a.held() } else { None }; if now == a.spin_item { continue }
+            let now = if want { a.held() } else { None }; if now == a.spin_item { return }
             let was = std::mem::replace(&mut a.spin_item, now); let pos = a.center(); let actor = i as u32;
             if let Some(item) = was { self.events.push(GameEvent::Spin { actor, item, pos, up: false }) } if let Some(item) = now { self.events.push(GameEvent::Spin { actor, item, pos, up: true }) }
-        }
     }
     /// Actors are checked for cover before structures break, so a wall protects against the blast that destroys it.
     pub(crate) fn explode(&mut self, pos: Vec3, item: ItemKind, rarity: Rarity, owner: usize) {

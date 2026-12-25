@@ -40,7 +40,7 @@ pub static DAILY: [Quest; 20] = [
     q("weak", "Hit ten weak points", WeakPoints, 10),
     q("damage", "Deal 200 damage to opponents", Damage, 200),
     q("elim", "Eliminate a player", Elims, 1),
-    q("head", "Hit two heads", HeadHits, 2),
+    q("head", "Land two headshots", HeadHits, 2),
     q("circles", "Survive four circles of the Squall", Circles, 4),
     q("half", "Finish in the better half", Halves, 1),
     q("minutes", "Play for fifteen minutes", Minutes, 15),
@@ -49,6 +49,17 @@ pub static DAILY: [Quest; 20] = [
     q("pieces", "Build thirty pieces", Pieces, 30),
     q("ramps", "Build ten ramps", Ramps, 10),
 ];
+
+/// The first three of a new player: what everybody needs to know. All three can be done in one match.
+pub static FIRST: [Quest; 3] = [
+    q("first_locker", "Open a salvage locker in a match", Lockers, 1),
+    q("first_wall", "Build a wall", Walls, 1),
+    q("first_cell", "Fill your shield with a charge cell", Cells, 1),
+];
+
+/// In the place of "Build a wall" for a new player who begins with No Build. Its own key, so that it can never be the same as a quest that is
+/// drawn later that day.
+pub static FIRST_STAND_IN: [Quest; 1] = [q("first_landing", "Land in a named place", Landings, 1)];
 
 /// Each takes a few evenings.
 pub static WEEKLY: [Quest; 20] = [
@@ -66,7 +77,7 @@ pub static WEEKLY: [Quest; 20] = [
     q("elims", "Eliminate ten players", Elims, 10),
     q("close", "Eliminate three players within ten metres", CloseElims, 3),
     q("far", "Eliminate two players from beyond forty metres", FarElims, 2),
-    q("heads", "Hit 15 heads", HeadHits, 15),
+    q("heads", "Land 15 headshots", HeadHits, 15),
     q("circles", "Survive 25 circles of the Squall", Circles, 25),
     q("tens", "Be among the last ten three times", Tens, 3),
     q("minutes", "Play for two hours", Minutes, 120),
@@ -76,7 +87,12 @@ pub static WEEKLY: [Quest; 20] = [
 
 /// Quests that need building.
 pub(crate) fn needs_building(metric: Metric) -> bool {
-    matches!(metric, Pieces | Ramps | BrickPieces | MetalPieces | Edits)
+    matches!(metric, Pieces | Walls | Ramps | BrickPieces | MetalPieces | Edits)
+}
+
+/// Quests that say nothing to somebody who plays No Build: building, and gathering what one builds with.
+pub(crate) fn is_for_builders(metric: Metric) -> bool {
+    needs_building(metric) || matches!(metric, Timber | Brick | Metal | WeakPoints)
 }
 
 /// One step of a region's story. It counts only what is done inside the region.

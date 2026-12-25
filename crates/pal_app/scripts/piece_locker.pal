@@ -1,0 +1,10 @@
+# `shelf NAME [N]`: every shelf of the Locker, something else put on, then the same body in the game (24 Dec 04:15). The how-to may name a shelf only after it was seen here.
+until screen=Menu 20; wait 2.5
+shelf outfit; wait 1.4; shot 120_locker_outfit
+shelf back; wait 1.2; shot 121_locker_back; shelf back 3; wait 1.6; shot 122_locker_back_on
+shelf pickaxe; wait 1.2; shot 123_locker_pickaxe; shelf pickaxe 3; wait 1.8; shot 124_locker_pickaxe_on
+shelf glider; wait 1.2; shot 125_locker_glider; shelf glider 4; wait 2.4; shot 126_locker_glider_on
+shelf trail; wait 1.6; shot 127_locker_trail; shelf gestures; wait 1.6; shot 128_locker_gestures; shelf backdrop; wait 1.4; shot 129_locker_backdrop
+page shop; wait 2.0; shot 130_shop
+play ground; freeze on; storm off; god on; hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; orbit 150 -4 3.2 1.1; wait 0.6; shot 131_worn_front; orbit -20 -4 3.2 1.1; wait 0.6; shot 132_worn_back; orbit off
+quit

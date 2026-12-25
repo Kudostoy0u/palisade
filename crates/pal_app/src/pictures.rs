@@ -41,7 +41,10 @@ impl Pictures {
     /// Call once a frame. `loading` says whether the loading screen is up; the textures live only as long as it is.
     pub fn serve(&mut self, ui: &mut Ui, r: &mut Renderer, loading: bool) {
         if loading && !self.active {
-            ui.set_pictures(self.files(), self.count());
+            let mut files = self.files();
+            let selected = ["", "pier_run", "rescue", "aurora"][ui.media[1] as usize];
+            if files.iter().any(|f| f == selected) { files.retain(|f| f == selected); }
+            ui.set_pictures(files, self.count());
         }
         if !loading && self.active {
             self.reading = None;

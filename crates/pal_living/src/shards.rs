@@ -16,7 +16,7 @@ const PARTS: usize = 9; const LOOSE: usize = 6; const MOST: usize = 20; const FE
 /// A part longer than this snaps (metres).
 const SNAP: f32 = 0.8;
 
-pub fn kind(name: &str) -> Option<BreakKind> { LIST.iter().find(|l| l.0 == name).map(|l| l.1) }
+pub fn kind(name: &str) -> Option<BreakKind> { let name = crate::undressed(name); LIST.iter().find(|l| l.0 == name).map(|l| l.1) }
 fn name_of(whole: &str, k: usize) -> String { format!("bits/{whole}/{k}") }
 
 fn of(m: &MeshData, tris: &[u32]) -> MeshData { let mut o = MeshData { verts: m.verts.clone(), ..Default::default() }; for t in tris { o.idx.extend_from_slice(&m.idx[*t as usize * 3..*t as usize * 3 + 3]) } o.compact() }
@@ -30,6 +30,16 @@ fn span(m: &MeshData, tris: &[u32]) -> (Vec3, Vec3) { let mut a = Vec3::splat(f3
 /// How far two boxes are apart, then how much of the smaller one is outside: small things go with what they sit on.
 fn apart(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> f32 { let gap = (a.0 - b.1).max(b.0 - a.1).max(Vec3::ZERO).length(); gap * 10.0 + ((a.0 + a.1) - (b.0 + b.1)).length() * 0.5 }
 
+/// A sheet of glass breaks across into `ROWS` strips and each of these in two, all askew. Only the glass: its laths are too thin to be seen falling.
+const ROWS: usize = 5;
+fn sheet(m: &MeshData) -> Vec<MeshData> {
+    let Some(l) = joined(m).into_iter().next() else { return vec![] }; let glass = of(m, &l); let (lo, hi) = glass.bounds(); let mid = (lo + hi) * 0.5;
+    // along the slope: from the middle of one end to the middle of the other
+    let end = |z: f32| { let v: Vec<Vec3> = glass.verts.iter().map(|v| v.p()).filter(|p| (p.z - z).abs() < 0.05).collect(); v.iter().sum::<Vec3>() / v.len().max(1) as f32 }; let way = end(hi.z) - end(lo.z); let d = way.normalize_or(Vec3::Z); let h = |i: usize, n: i32| hash2(i as i32, n, 77) - 0.5;
+    let mut rest = glass; let mut out = vec![]; for k in 1..=ROWS { let strip = if k < ROWS { let n = (d + Vec3::X * h(k, 1) * 0.9).normalize_or(d); let at = mid + way * (k as f32 / ROWS as f32 - 0.5 + h(k, 2) * 0.05); let s = cut(&rest, at, -n); rest = cut(&rest, at, n); s } else { std::mem::take(&mut rest) }; if strip.idx.is_empty() { continue }
+        let (a, b) = strip.bounds(); let n = (Vec3::X + d * h(k, 3) * 0.9).normalize_or(Vec3::X); let at = (a + b) * 0.5 + Vec3::X * h(k, 4) * 0.25; out.extend([cut(&strip, at, n), cut(&strip, at, -n)].into_iter().filter(|p| !p.idx.is_empty())) }
+    out
+}
 /// The parts of a mesh, in its own space.
 pub fn parts(m: &MeshData) -> Vec<MeshData> {
     let (lo, hi) = m.bounds(); let size = (hi - lo).max(Vec3::splat(0.01)); let whole = size.length();
@@ -74,9 +84,9 @@ pub(crate) fn cut(m: &MeshData, at: Vec3, n: Vec3) -> MeshData {
 pub fn register(reg: &mut MeshRegistry) {
     // every kind of door leaf too, in every finish: boards, frame, glass, handle
     let doors: Vec<String> = reg.meshes.iter().filter(|m| crate::furnish::is_door(&m.name)).map(|m| m.name.to_string()).collect();
-    for whole in LIST.iter().map(|l| l.0).chain(doors.iter().map(|d| d.as_str())) { let Some(id) = reg.get(whole) else { continue }; if reg.get(&name_of(whole, 0)).is_some() { continue } let a = reg.asset(id); let Some(m) = a.lods.iter().find(|l| l.tris() <= 2200).or(a.lods.last()) else { continue };
-        let p: Vec<MeshData> = parts(m); for (k, p) in p.into_iter().enumerate() { let (lo, hi) = p.bounds(); let c = (lo + hi) * 0.5; let p = p.at(-c); let lods = if p.tris() > 120 { let far = p.simplified(0.3, 0.05); vec![(p, 14.0), (far, 90.0)] } else { vec![(p, 90.0)] }; reg.add_lods(&name_of(whole, k), lods, vec![Shape::boxy(c, hi - lo)]); } }
-    crate::trees::register(reg); crate::remains::register(reg); crate::lamps::register(reg); crate::swings::register(reg); crate::animals::register(reg);
+    for whole in LIST.iter().map(|l| l.0).chain(doors.iter().map(|d| d.as_str())).chain([crate::panes::PANE]) { let Some(id) = reg.get(whole) else { continue }; if reg.get(&name_of(whole, 0)).is_some() { continue } let a = reg.asset(id); let Some(m) = a.lods.iter().find(|l| l.tris() <= 2200).or(a.lods.last()) else { continue };
+        let p: Vec<MeshData> = if whole == crate::panes::PANE { sheet(m) } else { parts(m) }; for (k, p) in p.into_iter().enumerate() { let (lo, hi) = p.bounds(); let c = (lo + hi) * 0.5; let p = p.at(-c); let lods = if p.tris() > 120 { let far = p.simplified(0.3, 0.05); vec![(p, 14.0), (far, 90.0)] } else { vec![(p, 90.0)] }; reg.add_lods(&name_of(whole, k), lods, vec![Shape::boxy(c, hi - lo)]); } }
+    crate::trees::register(reg); crate::remains::register(reg); crate::lamps::register(reg); crate::loads::register(reg); crate::swings::register(reg); crate::animals::register(reg); crate::clocks::register(reg);
 }
 /// One part at the moment of the break, in world space. The fields are those of `pal_fx::Chunk`.
 #[derive(Clone, Copy, Debug)]
@@ -85,8 +95,8 @@ pub struct Bit { pub mesh: MeshId, pub pos: Vec3, pub rot: Quat, /// half extent
     pub mass: f32 }
 /// What this object falls into. Empty: nothing of ours, or not registered; use the plain effect.
 pub fn bits(reg: &MeshRegistry, o: &WorldObject) -> Vec<Bit> {
-    let Some(a) = reg.meshes.get(o.mesh.0 as usize) else { return vec![] }; if kind(&a.name).is_none() && !crate::furnish::is_door(&a.name) { return vec![] } let heavy = match o.surface { Surface::Fabric => 0.5, Surface::Metal => 1.3, Surface::Concrete => 1.8, _ => 0.9 };
-    (0..MOST).map_while(|k| { let id = reg.get(&name_of(&a.name, k))?; let Some(Shape::Box { c, h, .. }) = reg.asset(id).shapes.first() else { return None }; let v = (h.x * h.y * h.z * 8.0).max(1e-5); Some(Bit { mesh: id, pos: o.pos + o.rot * (*c * o.scale), rot: o.rot, half: *h * o.scale, mass: (heavy * (v / 0.02).powf(0.4)).clamp(0.3, 5.0) }) }).collect()
+    let Some(a) = reg.meshes.get(o.mesh.0 as usize) else { return vec![] }; if kind(&a.name).is_none() && !crate::furnish::is_door(&a.name) && a.name != crate::panes::PANE { return vec![] } let heavy = match o.surface { Surface::Fabric => 0.5, Surface::Metal => 1.3, Surface::Concrete => 1.8, _ => 0.9 };
+    (0..MOST).map_while(|k| { let id = reg.get(&name_of(crate::undressed(&a.name), k))?; let Some(Shape::Box { c, h, .. }) = reg.asset(id).shapes.first() else { return None }; let v = (h.x * h.y * h.z * 8.0).max(1e-5); Some(Bit { mesh: id, pos: o.pos + o.rot * (*c * o.scale), rot: o.rot, half: *h * o.scale, mass: (heavy * (v / 0.02).powf(0.4)).clamp(0.3, 5.0) }) }).collect()
 }
 /// Which meshes have which kind, by mesh id, for the match.
-pub fn table(reg: &MeshRegistry) -> Vec<Option<BreakKind>> { let mut t = vec![None; reg.meshes.len()]; for (n, k) in LIST { if let Some(i) = reg.get(n) { t[i.0 as usize] = Some(k) } } t }
+pub fn table(reg: &MeshRegistry) -> Vec<Option<BreakKind>> { let mut t = vec![None; reg.meshes.len()]; for (i, m) in reg.meshes.iter().enumerate() { t[i] = kind(&m.name) } t }

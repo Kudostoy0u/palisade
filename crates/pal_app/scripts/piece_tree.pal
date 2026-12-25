@@ -1,0 +1,5 @@
+# A tree goes down (Director, 24 Dec 03:40): four seconds from the last blow on. The film starts when the count of destroyed objects moves.
+# The camera stands on the road (245); from 65 it stood in the crown of the next tree.
+expect screen=Menu; play ground; freeze on; storm off; god on; hud off; wait 0.5; expect destroyed=0
+near nature/oak 1.9; press Pickaxe; wait 0.6; orbit 155 -8 11.0 3.0; wait 0.6; shot tree_cam_155; orbit 245 -8 11.0 3.0; wait 0.6; shot tree_cam_245; hold Fire 30; until destroyed>=1 30; film tree_fall 4.0; wait 4.2; orbit off
+quit

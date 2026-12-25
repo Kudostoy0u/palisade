@@ -8,7 +8,7 @@ use pal_core::*;
 const OAK: u32 = 0x8A5B36; const IRON: u32 = 0x42444A; const ASH: u32 = 0xC29A66; const HIDE: u32 = 0x6B3428; const LACE: u32 = 0xD8C39A; const STEEL: u32 = 0x74797E;
 const FACE: f32 = 0.302; const BACK: f32 = -0.052;
 
-pub const PICK: Pick = Pick { mesh: "gear/pickaxe_stakemaul", parts, sockets: sockets(HEAD, FACE) };
+pub const PICK: Pick = Pick { mesh: "gear/pickaxe_stakemaul", title: "Stakemaul", line: "Has driven half the mooring posts of the Shoals into the sand.", parts, sockets: sockets(HEAD, FACE) };
 
 /// Radius of the turned drum at `f` ahead of the handle: widest a third from the face, slim at the back.
 fn turned(f: f32) -> f32 { 0.0530 + 0.0130 * smoothstep(BACK, 0.150, f) }
@@ -35,7 +35,9 @@ fn drum(p: V, hi: bool) -> f32 {
         }
         // end grain: rings and pressed fibres on the face, long fibres on the flanks
         let end = smoothstep(face - 0.006, face - 0.001, f);
-        d += end * (0.0005 * (r * 1900.0 + 5.0 * fbm3(p * 25.0, 2, 5)).sin() + 0.0010 * fbm3(p * 130.0, 2, 7));
+        let year = vec2(p.x - 0.012, p.y - HEAD + 0.009).length() + 0.010 * (fbm3(p * 22.0, 3, 5) - 0.5);
+        let wide = year * 900.0 + 3.0 * (year * 130.0).sin() + 1.6 * (year * 310.0 + 1.0).sin();
+        d += end * (0.0005 * wide.sin() * (0.4 + 0.9 * fbm3(p * 45.0, 2, 9)) + 0.0010 * fbm3(p * 130.0, 2, 7));
         d = lerp(woody(d, vec3(p.x, p.z, p.y), 11), d, end);
         d = dents(d, p, &[(vec3(0.030, HEAD + 0.020, -0.299), 0.0095), (vec3(-0.026, HEAD - 0.030, -0.297), 0.0095), (vec3(0.060, HEAD + 0.024, -0.215), 0.0085), (vec3(0.050, HEAD - 0.036, -0.110), 0.0085), (vec3(-0.058, HEAD + 0.020, -0.100), 0.0080)]);
     }

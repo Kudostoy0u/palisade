@@ -1,0 +1,6 @@
+# env PALISADE_LOBBY=1 PALISADE_FRIENDS=chat
+# The new lobby (docs/HOME.md) with friends played by the computer, page by page, for previews; it is still switched off for players (HOME2). Then a glider from behind and from the side.
+until screen=Menu 20; wait 3.0; shot 30_lobby_play; page locker; wait 1.6; shot 31_lobby_locker; page shop; wait 1.6; shot 32_lobby_shop; page quests; wait 1.4; shot 33_lobby_quests; page profile; wait 1.4; shot 34_lobby_profile
+page play; backdrop 1; wait 2.0; shot 35_lobby_backdrop_1; backdrop 2; wait 2.0; shot 36_lobby_backdrop_2
+play air; storm off; god on; hud off; hold Forward 9; look 0 -20; wait 2.4; press Jump; wait 1.6; shot 37_glider_behind; orbit 90 -6 5.5 1.6; wait 0.5; shot 38_glider_side; orbit off; hud on
+quit

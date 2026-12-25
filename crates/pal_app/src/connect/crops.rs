@@ -1,7 +1,7 @@
-//! People wading through standing crops are heard. The one source is `CropMap`, which the bots ask as well: what is heard and what bots notice agree.
+//! People wading through standing crops are heard, and the crop lies down behind them. The one source is `CropMap`, which the bots ask as well: what is heard and what bots notice agree.
 use glam::*;
 use pal_audio::{Audio, BodySound};
-use pal_core::{crops::CropMap, *};
+use pal_core::{crops::CropMap, scene::{FrameScene, PlantMover}, *};
 use pal_sim::{Actor, Sim};
 
 /// lower plants bend without a sound; slower than `STILL` m/s is standing
@@ -21,3 +21,16 @@ fn heard(map: &CropMap, sim: &Sim, local: ActorId) -> Vec<(ActorId, f32)> {
 }
 /// Every frame before `Audio::update`; 0.15 s without a call end the sound.
 pub fn sound(map: &CropMap, sim: &Sim, local: ActorId, a: &mut Audio) { for (i, speed) in heard(map, sim, local) { a.body(i, BodySound::Crop { speed }, sim.actors[i as usize].mv.pos, local) } }
+
+/// Off switch of the trail that people and vehicles leave in a crop.
+const TRAIL: bool = true;
+/// How far from the camera the crop answers (`REACH` of the renderer, and a little).
+const SEEN: f32 = 62.0;
+/// Every frame: who is in a crop near the camera, drawn or not; those who stand still too, around them it closes sooner. A trail must not show who is a bot.
+/// How long a lane stays open is in pal_render/trace.rs (`lane`). Riders count with their vehicle, once.
+pub fn trail(map: &CropMap, sim: &Sim, cars: &[pal_core::vehicle::VehicleSnapshot], alpha: f32, eye: Vec3, out: &mut FrameScene) {
+    out.movers.clear(); if !TRAIL { return }
+    let back = (1.0 - alpha) * pal_sim::DT; let near = |p: Vec3| p.distance(eye) < SEEN;
+    for a in &sim.actors { if near(a.mv.pos) && legs(map, sim, a) > 0.0 { out.movers.push(PlantMover { pos: a.mv.pos - a.mv.vel * back, vel: a.mv.vel, vehicle: false }) } }
+    for c in cars { if !near(c.pos) || vec2(c.vel.x, c.vel.z).length() < STILL || c.airborne || map.height(vec2(c.pos.x, c.pos.z)) <= 0.0 { continue } let p = c.pos - c.vel * back; out.movers.push(PlantMover { pos: vec3(p.x, sim.phys.ground(p.x, p.z), p.z), vel: c.vel, vehicle: true }) }
+}

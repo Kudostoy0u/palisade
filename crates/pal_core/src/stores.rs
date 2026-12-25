@@ -4,9 +4,10 @@
 //! Everything here changes looks only. Things are paid for in chits, and chits come from playing: there is
 //! no other way to get them, and there never will be.
 
+use crate::emote::Emote;
 use crate::game::Rarity;
 
-/// What a row stands for. Appending a variant is fine; `Gesture(Emote)` joins when the gestures land.
+/// What a row stands for. Appending a variant is fine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ware {
     /// Index into `pal_character::OUTFIT_NAMES`.
@@ -18,6 +19,8 @@ pub enum Ware {
     Back(u8),
     /// Colours for something the player already carries, by the id of the finish.
     Paint(&'static str),
+    /// "Worn" means that it lies on the player's wheel.
+    Gesture(Emote),
 }
 
 /// How a row stands with this player.
@@ -79,9 +82,22 @@ pub struct StoreView {
     pub daily: Vec<&'static str>,
     /// Seconds until others stand in front; None if that never changes.
     pub change_in: Option<u32>,
+    /// Chits that a match brings this player on average; None if that cannot be said.
+    pub per_match: Option<f32>,
+    /// The wheel is full: this gesture makes room if another one is put on it.
+    pub gives_way: Option<&'static str>,
 }
 
+/// Further away than this many matches nothing is counted in matches.
+const MOST_MATCHES: f32 = 99.0;
+
 impl StoreView {
+    /// About how many matches earn `missing` chits, rounded up. None if the average says nothing sensible.
+    pub fn matches_to(&self, missing: u32) -> Option<u32> {
+        let matches = (missing as f32 / self.per_match.filter(|chits| *chits > 0.0)?).ceil();
+        (matches <= MOST_MATCHES).then_some((matches as u32).max(1))
+    }
+
     pub fn row(&self, id: &str) -> Option<&WareRow> {
         self.rows.iter().find(|row| row.id == id)
     }
@@ -101,6 +117,17 @@ pub enum StoreAct {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_are_rounded_up_and_never_absurd() {
+        let to = |per_match, missing| StoreView { per_match, ..Default::default() }.matches_to(missing);
+        assert_eq!((to(Some(40.0), 300), to(Some(40.0), 40), to(Some(40.0), 41)), (Some(8), Some(1), Some(2)));
+        assert_eq!((to(Some(5_000.0), 3), to(Some(40.0), 0)), (Some(1), Some(1)));
+        for nothing in [None, Some(0.0), Some(-3.0), Some(f32::NAN), Some(0.01)] {
+            assert_eq!(to(nothing, 400), None, "{nothing:?}");
+        }
+        assert_eq!(to(Some(40.0), u32::MAX), None);
+    }
 
     #[test]
     fn a_row_is_found_by_its_id() {

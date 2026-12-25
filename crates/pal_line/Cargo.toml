@@ -1,0 +1,22 @@
+[package]
+name = "pal_line"
+version.workspace = true
+edition.workspace = true
+
+# `mac_line`: the encrypted line on a Mac too. Needs ring's library file in ~/.palisade/maclib (docs/ONLINE.md section 7), because the
+# build box cannot make it. Without the feature a Mac program has no way to a server on the internet (src/off.rs) and says so.
+[features]
+# taken out, a Mac program is built without the line: the switch if the library file is ever missing
+default = ["mac_line"]
+mac_line = ["dep:quinn-proto", "dep:rustls", "dep:ring"]
+
+# The three libraries of docs/ONLINE.md section 7, exactly these versions. Nothing else may be added here without the Director's word.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+quinn-proto = { version = "=0.11.19", default-features = false, features = ["rustls-ring"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
+ring = { version = "=0.17.14", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+quinn-proto = { version = "=0.11.19", default-features = false, features = ["rustls-ring"], optional = true }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"], optional = true }
+ring = { version = "=0.17.14", default-features = false, features = ["std"], optional = true }

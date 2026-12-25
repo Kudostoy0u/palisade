@@ -29,7 +29,15 @@ pub fn all(p: &mut Plan, seed: u64) {
         let c = vec2(q.x, q.z); let v = math::yaw_dir(q.face as f32 * std::f32::consts::FRAC_PI_2); let gate = c + vec2(v.x, v.z) * 13.0; let Some((d, to)) = segs.iter().map(|s| { let (d, t) = crate::terrain::seg_dist(gate, s.0, s.1); (d - s.2, s.0.lerp(s.1, t)) }).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
         if !(3.0..125.0).contains(&d) || q.y > 60.0 { continue } let mid = gate.lerp(to, 0.5) + (to - gate).perp() * if i % 2 == 0 { 0.12 } else { -0.12 }; p.roads.push(Road { pts: vec![gate, mid, to], half: 1.35, cover: if q.kind == Kind::Fuel { Cover::Asphalt } else { Cover::Dirt }, pins: vec![], bridges: vec![], street: false, name: "track".into() }) }
 }
+/// Reed roofs on the small houses that stand near the river and its delta. Off: the roofs of their own kits.
+pub const THATCH_ON: bool = true;
+fn by_the_reeds(plan: &Plan, p: Vec2) -> bool { plan.river.windows(2).any(|w| crate::terrain::seg_dist(p, w[0].0, w[1].0).0 < w[0].1.max(w[1].1) + 60.0) }
 fn site(plan: &mut Plan, seed: u64, i: usize, q: &Spot) {
+    let first = plan.blds.len(); let reed = THATCH_ON && q.y < 40.0 && matches!(q.kind, Kind::Croft | Kind::Cabin | Kind::Boathouse) && by_the_reeds(plan, vec2(q.x, q.z));
+    build_site(plan, seed, i, q);
+    if reed { for b in &mut plan.blds[first..] { if b.roof == Roof::Gable { b.roof_style = Some("thatch") } } }
+}
+fn build_site(plan: &mut Plan, seed: u64, i: usize, q: &Spot) {
     use Kind::*; let name = format!("{:?} {}", q.kind, i + 1); let mut s = Site::new(plan, &name, q.x, q.z, q.y, 22.0, false, seed ^ i as u64); let f = Frame { c: Vec2::ZERO, q: q.face }; let snow = q.y > 70.0;
     let wall = [0xFFFFFF, 0xFFE9C4, 0xF0D8B8, MINT, BLUE, PEACH][i % 6]; let roof = if snow { 0xF0F4FA } else { [0xE0A070, 0x9FC0A8, 0xE0C890, 0x9FB8D8, 0xD88868][i % 5] }; let col = [CORAL, TEAL, MUSTARD, PLUM][i % 4];
     let mut l = L { s: &mut s, f, m: if i % 2 == 0 { 1.0 } else { -1.0 } }; let (hx, hz) = match q.kind { Overlook | Camp | Salvage | Wreck => (0.0, 0.0), Fuel | Croft => (18.0, 15.0), Hayfield | Orchard | Plot => (16.0, 14.0), _ => (11.0, 11.0) }; if hx > 0.0 { let (hx, hz) = if q.face % 2 == 0 { (hx, hz) } else { (hz, hx) }; l.s.pad(0., 0., hx, hz, 13.0) }

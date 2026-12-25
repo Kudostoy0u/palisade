@@ -19,7 +19,9 @@ pub struct Morsel { pub food: Food, pub pos: Vec3, pub yaw: f32, pub scale: f32,
 
 fn at(m: &Morsel) -> Vec3 { m.pos + Vec3::Y * 0.1 }
 /// Size on the ground. Fruit is drawn larger than life: it has to be found from ten metres, in grass.
-pub fn show(f: Food) -> f32 { match f { Food::Apple => 2.1, Food::Tincap => 1.7, Food::Saltberry => 1.15, Food::Cabbage => 1.0 } }
+pub fn show(f: Food) -> f32 { match f { Food::Apple => 1.5, Food::Tincap => 1.7, Food::Saltberry => 1.15, Food::Cabbage => 1.0 } }
+/// From the middle of a fruit to its edge as it is drawn at scale 1, metres (tests/forage.rs compares it with the mesh).
+fn edge(f: Food) -> f32 { match f { Food::Apple => 0.10, Food::Tincap => 0.28, Food::Saltberry => 0.48, Food::Cabbage => 0.37 } }
 const CELL: f32 = 16.0;
 const N: usize = (2.0 * WORLD_HALF / CELL) as usize;
 fn cell(v: f32) -> usize { (((v + WORLD_HALF) / CELL) as i32).clamp(0, N as i32 - 1) as usize }
@@ -36,7 +38,7 @@ impl Forage {
     /// Make the list again when `version` has changed; the bot needs `Sandbox::claim` on the tick it presses.
     pub fn uses(&self, mut f: impl FnMut(u32, Vec3, f32, f32, f32)) { for (i, m) in self.items.iter().enumerate() { if !m.gone { let r = rule(m.food); f(i as u32, at(m), REACH, if r.shield { 0.0 } else { r.amount }, if r.shield { r.amount } else { 0.0 }) } } }
     /// Where the mark for piece `k` is drawn: beside the fruit as the player sees it, never over it. What the key takes is still decided at the fruit itself.
-    pub(crate) fn mark(&self, k: u32, yaw: f32) -> Option<Vec3> { let m = self.items.get(k as usize)?; Some(m.pos + yaw_right(yaw) * (0.16 + show(m.food) * 0.12) + Vec3::Y * 0.34) }
+    pub(crate) fn mark(&self, k: u32, yaw: f32) -> Option<Vec3> { let m = self.items.get(k as usize)?; Some(m.pos + yaw_right(yaw) * (edge(m.food) * m.scale + 0.06).max(0.34) + Vec3::Y * 0.34) }
     /// Visit everything within `r` of `p` (horizontally), eaten things included.
     pub fn near(&self, p: Vec3, r: f32, mut f: impl FnMut(u32, &Morsel)) {
         let hit = |m: &Morsel| xz(m.pos).distance_squared(xz(p)) < r * r;

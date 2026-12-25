@@ -61,7 +61,7 @@ impl Lineup {
                 bot: actor.bot,
                 health: actor.health,
                 shield: actor.shield,
-                state: if actor.alive { MateState::Up } else { MateState::Out },
+                state: state(actor),
                 pos: feet(id as usize),
                 marker: None,
             })
@@ -74,6 +74,15 @@ impl Lineup {
     }
 }
 
+fn state(actor: &Actor) -> MateState {
+    match actor.down {
+        _ if !actor.alive => MateState::Out,
+        None => MateState::Up,
+        Some(down) if down.helped > 0.0 => MateState::Reviving { done: down.helped },
+        Some(down) => MateState::Down { left: down.left / pal_sim::LAST_STRENGTH },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +90,26 @@ mod tests {
     use pal_core::{phys::HeightField, WorldData};
     use pal_sim::{Sim, SimConfig};
     use std::sync::Arc;
+
+    #[test]
+    fn a_mate_who_is_down_shows_his_strength_and_the_help() {
+        let lineup = Lineup::new(&home(TeamSize::Duo, [Fill::Bot; 3]), 4);
+        let mut sim = flat_match(&lineup);
+        sim.downs = true;
+        let state = |sim: &Sim| lineup.mates(0, &sim.actors, |_| Vec3::ZERO)[0].state;
+        assert_eq!(state(&sim), MateState::Up);
+        let at = sim.actors[0].mv.pos;
+        sim.actors[1].mv.pos = at + Vec3::X;
+        sim.harm(1, Some(2), 1000.0, at, None, true);
+        assert_eq!(state(&sim), MateState::Down { left: 1.0 });
+        assert!(sim.down_view(1).is_some() && sim.down_view(0).is_none());
+        if let Some(down) = &mut sim.actors[1].down {
+            down.helped = 0.25;
+        }
+        assert_eq!(state(&sim), MateState::Reviving { done: 0.25 });
+        sim.harm(0, Some(2), 1000.0, at, None, true);
+        assert_eq!(state(&sim), MateState::Out, "the last one standing fell");
+    }
 
     /// A flat island with nothing on it, and as many bots as the lineup wants.
     fn flat_match(lineup: &Lineup) -> Sim {
@@ -103,7 +132,8 @@ mod tests {
             lobby: vec3(0.0, 5.0, 0.0),
         };
         let setup = SimConfig { seed: 3, bots: lineup.bots(), ground_start: true };
-        Sim::new(Arc::new(world), &meshes, &setup)
+        let mode = MatchMode { team: lineup.plan.size, build: true };
+        Sim::with_mode(Arc::new(world), &meshes, &setup, &lineup.plan, mode)
     }
 
     fn home(team: TeamSize, fill: [Fill; 3]) -> HomeView {
@@ -120,10 +150,11 @@ mod tests {
     }
 
     #[test]
-    fn the_match_has_as_many_players_as_the_home_screen_says() {
+    fn the_match_has_as_many_teams_as_the_home_screen_says() {
         let view = home(TeamSize::Squad, [Fill::Bot, Fill::Empty, Fill::Bot]);
         let lineup = Lineup::new(&view, 50);
-        assert_eq!(view.hint, format!("{} players in {} teams", lineup.bots() + 1, lineup.plan.teams()));
+        assert_eq!(view.hint, format!("Be the last of {} teams", lineup.plan.teams()));
+        assert_eq!(lineup.bots() + 1, 47, "one of the 48 places stays empty");
         assert_eq!(lineup.outfits, [2, 3, 1]);
         assert_eq!(lineup.plan.members(0).count(), 3);
     }
@@ -162,5 +193,33 @@ mod tests {
         assert_eq!(before, sim.actors.iter().map(|actor| actor.outfit).collect::<Vec<_>>());
         assert!(lineup.mates(0, &sim.actors, |_| Vec3::ZERO).is_empty());
         assert!(lineup.may_watch(0, 3, &sim.actors));
+    }
+
+    /// Outfits that wait for their textures have a slot already. Neither the dice, the bots nor an edited settings file may put one on.
+    #[test]
+    fn nobody_wears_an_outfit_that_is_not_offered() {
+        let offered = pal_character::OUTFITS_READY as u8;
+        for slot in 0..=u8::MAX {
+            let config = crate::config::Config::parse(format!("outfit = {slot}").as_bytes());
+            assert_eq!(config.outfit, slot % offered, "the settings file says {slot}");
+            let view = crate::connect::home::view(&crate::config::Config { mode: MatchMode { team: TeamSize::Squad, build: true }, ..config });
+            let lineup = Lineup::new(&view, 50);
+            assert!(lineup.outfits.iter().all(|worn| *worn < offered), "the figures on Home: {:?}", lineup.outfits);
+        }
+        let lineup = Lineup::new(&home(TeamSize::Solo, [Fill::Bot; 3]), 50);
+        let mut sim = flat_match(&lineup);
+        for seed in 0..200 {
+            sim.dress(seed as u8, offered, seed);
+            assert!(sim.actors.iter().all(|actor| actor.outfit < offered), "seed {seed}");
+        }
+    }
+
+    /// Whoever adds a slot finds out here what else has to hold it.
+    #[test]
+    fn every_slot_has_room_in_the_colours_the_loadout_and_the_snapshot() {
+        let slots = pal_character::OUTFITS;
+        assert!(slots <= pal_core::colourway::OUTFITS);
+        assert!(slots <= pal_profile::Loadout::default().outfit.len());
+        assert!(slots <= 1 << 5, "pal_net sends an outfit in 5 bits (ent.rs, Player)");
     }
 }

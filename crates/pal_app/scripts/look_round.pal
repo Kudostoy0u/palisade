@@ -4,16 +4,16 @@ play ground; freeze on; storm off; god on; wait 0.5; shot 02_start
 poi Barrowmead; wait 1.2; shot 03_farm
 poi The Slipway; wait 1.2; shot 04_slipway
 near clutter/boat_small 9; wait 1; shot 04b_boat
-poi Lanternmouth; face 180 0; wait 1.2; shot 05_lanternmouth
+poi Lanternmouth; hud off; cam 548 5.2 46 560 19.5 -30 58; wait 2.0; shot 05_lanternmouth; view off; hud on
 poi Carillon; wait 1.2; shot 06_carillon
 tp -146 -305; face 90 0; wait 1; shot 07_road_end
-near clutter/car_sedan 3; wait 1; shot 08_car
+near clutter/car_sedan 3; wait 3; shot 08_car
 near nature/oak 2.4; press Pickaxe; wait 0.8; shot 09_tree
 press Map; wait 0.6; shot 10_map; press Map; wait 0.3
 tp -146 -305; face 90 0; give AssaultRifle Epic 1; give PumpShotgun Rare 2; press Slot1; wait 0.6; hold Ads 1.4; wait 0.9; shot 11_aim; wait 0.8
 hud off; press Pickaxe
 view Barrowmead 136 152 62 55; wait 1; shot 15_farm_above; view Barrowmead 136 48 5 60; wait 1; shot 16_farm_low; view off
-tp 555 -115; face 0 -4; wait 1.2; shot 17_bank_lanternmouth
+poi Lanternmouth; cam 608.5 5.7 -27 610 6.6 -45 75; wait 1.6; shot 17_lanternmouth_street; view off
 poi Sluicegate; face 0 0; wait 1.2; shot 18_cliff_sluicegate
 spot snow; face 120 -6; wait 1.2; shot 19_cliff_zenith
 tp -420 103; face 260 4; wait 1.2; shot 20_wires_kerfwood
@@ -23,7 +23,6 @@ hud off; tp -146 -305; face 90 0; press Pickaxe; wait 0.8; film run 1.0; hold Fo
 near nature/oak 1.9; wait 0.6; orbit 90 -4 3.2 1.2 0.8; down Fire; film blow 1.6; wait 1.7; up Fire; wait 0.6; orbit off
 tp -146 -305; face 90 0; press Slot1; wait 0.4; orbit 90 -3 4.2 1.0; hold Forward 3.0; hold Sprint 3.0; wait 1.2; film sprint 1.6; wait 2.0; orbit off
 tp -146 -305; face 90 0; lineup; orbit 180 -3 6.4 1.0; wait 1.6; shot 12_outfits; orbit off; hud on
-god off; storm kill; wait 4; shot 13_eliminated; wait 5; shot 13b_results
+god off; bot 1 12; out 26 1; wait 4; shot 13_eliminated; wait 5; shot 13b_results
 ui menu; wait 1; expect screen=Menu; shot 14_menu_again
-screen Loading; wait 1; shot 22_loading
 quit

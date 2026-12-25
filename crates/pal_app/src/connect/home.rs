@@ -8,12 +8,15 @@ type FreePlaces = [Fill; PLACES - 1];
 /// The off switch for teams: `false` hides the picker, and every match is Solo.
 pub const TEAMS: bool = true;
 
+/// The off switch for No Build: `false` hides the choice between Build and No Build.
+pub const NO_BUILD: bool = true;
+
 /// What the interface shows.
 pub fn view(config: &Config) -> HomeView {
     let outfits = pal_character::OUTFITS_READY as u8;
     let players = u32::from(config.prefs.base.players);
     let home = HomeView::offline(config.mode, config.fill, players, config.outfit, outfits);
-    HomeView { team_choice: TEAMS, ..home }
+    HomeView { team_choice: TEAMS, build_choice: NO_BUILD, ..home }
 }
 
 /// A press on the home screen. Places that do not exist are ignored.
@@ -21,7 +24,8 @@ pub fn act(config: &mut Config, act: HomeAct) {
     match act {
         HomeAct::Team(team) if TEAMS => config.mode.team = team,
         HomeAct::Team(_) => {}
-        HomeAct::Build(build) => config.mode.build = build,
+        HomeAct::Build(build) if NO_BUILD => config.mode.build = build,
+        HomeAct::Build(_) => {}
         HomeAct::Fill(place, fill) => {
             let free = (place as usize).checked_sub(1).and_then(|index| config.fill.get_mut(index));
             if let Some(chosen) = free {
@@ -85,6 +89,17 @@ mod tests {
         act(&mut config, HomeAct::Fill(0, Fill::Empty));
         act(&mut config, HomeAct::Fill(9, Fill::Empty));
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn no_build_can_be_chosen_and_is_kept_after_a_restart() {
+        let mut config = Config::default();
+        assert!(view(&config).build_choice);
+        for (press, build) in [(HomeAct::Build(false), false), (HomeAct::Build(true), true)] {
+            act(&mut config, press);
+            let restarted = Config::parse(config.text().as_bytes());
+            assert_eq!((view(&config).mode.build, restarted.mode.build), (build, build));
+        }
     }
 
     #[test]

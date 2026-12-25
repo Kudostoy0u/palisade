@@ -15,6 +15,14 @@ pub struct Seated { /// felt acceleration after the body's own give: first throw
 /// Hand closed around a bar at `at`: `h` knuckle direction, `n` palm normal, `r` bar radius.
 fn hold_bar(s: usize, at: Vec3, h: Vec3, n: Vec3, r: f32, pole: Vec3) -> HandT { let b = binds(); let q = hand_rot(s, h, n); HandT { p: at - q * (b.h0[s] * 0.075 + b.p0[s] * r), q, pole, curl: 1.0 } }
 
+/// Riding along with the pickaxe: it stands on its head between his feet, the right hand on the end of the handle. Across the lap it went through the door.
+fn prop_tool(rig: &mut Rig, s: &SeatPose) {
+    const HEAD: f32 = 0.51; const GRIP: f32 = 0.15; // from the tool's origin to the top of the head, and to where the hand closes
+    let at = |v: Vec3| if v.is_finite() { v.clamp_length_max(4.0) } else { Vec3::ZERO }; let floor = (at(s.feet[0]) + at(s.feet[1])) * 0.5 + vec3(0.0, 0.01, 0.10);
+    let up = vec3(0.04, 1.0, 0.20).normalize(); let q = Quat::from_rotation_arc(Vec3::Y, up) * rx(std::f32::consts::PI); let p = floor + up * HEAD;
+    rig.wfree = Some((p, q, 1.0)); rig.hand[R] = hold_bar(R, p + up * GRIP, up, Vec3::NEG_X, 0.018, vec3(0.85, -0.45, 0.30));
+}
+
 impl Seated {
     pub fn enter(&mut self) { *self = Seated::default() }
     #[allow(clippy::too_many_arguments)]
@@ -29,7 +37,7 @@ impl Seated {
         self.turn = damp_angle(self.turn, rel.clamp(-2.5, 2.5) * if driver { 0.0 } else { lerp(0.35, 1.0, busy) }, lerp(7.0, 22.0, busy), dt); let turn = self.turn;
         // --- hips and torso
         let hips_yaw = turn * if open { 0.45 } else { 0.22 }; let back = if driver { 0.13 } else if open { -0.06 } else { 0.07 } * (1.0 - busy); let breath = (time * 1.65).sin() * 0.008; let hip = fin(s.hip, 4.0) + vec3(0.0, jolt, 0.0);
-        let hq = ry(hips_yaw) * rz(roll * 0.45) * rx(back * 1.1 + nod * 0.35); let look = rel.clamp(-1.25, 1.25); let gun = i.hold != Hold::Empty && !driver;
+        let hq = ry(hips_yaw) * rz(roll * 0.45) * rx(back * 1.1 + nod * 0.35); let look = rel.clamp(-1.25, 1.25); let prop = i.hold == Hold::Pickaxe && !driver; let gun = i.hold != Hold::Empty && !driver && !prop;
         if gun || busy > 0.02 {
             // the weapon layer thinks the body faces the aim: give it that frame, then turn everything it made back into the seat
             let q = ry(turn); let inv = q.conjugate(); let mut r = Rig { hp: inv * hip, ..Default::default() }; let st = Stride::default(); let hy = wrap_angle(hips_yaw - turn);
@@ -40,10 +48,11 @@ impl Seated {
             for n in 0..2 { let k = sgn(n); rig.hand[n] = HandT { p: hip + ry(hips_yaw) * vec3(k * 0.15, 0.13, -0.30), q: hand_rot(n, vec3(-k * 0.30, -0.20, -1.0), vec3(0.0, -1.0, 0.0)), pole: vec3(k * 0.9, -0.4, 0.4), curl: 0.35 }; rig.shrug[n] = vec2(0.03, 0.0); } let _ = to;
         }
         // --- grips
-        for n in 0..2 { let k = sgn(n); let at = fin(s.hands[n], 4.0); let w = if driver { 1.0 } else if n == L { 1.0 - busy } else if gun || !open { 0.0 } else { 1.0 - busy }; if w < 0.002 { continue }
+        for n in 0..2 { let k = sgn(n); let at = fin(s.hands[n], 4.0); let w = if driver { 1.0 } else if n == L { 1.0 - busy } else if gun || prop || !open { 0.0 } else { 1.0 - busy }; if w < 0.002 { continue }
             let bar = if driver { let a = steer * 0.9; hold_bar(n, at, rz(a) * vec3(-k * 0.42, 0.50, -0.76), rz(a) * vec3(-k * 0.62, -0.42, -0.66), 0.018, vec3(k * 0.62, -0.90, 0.10)) } else { hold_bar(n, at, vec3(k * 0.35, 0.10, -0.93), vec3(k * 0.10, -1.0, -0.05), 0.020, vec3(k * 0.85, -0.35, 0.45)) };
             // a grip out of reach is let go rather than stretched for
             let sh = rig.torso().sh[n]; let far = smoothstep(0.60, 0.72, bar.p.distance(sh)); rig.hand[n] = rig.hand[n].mix(&bar, ease(w * (1.0 - far))); }
+        if prop { prop_tool(rig, s) }
         // --- legs: soles on the floor, knees up and slightly apart, one heel working the pedal
         for n in 0..2 { let k = sgn(n); let sole = fin(s.feet[n], 4.0); let hj = hip + hq * (bp([J::ThighL, J::ThighR][n]) - bp(J::Hips)); let ahead = smoothstep(0.35, 0.75, hj.z - sole.z); let press = if driver && n == R { (sway.z * 0.25).clamp(-0.12, 0.12) } else { 0.0 }; let q = ry(-k * 0.12 + hips_yaw * 0.35) * rx(0.38 * ahead + press); rig.foot[n] = FootT { p: sole + q * vec3(0.0, 0.09, 0.05), q, pole: vec3(k * if open { 0.42 } else { 0.20 }, 0.75, -0.70), toe: 0.0 }; }
         if e < 0.999 { self.climb(rig, s, e) }

@@ -10,6 +10,8 @@ const NOW: u64 = 1_798_092_000;
 const BUOY: &str = "paint.glider.buoy";
 const NIGHT: &str = "paint.glider.night";
 const RUST: &str = "paint.glider.rust";
+/// Things of the day with a stock as large as today's.
+const FULL_DAY: usize = 6;
 /// Belongs to rank 2.
 const HARBOUR: &str = "glider.harbour";
 /// A file a released version 1 wrote in every respect that matters here: 1,471 marks, a rank canvas worn.
@@ -100,6 +102,47 @@ fn chits_are_paid_with_the_marks() {
 }
 
 #[test]
+fn the_average_is_his_own_after_some_matches() {
+    let mut profile = Profile::new(5);
+    let newcomer = profile.chits_a_match();
+    assert!(newcomer.is_some_and(|chits| chits > 1.0));
+    let mut marks = 0;
+    for match_ in 1..=5 {
+        assert_eq!(profile.chits_a_match(), newcomer, "before match {match_}");
+        marks += play(&mut profile, 9).earned;
+    }
+    let own = marks as f32 / 5.0 / MARKS_PER_CHIT as f32;
+    assert!(profile.chits_a_match().is_some_and(|chits| (chits - own).abs() < 0.01), "{own}");
+    assert_eq!(view(&profile).per_match, profile.chits_a_match());
+}
+
+#[test]
+fn at_least_eight_gestures_belong_to_everybody() {
+    let sold = |emote: &Emote| STOCK.iter().any(|row| row.ware == Ware::Gesture(*emote));
+    let free = Emote::ALL.iter().filter(|emote| emote.ready() && !sold(emote)).count();
+    assert!(free >= 8, "{free}");
+    assert!(!FIRST_WHEEL.iter().any(sold), "a new player's wheel holds only what is his");
+    for row in &STOCK {
+        let Ware::Gesture(emote) = row.ware else { continue };
+        assert_eq!((row.id, row.name), (emote.def().id, emote.def().name));
+        assert!(emote.ready() && emote.lacks_on_home().is_none(), "{}: the stand cannot show it", row.id);
+    }
+}
+
+/// Every day something stands there that a newcomer can have after two matches, and it is on sale all the time.
+#[test]
+fn the_first_small_thing_is_two_matches_away() {
+    let page = view(&Profile::new(5));
+    let near = |id: &&str| page.row(id).and_then(|row| page.matches_to(row.price)).is_some_and(|matches| matches <= 2);
+    assert!(page.rows.iter().any(|row| row.price > 0 && page.matches_to(row.price) == Some(1)));
+    for day in 0..60 {
+        let mut page = StoreView::default();
+        Profile::new(5).fill_store(NOW + day * 86_400, &mut page);
+        assert!(page.daily.iter().any(near), "day {day}: {:?}", page.daily);
+    }
+}
+
+#[test]
 fn a_purchase_survives_the_restart() {
     let folder = Folder::with("buy", OLD_BODY);
     let mut open = folder.open();
@@ -162,7 +205,7 @@ fn buying_says_why_not() {
     assert_eq!(profile.buy(HARBOUR), Err(BuyError::NotForSale));
     assert_eq!(profile.buy(BUOY), Ok(()));
     assert_eq!(profile.buy(BUOY), Err(BuyError::AlreadyOwned));
-    assert_eq!(profile.buy(NIGHT), Err(BuyError::Short(33)));
+    assert_eq!(profile.buy(NIGHT), Err(BuyError::Short(133)));
     assert_eq!((profile.chits(), profile.owns(NIGHT)), (167, false));
     start(&mut profile);
     assert_eq!(profile.buy(RUST), Err(BuyError::InMatch));
@@ -274,18 +317,23 @@ fn random_presses_never_make_or_lose_money() {
         let mut open = folder.open();
         let mut earned = 367;
         for _ in 0..400 {
-            let id = STOCK[rng.below(STOCK.len())].id;
+            let row = &STOCK[rng.below(STOCK.len())];
+            let id = row.id;
             let profile = &mut open.profile;
             match rng.below(12) {
                 0..=3 => {
                     let (had, owned) = (profile.chits(), profile.owns(id));
                     let bought = profile.buy(id).is_ok();
-                    assert_eq!(bought, !owned && had >= 200, "{id} with {had}");
+                    assert_eq!(bought, !owned && had >= row.price, "{id} with {had}");
+                    assert_eq!(had - profile.chits(), if bought { row.price } else { 0 }, "{id}");
                 }
                 4..=6 => {
-                    let _ = profile.take_back(id);
+                    let had = profile.chits();
+                    let returned = profile.take_back(id).is_ok();
+                    assert_eq!(profile.chits() - had, if returned { row.price } else { 0 }, "{id}");
                 }
-                7 | 8 => assert_eq!(profile.wear_ware(id), profile.owns(id)),
+                // only colours are worn in the profile, pieces in the settings
+                7 | 8 => assert_eq!(profile.wear_ware(id), profile.owns(id) && row.finish.is_some(), "{id}"),
                 9 => profile.look(id),
                 10 => earned += play(profile, 1 + rng.below(50) as u32).chits,
                 _ => {
@@ -305,19 +353,22 @@ fn the_page_shows_every_state() {
     let mut profile = Folder::with("page", OLD_BODY).open().profile;
     let page = view(&profile);
     let state = |page: &StoreView, id: &str| page.row(id).unwrap().state.clone();
-    assert_eq!((page.chits, page.fresh.len()), (367, STOCK.len()));
+    let front: Vec<_> = page.featured.iter().chain(&page.daily).copied().collect();
+    assert_eq!((page.chits, page.fresh.clone()), (367, front.clone()), "new is what came in today");
     assert_eq!(state(&page, BUOY), WareState::Buy);
     assert_eq!(state(&page, HARBOUR), WareState::Worn);
-    assert!(matches!(state(&page, "glider.chart"), WareState::Earned(words) if words.starts_with("Comes with rank ")));
-    assert!(page.rows.iter().all(|row| row.colours.is_some() && !row.name.is_empty()));
-    assert_eq!((page.featured.len(), page.daily.len(), page.change_in), (1, DAILY, Some(18 * 3600)));
-    assert!(page.featured.iter().chain(&page.daily).all(|id| page.row(id).is_some_and(|row| row.price == 200)));
-    profile.look(NIGHT);
+    assert!(matches!(state(&page, "glider.chart"), WareState::Earned(words) if words.starts_with("Comes with level ")));
+    assert!(page.rows.iter().all(|row| row.colours.is_some() == matches!(row.ware, Ware::Paint(_)) && !row.name.is_empty()));
+    assert_eq!((page.featured.len(), page.daily.len(), page.change_in), (1, FULL_DAY, Some(18 * 3600)));
+    assert!(front.iter().all(|id| page.row(id).map(|row| row.price) == stock::for_sale(id)));
+    let looked = front[1];
+    profile.look(looked);
     profile.buy(BUOY).unwrap();
     assert!(profile.wear_ware(BUOY));
     let page = view(&profile);
-    assert_eq!((page.fresh.contains(&NIGHT), page.fresh.contains(&BUOY), page.fresh.len()), (false, false, STOCK.len() - 2));
-    assert_eq!((state(&page, BUOY), state(&page, NIGHT)), (WareState::Worn, WareState::Short(33)));
+    let still_new: Vec<_> = front.into_iter().filter(|id| *id != looked && *id != BUOY).collect();
+    assert_eq!(page.fresh, still_new);
+    assert_eq!((state(&page, BUOY), state(&page, NIGHT)), (WareState::Worn, WareState::Short(133)));
     assert_eq!(state(&page, HARBOUR), WareState::Owned);
     // a second press takes it off
     assert!(profile.wear_ware(BUOY) && profile.loadout().glider.is_none());

@@ -47,7 +47,7 @@ const NOBODY: u8 = u8::MAX;
 /// Colours of outfits that are not in the game yet. No rank gives them, but the ids may stand in a saved file, so they stay known.
 /// When one of these outfits is there, give it its number and a rank.
 static LATER: [Unlock; 4] = [
-    o(7, "outfit.haywarden.mustard", "Haywarden, mustard drill", 0xC98F2E, 0x6B4A3A), o(NOBODY, "outfit.switchline.brick", "Switchline, brick line", 0xB4533C, 0xF1E6CE),
+    o(NOBODY, "outfit.haywarden.mustard", "Haywarden, mustard drill", 0xC98F2E, 0x6B4A3A), o(NOBODY, "outfit.switchline.brick", "Switchline, brick line", 0xB4533C, 0xF1E6CE),
     o(NOBODY, "outfit.floe.ember", "Floe, ember parka", 0xE0814A, 0x26345A), o(NOBODY, "outfit.brightwork.cobalt", "Brightwork, cobalt lot", 0x2F5FB3, 0xF2A33A),
 ];
 pub fn unlock(id: &str) -> Option<&'static Unlock> { UNLOCKS.iter().chain(&LATER).find(|u| u.id == id) }
@@ -59,7 +59,7 @@ pub fn unlock_at(rank: u32) -> Option<&'static Unlock> { UNLOCKS.get((rank as us
 /// Chosen colours; None is the standard issue. Copy it and read it every frame if you like.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Loadout { pub glider: Option<&'static Unlock>, pub pack: Option<&'static Unlock>, pub pick: Option<&'static Unlock>, pub stake: Option<&'static Unlock>, /// by outfit index
-    pub outfit: [Option<&'static Unlock>; 8] }
+    pub outfit: [Option<&'static Unlock>; pal_core::colourway::OUTFITS] }
 impl Loadout {
     pub(crate) fn slot(&mut self, kind: UnlockKind, outfit: u8) -> Option<&mut Option<&'static Unlock>> {
         match kind { Glider => Some(&mut self.glider), Pack => Some(&mut self.pack), Pick => Some(&mut self.pick), Stake => Some(&mut self.stake), Outfit => self.outfit.get_mut(outfit as usize) }

@@ -44,18 +44,19 @@ pub fn dps(g: &GunStats, item: ItemKind, d: f32, err: f32) -> f32 {
     let ads = if d > 14.0 { 0.9 } else { 0.0 }; let cone = g.spread(g.bloom_max * 0.35, ads, 2.0, false, false);
     let size = (0.30 / d.max(1.0)).atan(); let p = saturate(size / (cone * cone * if g.pellets > 1 { 0.6 } else { 0.35 } + err * err).sqrt()).powi(2).min(1.0);
     match item {
-        Sniper => { let miss = saturate(size * 2.2 / err.max(1e-3)).min(0.85); g.damage * g.rate * miss * if d < 25.0 { 0.35 } else { 1.0 } }
+        Sniper | HeavySniper => { let miss = saturate(size * 2.2 / err.max(1e-3)).min(0.85); g.damage * g.rate * miss * if d < 25.0 { 0.35 } else { 1.0 } }
         Launcher => if d < 8.0 { 2.0 } else { g.damage * g.rate * 0.5 * remap(d, 25.0, 80.0, 1.0, 0.15) },
+        k if crate::heavy::explosive(k) => if d < crate::heavy::from(k) { 0.0 } else { g.damage * g.rate * 0.5 * remap(d, 25.0, 80.0, 1.0, 0.15) },
         _ => { let burst = g.damage * g.pellets as f32 * g.falloff_mul(d) * p; burst * g.rate + if g.pellets > 1 && d < 9.0 { burst * 0.9 } else { 0.0 } }
     }
 }
 /// Best slot (1..=5) for a distance and its expected dps. `skip` excludes one slot (just fired pump).
 pub fn best_gun(a: &Actor, d: f32, err: f32, skip: u8) -> Option<(u8, f32)> { best_gun_for(a, d, err, 0.0, skip, |_| 1.0) }
 /// The same for somebody in a fight: `track` is how far the aim trails a moving target (radians), which costs a gun that has to stay on it most of its
-/// bullets but a shotgun, fired when the sight is on, almost nothing. `taste` is what this bot believes about each slot (0..5), 1 = the truth.
+/// bullets but a shotgun, fired when the sight is on, almost nothing. `taste` is what this bot believes about each slot (0..5), 1 = the truth, below 0 = he may not fire it.
 pub fn best_gun_for(a: &Actor, d: f32, err: f32, track: f32, skip: u8, taste: impl Fn(usize) -> f32) -> Option<(u8, f32)> {
     let mut best: Option<(u8, f32)> = None;
-    for (i, s) in a.slots.iter().enumerate() { let k = i as u8 + 1; let Some(s) = s else { continue }; if k == skip || !has_ammo(a, s) { continue } let Some(g) = gun(s.item, s.rarity) else { continue };
+    for (i, s) in a.slots.iter().enumerate() { let k = i as u8 + 1; let Some(s) = s else { continue }; if k == skip || !has_ammo(a, s) || taste(i) < 0.0 { continue } let Some(g) = gun(s.item, s.rarity) else { continue };
         let e = if g.pellets > 1 { err } else { (err * err + track * track).sqrt() };
         let mut v = dps(&g, s.item, d, e) * taste(i) * if s.mag == 0 { 0.35 } else { 1.0 }; if k == a.selected { v *= 1.2 } if best.map_or(true, |b| v > b.1) { best = Some((k, v)) } }
     best
